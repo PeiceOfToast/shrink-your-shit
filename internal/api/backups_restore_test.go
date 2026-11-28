@@ -488,3 +488,30 @@ func TestRestoreSucceedsWhenTheKeepCountFailsAfterwards(t *testing.T) {
 		t.Errorf("server name after the restore = not Den: %s", set.Body)
 	}
 }
+
+// A restore whose disk cannot hold the backup answers 507 not_enough_space and changes nothing. The safety copy goes to
+// the backups folder, which has room here, so the refusal is the restore's own check on the data folder.
+func TestRestoreOnAFullDiskIsNotEnoughSpaceAndChangesNothing(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	setServerName(t, e, cookie, "Den")
+	id := makeBackup(t, e, cookie)
+	setServerName(t, e, cookie, "Live")
+	pid := previewKept(t, e, cookie, id)
+	dataDir := e.db.Dir()
+	e.db.SetFreeSpace(func(path string) (uint64, error) {
+		if path == dataDir {
+			return 1, nil
+		}
+		return 1 << 40, nil
+	})
+	defer e.db.SetFreeSpace(nil)
+	rec := applyPreview(e, cookie, pid)
+	if rec.Code != http.StatusInsufficientStorage || !strings.Contains(rec.Body.String(), "not_enough_space") {
+		t.Fatalf("apply on a full data disk = %d %s, want 507 not_enough_space", rec.Code, rec.Body)
+	}
+	set := e.do(http.MethodGet, "/api/v2/settings", "", withSession(cookie), false)
+	if !strings.Contains(set.Body.String(), `"serverName":"Live"`) {
+		t.Errorf("server name after a refused restore = not Live: %s", set.Body)
+	}
+}
