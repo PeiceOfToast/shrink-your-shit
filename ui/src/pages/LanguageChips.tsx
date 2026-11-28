@@ -17,11 +17,13 @@ export function LanguageChips({
   value,
   onChange,
   offerSpecial = true,
+  "aria-describedby": describedBy,
 }: {
   label: string;
   value: string[];
   onChange: (v: string[]) => void;
   offerSpecial?: boolean;
+  "aria-describedby"?: string;
 }) {
   const all = useApi(() => api.getLanguages(), []);
   const [open, setOpen] = useState(false);
@@ -43,7 +45,7 @@ export function LanguageChips({
             {languageName(code)} ×
           </button>
         ))}
-        <button type="button" className="btn sm" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))}>
+        <button type="button" className="btn sm" aria-expanded={open} aria-describedby={describedBy} onClick={() => (open ? close() : setOpen(true))}>
           + Add
         </button>
       </div>
