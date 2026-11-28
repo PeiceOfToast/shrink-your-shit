@@ -58,6 +58,6 @@ test("a worker paused by hand stays paused through a global drain and start", as
   await drainAllWorkers();
   await startAllWorkers();
   const after = await getWorker(target.id);
-  assert.equal(after.state, "paused");
+  assert.equal(after.paused, true, "the worker's own pause holds");
   assert.equal(after.pausedGlobally, false);
 });
