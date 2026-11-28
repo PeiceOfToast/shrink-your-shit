@@ -72,6 +72,8 @@ type Config struct {
 	ShutdownGrace time.Duration
 	// DB holds the pause (settings keys workers.<id>.paused and workers.all.paused). nil means it is not kept.
 	DB *store.DB
+	// afterClaim is a test seam: it runs after a claim returns and before the job is registered as running.
+	afterClaim func(Work)
 	// MayClaim is the worker's hours (page 10): whether it may take a new job now. nil means any time.
 	// A slot outside the hours waits for its next wake or its next look; a job already running always
 	// finishes.
@@ -197,6 +199,9 @@ func (w *Worker) slot(ctx context.Context, i int) {
 			w.idle(ctx, i)
 			continue
 		}
+		if w.cfg.afterClaim != nil {
+			w.cfg.afterClaim(*work)
+		}
 		w.execute(ctx, *work)
 	}
 }
@@ -243,6 +248,14 @@ func (w *Worker) execute(ctx context.Context, work Work) {
 		delete(w.stops, j.ID)
 		w.mu.Unlock()
 	}()
+	// A pause or Stop now that landed between the claim and this registration found nothing to stop. The file has not
+	// started, so its job goes back to waiting (not a try), the same as a Stop now would have left it.
+	if w.paused() {
+		if err := w.cfg.Source.Requeue(wctx, j.ID, "stopped for a pause"); err != nil {
+			w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "requeue.failed", err.Error())
+		}
+		return
+	}
 	// A person may have cancelled the job between the claim and this point: the row is already cancelled, and
 	// nothing should be encoded for it. A read that fails leaves the run going; if the job really was cancelled,
 	// the result write is refused and startup recovery has nothing left to do.
