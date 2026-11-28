@@ -11,6 +11,7 @@ import * as realEvents from "./real/events.ts";
 import * as realSettings from "./real/settings.ts";
 import * as realTrash from "./real/trash.ts";
 import * as realLog from "./real/log.ts";
+import * as realWorkers from "./real/workers.ts";
 import { isReal, type Group } from "./groups.ts";
 
 const realByGroup: Partial<Record<Group, object>> = {
@@ -24,6 +25,7 @@ const realByGroup: Partial<Record<Group, object>> = {
   settings: realSettings,
   trash: realTrash,
   log: realLog,
+  workers: realWorkers,
 };
 
 function build(): typeof mock {
