@@ -889,3 +889,35 @@ func TestQueueFilesSkipsARowWhoseFileMovedSinceTheCount(t *testing.T) {
 	}
 	wantQueued(t, st.queue.names(), "clip.mp4")
 }
+
+// TestScanCountsOnlyVideoFiles: a TV folder holds artwork, .nfo and subtitles beside the videos. Only
+// the videos are found; the rest are not counted, probed, skipped or given a row (user 11-28: 34 mkv
+// among 110 files were reported as 94 found, 94 skipped).
+func TestScanCountsOnlyVideoFiles(t *testing.T) {
+	st := newScanTest(t)
+	st.write("Show S01E01.mkv", "0123456789")
+	st.write("Show S01E02.MKV", "0123456789")
+	st.write("poster.jpg", "jpg")
+	st.write("Show S01E01.nfo", "nfo")
+	st.write("Show S01E01.en.srt", "srt")
+	st.write("readme", "no extension")
+
+	res := st.run()
+	if res.Found != 2 || res.New != 2 || res.Queued != 2 || res.Skipped != 0 {
+		t.Errorf("result = %+v, want the 2 videos found and queued, nothing skipped", res)
+	}
+	if st.prober.callCount() != 2 {
+		t.Errorf("probe calls = %d, want 2 (only the videos)", st.prober.callCount())
+	}
+	files, err := st.c.Files(context.Background(), st.lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 {
+		names := []string{}
+		for _, f := range files {
+			names = append(names, f.RelPath)
+		}
+		t.Errorf("rows = %v, want only the 2 videos", names)
+	}
+}

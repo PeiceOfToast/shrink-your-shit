@@ -5,7 +5,6 @@ import { api, formatCount, formatGB, type LibraryDetail, type LibraryPatch, type
 import { useApi } from "../api/useApi.ts";
 import { libraryStatus } from "../ui/libraryStatus.ts";
 import { useKeys } from "../ui/useKeys.ts";
-import { SampleBanner } from "../ui/SampleBanner.tsx";
 import { FolderBrowser } from "./FolderBrowser.tsx";
 
 // Library panel (drafts/add-library/a-side-panel.html#lib). Opens on a row click and after Add. Save sends only the
@@ -152,7 +151,6 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
         </div>
 
         <div className="ovb">
-          <SampleBanner text="the workflow preview and reconnecting a share aren't connected yet." />
           {err && <p className="err" role="alert">{err}</p>}
           {lib.error && !L && (
             <p className="bad">
@@ -221,6 +219,7 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
                     With this workflow: {formatCount(prev.data.wouldConvert)} of {formatCount(prev.data.total)} would be converted
                   </span>
                 )}
+                {prev.error && <span className="hint">Couldn&apos;t work out the preview: {prev.error}</span>}
                 <div className="row">
                   {form.workflowId && <Link to={`/workflows/${form.workflowId}`}>Edit this workflow</Link>}
                   <Link to="/workflows/new">New workflow</Link>
