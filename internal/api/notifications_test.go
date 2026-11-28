@@ -337,8 +337,8 @@ func TestNotificationTestReachesTheAddressAndIsRecorded(t *testing.T) {
 	}
 }
 
-// TestNotifyEventsIsThePagesList: the events route answers the eight codes the page offers, with
-// their names.
+// TestNotifyEventsIsThePagesList: the events route answers the four codes that fire today, with
+// their names — the page must not offer a subscription that never sends.
 func TestNotifyEventsIsThePageList(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
@@ -353,10 +353,21 @@ func TestNotifyEventsIsThePageList(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &events); err != nil {
 		t.Fatal(err)
 	}
-	if len(events) != len(notify.Events) || len(events) != 8 {
-		t.Fatalf("%d events, want 8", len(events))
+	want := []struct{ code, name string }{
+		{"job.failed", "A job failed"},
+		{"job.done", "A job finished"},
+		{"share.down", "A share dropped"},
+		{"health.failed", "A health check failed"},
 	}
-	if events[0].Code != "job.failed" || events[0].Name != "A job failed" || events[6].Code != "share.down" {
-		t.Errorf("events = %+v", events)
+	if len(events) != len(want) {
+		t.Fatalf("%d events, want %d: %+v", len(events), len(want), events)
+	}
+	for i, w := range want {
+		if events[i].Code != w.code || events[i].Name != w.name {
+			t.Errorf("event %d = %+v, want %s %q", i, events[i], w.code, w.name)
+		}
+	}
+	if strings.Contains(rec.Body.String(), "delivered") {
+		t.Errorf("the answer carries a delivered flag: %s", rec.Body.String())
 	}
 }

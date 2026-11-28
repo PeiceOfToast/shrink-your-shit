@@ -5,24 +5,8 @@
       "name": "A job failed"
     },
     {
-      "code": "job.warnings",
-      "name": "A job finished with warnings"
-    },
-    {
       "code": "job.done",
       "name": "A job finished"
-    },
-    {
-      "code": "batch.done",
-      "name": "A batch finished"
-    },
-    {
-      "code": "worker.offline",
-      "name": "A worker went offline"
-    },
-    {
-      "code": "encoder.fell_back",
-      "name": "A file fell back to the processor"
     },
     {
       "code": "share.down",

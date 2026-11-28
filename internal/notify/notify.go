@@ -30,14 +30,12 @@ type Event struct {
 	Name string `json:"name"`
 }
 
-// Events is the whole list, in the page's order.
+// Events is the whole list, in the page's order: the events the app can send today. A code the bus
+// has no signal for is not offered, so the page cannot promise a subscription that never fires.
+// Adding one here is the second half of giving it a signal, and the first half is EventCode.
 var Events = []Event{
 	{Code: "job.failed", Name: "A job failed"},
-	{Code: "job.warnings", Name: "A job finished with warnings"},
 	{Code: "job.done", Name: "A job finished"},
-	{Code: "batch.done", Name: "A batch finished"},
-	{Code: "worker.offline", Name: "A worker went offline"},
-	{Code: "encoder.fell_back", Name: "A file fell back to the processor"},
 	{Code: "share.down", Name: "A share dropped"},
 	{Code: "health.failed", Name: "A health check failed"},
 }

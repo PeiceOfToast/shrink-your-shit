@@ -425,8 +425,14 @@ func TestEmitAfterCloseRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if b.Closed() {
+		t.Fatal("a new bus says it is closed")
+	}
 	if err := b.Close(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if !b.Closed() {
+		t.Error("Closed is false after Close: a resubscribing reader would spin on a dead bus")
 	}
 	if err := b.Emit(note("late")); err != ErrClosed {
 		t.Fatalf("emit after close = %v, want ErrClosed", err)
