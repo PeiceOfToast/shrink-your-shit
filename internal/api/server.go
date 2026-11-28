@@ -201,6 +201,7 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/v2/summary", s.getSummary)
 	s.mux.HandleFunc("GET /api/v2/attention", s.getAttention)
 	s.mux.HandleFunc("GET /api/v2/trash", s.getTrash)
+	s.mux.HandleFunc("GET /api/v2/overview", s.getOverview)
 	s.mux.HandleFunc("GET /api/v2/settings", s.getSettings)
 	// The health check (S4): page 11's results, run again only when asked.
 	s.mux.HandleFunc("GET /api/v2/doctor", s.getDoctor)
