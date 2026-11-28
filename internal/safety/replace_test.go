@@ -231,24 +231,31 @@ func TestEditKeepingSizeAndTimeIsKept(t *testing.T) {
 	}
 }
 
-// TestStagedFileWhoseTimeMovesIsStillPlaced: on a share the client can read the same file's mtime back a little
-// different once its cached attributes are revalidated, and a stall while the original moves to the trash is long
-// enough for that. The staged file is our own new file, so its bytes are what is checked — the same content check
-// the placed file gets — and the swap goes through.
+// TestStagedFileWhoseTimeMovesIsStillPlaced: a share's client can answer the staged file's times from its
+// attribute cache for up to a second after it was written, so the step 6 check can see a value a moment stale —
+// and a stall while the original moves to the trash is long enough for that. The re-check reads the file's own
+// times and the swap goes through; the bytes were never in doubt (#945).
 func TestStagedFileWhoseTimeMovesIsStillPlaced(t *testing.T) {
 	f := newSwapFixture(t, "")
-	hookAfterOriginalMoved = func() {
-		st, err := os.Stat(f.staged)
-		if err != nil {
-			t.Fatal(err)
+	savedWait := stagedRecheckWait
+	stagedRecheckWait = 0
+	t.Cleanup(func() { stagedRecheckWait = savedWait })
+	savedRead := identRead
+	stale := false
+	hookAfterOriginalMoved = func() { stale = true }
+	t.Cleanup(func() {
+		hookAfterOriginalMoved = func() {}
+		identRead = savedRead
+	})
+	identRead = func(path string) (Ident, error) {
+		id, err := identify(path)
+		if stale {
+			stale = false
+			// The cached answer for the same bytes, a few milliseconds off the file's own time.
+			id.MTime -= int64(10 * time.Millisecond)
 		}
-		// The server's own time for the same bytes, a few milliseconds off what the client wrote.
-		shifted := st.ModTime().Add(-10 * time.Millisecond)
-		if err := os.Chtimes(f.staged, shifted, shifted); err != nil {
-			t.Fatal(err)
-		}
+		return id, err
 	}
-	t.Cleanup(func() { hookAfterOriginalMoved = func() {} })
 	res, err := Swap(context.Background(), f.j, f.plan(6, 1))
 	if err != nil {
 		t.Fatalf("Swap = %v; the staged file's time moved but its bytes are the ones the check recorded", err)
@@ -261,10 +268,14 @@ func TestStagedFileWhoseTimeMovesIsStillPlaced(t *testing.T) {
 	}
 }
 
-// TestStagedFileRewrittenInTheWindowIsKept: the time is what the staged check leaves out, not the bytes. A staged
-// file rewritten in the same window, at the same length, is still refused and the original goes back in place.
+// TestStagedFileRewrittenInTheWindowIsKept: a staged file rewritten in the same window, at the same length, is
+// still refused and the original goes back in place. Step 6 does not hash the bytes; the rewrite's moved times are
+// what its unchanged() check sees.
 func TestStagedFileRewrittenInTheWindowIsKept(t *testing.T) {
 	f := newSwapFixture(t, "")
+	savedWait := stagedRecheckWait
+	stagedRecheckWait = 0
+	t.Cleanup(func() { stagedRecheckWait = savedWait })
 	hookAfterOriginalMoved = func() {
 		if err := os.WriteFile(f.staged, []byte("NEW-CONTENT-ABCDEFGHIJKLMNOPX"), 0o644); err != nil {
 			t.Fatal(err)
@@ -277,6 +288,45 @@ func TestStagedFileRewrittenInTheWindowIsKept(t *testing.T) {
 	}
 	if got := readFile(t, f.original); got != origBytes {
 		t.Errorf("original = %q, want it back in place", got)
+	}
+}
+
+// TestStagedFileChangedOutsideTheSamplesIsRefused is #945's probe: a 4 MiB staged file with one byte changed at
+// 1.2 MiB — past the first 1 MiB sample and before the middle one — is refused, because step 6 compares the file's
+// identity and times and the edit moved them. The original is back in place and nothing was replaced.
+func TestStagedFileChangedOutsideTheSamplesIsRefused(t *testing.T) {
+	f := newSwapFixture(t, "")
+	staged := make([]byte, 4<<20)
+	for i := range staged {
+		staged[i] = byte('A' + i%26)
+	}
+	if err := os.WriteFile(f.staged, staged, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	savedWait := stagedRecheckWait
+	stagedRecheckWait = 0
+	t.Cleanup(func() { stagedRecheckWait = savedWait })
+	const at = 1200 << 10 // 1.2 MiB: outside the start, middle and end samples
+	hookAfterOriginalMoved = func() {
+		fh, err := os.OpenFile(f.staged, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer fh.Close()
+		if _, err := fh.WriteAt([]byte("Z"), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { hookAfterOriginalMoved = func() {} })
+	_, err := Swap(context.Background(), f.j, f.plan(8, 1))
+	if !errors.Is(err, ErrSourceChanged) {
+		t.Fatalf("error = %v, want ErrSourceChanged for a staged file edited after the check recorded it", err)
+	}
+	if got := readFile(t, f.original); got != origBytes {
+		t.Errorf("original = %q, want it back in place", got)
+	}
+	if got := readFile(t, f.staged); len(got) != len(staged) {
+		t.Errorf("staged = %d bytes, want the job's edited file still beside it", len(got))
 	}
 }
 

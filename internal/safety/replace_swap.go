@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/fsx"
 )
@@ -136,10 +137,11 @@ func Swap(ctx context.Context, j *Journal, p SwapPlan) (SwapResult, error) {
 	crashPoint(5)
 
 	// Step 6: the new file into the name, after its own check. A failure puts the original back. The staged file is
-	// judged by its content, like the placed file below: it is our own new file, and on a share the client can read
-	// the same file's times back a little different once its cached attributes are revalidated — a stall while the
-	// original went to the trash is long enough for that.
-	if !sameContent(p.Staged, newID) {
+	// checked by unchanged() — its identity, size and times — retried across a share's attribute cache, which can
+	// answer a value a moment stale for up to a second after it was written, and a stall while the original went to
+	// the trash is long enough for that. The check is never loosened to size and a sampled hash: a same-size edit
+	// outside the samples would slip past it (#945).
+	if err := stagedUnchanged(p.Staged, newID); err != nil {
 		return SwapResult{}, restoreOriginal(ctx, j, id, row, false, ErrSourceChanged)
 	}
 	if err := fsx.RenameNoReplace(p.Staged, p.Final); err != nil {
@@ -171,6 +173,25 @@ func Swap(ctx context.Context, j *Journal, p SwapPlan) (SwapResult, error) {
 	}
 	crashPoint(7)
 	return res, nil
+}
+
+// stagedRechecks is how many more times step 6 reads the staged file after a failed check, and stagedRecheckWait is
+// the pause between reads: about five seconds in all, enough to cross a share's attribute cache (actimeo is a second).
+// A test makes the pause zero.
+const stagedRechecks = 3
+
+var stagedRecheckWait = 1500 * time.Millisecond
+
+// stagedUnchanged is step 6's check: unchanged(), retried across a share's attribute cache. A cached answer can
+// differ from the identity recorded when the file was written; the fresh read once the cache expires agrees with
+// it. A file that keeps answering differently — a same-size edit moves its times — is refused.
+func stagedUnchanged(staged string, want Ident) error {
+	err := unchanged(staged, want)
+	for i := 0; i < stagedRechecks && err != nil; i++ {
+		time.Sleep(stagedRecheckWait)
+		err = unchanged(staged, want)
+	}
+	return err
 }
 
 // restoreOriginal undoes a failed placement: the new file goes back to its staged name when it was placed, and the original
