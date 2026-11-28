@@ -35,7 +35,7 @@ function Body({ section }: { section: SettingsSection }) {
     case "processing": return <Processing />;
     case "trash": return <Trash />;
     case "connections": return <><SampleBanner /><Connections /></>;
-    case "shares": return <Shares />;
+    case "shares": return <><SampleBanner group="libraries" /><Shares /></>;
     case "notifications": return <><SampleBanner /><Notifications /></>;
     case "backup": return <><SampleBanner /><Backup /></>;
     case "health": return <><SampleBanner group="settings" text="these checks are made up. The health check isn't connected yet." /><Health /></>;

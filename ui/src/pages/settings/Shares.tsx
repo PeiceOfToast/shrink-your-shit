@@ -42,11 +42,16 @@ export function Shares() {
   };
 
   if (!list.data) return <><h2 className="set-title">Network shares</h2><LoadState s={list} /></>;
+  const host = list.data.mode === "host";
   return (
     <>
       <h2 className="set-title">Network shares</h2>
-      <p className="muted sm">Removing a share never touches files on it.</p>
-      {list.data.items.length === 0 && <p className="muted">No shares yet. Add one from a library's folder.</p>}
+      {list.data.mode === "host"
+        ? <p className="muted sm">{list.data.modeReason}</p>
+        : <p className="muted sm">Removing a share never touches files on it.</p>}
+      {list.data.items.length === 0 && (list.data.mode === "host"
+        ? <p className="muted">No shares yet.</p>
+        : <p className="muted">No shares yet. Add one from a library's folder.</p>)}
       {list.data.items.map((s) => (
         <section className="set-group" key={s.id}>
           <div className="set-row">
@@ -57,7 +62,7 @@ export function Shares() {
               {err?.id === s.id && <p className="bad sm" role="alert">{err.text}</p>}
             </div>
             <div className="set-ctl">
-              {!s.connected && <button type="button" className="btn sm" onClick={() => tryAgain(s)} disabled={busy === s.id}>Try again</button>}
+              {!s.connected && !host && <button type="button" className="btn sm" onClick={() => tryAgain(s)} disabled={busy === s.id}>Try again</button>}
               <button type="button" className="btn ghost sm" onClick={() => remove(s)} disabled={busy === s.id}>Remove</button>
             </div>
           </div>
