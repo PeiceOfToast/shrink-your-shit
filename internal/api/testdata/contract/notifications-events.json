@@ -1,0 +1,24 @@
+{
+  "body": [
+    {
+      "code": "job.failed",
+      "name": "A job failed"
+    },
+    {
+      "code": "job.done",
+      "name": "A job finished"
+    },
+    {
+      "code": "share.down",
+      "name": "A share dropped"
+    },
+    {
+      "code": "health.failed",
+      "name": "A health check failed"
+    }
+  ],
+  "method": "GET",
+  "path": "/api/v2/notifications/events",
+  "status": 200,
+  "type": "NotifyEvent[]"
+}

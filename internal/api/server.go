@@ -22,6 +22,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/notify"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
@@ -80,6 +81,12 @@ type Deps struct {
 	// Pauser is the worker this process runs: the pause and resume routes and the page's pause state reach it.
 	// nil means no worker runs here.
 	Pauser *worker.Worker
+	// Notify is the notification targets and their settings (page 11). nil leaves the routes unable
+	// to answer, which a real server never is.
+	Notify *notify.Store
+	// NotifySender posts a Test's message. nil means a default sender; a test swaps in one whose
+	// client answers without the network.
+	NotifySender *notify.Sender
 }
 
 // shareDown asks whether a share's point is a live mount, bounded: a stat on a dead mount can hang
@@ -262,6 +269,14 @@ func New(version string) *Server {
 	// The health check (S4): page 11's results, run again only when asked.
 	s.mux.HandleFunc("GET /api/v2/doctor", s.getDoctor)
 	s.mux.HandleFunc("PATCH /api/v2/settings", s.patchSettings)
+	// Notifications (page 11): the targets, the summary settings and the test send.
+	s.mux.HandleFunc("GET /api/v2/notifications", s.getNotifications)
+	s.mux.HandleFunc("PATCH /api/v2/notifications", s.patchNotifications)
+	s.mux.HandleFunc("GET /api/v2/notifications/events", s.getNotifyEvents)
+	s.mux.HandleFunc("POST /api/v2/notifications/targets", s.postNotifyTarget)
+	s.mux.HandleFunc("PATCH /api/v2/notifications/targets/{id}", s.patchNotifyTarget)
+	s.mux.HandleFunc("DELETE /api/v2/notifications/targets/{id}", s.deleteNotifyTarget)
+	s.mux.HandleFunc("POST /api/v2/notifications/test", s.postNotifyTest)
 	s.mux.HandleFunc("POST /api/v2/trash/{id}/restore", s.restoreTrash)
 	s.mux.HandleFunc("/", s.static)
 	return s
