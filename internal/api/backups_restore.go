@@ -313,14 +313,17 @@ func (s *Server) postBackupApply(w http.ResponseWriter, r *http.Request) {
 			"The restore failed and nothing was changed. The backup made just before it is "+safety.ID+".", "", 0)
 		return
 	}
+	// The set-up is already replaced, so a failure after this point is a warning on the success, never a 500 that reads
+	// as "the restore failed".
 	var warnings []string
-	keep, err := s.keepCount(r, rs)
-	if err != nil {
-		internalError(w)
-		return
-	}
-	if err := rs.DB.PruneBackups(keep, safety.ID); err != nil {
-		warnings = append(warnings, "The old backups were not all removed: "+err.Error())
+	keep, kerr := s.keepCount(r, rs)
+	switch {
+	case kerr != nil:
+		warnings = append(warnings, "The keep count could not be read, so the old backups were not trimmed.")
+	default:
+		if err := rs.DB.PruneBackups(keep, safety.ID); err != nil {
+			warnings = append(warnings, "The old backups were not all removed: "+err.Error())
+		}
 	}
 	if warnings == nil {
 		warnings = []string{}

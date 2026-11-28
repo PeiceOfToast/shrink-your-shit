@@ -174,6 +174,8 @@ func (s *Server) downloadBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer f.Close()
+	// The copy holds the set-up, so no cache keeps it.
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+r.PathValue("id")+`.db"`)
 	http.ServeContent(w, r, "", time.Time{}, f)

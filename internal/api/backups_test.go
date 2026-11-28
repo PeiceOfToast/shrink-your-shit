@@ -18,6 +18,8 @@ func TestBackupRoutesNeedASession(t *testing.T) {
 		{http.MethodPost, "/api/v2/backups"},
 		{http.MethodDelete, "/api/v2/backups/1"},
 		{http.MethodGet, "/api/v2/backups/1/download"},
+		{http.MethodPost, "/api/v2/backups/preview"},
+		{http.MethodPost, "/api/v2/backups/apply"},
 	} {
 		if rec := e.do(c.method, c.path, "", write(map[string]string{"Authorization": "Bearer " + token}), false); rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s %s with only the bearer token = %d, want 401", c.method, c.path, rec.Code)
@@ -146,5 +148,31 @@ func backupTestToken(t *testing.T, e *env, cookie *http.Cookie) string {
 		Token string `json:"token"`
 	}
 	decodeInto(t, rec, &body)
+	if body.Token == "" {
+		// An empty token sends "Bearer " with no token, which the master gate refuses before the handler runs, so the
+		// bearer assertions below would prove nothing.
+		t.Fatalf("no token minted (GET /access/token answered %d): the bearer checks would be vacuous", rec.Code)
+	}
 	return body.Token
+}
+
+// A download holds the set-up, so no cache may keep it.
+func TestDownloadIsNotCached(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	made := e.do(http.MethodPost, "/api/v2/backups", "", write(withSession(cookie)), false)
+	if made.Code != http.StatusCreated {
+		t.Fatalf("make a backup: %d %s", made.Code, made.Body)
+	}
+	var item struct {
+		ID string `json:"id"`
+	}
+	decodeInto(t, made, &item)
+	rec := e.do(http.MethodGet, "/api/v2/backups/"+item.ID+"/download", "", withSession(cookie), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("download: %d %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
 }

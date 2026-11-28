@@ -76,15 +76,33 @@ func TestPruneKeepsNewestAndProtected(t *testing.T) {
 	}
 }
 
-// Ids are numbers the store made. Anything else cannot name a path outside the backups folder.
+// Ids are numbers the store made. Anything else cannot name a path outside the backups folder, and the files it would
+// name are really there, so a refusal is the validator's doing and not a missing file: a non-canonical spelling of a
+// present backup ("01") and a file just outside the folder ("../outside") both stay untouched.
 func TestBackupIDsCannotNameAPath(t *testing.T) {
 	db := openBackupStore(t)
-	for _, id := range []string{"", "0", "-1", "../x", "1/../2", "01", "1.db", "abc"} {
+	folder := db.BackupFolder()
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	present := folder + "/01.db"
+	outside := folder + "/../outside.db"
+	for _, p := range []string{present, outside} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"", "0", "-1", "../outside", "1/../2", "01", "1.db", "abc"} {
 		if _, err := db.BackupPath(id); !errors.Is(err, ErrBackupNotFound) {
 			t.Errorf("BackupPath(%q) = %v, want not found", id, err)
 		}
 		if err := db.DeleteBackup(id); !errors.Is(err, ErrBackupNotFound) {
 			t.Errorf("DeleteBackup(%q) = %v, want not found", id, err)
+		}
+	}
+	for _, p := range []string{present, outside} {
+		if _, err := os.Stat(p); err != nil {
+			t.Errorf("%s was removed by a refused id: %v", p, err)
 		}
 	}
 }
