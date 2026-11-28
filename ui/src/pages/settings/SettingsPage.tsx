@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, sampleOnly, type SettingsSection } from "../../api/index.ts";
+import { api, sampleOnly, type Doctor, type SettingsSection } from "../../api/index.ts";
 import { SampleBanner } from "../../ui/SampleBanner.tsx";
 import { useApi } from "../../api/useApi.ts";
 import { Link, navigate } from "../../router.tsx";
@@ -26,7 +26,7 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "access", label: "Access" },
 ];
 
-function Body({ section }: { section: SettingsSection }) {
+function Body({ section, onDoctor }: { section: SettingsSection; onDoctor: (d: Doctor) => void }) {
   switch (section) {
     case "general": return <General />;
     case "appearance": return <Appearance />;
@@ -35,7 +35,7 @@ function Body({ section }: { section: SettingsSection }) {
     case "connections": return <><SampleBanner /><Connections /></>;
     case "notifications": return <><SampleBanner /><Notifications /></>;
     case "backup": return <><SampleBanner /><Backup /></>;
-    case "health": return <><SampleBanner group="settings" text="these checks are made up. The health check isn't connected yet." /><Health /></>;
+    case "health": return <><SampleBanner group="settings" text="these checks are made up. The health check isn't connected yet." /><Health onDoctor={onDoctor} /></>;
     // Token and password changes have no server route yet; a made-up token would read as real.
     case "access":
       return sampleOnly() ? (
@@ -50,8 +50,10 @@ function Body({ section }: { section: SettingsSection }) {
 // Settings (page 11): a section list on the left, the section on the right. On a phone the list is the first screen.
 export function SettingsPage({ section }: { section: SettingsSection | null }) {
   const doctor = useApi(() => api.getDoctor(false), []);
+  // The Health section reports the answer it shows, so the dot follows an in-page check (Check again, a fix).
+  const [freshDoc, setFreshDoc] = useState<Doctor | null>(null);
   // The sample checks include a problem; its red dot would read as real.
-  const healthBad = !sampleOnly("settings") && (doctor.data?.checks.some((c) => c.status === "bad") ?? false);
+  const healthBad = !sampleOnly("settings") && ((freshDoc ?? doctor.data)?.checks.some((c) => c.status === "bad") ?? false);
   const [leave, setLeave] = useState<(() => void) | null>(null);
 
   useEffect(() => {
@@ -94,7 +96,7 @@ export function SettingsPage({ section }: { section: SettingsSection | null }) {
           {section && current ? (
             <>
               <Link to="/settings" className="set-back">← Settings</Link>
-              <Body section={section} />
+              <Body section={section} onDoctor={setFreshDoc} />
             </>
           ) : (
             <p className="muted">Choose a section.</p>
