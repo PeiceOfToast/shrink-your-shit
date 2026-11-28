@@ -6,8 +6,8 @@ import { toProblem, type Problem } from "./LibrarySource.tsx";
 import "../styles/start.css";
 
 // First run (page 13). One card on the background, the app mark above it, no top bar or status line.
-// One step: the password. The first library is added later, from the empty Dashboard; the starting workflow is the server's
-// own default, which the person can change in Workflows.
+// One step: the password. The first library is added later, from the empty Dashboard. No starting workflow is made here: with
+// none, Workflows shows its empty state, and the person makes one there.
 
 export function Standalone({ children }: { children: ReactNode }) {
   return (
