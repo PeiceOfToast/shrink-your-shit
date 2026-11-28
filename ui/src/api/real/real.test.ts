@@ -15,7 +15,7 @@ import { getSettings, patchSettings, getDoctor, runHealthFix } from "./settings.
 import { changePassword, getToken, rotateToken } from "./access.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
 import { getAttention, getOverview, runAction } from "./overview.ts";
-import { createDraft, deleteWorkflow, duplicateWorkflow, exportWorkflow, getFlow, getGuideAnswers, guidePreview, listWorkflows, publishFlow, putAnswers, putDraft, tryFlow, validateFlow } from "./workflows.ts";
+import { createDraft, deleteWorkflow, duplicateWorkflow, exportWorkflow, importWorkflow, getFlow, getGuideAnswers, guidePreview, listWorkflows, publishFlow, putAnswers, putDraft, tryFlow, validateFlow } from "./workflows.ts";
 
 type Call = { url: string; init: RequestInit };
 const realFetch = globalThis.fetch;
@@ -189,10 +189,6 @@ test("the list, duplicate and delete use the routes the server has", async () =>
   assert.deepEqual(await deleteWorkflow("7"), { ok: true });
   assert.equal(calls[0].url, "/api/v2/workflows/7");
   assert.equal(calls[0].init.method, "DELETE");
-});
-
-test("the calls with no route answer a plain not-yet the page can show", async () => {
-  await assert.rejects(exportWorkflow("7"), (e: unknown) => e instanceof ApiError && e.code === "not_yet");
 });
 
 test("settings: GET the whole document, PATCH only the changed fields nested by group, a refusal keeps its field", async () => {
@@ -630,3 +626,37 @@ test("the all-workers switch posts to drain and start, and answers the list of w
   stub(200, JSON.stringify(start));
   assert.deepEqual(await startAllWorkers(), start);
 });
+
+// Workflow export and import (workshop #962): the published revision as a file, and a file made into a new draft.
+test("exporting a workflow reads its file from /export, and has the golden's shape", async () => {
+  const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/workflow-export.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await exportWorkflow("2"), golden);
+  assert.equal(calls[0].url, "/api/v2/workflows/2/export");
+  assert.equal(calls[0].init.method, "GET");
+});
+
+test("exporting an unpublished workflow is refused with the server's sentence", async () => {
+  stub(409, JSON.stringify({ error: { code: "not_published", message: "Publish this workflow before exporting it." } }));
+  await assert.rejects(exportWorkflow("2"), (e: unknown) => e instanceof ApiError && e.code === "not_published" && e.message === "Publish this workflow before exporting it.");
+});
+
+test("importing sends the file's own text as the body, and answers the new workflow's id and problems", async () => {
+  const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/workflow-import.json", import.meta.url), "utf8")).body;
+  const calls = stub(201, JSON.stringify(golden));
+  const file = '{"format":"syp-workflow","formatVersion":1}';
+  assert.deepEqual(await importWorkflow(file), golden);
+  assert.equal(calls[0].url, "/api/v2/workflows/import");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(String(calls[0].init.body), file, "the file's bytes, not a re-encoding");
+});
+
+test("an import the server refuses shows its sentence: the old app's file, another format version, a flow that is not three steps", async () => {
+  stub(400, JSON.stringify({ error: { code: "not_a_workflow", message: "This file is from the old app. Make the workflow again here." } }));
+  await assert.rejects(importWorkflow("{}"), (e: unknown) => e instanceof ApiError && e.code === "not_a_workflow" && e.message === "This file is from the old app. Make the workflow again here.");
+  stub(400, JSON.stringify({ error: { code: "not_a_workflow", message: "This file is in format version 2. This version of syp opens format version 1." } }));
+  await assert.rejects(importWorkflow("{}"), (e: unknown) => e instanceof ApiError && e.code === "not_a_workflow" && e.message.includes("format version 2"));
+  stub(400, JSON.stringify({ error: { code: "invalid_flow", message: "A workflow has exactly three steps: Video, Audio and Save." } }));
+  await assert.rejects(importWorkflow("{}"), (e: unknown) => e instanceof ApiError && e.code === "invalid_flow");
+});
+
