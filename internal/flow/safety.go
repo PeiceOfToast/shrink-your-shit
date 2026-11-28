@@ -15,8 +15,9 @@ import (
 // file system surprise; RealSafety is the real thing.
 type Safety interface {
 	// Stage makes a private folder for dst. An empty base means beside dst; otherwise the folder
-	// is made in base (a try stages in the app's own temp folder, never in the library).
-	Stage(base, dst string) (safety.Staged, error)
+	// is made in base (a try stages in the app's own temp folder, never in the library). A job's id
+	// goes into the folder's name, so a later attempt can find what a dropped share left behind.
+	Stage(base, dst string, jobID int64) (safety.Staged, error)
 	Verify(ctx context.Context, c safety.Checker, rec safety.Recorder, st safety.Staged, src media.Info, want safety.Want, timeout time.Duration) (safety.Verdict, error)
 	// CheckSource decodes the original before it is converted (L-SAFE-4).
 	CheckSource(ctx context.Context, c safety.Checker, rec safety.Recorder, path string, src media.Info, timeout time.Duration) (safety.Verdict, error)
@@ -26,11 +27,11 @@ type Safety interface {
 // RealSafety is internal/safety, unchanged.
 type RealSafety struct{}
 
-func (RealSafety) Stage(base, dst string) (safety.Staged, error) {
+func (RealSafety) Stage(base, dst string, jobID int64) (safety.Staged, error) {
 	if base == "" {
-		return safety.Stage(dst)
+		return safety.Stage(dst, jobID)
 	}
-	return safety.StageIn(base, dst)
+	return safety.StageIn(base, dst, jobID)
 }
 
 func (RealSafety) Verify(ctx context.Context, c safety.Checker, rec safety.Recorder, st safety.Staged, src media.Info, want safety.Want, timeout time.Duration) (safety.Verdict, error) {
