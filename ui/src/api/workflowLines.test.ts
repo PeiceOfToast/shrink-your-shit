@@ -20,7 +20,7 @@ test("the golden's flow (audio copied) gives the golden's three lines, word for 
 test("the sample workflow is the server's starter: its lines, and its flow keys (internal/flow/starters.go)", async () => {
   const { summary, flow } = await getFlow("shrink-videos");
   assert.deepEqual(summary, {
-    converts: "Converts video to HEVC at the Balanced setting, on the processor. Keeps the audio as it is.",
+    converts: "Converts video to HEVC at the Balanced setting, on the graphics card, or the processor if the card can't do the file. Keeps the audio as it is.",
     leavesAlone: "Leaves the video alone when it is already in HEVC.",
     original: "The original stays next to the new file.",
   });
@@ -29,7 +29,7 @@ test("the sample workflow is the server's starter: its lines, and its flow keys 
     ["audio", ["allLanguages", "channels", "format", "subtitles"]],
     ["save", ["container", "folder", "nameSuffix", "where"]],
   ]);
-  assert.equal(flow.steps[0].settings.useGpu, false);
+  assert.equal(flow.steps[0].settings.useGpu, true, "the starter's GPU setting, as the golden pins it");
   assert.equal(flow.steps[2].settings.nameSuffix, "shrunk");
   assert.equal(flow.steps[2].settings.folder, "", "the folder is a string, as the server's is");
   assert.equal(flow.description, "Smaller HEVC files next to the originals.", "the starter's own description, not the library row's");
