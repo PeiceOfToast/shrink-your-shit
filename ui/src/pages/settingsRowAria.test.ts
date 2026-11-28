@@ -5,14 +5,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const src = () => readFileSync(new URL("./settings/parts.tsx", import.meta.url), "utf8");
+const helper = () => readFileSync(new URL("./settings/rowControl.ts", import.meta.url), "utf8");
 
 test("the Row's hint has an id derived from the row's id", () => {
   assert.match(src(), /const hintId = id && hint \? `\$\{id\}-hint` : undefined;/);
   assert.match(src(), /<div className="hint" id=\{hintId\}>\{hint\}<\/div>/);
 });
 
-test("the control is described by the hint, where the row has an id and the control is one element", () => {
-  const s = src();
-  assert.match(s, /hintId && isValidElement\(children\) \? cloneElement\(children as ReactElement<\{ "aria-describedby"\?: string \}>, \{ "aria-describedby": hintId \}\) : children;/);
-  assert.match(s, /\{control\}/);
+test("the control is described by the hint: Row hands its children to describeControl with the hint id", () => {
+  assert.match(src(), /const control = describeControl\(children, hintId\);/);
+  assert.match(src(), /\{control\}/);
+  assert.match(helper(), /cloneElement\(el, \{ "aria-describedby": \[existing, hintId\]\.filter\(Boolean\)\.join\(" "\) \}\)/);
 });
