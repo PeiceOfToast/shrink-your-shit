@@ -20,7 +20,7 @@
       "createdAt": "$DIR",
       "id": "$DIR",
       "name": "$DIR",
-      "reason": "manual",
+      "reason": "before_restore",
       "sizeBytes": 176128
     },
     "warnings": []

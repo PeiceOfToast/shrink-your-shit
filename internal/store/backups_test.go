@@ -53,7 +53,8 @@ func TestPruneKeepsNewestAndProtected(t *testing.T) {
 	base := time.Date(2026, 11, 28, 7, 0, 0, 0, time.UTC)
 	var ids []string
 	for i := 0; i < 4; i++ {
-		b, err := db.MakeBackup("manual", "1", base.Add(time.Duration(i)*time.Minute))
+		// The keep count applies to app-made copies, so these are made by the app, not by hand.
+		b, err := db.MakeBackup("before_update", "1", base.Add(time.Duration(i)*time.Minute))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,5 +125,46 @@ func TestDeleteBackupRemovesBothFiles(t *testing.T) {
 	}
 	if err := db.DeleteBackup(b.ID); !errors.Is(err, ErrBackupNotFound) {
 		t.Errorf("second delete = %v, want not found", err)
+	}
+}
+
+// The keep count applies to the copies the app makes. A backup the person made by hand is never pruned, however old.
+func TestPruneNeverRemovesAManualBackup(t *testing.T) {
+	db := openBackupStore(t)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 7, 0, 0, 0, time.UTC) }
+	manual := []string{}
+	for _, d := range []int{1, 2} {
+		b, err := db.MakeBackup("manual", "1", day(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		manual = append(manual, b.ID)
+	}
+	var auto []string
+	for _, d := range []int{3, 4, 5} {
+		b, err := db.MakeBackup("before_update", "1", day(d))
+		if err != nil {
+			t.Fatal(err)
+		}
+		auto = append(auto, b.ID)
+	}
+	if err := db.PruneBackups(1, ""); err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]bool{}
+	list, err := db.ListBackups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range list {
+		kept[b.ID] = true
+	}
+	for _, id := range manual {
+		if !kept[id] {
+			t.Errorf("manual backup %s was pruned; the keep count must not touch the person's backups", id)
+		}
+	}
+	if !kept[auto[2]] || kept[auto[0]] || kept[auto[1]] {
+		t.Errorf("app-made backups after keep 1 = %v; want only the newest, %s", kept, auto[2])
 	}
 }

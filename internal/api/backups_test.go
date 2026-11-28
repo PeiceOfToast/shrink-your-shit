@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The backup routes need the person's session: the bearer token alone is refused, and so is no sign-in.
@@ -68,27 +69,36 @@ func TestBackupKeepPrunesTheOldest(t *testing.T) {
 	if rec := e.do(http.MethodPatch, "/api/v2/settings", `{"backupKeep":1}`, write(withSession(cookie)), false); rec.Code != http.StatusOK {
 		t.Fatalf("set backupKeep = %d: %s", rec.Code, rec.Body)
 	}
+	// The keep count applies to the copies the app makes: three of those, then a backup the person makes by hand.
 	var newest string
-	for i := 0; i < 3; i++ {
-		rec := e.do(http.MethodPost, "/api/v2/backups", "", write(withSession(cookie)), false)
-		if rec.Code != http.StatusCreated {
-			t.Fatalf("make %d = %d", i, rec.Code)
+	for d := 1; d <= 3; d++ {
+		b, err := e.db.MakeBackup("before_update", "1", time.Date(2026, 11, d, 7, 0, 0, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
 		}
-		var b struct {
-			ID string `json:"id"`
-		}
-		decodeInto(t, rec, &b)
 		newest = b.ID
 	}
-	rec := e.do(http.MethodGet, "/api/v2/backups", "", withSession(cookie), false)
+	rec := e.do(http.MethodPost, "/api/v2/backups", "", write(withSession(cookie)), false)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("make by hand = %d", rec.Code)
+	}
+	var manual struct {
+		ID string `json:"id"`
+	}
+	decodeInto(t, rec, &manual)
+	rec = e.do(http.MethodGet, "/api/v2/backups", "", withSession(cookie), false)
 	var list struct {
 		Backups []struct {
 			ID string `json:"id"`
 		} `json:"backups"`
 	}
 	decodeInto(t, rec, &list)
-	if len(list.Backups) != 1 || list.Backups[0].ID != newest {
-		t.Errorf("with keep 1 the list is %+v, want only the newest %s", list.Backups, newest)
+	got := map[string]bool{}
+	for _, b := range list.Backups {
+		got[b.ID] = true
+	}
+	if len(got) != 2 || !got[manual.ID] || !got[newest] {
+		t.Errorf("with keep 1 the list is %+v, want the hand-made %s and the newest app-made %s", list.Backups, manual.ID, newest)
 	}
 }
 

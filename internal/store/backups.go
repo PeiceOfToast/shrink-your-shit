@@ -126,9 +126,16 @@ func (db *DB) DeleteBackup(id string) error {
 // PruneBackups keeps the newest keep backups and removes the rest. A backup named in protect is never removed, even
 // past the count: the safety copy an apply made stays for the person who asked for the apply.
 func (db *DB) PruneBackups(keep int, protect string) error {
-	list, err := db.ListBackups()
+	all, err := db.ListBackups()
 	if err != nil {
 		return err
+	}
+	// The keep count is for the copies the app makes. A backup the person made by hand is never pruned.
+	var list []Backup
+	for _, b := range all {
+		if AppMadeReason(b.Reason) {
+			list = append(list, b)
+		}
 	}
 	var errs []error
 	for i, b := range list {
@@ -140,6 +147,16 @@ func (db *DB) PruneBackups(keep int, protect string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// AppMadeReason says whether a backup with this reason is one the app made, which the keep count applies to. A
+// manual backup is the person's and is never pruned.
+func AppMadeReason(reason string) bool {
+	switch reason {
+	case "before_update", "before_migration", "before_restore", "before_import":
+		return true
+	}
+	return false
 }
 
 // validBackupID is the id the store makes: digits, no sign, no leading zero. It keeps a crafted id out of a path.
