@@ -12,14 +12,15 @@ const STATE: Record<WorkerState, { cls: string; label: (w: Worker) => string }> 
   offline: { cls: "bad", label: (w) => (w.since ? `Offline since ${clock(w.since)}` : "Offline") },
 };
 
-// While the all-workers switch is off, the pill says Paused and the line under it says why. The worker's own state is kept.
+// The pill says Paused when the worker's own pause holds (w.paused) or the all-workers switch is off (w.pausedGlobally).
+// The line under it says why the all-workers switch is the cause.
 export function StatePill({ w }: { w: Worker }) {
   const s = STATE[w.state];
-  const paused = w.pausedGlobally && w.state !== "offline";
+  const paused = (w.paused || w.pausedGlobally) && w.state !== "offline";
   return (
     <>
       <span className={`pill ${paused ? STATE.paused.cls : s.cls}`}>{paused ? STATE.paused.label(w) : s.label(w)}</span>
-      {paused && <div className="muted sm">Paused for all workers</div>}
+      {w.pausedGlobally && w.state !== "offline" && <div className="muted sm">Paused for all workers</div>}
     </>
   );
 }
