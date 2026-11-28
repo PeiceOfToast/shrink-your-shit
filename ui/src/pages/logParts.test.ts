@@ -334,6 +334,18 @@ test("a count read that lands while Follow is on is written", async () => {
   stop();
 });
 
+// Load older keeps the distance from the bottom (review2-932): loadOlder captures it before the older lines are added,
+// and the layout effect restores it. Removing the capture leaves the lines jumping, so this pin goes red then.
+test("Load older captures the distance from the bottom before it adds lines, and the layout effect restores it", () => {
+  const src = readFileSync(new URL("./SystemLog.tsx", import.meta.url), "utf8");
+  const start = src.indexOf("const loadOlder = async");
+  assert.ok(start > 0, "loadOlder is in SystemLog.tsx");
+  const body = src.slice(start, start + 500);
+  assert.match(body, /keepFromBottom\.current = el\.scrollHeight - el\.scrollTop;/);
+  assert.ok(body.indexOf("keepFromBottom.current =") < body.indexOf("setOlder("), "the distance is taken before the lines are added");
+  assert.match(src, /el\.scrollTop = keptScrollTop\(el\.scrollHeight, keepFromBottom\.current\);/);
+});
+
 // The live stream's lines are kept only when they fit the filters on screen, the time range included (F2).
 const at = (iso: string, seq = 1): LogEvent => ({ seq, ts: iso, level: "info", kind: "note", source: "Web", message: "m", jobId: null, libraryId: null, workerId: null });
 test("a live line outside a custom past range is not shown: the time range is compared with the line's time", () => {
