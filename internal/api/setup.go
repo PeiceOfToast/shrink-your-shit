@@ -42,21 +42,24 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 
-	if body.Starter == nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "Pick a starting workflow.", "starter", 0)
-		return
-	}
-	starter, ok := flow.StarterByID(body.Starter.ID)
-	if !ok {
-		writeError(w, http.StatusBadRequest, "invalid_request", "That starting workflow doesn't exist.", "starter", 0)
-		return
+	// The first run needs only the password (user 11-28): a starting workflow and a first folder are
+	// optional. Without a starter no workflow is made, and a library added here has none
+	// ("needs a workflow", page 09) until one is picked.
+	var starter flow.Starter
+	if body.Starter != nil {
+		var ok bool
+		starter, ok = flow.StarterByID(body.Starter.ID)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_request", "That starting workflow doesn't exist.", "starter", 0)
+			return
+		}
 	}
 
 	// Page 13's chips are page 06's answers: the starter's own answers under the person's. A choice
 	// the guide does not offer, or greys today, is refused before anything is saved. No answers
 	// keeps the starter exactly (nil, not an empty object, which still means the starter's own).
 	var starterAnswers flow.Answers
-	if body.Starter.Answers != nil {
+	if body.Starter != nil && body.Starter.Answers != nil {
 		starterAnswers = flow.Answers(body.Starter.Answers)
 		base := flow.StarterAnswers(starter)
 		if _, problems := flow.FromAnswers(starterAnswers, base); len(problems) > 0 {
@@ -101,12 +104,17 @@ func (s *Server) postSetup(w http.ResponseWriter, r *http.Request) {
 		if err := rs.Access.SetPasswordTx(ctx, tx, password); err != nil {
 			return err
 		}
-		workflowID, _, err := rs.Workflows.CreateFromStarterTx(ctx, tx, starter.ID, starter.Name, starterAnswers)
-		if err != nil {
-			return err
+		if body.Starter != nil {
+			workflowID, _, err := rs.Workflows.CreateFromStarterTx(ctx, tx, starter.ID, starter.Name, starterAnswers)
+			if err != nil {
+				return err
+			}
+			if lib != nil {
+				lib.WorkflowID = &workflowID
+			}
 		}
+		var err error
 		if lib != nil {
-			lib.WorkflowID = &workflowID
 			libID, err = rs.Catalog.AddLibraryTx(ctx, tx, *lib)
 		}
 		return err
