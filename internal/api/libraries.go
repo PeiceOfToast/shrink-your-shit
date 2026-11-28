@@ -42,6 +42,8 @@ type libraryRow struct {
 	Watch      string       `json:"watch"`
 	Paused     bool         `json:"paused"`
 	NextScanAt *string      `json:"nextScanAt"`
+	// ShareDownAt is when the library's share dropped, while its status is share_down (S3-7).
+	ShareDownAt *string `json:"shareDownAt,omitempty"`
 }
 
 type workflowRef struct {
@@ -568,7 +570,15 @@ func (s *Server) libraryRowOf(r *http.Request, lib library.Library, files int) (
 			return libraryRow{}, err
 		}
 	}
+	// A share that dropped wins: the library cannot scan or take jobs whatever else it says, and
+	// its drop time is the moment it went, not the moment a later look noticed (S3-7 §3).
 	switch {
+	case lib.SharePaused:
+		row.Status = "share_down"
+		if lib.ShareDownAt != nil {
+			at := rfc3339(*lib.ShareDownAt)
+			row.ShareDownAt = &at
+		}
 	case lib.Paused:
 		row.Status = "paused"
 	case row.Workflow == nil:

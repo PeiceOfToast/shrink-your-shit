@@ -3,10 +3,12 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 )
 
@@ -161,7 +163,42 @@ func (s *Server) reconnectShare(w http.ResponseWriter, r *http.Request) {
 		writeShareError(w, err)
 		return
 	}
+	// A share that answers again resumes its own libraries: only the share pause is cleared — a
+	// library the person paused stays paused — and each one scans again. The point is asked itself,
+	// bounded, so a mount the helper says it made but that does not answer leaves the pause alone
+	// (S3-7 §3).
+	rs := s.ready.Load()
+	if sh.Connected && rs != nil && !rs.shareDown(r.Context(), sh.Point) {
+		s.resumeShare(r.Context(), id)
+	}
 	writeJSON(w, http.StatusOK, shareRowOf(sh))
+}
+
+// resumeShare clears the share pause of the libraries on one share and starts a scan for each one
+// the person has not paused. Another share's pause, and the person's own, are left as they are. A
+// failure is logged; the answer still goes out, since the share itself is connected.
+func (s *Server) resumeShare(ctx context.Context, shareID int64) {
+	rs := s.ready.Load()
+	if rs == nil || rs.Catalog == nil {
+		return
+	}
+	resumed, err := rs.Catalog.ResumeShare(ctx, shareID)
+	if err != nil {
+		if rs.Events != nil {
+			_ = rs.Events.Emit(events.Event{
+				Level: events.LevelWarn, Kind: events.KindWarning, Source: "library",
+				Code:    "share.resume_failed",
+				Message: "The share answers, but its libraries could not be resumed: " + err.Error(),
+			})
+		}
+		return
+	}
+	for _, lib := range resumed {
+		if lib.Paused {
+			continue // the person paused it: a share coming back does not undo that
+		}
+		startScan(rs, lib)
+	}
 }
 
 func (s *Server) deleteShare(w http.ResponseWriter, r *http.Request) {

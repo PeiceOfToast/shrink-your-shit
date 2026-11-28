@@ -81,7 +81,10 @@ type env struct {
 	mounter *fakeMounter
 	// cards answers the Workers page's card and encoders when a test sets it before ready().
 	cards CardAnswer
-	scans *scanRecorder
+	// shareDown answers the share predicate when a test sets it before ready(); a fake helper makes
+	// a folder rather than a mount, so the real predicate would call every share down.
+	shareDown func(ctx context.Context, point string) bool
+	scans     *scanRecorder
 	// try answers the try route when a test sets it; the real flow.Try is not run here.
 	try func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error)
 	// stopJob records the worker stop a running job's Cancel asks for (S3-6a); a test sets it, then ready().
@@ -197,14 +200,15 @@ func (e *env) deps() Deps {
 	return Deps{
 		Access: e.access, Events: e.bus, DB: e.db,
 		Workflows: e.flows, Catalog: e.catalog, Jobs: e.queue, Scanner: e.scans,
-		Wake:     e.scans.wake,
-		StopJob:  e.stopJob,
-		Try:      e.try,
-		Workers:  e.workers,
-		Shares:   e.shares,
-		Cards:    e.cards,
-		Now:      e.clock.Now,
-		DiskFree: func(string) (uint64, error) { return 123456789, nil },
+		Wake:      e.scans.wake,
+		StopJob:   e.stopJob,
+		Try:       e.try,
+		Workers:   e.workers,
+		Shares:    e.shares,
+		ShareDown: e.shareDown,
+		Cards:     e.cards,
+		Now:       e.clock.Now,
+		DiskFree:  func(string) (uint64, error) { return 123456789, nil },
 	}
 }
 

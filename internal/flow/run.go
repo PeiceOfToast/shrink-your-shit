@@ -34,6 +34,11 @@ const (
 	OutcomeRequeue    Outcome = "requeue"
 )
 
+// ReasonShareDropped is the run's reason when its library's share is no longer mounted: the job
+// waits for the share instead of failing (L-SCAN-7). The worker marks the library's share pause and
+// requeues the job; it is not a try, and no original was touched.
+const ReasonShareDropped = "share.dropped"
+
 // Result is what a run leaves the worker. Outcome is never empty after Run returns; the other
 // fields are filled in as far as the run got.
 type Result struct {
@@ -66,6 +71,11 @@ type RunInput struct {
 	// LibraryRoot is the library's folder; Source must be inside it.
 	LibraryRoot string
 	Source      string
+	// OnShare is true when the library's folder is a share's mount; SharePoint is that mount's
+	// point ("" for a share nothing was mounted from yet, which is treated as down). A run of a
+	// share library checks it before reading and before anything destructive.
+	OnShare    bool
+	SharePoint string
 	// Size, MTime and FileID are what the scan recorded for the file.
 	Size   int64
 	MTime  time.Time
@@ -90,6 +100,20 @@ const recheckLook = time.Second
 // portable fallback's one failure.
 var renameSidecar = fsx.RenameNoReplace
 
+// shareDropped is the share predicate as a run uses it: a share library whose point is no longer a
+// live mount answers OutcomeRequeue with ReasonShareDropped. A local library, a try and a test that
+// sets no ShareDown are never stopped here.
+func (e *engine) shareDropped(ctx context.Context) Result {
+	if !e.in.OnShare || e.env.ShareDown == nil {
+		return Result{}
+	}
+	if !e.env.ShareDown(ctx, e.in.SharePoint) {
+		return Result{}
+	}
+	return Result{Outcome: OutcomeRequeue, Reason: ReasonShareDropped,
+		Message: "The share is not connected, so nothing was changed and the file waits until it is back."}
+}
+
 // Run does §7 steps 1-9 for one file and one revision: re-check, probe, plan, encode, check,
 // size, place. It writes every event itself, so a job's log is the same whichever step failed,
 // and it never touches the source except to read it.
@@ -112,6 +136,12 @@ func (e *engine) run(ctx context.Context) (res Result) {
 	e.started = e.env.now()
 	defer func() { e.runEnd(res) }()
 	e.runStart()
+
+	// 0. A share library whose share has dropped: the job waits for the share, not a failure and
+	// not a try (L-SCAN-7), and nothing is read from a mount that does not answer.
+	if res = e.shareDropped(ctx); res.Outcome != "" {
+		return res
+	}
 
 	// 1. Re-check the file against what the scan recorded.
 	if res = e.recheck(ctx); res.Outcome != "" {
@@ -272,6 +302,12 @@ func (e *engine) run(ctx context.Context) (res Result) {
 	// recorded before it is placed, so a name taken mid-run leaves nothing behind and a crash never
 	// leaves one of ours unaccounted for (L-AUD-25).
 	if res = ctxStop(ctx); res.Outcome != "" {
+		return res
+	}
+	// The share is asked again before the first destructive move: a share that went while the file
+	// was being encoded leaves the original where it is and the job waiting (risk 1). Only the
+	// staging in the data folder is removed, by the cleanup above.
+	if res = e.shareDropped(ctx); res.Outcome != "" {
 		return res
 	}
 	if e.replace {

@@ -268,6 +268,7 @@ func TestContractKindMapsTheLifecycle(t *testing.T) {
 		events.KindDone: "job.done", events.KindSkipped: "job.done", events.KindFailed: "job.failed",
 		events.KindScanStart: "scan.start", events.KindScanEnd: "scan.end",
 		events.KindLibraryChanged: "library.changed",
+		events.KindShareDown:      "library.changed", events.KindShareUp: "library.changed",
 	}
 	for k, name := range want {
 		if got, ok := contractKind(k); !ok || got != name {

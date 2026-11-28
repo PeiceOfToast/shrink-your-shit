@@ -1,0 +1,113 @@
+// Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.
+
+package flow_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"os"
+	"testing"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media/fake"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
+)
+
+// sum is the original's content, so a test can prove a run did not touch it.
+func sum(t *testing.T, path string) [sha256.Size]byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return sha256.Sum256(b)
+}
+
+// TestRunShareDownChangesNothing: a share library is asked before the run reads anything; a share
+// that is down puts the file back on the queue and nothing else happens — nothing is probed or
+// staged, and the original is the same bytes (S3-7, risk 1). The requeue is never a try.
+func TestRunShareDownChangesNothing(t *testing.T) {
+	root, src, _ := libraryFile(t, "clip.mkv", "h264")
+	before := sum(t, src)
+	in := runInput(t, root, src)
+	in.OnShare, in.SharePoint = true, root
+	sf := &fakeSafety{}
+	rp := &fakeReplacer{}
+	env := newEnv(&fake.Media{}, sf, &recorder{}, replaceFlow(t), nil)
+	env.Replacer = rp
+	env.ShareDown = func(context.Context, string) bool { return true }
+
+	res := flow.Run(context.Background(), in, env)
+	if res.Outcome != flow.OutcomeRequeue || res.Reason != flow.ReasonShareDropped {
+		t.Fatalf("result = %+v, want requeue %s", res, flow.ReasonShareDropped)
+	}
+	if len(sf.staged) != 0 {
+		t.Errorf("the run staged %d files; a share that is down is asked before anything is read", len(sf.staged))
+	}
+	if rp.called {
+		t.Error("the original was swapped")
+	}
+	if got := sum(t, src); got != before {
+		t.Error("the original changed; a run that stops for a dropped share must touch nothing")
+	}
+}
+
+// TestShareGoneBeforeReplaceKeepsTheOriginal: the share is asked again before a replace's first
+// destructive move. A share that goes while the file is being encoded leaves the original in place
+// and the job waiting, even though its new file was checked and measured (risk 1).
+func TestShareGoneBeforeReplaceKeepsTheOriginal(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	before := sum(t, src)
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	rp := &fakeReplacer{}
+	env := newEnv(m, sf, &recorder{}, replaceFlow(t), nil)
+	env.Replacer = rp
+	var asked int
+	env.ShareDown = func(context.Context, string) bool {
+		asked++
+		return asked > 1 // up at the start, gone by the time the new file is ready
+	}
+
+	in := runInput(t, root, src)
+	in.OnShare, in.SharePoint = true, root
+	res := flow.Run(context.Background(), in, env)
+	if res.Outcome != flow.OutcomeRequeue || res.Reason != flow.ReasonShareDropped {
+		t.Fatalf("result = %+v, want requeue %s", res, flow.ReasonShareDropped)
+	}
+	if asked != 2 {
+		t.Fatalf("the share was asked %d times, want once before the run and once before the replace", asked)
+	}
+	if len(sf.staged) != 1 {
+		t.Fatalf("the run staged %d files; it should reach the encode before the share drops", len(sf.staged))
+	}
+	if rp.called {
+		t.Error("the original was swapped over a dropped share")
+	}
+	if got := sum(t, src); got != before {
+		t.Error("the original changed; the check must run before the first destructive move")
+	}
+}
+
+// TestTryNeverAsksTheShare: a try has no job to requeue, so it carries no share check and runs on
+// the file the person picked (the check belongs to the library run).
+func TestTryNeverAsksTheShare(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	env := newEnv(m, &fakeSafety{verify: safety.Verdict{OK: true}}, &recorder{}, replaceFlow(t), nil)
+	var asked int
+	env.ShareDown = func(context.Context, string) bool {
+		asked++
+		return true
+	}
+	in := runInput(t, root, src)
+	in.Try = true
+	res := flow.Run(context.Background(), in, env)
+	if asked != 0 {
+		t.Fatalf("a try asked the share %d times", asked)
+	}
+	if res.Outcome == flow.OutcomeRequeue {
+		t.Fatalf("result = %+v, want a try result rather than a requeue", res)
+	}
+}
