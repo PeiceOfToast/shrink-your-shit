@@ -18,7 +18,7 @@ func TestDeleteShareClearsItsPause(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sh, err := st.Insert(ctx, NewShare{Name: "media", Address: addr, Password: []byte("hunter2-hunter2")})
+	sh, _, err := st.Save(ctx, NewShare{Name: "media", Address: addr, Password: []byte("hunter2-hunter2")})
 	if err != nil {
 		t.Fatal(err)
 	}

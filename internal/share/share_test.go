@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -95,11 +96,14 @@ func TestStoreSealsThePassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	const password = "hunter2-hunter2"
-	sh, err := st.Insert(ctx, NewShare{
+	sh, created, err := st.Save(ctx, NewShare{
 		Name: "Films", Address: addr, Username: `WORKGROUP\viewer`, Password: []byte(password),
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !created {
+		t.Error("the first save of a share was not new")
 	}
 	if sh.ID != 1 || sh.Address != "//nas/media" || sh.Sub != "Films" || !sh.HasPassword {
 		t.Errorf("share = %+v", sh)
@@ -142,6 +146,57 @@ func TestStoreSealsThePassword(t *testing.T) {
 	}
 	if !sh.Connected || sh.Point != "/var/lib/syp/shares/1" || sh.Reason != "" {
 		t.Errorf("after a reconnect: %+v", sh)
+	}
+}
+
+// TestSaveKeepsOneRowForTwoSavesAtOnce: a double click on Add sends two identical saves at the same
+// moment, and the page must end with one share, not two (#952). Each round uses a new address so
+// every round has the race window: with the lookup outside the write transaction both saves can
+// find nothing and insert.
+func TestSaveKeepsOneRowForTwoSavesAtOnce(t *testing.T) {
+	st, db := openStore(t)
+	ctx := context.Background()
+	const rounds = 300
+	for i := 0; i < rounds; i++ {
+		addr, err := ParseAddress(fmt.Sprintf("//nas%d/media", i), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := NewShare{Name: "media", Address: addr, Username: "viewer", Password: []byte("hunter2-hunter2")}
+		var wg sync.WaitGroup
+		var ids [2]int64
+		var createds [2]bool
+		var errs [2]error
+		start := make(chan struct{})
+		for j := range ids {
+			wg.Add(1)
+			go func(j int) {
+				defer wg.Done()
+				<-start
+				sh, created, err := st.Save(ctx, in)
+				ids[j], createds[j], errs[j] = sh.ID, created, err
+			}(j)
+		}
+		close(start)
+		wg.Wait()
+		for j, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d save %d: %v", i, j, err)
+			}
+		}
+		if ids[0] != ids[1] {
+			t.Fatalf("round %d: saves answered ids %d and %d, want one row", i, ids[0], ids[1])
+		}
+		if createds[0] == createds[1] {
+			t.Errorf("round %d: created = %v and %v, want exactly one new row", i, createds[0], createds[1])
+		}
+	}
+	var n int
+	if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM shares`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != rounds {
+		t.Errorf("rows = %d, want %d: one per share", n, rounds)
 	}
 }
 
