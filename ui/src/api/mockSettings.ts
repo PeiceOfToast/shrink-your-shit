@@ -380,7 +380,7 @@ export function deleteBackup(id: string): Promise<void> {
 export function downloadBackup(id: string): Promise<Blob> {
   return respond(() => {
     const b = backups.find((x) => x.id === id);
-    if (!b) throw new ApiError("not_found", "That backup doesn't exist any more.");
+    if (!b) throw new ApiError("backup_not_found", "That backup doesn't exist.");
     return new Blob([JSON.stringify({ backup: b.id, settings, note: "mock backup" }, null, 2)], { type: "application/json" });
   });
 }
@@ -388,8 +388,11 @@ export function downloadBackup(id: string): Promise<Blob> {
 // POST /preview with a file (the mock reads its name only) or {backupId}. Kept for 15 minutes in the real app.
 export function previewBackup(input: { backupId?: string; file?: File }): Promise<BackupPreview> {
   return respond(() => {
+    // The server's refusals (backups_restore.go): no file and no backup id, a file that is not a backup, a kept backup that is gone.
+    if (!input.file && !input.backupId) throw new ApiError("not_a_backup", "Choose a backup file to upload.");
+    if (input.file && !input.file.name.endsWith(".db")) throw new ApiError("not_a_backup", "That file is not a backup of this app.");
     const source = input.backupId ? backups.find((b) => b.id === input.backupId) : undefined;
-    if (input.file && !input.file.name.endsWith(".json")) throw new ApiError("not_a_backup", "That file isn't a backup from this app.");
+    if (input.backupId && !source) throw new ApiError("backup_not_found", "That backup doesn't exist.");
     const createdAt = source?.createdAt ?? "2026-11-20T09:00:00Z";
     const p: BackupPreview = {
       previewId: `pv-${Date.now().toString(36)}`,
@@ -406,12 +409,13 @@ export function previewBackup(input: { backupId?: string; file?: File }): Promis
 export function applyBackup(previewId: string): Promise<BackupRestored> {
   return respond(() => {
     const p = previews.get(previewId);
-    if (!p) throw new ApiError("preview_expired", "That backup check has run out. Pick the backup again.");
-    if (getForcedState() === "running") throw new ApiError("jobs_running", "Jobs are running. Wait for them to finish, then restore.");
+    if (!p) throw new ApiError("preview_expired", "That preview has expired. Preview the backup again.");
+    if (getForcedState() === "running") throw new ApiError("jobs_running", "Wait for the running jobs to finish, then restore.");
     previews.delete(previewId);
-    const safetyBackup: BackupItem = { id: `bk-safety-${Date.now().toString(36)}`, name: "Before restore, 26 Nov, 23:31", createdAt: "2026-11-26T23:31:00Z", reason: "before_import", appVersion: "0.9.4", sizeBytes: 412_500 };
+    const safetyBackup: BackupItem = { id: `bk-safety-${Date.now().toString(36)}`, name: "Before restore, 26 Nov, 23:31", createdAt: "2026-11-26T23:31:00Z", reason: "before_restore", appVersion: "0.9.4", sizeBytes: 412_500 };
     backups = [safetyBackup, ...backups];
-    return { restored: p.contents, safetyBackup, keptNotInBackup: [], warnings: [] };
+    // A library the live set-up has and the backup does not: a restore keeps it and says so (as the server does).
+    return { restored: p.contents, safetyBackup, keptNotInBackup: [{ type: "library", id: "7", name: "Kept library" }], warnings: [] };
   });
 }
 
