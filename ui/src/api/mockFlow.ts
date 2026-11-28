@@ -434,7 +434,7 @@ const STARTER_ANSWERS: Answers = {
   ...DEFAULT_ANSWERS,
   quality: 3,
   format: "hevc",
-  useGpu: false,
+  useGpu: true,
   ifGpuFails: "cpu",
   audio: "as_is",
   allLanguages: true,
@@ -453,7 +453,7 @@ function starterFlow(name: string): Flow {
     name,
     description: STARTER_DESCRIPTION,
     steps: [
-      { id: "video", type: "video.convert", version: 1, settings: { format: "hevc", ifGpuFails: "cpu", keepDolbyVision: false, preset: "normal", quality: 3, size: null, useGpu: false } },
+      { id: "video", type: "video.convert", version: 1, settings: { format: "hevc", ifGpuFails: "cpu", keepDolbyVision: false, preset: "normal", quality: 3, size: null, useGpu: true } },
       { id: "audio", type: "audio.tracks", version: 1, settings: { allLanguages: true, channels: "source", format: "copy", subtitles: "keep_all" } },
       { id: "save", type: "file.save", version: 1, settings: { container: "mkv", folder: "", nameSuffix: "shrunk", where: "next_to" } },
     ],
