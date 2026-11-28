@@ -25,3 +25,12 @@ test("'Try on one file' is in the head, and it moves to the file field", () => {
   assert.match(page, />Try on one file<\/button>/);
   assert.match(page, /<input ref=\{tryInput\} className="inp" aria-label="File to try"/);
 });
+
+// Save as a draft keeps the starter's line as the description, as the list row shows it (audit 06, item 6).
+test("save as a draft creates the new workflow with the starter's description", () => {
+  const page = src("./Guided.tsx");
+  const at = page.indexOf("const saveDraft = async");
+  assert.ok(at > 0, "saveDraft is in Guided.tsx");
+  assert.match(page.slice(at, at + 400), /api\.createDraft\(\{ name: initial\.name, description: initial\.description, answers \}\)/);
+});
+
