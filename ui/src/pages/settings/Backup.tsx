@@ -93,14 +93,14 @@ export function Backup() {
               <div>{b.name}</div>
               <div className="muted sm">{dayMonth(b.createdAt)} · {REASON[b.reason]} · {b.appVersion} · {size(b.sizeBytes)}</div>
             </div>
-            <button type="button" className="btn ghost sm" onClick={() => download(b.id, b.name)}>Download</button>
+            <button type="button" className="btn ghost sm" onClick={() => download(b.id, `${b.id}.db`)}>Download</button>
             <button type="button" className="btn ghost sm" onClick={() => pickBackup(b.id)} disabled={busy}>Restore</button>
             <button type="button" className="btn ghost sm" onClick={() => run(api.deleteBackup(b.id), s.reload)} disabled={busy}>Delete</button>
           </div>
         ))}
         <div className="row">
           <button type="button" className="btn ghost sm" onClick={() => fileRef.current?.click()} disabled={busy}>Restore from a file…</button>
-          <input ref={fileRef} type="file" accept=".zip,.json,application/zip" hidden onChange={(e) => pickFile(e.target.files?.[0])} aria-label="Backup file" />
+          <input ref={fileRef} type="file" accept=".db" hidden onChange={(e) => pickFile(e.target.files?.[0])} aria-label="Backup file" />
         </div>
       </section>
 
