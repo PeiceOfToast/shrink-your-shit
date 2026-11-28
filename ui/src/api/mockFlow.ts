@@ -559,15 +559,19 @@ export function linesFor(flow: Flow | undefined, keepDays: number): WorkflowLine
       parts.push("Keeps the audio as it is.");
     } else {
       const label = CODEC_LABEL[codec] ?? codec;
-      // A layout, a sample rate or loudness evening forces the conversion; then the "except" clause is left out.
-      const forced = au.loudnorm === true || au.sampleRate != null || (!!au.channels && au.channels !== "source");
-      parts.push(forced
+      // The server's three sentences (sentences.go): loudness evening converts every track; a channel layout or a sample
+      // rate converts a track only when it differs from the track's own; otherwise the plain "except" clause.
+      const except = `except tracks already in ${label} and lossy tracks already at or below the target bitrate`;
+      const layoutOrRate = au.sampleRate != null || (!!au.channels && au.channels !== "source");
+      parts.push(au.loudnorm === true
         ? `Converts audio to ${label}.`
-        : `Converts audio to ${label}, except tracks already in ${label} and lossy tracks already at or below the target bitrate.`);
+        : layoutOrRate
+          ? `Converts audio to ${label}, ${except}; a channel layout or sample rate that differs from a track converts that track.`
+          : `Converts audio to ${label}, ${except}.`);
     }
   }
   const leaves = [`Leaves the video alone when it is already in ${fmt}.`];
-  if (v.hdr === "skip") leaves.push("Leaves HDR files alone.");
+  if (v.hdr === "skip") leaves.push("Leaves the video in HDR files alone.");
   const where = String(sv.where);
   const original = where === "replace"
     ? (keepDays < 0 ? "" : `The original goes to the trash for ${keepDays === 1 ? "1 day" : `${keepDays} days`}.`)
