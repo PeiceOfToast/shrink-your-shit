@@ -11,8 +11,10 @@ export type { Starter, StarterDetail };
 
 export type SetupInput = {
   account: { password: string };
-  library: { name: string; path: string } | { name: string; shareId: string } | null;
-  starter: { id: string; answers: Record<string, unknown> } | null;
+  // The server (#937): the password only is a setup; the library and the starter are optional. answers null means the
+  // starter's own defaults.
+  library?: { name: string; path: string } | { name: string; shareId: string } | null;
+  starter?: { id: string; answers: Record<string, unknown> | null } | null;
 };
 
 const STARTERS: Starter[] = [
@@ -81,10 +83,11 @@ function checkPassword(password: string): void {
 export function postSetup(input: SetupInput): Promise<SetupDone> {
   return respond(() => {
     checkPassword(input.account.password);
+    if (input.starter && !STARTERS.some((s) => s.id === input.starter!.id)) throw new ApiError("invalid_request", "That starting workflow doesn't exist.", "starter");
     if (input.library && "path" in input.library && input.library.path.endsWith("/refused")) {
       throw new ApiError("overlaps", "That folder is already in another library. Pick a different folder.", "library.path");
     }
-    setFreshInstall(input.library === null);
+    setFreshInstall(!input.library);
     clearLibraries();
     if (input.library) {
       insertLibrary(
@@ -93,7 +96,7 @@ export function postSetup(input: SetupInput): Promise<SetupDone> {
       );
     }
     setupDone = true;
-    return { scanStarted: input.library !== null };
+    return { scanStarted: !!input.library };
   });
 }
 
