@@ -19,7 +19,7 @@ test("Workers and a worker are the Not built yet placeholder while the workers g
 
 test("Settings > Access is the real page on the real build: no placeholder, and the mock answers with the server's wording", () => {
   const page = src("../pages/settings/SettingsPage.tsx");
-  assert.match(page, /case "access": return <Access \/>;/);
+  assert.match(page, /case "access": return <><SampleBanner group="access" \/><Access \/><\/>;/);
   assert.doesNotMatch(page, /Not built yet\. Changing the password/);
   const mock = src("mockSettings.ts");
   assert.match(mock, /"There is no access token yet\."/);

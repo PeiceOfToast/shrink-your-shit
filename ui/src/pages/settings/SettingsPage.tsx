@@ -39,7 +39,7 @@ function Body({ section }: { section: SettingsSection }) {
     case "notifications": return <><SampleBanner /><Notifications /></>;
     case "backup": return <><SampleBanner /><Backup /></>;
     case "health": return <><SampleBanner group="settings" text="these checks are made up. The health check isn't connected yet." /><Health /></>;
-    case "access": return <Access />;
+    case "access": return <><SampleBanner group="access" /><Access /></>;
   }
 }
 
