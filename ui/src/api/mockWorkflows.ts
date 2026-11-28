@@ -1,7 +1,7 @@
 // Workflow list calls for the mock (page 04 "Data and API"). Rows are an in-memory copy, so a session behaves like the app.
 import type { WorkflowRow } from "./types.ts";
 import { ApiError } from "./errors.ts";
-import { getForcedState, respond } from "./mockState.ts";
+import { getForcedState, isFreshInstall, respond } from "./mockState.ts";
 import { WORKFLOW_ROWS } from "./fixtures/workflowRows.ts";
 import { currentLibraries } from "./mockLibraries.ts";
 import { assertThreeSteps, createDraft, getFlow } from "./mockFlow.ts";
@@ -49,7 +49,12 @@ function find(id: string): Omit<WorkflowRow, "usedBy"> {
 }
 
 export function listWorkflows(): Promise<WorkflowRow[]> {
-  return respond(() => (getForcedState() === "empty" ? [] : rows.map(withUsage)));
+  return respond(() => {
+    if (getForcedState() === "empty") return [];
+    // A fresh install has none of the sample workflows (the real server makes none); what the person makes still shows.
+    const fresh = isFreshInstall();
+    return rows.filter((r) => !fresh || !WORKFLOW_ROWS.some((w) => w.id === r.id)).map(withUsage);
+  });
 }
 
 export function duplicateWorkflow(id: string): Promise<WorkflowRow> {
