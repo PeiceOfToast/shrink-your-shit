@@ -653,7 +653,6 @@ export interface LogEvent {
   libraryId: string | null;
   workerId: string | null;
   // On an error or a failed run: what happens now or what the person can do.
-  nextAction?: string;
   // Repeats folded by the server; count is every time this line happened.
   repeat?: { count: number; firstAt: string; lastAt: string };
 }
@@ -668,6 +667,9 @@ export interface LogPage {
   // Oldest first; the newest line is last.
   items: LogEvent[];
   counts: LogCounts;
+  // The cursor for the next older page (the server's nextBefore): set only when the raw page was full. A fold can make
+  // a page shorter than its limit, so the length is not the test; the cursor is.
+  nextBefore?: number;
 }
 
 // GET /api/v2/access/token and POST /api/v2/access/token/rotate (page 11, Access). The token is a secret: show it, never log it.
