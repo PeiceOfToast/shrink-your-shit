@@ -66,6 +66,8 @@ type Deps struct {
 	Cards CardAnswer
 	// Now is the server's clock, which decides where "Done today" starts. nil means time.Now.
 	Now func() time.Time
+	// Doctor is the app's own health check (page 11): GET /doctor serves its last run or runs it again.
+	Doctor *system.Doctor
 }
 
 // now is when the server thinks it is, for the settings that turn on the server's local day.
@@ -186,6 +188,7 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/v2/libraries", s.getLibraries)
 	s.mux.HandleFunc("POST /api/v2/libraries", s.postLibrary)
 	s.mux.HandleFunc("GET /api/v2/libraries/{id}", s.getLibrary)
+	s.mux.HandleFunc("GET /api/v2/libraries/{id}/preview", s.getLibraryPreview)
 	// The library panel (page 09): Save is one PATCH of the changed fields, Remove is a DELETE.
 	s.mux.HandleFunc("PATCH /api/v2/libraries/{id}", s.patchLibrary)
 	s.mux.HandleFunc("DELETE /api/v2/libraries/{id}", s.deleteLibrary)
@@ -198,8 +201,15 @@ func New(version string) *Server {
 	// Summary and attention (R1-9a).
 	s.mux.HandleFunc("GET /api/v2/summary", s.getSummary)
 	s.mux.HandleFunc("GET /api/v2/attention", s.getAttention)
+	s.mux.HandleFunc("GET /api/v2/log", s.getLog)
+	s.mux.HandleFunc("GET /api/v2/log/sources", s.getLogSources)
+	s.mux.HandleFunc("GET /api/v2/log/download", s.logDownload)
+	s.mux.HandleFunc("POST /api/v2/log/seen", s.postLogSeen)
 	s.mux.HandleFunc("GET /api/v2/trash", s.getTrash)
+	s.mux.HandleFunc("GET /api/v2/overview", s.getOverview)
 	s.mux.HandleFunc("GET /api/v2/settings", s.getSettings)
+	// The health check (S4): page 11's results, run again only when asked.
+	s.mux.HandleFunc("GET /api/v2/doctor", s.getDoctor)
 	s.mux.HandleFunc("PATCH /api/v2/settings", s.patchSettings)
 	s.mux.HandleFunc("POST /api/v2/trash/{id}/restore", s.restoreTrash)
 	s.mux.HandleFunc("/", s.static)
