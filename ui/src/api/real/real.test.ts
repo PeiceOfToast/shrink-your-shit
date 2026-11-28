@@ -479,8 +479,6 @@ test("a worker setting the server refuses shows the server's sentence on its fie
 
 test("worker actions the server has no route for say so, and send nothing", async () => {
   const cases: [string, () => Promise<unknown>, string][] = [
-    ["pause", () => pauseWorker("local", false), "Pausing a worker isn't connected yet."],
-    ["resume", () => resumeWorker("local"), "Resuming a worker isn't connected yet."],
     ["remove", () => removeWorker("local"), "Removing a worker isn't connected yet."],
     ["pairing", () => createPairing(), "Adding a worker isn't connected yet."],
     ["join wait", () => waitForJoinRequest("p1"), "Adding a worker isn't connected yet."],
@@ -489,8 +487,6 @@ test("worker actions the server has no route for say so, and send nothing", asyn
     ["folder test", () => testWorkerPath("local", "1"), "Testing a worker's folder isn't connected yet."],
     ["folder test wait", () => waitForPathTest("local", "1"), "Testing a worker's folder isn't connected yet."],
     ["encoder test", () => testEncoders("local"), "Testing the encoders isn't connected yet."],
-    ["pause all", () => drainAllWorkers(), "Pausing all workers isn't connected yet."],
-    ["start all", () => startAllWorkers(), "Starting all workers isn't connected yet."],
   ];
   for (const [name, call, message] of cases) {
     const calls = stub(200, "{}");
@@ -602,4 +598,35 @@ test("removing a share sends DELETE to its id and answers nothing", async () => 
 test("a share a library uses is refused with the server's sentence", async () => {
   stub(409, JSON.stringify({ error: { code: "share_in_use", message: "A library uses this share. Remove the library first." } }));
   await assert.rejects(deleteShare("1"), (e: unknown) => e instanceof ApiError && e.code === "share_in_use" && e.message === "A library uses this share. Remove the library first.");
+});
+
+// Pause, resume and the all-workers switch: the method, path and body the server reads, and the goldens' bodies back.
+test("pausing sends finish as the server reads it ('Finish them' true, 'Stop now' false), and answers the worker", async () => {
+  const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/worker-pause.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await pauseWorker("local", true), golden);
+  assert.equal(calls[0].url, "/api/v2/workers/local/pause");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { finish: true });
+  await pauseWorker("local", false);
+  assert.deepEqual(JSON.parse(String(calls[1].init.body)), { finish: false });
+});
+
+test("resuming a worker posts to its resume path and answers the worker", async () => {
+  const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/worker-resume.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await resumeWorker("local"), golden);
+  assert.equal(calls[0].url, "/api/v2/workers/local/resume");
+  assert.equal(calls[0].init.method, "POST");
+});
+
+test("the all-workers switch posts to drain and start, and answers the list of workers", async () => {
+  const drain = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/workers-drain.json", import.meta.url), "utf8")).body;
+  const start = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/workers-start.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(drain));
+  assert.deepEqual(await drainAllWorkers(), drain);
+  assert.equal(calls[0].url, "/api/v2/workers/all/drain");
+  assert.equal(calls[0].init.method, "POST");
+  stub(200, JSON.stringify(start));
+  assert.deepEqual(await startAllWorkers(), start);
 });
