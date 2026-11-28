@@ -142,6 +142,22 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 	if s.Catalog == nil || s.Prober == nil || s.Decide == nil || s.Enqueue == nil {
 		return res, errors.New("scan: the scanner needs a catalog, a prober, a Decide and an Enqueue")
 	}
+	// A share that dropped is not an empty folder: nothing is walked, nothing is marked gone and
+	// the last scan stands (L-SCAN-3). The predicate is bounded and runs before the walk, which
+	// would otherwise sit on a mount that does not answer (risk 2). A folder that is not a folder
+	// inside the mount is refused the same way, with the scan's error rather than a share pause.
+	if lib.ShareID != nil {
+		down, refused := s.shareDown(ctx, lib)
+		if down {
+			return res, nil
+		}
+		if refused {
+			s.event(events.Event{Level: events.LevelError, Kind: events.KindError,
+				Message:   fmt.Sprintf("Cannot scan %s: the folder is not a folder inside the share any more.", lib.Path),
+				LibraryID: strconv.FormatInt(lib.ID, 10)})
+			return res, fmt.Errorf("scan %s: the folder is not a folder inside the share any more", lib.Path)
+		}
+	}
 	if info, err := os.Stat(lib.Path); err != nil {
 		s.event(events.Event{Level: events.LevelError, Kind: events.KindError, Message: fmt.Sprintf("Cannot scan %s: %v", lib.Path, err)})
 		return res, fmt.Errorf("scan %s: %w", lib.Path, err)
@@ -166,6 +182,24 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 	})
 
 	seen, complete, err := s.walk(ctx, lib, root, &res)
+	// The share is asked again before the catalog is believed: a mount detached while the walk ran
+	// (umount -l leaves its empty folder in place) must not mark the library's files gone, and the
+	// drop time is the moment the scan noticed it (S3-7 §3, risk 1).
+	if cerr := ctx.Err(); cerr != nil {
+		return res, cerr
+	}
+	if lib.ShareID != nil {
+		down, refused := s.shareDown(ctx, lib)
+		if down {
+			return res, nil
+		}
+		if refused {
+			s.event(events.Event{Level: events.LevelError, Kind: events.KindError,
+				Message:   fmt.Sprintf("Cannot scan %s: the folder stopped being a folder inside the share while the scan ran.", lib.Path),
+				LibraryID: strconv.FormatInt(lib.ID, 10)})
+			return res, fmt.Errorf("scan %s: the folder stopped being a folder inside the share while the scan ran", lib.Path)
+		}
+	}
 	if err != nil {
 		return res, err
 	}
@@ -284,6 +318,40 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 	return res, nil
 }
 
+// shareDown asks the one predicate about a share library's point, bounded, and then asks again that
+// the library's own folder is still a real folder inside the mount, reached without a link or ".."
+// (the share's server can swap it after the library was added; a link there would aim the walk, and
+// the scan's catalog, at a local folder). down means the point does not answer: the share pause is
+// set and the scan stops with nothing walked. refused means the point answers but the folder is not
+// a folder inside it: the scan stops with an error and the share pause is left as it is, since the
+// share itself did not drop and its drop time would be a lie. Neither ever walks the folder.
+func (s *Scanner) shareDown(ctx context.Context, lib Library) (down, refused bool) {
+	if ShareDownWithin(ctx, lib.SharePoint, ShareProbeTimeout) {
+		if _, err := s.Catalog.MarkShareDown(ctx, lib.ID); err != nil {
+			s.event(events.Event{
+				Level: events.LevelError, Kind: events.KindError, Source: "library",
+				Message:   "Cannot record that the share is down: " + err.Error(),
+				LibraryID: strconv.FormatInt(lib.ID, 10),
+			})
+		}
+		return true, false
+	}
+	if !fsx.FolderInsideWithin(ctx, lib.SharePoint, lib.Path, 0) {
+		return false, true
+	}
+	// The pause is cleared whether or not this copy of the library knows about it: a drop an earlier
+	// scan or a job recorded may have set it since the copy was read. MarkShareUp does nothing when
+	// there is nothing to clear.
+	if _, err := s.Catalog.MarkShareUp(ctx, lib.ID); err != nil {
+		s.event(events.Event{
+			Level: events.LevelError, Kind: events.KindError, Source: "library",
+			Message:   "Cannot record that the share is back: " + err.Error(),
+			LibraryID: strconv.FormatInt(lib.ID, 10),
+		})
+	}
+	return false, false
+}
+
 // walk lists the files the guards allow. seen holds every regular file the walk met, including the
 // ones a file guard refuses, so a refused file with a catalog row is not marked gone. complete is
 // false when a folder could not be read, and when the walk never entered the root as a folder:
@@ -331,6 +399,11 @@ func (s *Scanner) walk(ctx context.Context, lib Library, root string, res *ScanR
 		}
 		if skipName(d.Name()) {
 			return nil // our temp and staging names, and hidden files
+		}
+		if !IsVideoName(d.Name()) {
+			// Artwork, .nfo, subtitles and the like are not the library's files: not counted, not
+			// probed, no row (user 11-28). The folder check counts by the same list.
+			return nil
 		}
 		f, err := s.stat(path, root)
 		if err != nil {

@@ -84,7 +84,7 @@ func (q *Queue) Enqueue(ctx context.Context, fileID, libraryID, workflowID int64
 		res, err := tx.Exec(`
 			INSERT INTO jobs (file_id, library_id, workflow_id, workflow_rev, path, state, queued_at, queued_by)
 			SELECT ?, ?, ?, ?, ?, 'waiting', ?, ?
-			WHERE EXISTS (SELECT 1 FROM libraries WHERE id = ? AND paused = 0)`,
+			WHERE EXISTS (SELECT 1 FROM libraries WHERE id = ? AND paused = 0 AND share_paused = 0)`,
 			fileID, libraryID, workflowID, rev, path, ms(now), by, libraryID)
 		if err != nil {
 			return err
@@ -170,6 +170,9 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 				// starts in its turn again.
 				set:  ", started_at = ?, worker_id = ?, attempt = attempt + 1, top = 0",
 				args: []any{ms(now), workerID},
+				// The library is asked again in the guarded move: a share that dropped between the
+				// pick and the claim leaves its job waiting (S3-7).
+				cond: ` AND library_id IN (SELECT id FROM libraries WHERE paused = 0 AND share_paused = 0)`,
 			}); err != nil {
 				return err
 			}
@@ -207,7 +210,9 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 func (q *Queue) nextCandidate(ctx context.Context, opts ClaimOptions, order string) (int64, bool, error) {
 	conds := []string{
 		`(state = 'waiting' OR (state = 'retry_wait' AND next_try_at <= ?))`,
-		`library_id IN (SELECT id FROM libraries WHERE paused = 0)`,
+		// A share-paused library takes no job either: its files are on a mount that is not there
+		// (S3-7). The jobs stay waiting and are claimed once the share is back.
+		`library_id IN (SELECT id FROM libraries WHERE paused = 0 AND share_paused = 0)`,
 	}
 	args := []any{ms(q.now())}
 	if opts.Libraries != nil {

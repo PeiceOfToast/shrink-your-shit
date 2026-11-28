@@ -5,11 +5,13 @@ import { test } from "node:test";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
 import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
-import { getLibraries, createLibrary, patchLibrary, deleteLibrary } from "./libraries.ts";
-import { getSettings, patchSettings } from "./settings.ts";
+import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, reconnectShare } from "./libraries.ts";
+import { PREVIEW } from "../fixtures/libraries.ts";
+import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, createPairing, waitForJoinRequest, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
+import { getSettings, patchSettings, getDoctor, runHealthFix } from "./settings.ts";
 import { changePassword, getToken, rotateToken } from "./access.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
-import { getAttention, getOverview } from "./overview.ts";
+import { getAttention, getOverview, runAction } from "./overview.ts";
 import { createDraft, deleteWorkflow, duplicateWorkflow, exportWorkflow, getFlow, getGuideAnswers, guidePreview, listWorkflows, publishFlow, putAnswers, putDraft, tryFlow, validateFlow } from "./workflows.ts";
 
 type Call = { url: string; init: RequestInit };
@@ -272,7 +274,7 @@ test("the access token is read from its path, and has the golden's shape", async
 });
 
 test("no token yet is the server's no_token refusal", async () => {
-  stub(404, JSON.stringify({ error: { code: "no_token", message: "There's no access token yet." } }));
+  stub(404, JSON.stringify({ error: { code: "no_token", message: "There is no access token yet." } }));
   await assert.rejects(getToken(), (e: unknown) => e instanceof ApiError && e.code === "no_token");
 });
 
@@ -283,4 +285,151 @@ test("rotating the token posts to its path and answers the new token", async () 
   assert.equal(calls[0].url, "/api/v2/access/token/rotate");
   assert.equal(calls[0].init.method, "POST");
   assert.deepEqual(Object.keys(out), Object.keys(golden.body));
+});
+
+// The library preview: the server's preview of a workflow on a library, against the golden (type Preview).
+test("the library preview is read from its path with the workflow, and has the golden's shape", async () => {
+  const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/library-preview.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(golden));
+  const out = await getPreview("2", "wf-1");
+  assert.equal(calls[0].url, "/api/v2/libraries/2/preview?workflowId=wf-1");
+  assert.equal(calls[0].init.method, "GET");
+  assert.deepEqual(out, golden);
+});
+
+test("the sample preview's skipped reasons are the server's reason codes", () => {
+  const codes = new Set(["nothing_to_do", "plan_failed", "workflow_missing", "unknown"]);
+  const fixtures = [...Object.values(PREVIEW)];
+  for (const p of fixtures) for (const s of p.skipped) assert.ok(codes.has(s.reason), s.reason);
+});
+
+test("the workers list and one worker are GETs of their paths", async () => {
+  const calls = stub(200, "[]");
+  assert.deepEqual(await getWorkers(), []);
+  assert.equal(calls[0].url, "/api/v2/workers");
+  assert.equal(calls[0].init.method, "GET");
+  stub(200, "{}");
+  await getWorker("local");
+});
+
+test("saving a worker's settings sends PATCH with only the changed fields, and returns the worker", async () => {
+  const calls = stub(200, JSON.stringify({ id: "local", slots: 2 }));
+  const out = await patchWorker("local", { slots: 2, hours: { from: "22:00", to: "06:00" } });
+  assert.equal(calls[0].url, "/api/v2/workers/local");
+  assert.equal(calls[0].init.method, "PATCH");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { slots: 2, hours: { from: "22:00", to: "06:00" } });
+  assert.equal(out.slots, 2);
+});
+
+test("a worker setting the server refuses shows the server's sentence on its field", async () => {
+  stub(400, JSON.stringify({ error: { code: "invalid_setting", message: "Files at once is at least 1.", field: "slots" } }));
+  await assert.rejects(patchWorker("local", { slots: 0 }), (e: unknown) =>
+    e instanceof ApiError && e.code === "invalid_setting" && e.field === "slots" && e.message === "Files at once is at least 1.");
+});
+
+test("worker actions the server has no route for say so, and send nothing", async () => {
+  const cases: [string, () => Promise<unknown>, string][] = [
+    ["pause", () => pauseWorker("local", false), "Pausing a worker isn't connected yet."],
+    ["resume", () => resumeWorker("local"), "Resuming a worker isn't connected yet."],
+    ["remove", () => removeWorker("local"), "Removing a worker isn't connected yet."],
+    ["pairing", () => createPairing(), "Adding a worker isn't connected yet."],
+    ["join wait", () => waitForJoinRequest("p1"), "Adding a worker isn't connected yet."],
+    ["join allow", () => allowJoinRequest("r1"), "Adding a worker isn't connected yet."],
+    ["join deny", () => denyJoinRequest("r1"), "Adding a worker isn't connected yet."],
+    ["folder test", () => testWorkerPath("local", "1"), "Testing a worker's folder isn't connected yet."],
+    ["folder test wait", () => waitForPathTest("local", "1"), "Testing a worker's folder isn't connected yet."],
+    ["encoder test", () => testEncoders("local"), "Testing the encoders isn't connected yet."],
+    ["pause all", () => drainAllWorkers(), "Pausing all workers isn't connected yet."],
+    ["start all", () => startAllWorkers(), "Starting all workers isn't connected yet."],
+  ];
+  for (const [name, call, message] of cases) {
+    const calls = stub(200, "{}");
+    await assert.rejects(call(), { code: "not_yet", message }, name);
+    assert.equal(calls.length, 0, name);
+  }
+});
+
+test("a Needs attention action sends its own method, path and body once, under /api/v2", async () => {
+  const calls = stub(200, '{"line":"Retry started."}');
+  const out = await runAction("POST", "/api/v2/jobs/actions", { action: "retry", ids: ["j1", "j2"] });
+  assert.equal(calls[0].url, "/api/v2/jobs/actions");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { action: "retry", ids: ["j1", "j2"] });
+  assert.deepEqual(out, { line: "Retry started." });
+});
+
+test("an action with no line in its reply shows nothing", async () => {
+  stub(200, "null");
+  assert.deepEqual(await runAction("POST", "/api/v2/jobs/actions", { action: "retry", ids: [] }), {});
+});
+
+test("an action path outside /api/v2 is refused, and nothing is sent", async () => {
+  const calls = stub(200, "{}");
+  await assert.rejects(runAction("POST", "/jobs/actions", {}), (e: unknown) => e instanceof ApiError && e.code === "invalid_request");
+  assert.equal(calls.length, 0);
+});
+
+test("a Needs attention action where every item is refused shows the refusal, not done", async () => {
+  stub(200, JSON.stringify({ done: [], refused: [{ id: "j1", code: "job_busy", message: "Still running." }] }));
+  await assert.rejects(runAction("POST", "/api/v2/jobs/actions", { action: "retry", ids: ["j1"] }), (e: unknown) =>
+    e instanceof ApiError && e.code === "job_busy" && e.message === "Still running.");
+});
+
+test("reconnecting a share says it is not connected yet, and sends nothing", async () => {
+  const calls = stub(200, "{}");
+  await assert.rejects(reconnectShare("1"), { code: "not_yet", message: "Reconnecting a share isn't connected yet." });
+  assert.equal(calls.length, 0);
+});
+
+// Settings > Health against the server: the checks, and a check's fix. The encoder test's fix waits for its run on the
+// worker, then reads the checks again (retest), so the page shows the result, not the run's answer.
+const doctorBody = () => JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/doctor.json", import.meta.url), "utf8")).body;
+
+// A fetch that answers each request from its own queue, and records the calls in order.
+function route(map: Record<string, { status: number; body: string }[]>): { url: string; method: string }[] {
+  const calls: { url: string; method: string }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    const key = `${init.method ?? "GET"} ${url}`;
+    calls.push({ url, method: init.method ?? "GET" });
+    const next = map[key]?.shift();
+    if (!next) throw new Error(`no answer queued for ${key}`);
+    return new Response(next.body, { status: next.status, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  return calls;
+}
+
+test("the checks are read from /doctor, and run again with retest=1", async () => {
+  const calls = route({ "GET /api/v2/doctor": [{ status: 200, body: JSON.stringify(doctorBody()) }], "GET /api/v2/doctor?retest=1": [{ status: 200, body: JSON.stringify(doctorBody()) }] });
+  assert.deepEqual(await getDoctor(), doctorBody());
+  assert.equal(calls[0].url, "/api/v2/doctor");
+  assert.deepEqual(await getDoctor(true), doctorBody());
+  assert.equal(calls[1].url, "/api/v2/doctor?retest=1");
+});
+
+test("the encoder fix waits for its run on the worker, then answers the checks again", async () => {
+  const calls = route({
+    "POST /api/v2/workers/local/capabilities/test": [{ status: 200, body: '{"runId":"r1"}' }],
+    "GET /api/v2/workers/local": [{ status: 200, body: '{"id":"local","test":{"runId":"r1","running":false,"finishedAt":"2026-11-28T07:30:00Z"}}' }],
+    "GET /api/v2/doctor?retest=1": [{ status: 200, body: JSON.stringify(doctorBody()) }],
+  });
+  assert.deepEqual(await runHealthFix("/api/v2/workers/local/capabilities/test"), doctorBody());
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), [
+    "POST /api/v2/workers/local/capabilities/test",
+    "GET /api/v2/workers/local",
+    "GET /api/v2/doctor?retest=1",
+  ]);
+});
+
+test("a fix the server refuses shows the server's message, and nothing else is read", async () => {
+  const calls = route({
+    "POST /api/v2/workers/local/capabilities/test": [{ status: 409, body: JSON.stringify({ error: { code: "worker_busy", message: "A worker is starting. Try again in a moment." } }) }],
+  });
+  await assert.rejects(runHealthFix("/api/v2/workers/local/capabilities/test"), (e: unknown) =>
+    e instanceof ApiError && e.code === "worker_busy" && e.message === "A worker is starting. Try again in a moment.");
+  assert.equal(calls.length, 1);
+});
+
+test("the checks answer 503 starting until the first run; that reads as the starting code", async () => {
+  stub(503, JSON.stringify({ error: { code: "starting", message: "Starting up…" } }));
+  await assert.rejects(getDoctor(), (e: unknown) => e instanceof ApiError && e.code === "starting" && e.message === "Starting up…");
 });

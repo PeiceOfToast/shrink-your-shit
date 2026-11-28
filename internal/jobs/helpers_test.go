@@ -11,6 +11,7 @@ import (
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	_ "github.com/PeiceOfToast/shrink-your-shit/internal/library" // registers the real migration 4 (libraries, files)
+	_ "github.com/PeiceOfToast/shrink-your-shit/internal/share"   // registers migration 16 (the share-pause columns the queue reads)
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
 

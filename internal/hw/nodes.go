@@ -65,13 +65,27 @@ func ReadRenderNodes(sysDrm, devDri string) []RenderNode {
 	return out
 }
 
+// ReadNVIDIA is the NVIDIA card device on this machine: the first nvidiaN node in devDir (production's /dev), or ""
+// when the driver exposes none. The driver's helper nodes (nvidiactl, nvidia-uvm) do not count: a card device is what
+// NVENC needs, and a machine with only a basic display adapter has none of them.
+func ReadNVIDIA(devDir string) string {
+	matches, _ := filepath.Glob(filepath.Join(devDir, "nvidia[0-9]*"))
+	sort.Strings(matches)
+	if len(matches) == 0 {
+		return ""
+	}
+	return matches[0]
+}
+
 // Candidates is the list of encoders to prove on this machine: QSV and NVENC once each, and VAAPI on every node
-// that is not NVIDIA. Each is tested for HEVC, H.264 and AV1 on its own.
-func Candidates(nodes []RenderNode) []Candidate {
+// that is not NVIDIA. Each is tested for HEVC, H.264 and AV1 on its own. nvidia is the card device ReadNVIDIA found,
+// which the NVENC candidates carry: with none, their probe records that the machine has no NVIDIA card instead of
+// running ffmpeg to hear the driver refuse.
+func Candidates(nodes []RenderNode, nvidia string) []Candidate {
 	var out []Candidate
 	for _, codec := range []string{"hevc", "h264", "av1"} {
 		out = append(out, Candidate{Encoder: codec + "_qsv", Family: encode.FamilyQSV, Codec: codec})
-		out = append(out, Candidate{Encoder: codec + "_nvenc", Family: encode.FamilyNVENC, Codec: codec})
+		out = append(out, Candidate{Encoder: codec + "_nvenc", Family: encode.FamilyNVENC, Codec: codec, Device: nvidia})
 		for _, n := range nodes {
 			if n.Vendor == vendorNVIDIA {
 				continue
