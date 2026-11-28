@@ -424,38 +424,64 @@ func TestVideoNotYet(t *testing.T) {
 	}
 }
 
-// TestVideoSummaryNamesTheBitrate: the closed card's line carries the number, in the words the editor's mock
-// uses: the ladder's number for a recommended level and the picked picture size, the typed average for
-// Custom, and the quality line when no bitrate is set.
+// TestVideoSummaryNamesTheBitrate: the closed card names a number only where the run uses that one number
+// for every file — Custom's typed average (whatever the size), or a recommended level at a picture size that
+// is set — and with the size left alone it states the rule instead, because the plan takes each file's row
+// from its own resolution. The words are the editor's mock's (#947).
 func TestVideoSummaryNamesTheBitrate(t *testing.T) {
-	vbr := videoSettings("hevc", 3)
-	vbr.RateControl = ptr("vbr")
-	vbr.BitrateLevel = "high"
-	vbr.Size = ptr("1080")
-	cbr := vbr
+	fixed := videoSettings("hevc", 3)
+	fixed.RateControl = ptr("vbr")
+	fixed.BitrateLevel = "high"
+	fixed.Size = ptr("1080")
+	bigger := fixed
+	bigger.BitrateLevel = "medium"
+	bigger.Size = ptr("2160")
+	cbr := fixed
 	cbr.RateControl = ptr("cbr")
 	cbr.BitrateLevel = "low"
-	custom := vbr
+	custom := fixed
 	custom.BitrateLevel = "custom"
 	custom.AvgMbps = ptr(3.6)
-	noSize := vbr
+	customCbr := custom
+	customCbr.RateControl = ptr("cbr")
+	untyped := custom
+	untyped.AvgMbps = nil
+	noSize := fixed
 	noSize.BitrateLevel = "medium"
 	noSize.Size = nil
+	noSizeCbr := noSize
+	noSizeCbr.RateControl = ptr("cbr")
+	box := videoSettings("hevc", 3)
+	box.RateControl = ptr("vbr")
+	box.Size = ptr("custom")
+	box.Width = ptr(1920)
+	box.Height = ptr(1080)
 	cases := []struct {
-		name string
-		set  VideoSettings
-		want string
+		name     string
+		set      VideoSettings
+		want     string
+		noNumber bool
 	}{
-		{"variable, a recommended level", vbr, "HEVC · variable bitrate about 5.4 Mb/s"},
-		{"constant, a recommended level", cbr, "HEVC · constant bitrate about 1.8 Mb/s"},
-		{"variable, Custom's typed average", custom, "HEVC · variable bitrate about 3.6 Mb/s"},
-		{"a size left alone reads 1080p", noSize, "HEVC · variable bitrate about 3.6 Mb/s"},
-		{"quality, no bitrate", videoSettings("hevc", 3), "HEVC · quality 3 · graphics card off"},
+		{"variable, a set size names that row's number", fixed, "HEVC · variable bitrate about 5.4 Mb/s", false},
+		{"constant, a set size names that row's number", cbr, "HEVC · constant bitrate about 1.8 Mb/s", false},
+		{"a set 2160p size names the 2160 row's number", bigger, "HEVC · variable bitrate about 12 Mb/s", false},
+		{"Custom's typed average", custom, "HEVC · variable bitrate about 3.6 Mb/s", false},
+		{"Custom's typed average, constant", customCbr, "HEVC · constant bitrate about 3.6 Mb/s", false},
+		{"size left alone states the rule", noSize, "HEVC · variable bitrate, set by each file's resolution", true},
+		{"size left alone states the rule, constant", noSizeCbr, "HEVC · constant bitrate, set by each file's resolution", true},
+		{"a Custom box fits the source, so it states the rule", box, "HEVC · variable bitrate, set by each file's resolution", true},
+		{"Custom without an average has no number", untyped, "HEVC · variable bitrate", true},
+		{"quality, no bitrate", videoSettings("hevc", 3), "HEVC · quality 3 · graphics card off", false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := (VideoStep{}).Validate(c.set, flow.ValidateContext{}).Summary; got != c.want {
+			got := (VideoStep{}).Validate(c.set, flow.ValidateContext{}).Summary
+			if got != c.want {
 				t.Errorf("summary = %q, want %q", got, c.want)
+			}
+			// A card that states the rule must not also read like a single number for every file.
+			if c.noNumber && (strings.Contains(got, "Mb/s") || strings.ContainsAny(got, "0123456789")) {
+				t.Errorf("summary = %q, want no number", got)
 			}
 		})
 	}
