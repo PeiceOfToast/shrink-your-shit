@@ -646,6 +646,65 @@ func TestSavingTheSameShareTwiceKeepsOneRow(t *testing.T) {
 	if rows != 2 {
 		t.Errorf("shares rows = %d after a second sign-in, want 2", rows)
 	}
+
+	// The Guest tick follows the form on a re-save (#952 review2): with no username a guest save and a
+	// credentialed one share a key, so each direction must reach the same row and change its sign-in.
+	type signInRow struct {
+		ID          string `json:"id"`
+		Guest       bool   `json:"guest"`
+		HasPassword bool   `json:"hasPassword"`
+	}
+	save := func(body map[string]any) (int, signInRow, share.Spec) {
+		t.Helper()
+		rec := e.do(http.MethodPost, "/api/v2/shares", mustJSON(t, body), write(shareHeaders(cookie)), false)
+		var row signInRow
+		if rec.Code == http.StatusCreated || rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		specs := e.mounter.mountCalls()
+		return rec.Code, row, specs[len(specs)-1]
+	}
+	code, signed, spec := save(map[string]any{"address": "//nas/media/Films", "guest": true})
+	if code != http.StatusCreated || !signed.Guest || signed.HasPassword {
+		t.Fatalf("guest save: %d %+v, want a new guest row with no password", code, signed)
+	}
+	if !spec.Guest || len(spec.Password) != 0 {
+		t.Errorf("the helper got guest=%v with a password, want a guest mount", spec.Guest)
+	}
+	guestID := signed.ID
+
+	// Guest to a login: the same row takes the credentials, and the retried mount carries them.
+	code, signed, spec = save(map[string]any{"address": "//nas/media/Films", "password": "pw-1234-5678"})
+	if code != http.StatusOK || signed.ID != guestID || signed.Guest || !signed.HasPassword {
+		t.Fatalf("guest to login: %d %+v, want the guest row now with a password", code, signed)
+	}
+	if spec.Guest || string(spec.Password) != "pw-1234-5678" {
+		t.Errorf("the helper got guest=%v password=%q, want the credentials just saved", spec.Guest, spec.Password)
+	}
+
+	// A login back to guest: the tick clears the password, and the mount asks for a guest sign-in.
+	code, signed, spec = save(map[string]any{"address": "//nas/media/Films", "guest": true})
+	if code != http.StatusOK || signed.ID != guestID || !signed.Guest || signed.HasPassword {
+		t.Fatalf("login to guest: %d %+v, want the row back to guest with no password", code, signed)
+	}
+	if !spec.Guest || len(spec.Password) != 0 {
+		t.Errorf("the helper got guest=%v with a password, want a guest mount", spec.Guest)
+	}
+	var guest, hasPassword int
+	if err := e.db.Read().QueryRow(`SELECT guest, password_sealed IS NOT NULL FROM shares WHERE id = ?`, guestID).Scan(&guest, &hasPassword); err != nil {
+		t.Fatal(err)
+	}
+	if guest != 1 || hasPassword != 0 {
+		t.Errorf("row guest=%d hasPassword=%d, want a guest row with no sealed password", guest, hasPassword)
+	}
+	if err := e.db.Read().QueryRow(`SELECT COUNT(*) FROM shares`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 3 {
+		t.Errorf("shares rows = %d after the guest saves, want 3", rows)
+	}
 }
 
 // TestCheckLibraryFolderOnAShare: Check this folder takes a shareId and answers as it does for a
