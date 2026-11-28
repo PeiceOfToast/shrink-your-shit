@@ -34,15 +34,15 @@ export interface RequestOpts {
 
 // One fetch to the API: the same-origin request with the X-SYP header, and the body read as text. A failed call to the
 // server (no answer) is "unreachable"; anything the server answered is returned for the caller to read.
-async function send(method: Method, path: string, body: unknown, opts: RequestOpts, form?: FormData): Promise<{ res: Response; text: string }> {
+async function send(method: Method, path: string, body: unknown, opts: RequestOpts, payload?: string | FormData): Promise<{ res: Response; text: string }> {
   let res: Response;
   try {
     res = await fetch("/api/v2" + path, {
       method,
       credentials: "same-origin",
-      // A form sets its own multipart Content-Type (with the boundary); a JSON body says it is JSON.
-      headers: { "X-SYP": "1", ...(form === undefined && body !== undefined ? { "Content-Type": "application/json" } : {}) },
-      body: form !== undefined ? form : body !== undefined ? JSON.stringify(body) : undefined,
+      // A form sets its own multipart Content-Type (with the boundary); a JSON body, or JSON text sent as it is, says it is JSON.
+      headers: { "X-SYP": "1", ...(typeof payload === "string" || (payload === undefined && body !== undefined) ? { "Content-Type": "application/json" } : {}) },
+      body: payload !== undefined ? payload : body !== undefined ? JSON.stringify(body) : undefined,
       signal: opts.signal,
     });
   } catch (e) {
@@ -129,6 +129,14 @@ export async function requestBlob(path: string, opts: RequestOpts = {}): Promise
     setConnection(false);
     throw new ApiError("unreachable", "Can't reach the server.");
   }
+}
+
+// A JSON body sent as the text it already is (a file the person picked): the server reads those bytes, not a re-encoding.
+export async function requestRaw<T>(method: Method, path: string, raw: string, opts: RequestOpts = {}): Promise<T> {
+  const { res, text } = await send(method, path, undefined, opts, raw);
+  if (!res.ok) refuse(res, text);
+  setConnection(true);
+  return (text ? JSON.parse(text) : null) as T;
 }
 
 // A plain-text answer (the log download): the text as it is.
