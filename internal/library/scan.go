@@ -152,14 +152,15 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 			return res, nil
 		}
 		if refused {
-			s.event(events.Event{Level: events.LevelError, Kind: events.KindError,
+			s.event(events.Event{Source: "library", Level: events.LevelError, Kind: events.KindError,
 				Message:   fmt.Sprintf("Cannot scan %s: the folder is not a folder inside the share any more.", lib.Path),
 				LibraryID: strconv.FormatInt(lib.ID, 10)})
 			return res, fmt.Errorf("scan %s: the folder is not a folder inside the share any more", lib.Path)
 		}
 	}
 	if info, err := os.Stat(lib.Path); err != nil {
-		s.event(events.Event{Level: events.LevelError, Kind: events.KindError, Message: fmt.Sprintf("Cannot scan %s: %v", lib.Path, err)})
+		s.event(events.Event{Source: "library", Level: events.LevelError, Kind: events.KindError,
+			Message: fmt.Sprintf("Cannot scan %s: %v", lib.Path, err)})
 		return res, fmt.Errorf("scan %s: %w", lib.Path, err)
 	} else if !info.IsDir() {
 		return res, fmt.Errorf("scan %s: %w", lib.Path, ErrNotFolder)
@@ -171,13 +172,14 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 	// Every relative path, the settle stat and the guards then share one real root.
 	root, err := filepath.EvalSymlinks(filepath.Clean(lib.Path))
 	if err != nil {
-		s.event(events.Event{Level: events.LevelError, Kind: events.KindError, Message: fmt.Sprintf("Cannot scan %s: %v", lib.Path, err)})
+		s.event(events.Event{Source: "library", Level: events.LevelError, Kind: events.KindError,
+			Message: fmt.Sprintf("Cannot scan %s: %v", lib.Path, err)})
 		return res, fmt.Errorf("scan %s: %w", lib.Path, err)
 	}
 
 	now := s.now()
 	s.event(events.Event{
-		Level: events.LevelInfo, Kind: events.KindScanStart, Message: "Scanning " + lib.Name,
+		Source: "library", Level: events.LevelInfo, Kind: events.KindScanStart, Message: "Scanning " + lib.Name,
 		LibraryID: strconv.FormatInt(lib.ID, 10),
 	})
 
@@ -194,7 +196,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 			return res, nil
 		}
 		if refused {
-			s.event(events.Event{Level: events.LevelError, Kind: events.KindError,
+			s.event(events.Event{Source: "library", Level: events.LevelError, Kind: events.KindError,
 				Message:   fmt.Sprintf("Cannot scan %s: the folder stopped being a folder inside the share while the scan ran.", lib.Path),
 				LibraryID: strconv.FormatInt(lib.ID, 10)})
 			return res, fmt.Errorf("scan %s: the folder stopped being a folder inside the share while the scan ran", lib.Path)
@@ -307,7 +309,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 		return res, err
 	}
 	s.event(events.Event{
-		Level: events.LevelInfo, Kind: events.KindScanEnd, Message: scanMessage(summary),
+		Source: "library", Level: events.LevelInfo, Kind: events.KindScanEnd, Message: scanMessage(summary),
 		LibraryID: strconv.FormatInt(lib.ID, 10), DurationMS: s.now().Sub(now).Milliseconds(),
 		Data: map[string]any{
 			"found": res.Found, "new": res.New, "changed": res.Changed, "gone": res.Gone,
@@ -372,7 +374,7 @@ func (s *Scanner) walk(ctx context.Context, lib Library, root string, res *ScanR
 			}
 			complete = false
 			s.event(events.Event{
-				Level: events.LevelWarn, Kind: events.KindWarning, Message: fmt.Sprintf("Cannot read %s: %v", path, walkErr),
+				Source: "library", Level: events.LevelWarn, Kind: events.KindWarning, Message: fmt.Sprintf("Cannot read %s: %v", path, walkErr),
 				LibraryID: strconv.FormatInt(lib.ID, 10),
 			})
 			return nil
@@ -409,7 +411,7 @@ func (s *Scanner) walk(ctx context.Context, lib Library, root string, res *ScanR
 		if err != nil {
 			res.skip(skipUnreadable)
 			s.event(events.Event{
-				Level: events.LevelWarn, Kind: events.KindWarning, Message: fmt.Sprintf("Cannot read %s: %v", path, err),
+				Source: "library", Level: events.LevelWarn, Kind: events.KindWarning, Message: fmt.Sprintf("Cannot read %s: %v", path, err),
 				LibraryID: strconv.FormatInt(lib.ID, 10),
 			})
 			seen = append(seen, scanFile{rel: relPath(root, path), refuse: skipUnreadable})
@@ -434,7 +436,7 @@ func (s *Scanner) walk(ctx context.Context, lib Library, root string, res *ScanR
 	if !rootDir {
 		complete = false
 		s.event(events.Event{
-			Level: events.LevelWarn, Kind: events.KindWarning,
+			Source: "library", Level: events.LevelWarn, Kind: events.KindWarning,
 			Message:   fmt.Sprintf("Cannot scan %s: it was not walked as a folder", root),
 			LibraryID: strconv.FormatInt(lib.ID, 10),
 		})
@@ -505,7 +507,7 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 			}
 			if reason != skipVanished {
 				s.event(events.Event{
-					Level: events.LevelWarn, Kind: events.KindWarning, Message: fmt.Sprintf("Skipped %s: %v", f.rel, err),
+					Source: "library", Level: events.LevelWarn, Kind: events.KindWarning, Message: fmt.Sprintf("Skipped %s: %v", f.rel, err),
 					LibraryID: strconv.FormatInt(lib.ID, 10),
 				})
 			}
@@ -530,7 +532,7 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 				return err
 			}
 			s.event(events.Event{
-				Level: events.LevelWarn, Kind: events.KindWarning, Message: fmt.Sprintf("Could not queue %s: %v", f.rel, err),
+				Source: "library", Level: events.LevelWarn, Kind: events.KindWarning, Message: fmt.Sprintf("Could not queue %s: %v", f.rel, err),
 				LibraryID: strconv.FormatInt(lib.ID, 10),
 			})
 		} else {
@@ -542,7 +544,7 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 
 		if every > 0 && (i+1)%every == 0 {
 			s.event(events.Event{
-				Level: events.LevelInfo, Kind: events.KindScanProgress,
+				Source: "library", Level: events.LevelInfo, Kind: events.KindScanProgress,
 				Message:   fmt.Sprintf("Looking at files: %d of %d", i+1, len(files)),
 				LibraryID: strconv.FormatInt(lib.ID, 10),
 				Data:      map[string]any{"done": i + 1, "total": len(files)},
