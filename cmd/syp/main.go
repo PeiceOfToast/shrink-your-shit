@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/api"
+	encode "github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	_ "github.com/PeiceOfToast/shrink-your-shit/internal/flow/steps"
@@ -32,6 +33,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/ui"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -108,9 +110,8 @@ func run(dataDir, listen string) error {
 			Source: "safety", Code: "replace.recover_failed", Message: err.Error()})
 	} else {
 		// A restore a crash left was finished now: its job's History says so (page 03), as a live restore does.
-		for _, job := range rep.Restored {
-			_ = bus.Emit(events.Event{JobID: job, Level: events.LevelInfo, Kind: events.KindRestored,
-				Source: "safety", Code: "replace.restored", Message: safety.RestoredSentence})
+		for _, ev := range recoveredRestoreEvents(rep.Restored) {
+			_ = bus.Emit(ev)
 		}
 		if rep.Attention > 0 {
 			_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
@@ -140,32 +141,51 @@ func run(dataDir, listen string) error {
 		_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
 			Source: "safety", Code: "sidecar.recovered", Message: said})
 	}
-	// parallelJobs is the default a new worker starts with (page 11); it is read once, at start, and clamped to 1-8.
 	// The card detector: one background pass over the encoders this machine lists, with a device
 	// probe for each one it finds, so a job can choose a card rung only for the tests the card
 	// passed (L-HW-3, L-HW-9). A job that starts before the pass ends converts on the processor and
 	// says so in its log.
 	scratch := filepath.Join(dataDir, "tmp")
 	var cards *hw.Detector
+	var pauses *hw.Pauses
 	var pick func(flow.Want) (flow.Attempt, error)
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
 		_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
 			Source: "hw", Code: "hw.no_temp",
 			Message: "The graphics card cannot be tested, so every job runs on the processor: " + err.Error()})
 	} else {
+		// A test the person asks for (page 10) records each encoder that works with the pause rules, so an encoder
+		// that now works starts counting failures again from zero.
+		pauses = hw.NewPauses(db, nil, bus)
 		cards = hw.NewDetector(
 			media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture},
 			scratch,
 			hw.Candidates(hw.ReadRenderNodes("/sys/class/drm", "/dev/dri")),
 			bus,
-		).WithDevices()
+		).WithDevices().WithPauses(pauses)
 		cards.Start(ctx)
-		pick = cardPicker(cards)
+		pick = cardPicker(cards, pauses.Reader(workers.LocalID))
 	}
+	// The worker's own settings (page 10): the files it runs at once are its setting at start, its
+	// graphics slots are read per job, and its hours decide whether a slot may take a new job. The
+	// migration created the built-in row, so a read that fails is a real problem worth stopping for.
+	// The worker's row is the authority for files at once (the brief's reading): page 11's
+	// processing.parallelJobs is only the default a new worker row is created with.
+	media.SetLowPriority(settings.Get(ctx, db, "processing.lowPriority", true))
+	workerStore := workers.Open(db)
+	local, err := workerStore.Get(ctx, workers.LocalID)
+	if err != nil {
+		httpSrv.Close()
+		bus.Close(context.Background())
+		return fmt.Errorf("read the worker's settings: %w", err)
+	}
+	env := workerEnv(flows, bus, db, pick)
+	env.GPUSlots = gpuSlots(workerStore)
 	wk := worker.New(worker.Config{
-		Slots: startSlots(ctx, db), WorkerID: "local", DataDir: dataDir, Bus: bus,
-		Source: worker.Builtin{Queue: q, DB: db, Flows: flows},
-		Run:    flow.Run, Env: workerEnv(flows, bus, db, pick),
+		Slots: local.Slots, WorkerID: local.ID, DataDir: dataDir, Bus: bus,
+		MayClaim: mayClaim(workerStore),
+		Source:   worker.Builtin{Queue: q, DB: db, Flows: flows},
+		Run:      flow.Run, Env: env,
 	})
 	wctx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
@@ -178,6 +198,60 @@ func run(dataDir, listen string) error {
 	// finished; the same Wake is what the api's setup uses after the first scan.
 	catalog := library.NewCatalog(db)
 	reportLibraryOverlaps(ctx, catalog, bus)
+	// The health check (page 11): the app's checks on itself, run at start and then every few minutes. A change of
+	// a check's status is one event in the system log, which is what the attention row reads.
+	doctor := system.NewDoctor(system.Sources{
+		DataDir:  dataDir,
+		DiskFree: fsx.FreeBytes,
+		LowSpaceGB: func() int {
+			return settings.Get(ctx, db, "processing.lowSpaceGB", system.LowSpaceDefault)
+		},
+		Tools: func(ctx context.Context) (string, string, error) {
+			ffmpeg, err := media.ToolVersion(ctx, "ffmpeg")
+			if err != nil {
+				return "", "", err
+			}
+			ffprobe, err := media.ToolVersion(ctx, "ffprobe")
+			return ffmpeg, ffprobe, err
+		},
+		Libraries: func(ctx context.Context) ([]system.Library, error) {
+			libs, err := catalog.ListLibraries(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]system.Library, 0, len(libs))
+			for _, l := range libs {
+				out = append(out, system.Library{ID: l.ID, Name: l.Name, Path: l.Path})
+			}
+			return out, nil
+		},
+		Cards: func() (ready []string, found, tested bool) {
+			if cards == nil {
+				return nil, false, false
+			}
+			ans, ok := cards.Current()
+			if !ok {
+				return nil, false, false
+			}
+			seen := map[encode.Family]bool{}
+			for _, v := range ans.Inventory.Verdicts {
+				if !v.Available || seen[v.Family] {
+					continue
+				}
+				seen[v.Family] = true
+				ready = append(ready, hw.ProductName(v.Family))
+			}
+			return ready, len(ans.Inventory.Verdicts) > 0, true
+		},
+		Emit: bus,
+	})
+	doctor.Start(ctx)
+	// A detector that could not be built leaves the card answers nil, not a nil pointer behind the
+	// interface: the Workers page then shows no card.
+	var cardAnswer api.CardAnswer
+	if cards != nil {
+		cardAnswer = cards
+	}
 	srv.Ready(api.Deps{
 		Access:     access,
 		Events:     bus,
@@ -188,10 +262,13 @@ func run(dataDir, listen string) error {
 		Jobs:       q,
 		Scanner:    newScanner(catalog, flows, q, bus, wk.Wake),
 		Wake:       wk.Wake,
+		Workers:    workerStore,
+		Cards:      cardAnswer,
 		// Cancel of a running job (S3-6a): the api marks the row cancelled, then this ends the run's
 		// context, which kills ffmpeg and lets the flow remove its staging.
 		StopJob:  func(id int64) { wk.CancelJob(id) },
 		DiskFree: fsx.FreeBytes,
+		Doctor:   doctor,
 		// Try on one file (S2-5): the same engine as a job, with its own events that answer the
 		// page rather than going to the log.
 		Try: func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error) {
@@ -258,16 +335,6 @@ func loadRevisionFor(flows *flow.Store, db *store.DB) func(ctx context.Context, 
 		}
 		return flow.ResolveMyLanguages(r.Flow, settings.Languages(ctx, db)), nil
 	}
-}
-
-// startSlots is the number of slots a new worker starts with: processing.parallelJobs, read once at start and clamped
-// to 1 to 8.
-func startSlots(ctx context.Context, db *store.DB) int {
-	slots := settings.Get(ctx, db, "processing.parallelJobs", 1)
-	if slots < 1 || slots > 8 {
-		return 1
-	}
-	return slots
 }
 
 // trashSweepLoop runs the trash sweep at start and then every day until the app stops.
@@ -365,14 +432,38 @@ func engineEnv(pick func(flow.Want) (flow.Attempt, error)) flow.Env {
 
 // cardPicker answers a job from the detector's last finished pass: the rungs the card's own tests
 // allow (L-HW-9). Before the first pass ends it answers "not yet", so the job converts on the
-// processor and its log says why.
-func cardPicker(cards *hw.Detector) func(flow.Want) (flow.Attempt, error) {
+// processor and its log says why. A family pause.go has paused after repeated failures is passed
+// over like a card that cannot take the job; paused is pause.go's Reader, which counts an
+// unreadable pause as "not paused" and says so once in the log.
+func cardPicker(cards *hw.Detector, paused func(encode.Family) (time.Time, bool)) func(flow.Want) (flow.Attempt, error) {
 	return func(want flow.Want) (flow.Attempt, error) {
 		ans, ok := cards.Current()
 		if !ok {
 			return flow.Attempt{Reason: "the graphics card has not been tested yet"}, nil
 		}
-		return flow.PickFromAnswer(ans, want), nil
+		return flow.PickFromAnswer(ans, want, paused), nil
+	}
+}
+
+// gpuSlots is the built-in worker's graphics slots, read before each job's first card encode (L-HW-8).
+// A read that fails leaves the card without a limit rather than failing the job: the setting is a
+// schedule of the card, and the job's log already has the database's problem.
+func gpuSlots(store *workers.Store) func() int {
+	return func() int {
+		w, err := store.Get(context.Background(), workers.LocalID)
+		if err != nil {
+			return -1
+		}
+		return w.GPUSlots
+	}
+}
+
+// mayClaim says whether the built-in worker's hours allow a new job now (page 10). A read that fails
+// allows it, for the same reason as gpuSlots.
+func mayClaim(store *workers.Store) func() bool {
+	return func() bool {
+		w, err := store.Get(context.Background(), workers.LocalID)
+		return err != nil || w.AllowsWork(time.Now())
 	}
 }
 
