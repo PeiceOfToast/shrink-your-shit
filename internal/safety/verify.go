@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
@@ -267,14 +268,14 @@ func checkStreams(out media.Info, want Want) *Verdict {
 	}
 	got := make([]string, 0, len(out.Audio))
 	for _, a := range out.Audio {
-		got = append(got, a.Language)
+		got = append(got, sameTag(a.Language))
 	}
 	wantLanguages := make([]string, 0, len(want.Audio))
 	for _, a := range want.Audio {
-		wantLanguages = append(wantLanguages, a.Language)
+		wantLanguages = append(wantLanguages, sameTag(a.Language))
 	}
 	if !sameMultiset(got, wantLanguages) {
-		v := noVerdict(CodeAudioLanguage, fmt.Sprintf("audio languages are %v, planned %v", got, wantLanguages))
+		v := noVerdict(CodeAudioLanguage, fmt.Sprintf("audio languages are %v, planned %v", shownTags(got), shownTags(wantLanguages)))
 		return &v
 	}
 	// Channels are paired by language. A planned count that is known must be matched exactly. One
@@ -282,15 +283,15 @@ func checkStreams(out media.Info, want Want) *Verdict {
 	// real track has 1 to MaxAudioChannels channels, and more is an upmix or a broken write.
 	byLanguage := map[string][]int{}
 	for _, a := range out.Audio {
-		byLanguage[a.Language] = append(byLanguage[a.Language], a.Channels)
+		byLanguage[sameTag(a.Language)] = append(byLanguage[sameTag(a.Language)], a.Channels)
 	}
 	for _, a := range want.Audio {
-		got := byLanguage[a.Language]
+		got := byLanguage[sameTag(a.Language)]
 		if len(got) == 0 {
 			continue // its language is missing, and that is named above
 		}
 		channels := got[0]
-		byLanguage[a.Language] = got[1:]
+		byLanguage[sameTag(a.Language)] = got[1:]
 		if a.Channels > 0 {
 			if channels != a.Channels {
 				v := noVerdict(CodeAudioChannels, fmt.Sprintf(
@@ -324,6 +325,30 @@ func noVerdict(code, msg string) Verdict {
 func sorted(s []string) []string {
 	out := append([]string(nil), s...)
 	sort.Strings(out)
+	return out
+}
+
+// sameTag is a track's language as this check compares it: trimmed and lower-cased, with the undetermined code "und" and
+// no tag at all both "" (L-AUD-17). A muxer writes no tag where the source said und, so the plan's "und" and an untagged
+// output are the same language. This is the und part of flow.CanonLang's rule only (CanonLang also maps aliases
+// such as en to eng); safety cannot import flow.
+func sameTag(code string) string {
+	c := strings.ToLower(strings.TrimSpace(code))
+	if c == "und" {
+		return ""
+	}
+	return c
+}
+
+// shownTags is the language list as the message prints it: an empty (untagged) code is "und".
+func shownTags(codes []string) []string {
+	out := make([]string, len(codes))
+	for i, c := range codes {
+		if c == "" {
+			c = "und"
+		}
+		out[i] = c
+	}
 	return out
 }
 
