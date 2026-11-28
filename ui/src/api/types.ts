@@ -653,7 +653,6 @@ export interface LogEvent {
   libraryId: string | null;
   workerId: string | null;
   // On an error or a failed run: what happens now or what the person can do.
-  nextAction?: string;
   // Repeats folded by the server; count is every time this line happened.
   repeat?: { count: number; firstAt: string; lastAt: string };
 }
