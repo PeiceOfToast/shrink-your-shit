@@ -3,9 +3,11 @@
 package flow_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
@@ -50,6 +52,46 @@ func TestRunShareDownChangesNothing(t *testing.T) {
 	}
 	if got := sum(t, src); got != before {
 		t.Error("the original changed; a run that stops for a dropped share must touch nothing")
+	}
+}
+
+// TestShareFolderSwappedForALinkChangesNothing: the share's server can swap the library's own folder
+// for a link out of the mount after the library was added. The run asks the same folder rule before
+// it reads anything, so the link is refused like a share that cannot answer: nothing is read or
+// written outside the mount and the job waits (risk 1).
+func TestShareFolderSwappedForALinkChangesNothing(t *testing.T) {
+	point := t.TempDir()
+	outside := t.TempDir()
+	outsideSrc := filepath.Join(outside, "clip.mkv")
+	if err := os.WriteFile(outsideSrc, bytes.Repeat([]byte("outside"), 100), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(point, "Films")
+	if err := os.Symlink(outside, root); err != nil {
+		t.Skipf("this host will not make a link: %v", err)
+	}
+	before := sum(t, outsideSrc)
+
+	sf := &fakeSafety{}
+	rp := &fakeReplacer{}
+	env := newEnv(&fake.Media{}, sf, &recorder{}, replaceFlow(t), nil)
+	env.Replacer = rp
+	env.ShareDown = func(context.Context, string) bool { return false } // the share itself answers
+
+	in := runInput(t, root, filepath.Join(root, "clip.mkv"))
+	in.OnShare, in.SharePoint = true, point
+	res := flow.Run(context.Background(), in, env)
+	if res.Outcome != flow.OutcomeRequeue || res.Reason != flow.ReasonShareDropped {
+		t.Fatalf("result = %+v, want requeue %s", res, flow.ReasonShareDropped)
+	}
+	if len(sf.staged) != 0 {
+		t.Errorf("the run staged %d files; a refused folder is asked before anything is read", len(sf.staged))
+	}
+	if rp.called {
+		t.Error("the original was swapped")
+	}
+	if got := sum(t, outsideSrc); got != before {
+		t.Error("the file outside the mount changed; a refused folder must never be walked")
 	}
 }
 
