@@ -250,8 +250,16 @@ func (e *engine) run(ctx context.Context) (res Result) {
 
 	// 5. Convert. Inside one attempt the file goes down the ladder — the full pipeline, then the
 	// hybrid, then the processor — and never back up (L-HW-5).
-	if res := e.convert(ctx, plan, info, decisions, staged); res.Outcome != "" {
+	converted := e.convert(ctx, plan, info, decisions, staged)
+	// The staging folder sits beside its destination, so for a share library it is on the share. A
+	// share that goes while the file is being encoded breaks every path step after this one (the
+	// probe, the size stat), which would fail the file for the share's fault. Asked again here, it is
+	// a drop: the job waits, the original was never touched, and the share coming back converts it.
+	if res = e.shareDropped(ctx); res.Outcome != "" {
 		return res
+	}
+	if converted.Outcome != "" {
+		return converted
 	}
 
 	// 6. Check the result against the source (§7.1 checks 1-3 in stage 1).
