@@ -38,7 +38,7 @@ func newMountTable(t *testing.T) *mountTable {
 		table := strings.Builder{}
 		table.WriteString("25 1 8:1 / / rw,relatime shared:0 - ext4 /dev/sda1 rw\n")
 		for i, p := range m.points {
-			fmt.Fprintf(&table, "%d 25 0:%d / %s rw,relatime shared:1 - nfs4 nas:/export rw,vers=4.2\n", 36+i, 32+i, p)
+			fmt.Fprintf(&table, "%d 25 0:%d / %s rw,relatime shared:1 - nfs4 nas:/export rw,vers=4.2\n", 36+i, 32+i, escapeMountField(p))
 		}
 		return io.NopCloser(strings.NewReader(table.String())), nil
 	}
@@ -49,6 +49,39 @@ func (m *mountTable) set(points ...string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.points = append([]string(nil), points...)
+}
+
+// escapeMountField writes a point the way the kernel writes it in the mount table: a backslash as \134, a space as
+// \040, a tab and a newline likewise. A test on Windows builds its points from a path full of backslashes, and
+// written raw the table reads back as a different point (CI windows-latest, #941).
+func escapeMountField(p string) string {
+	if !strings.ContainsAny(p, " \t\n\\") {
+		return p
+	}
+	return strings.NewReplacer(`\`, `\134`, " ", `\040`, "\t", `\011`, "\n", `\012`).Replace(p)
+}
+
+// TestTheMountTableFixtureReadsBackAsItWasWritten: the fake table escapes a point as the kernel does, so
+// ParseMountInfo answers the point the test asked for — a Windows path included, spaces and all.
+func TestTheMountTableFixtureReadsBackAsItWasWritten(t *testing.T) {
+	mnt := newMountTable(t)
+	point := `C:\Users\RUNNER~1\AppData\Local\Temp\Test 1\001`
+	mnt.set(point)
+	r, err := mountInfoSource()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	mounts, err := ParseMountInfo(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mounts {
+		if m.Point == point {
+			return
+		}
+	}
+	t.Fatalf("the table read back %+v; want a line whose point is %q", mounts, point)
 }
 
 // addShareRow inserts a share the way the share store would, pointing at point, and answers its id.
@@ -133,15 +166,29 @@ func TestShareDownPredicate(t *testing.T) {
 // and the caller gets its answer without waiting for the stat (risk 2, the #912 lesson).
 func TestShareDownWithinIsBounded(t *testing.T) {
 	saved := statMountPoint
-	t.Cleanup(func() { statMountPoint = saved })
 	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	statMountPoint = func(path string) (os.FileInfo, error) {
+	finished := make(chan struct{})
+	probed := false
+	// The probe goroutine is abandoned when the limit passes, so it can still be running as the test ends. It says
+	// when it has finished, and the global goes back only after that: a goroutine that runs late must not read it
+	// while its owner writes it (#912's lesson, CI -race). It answers "not there" so it cannot go on to read the
+	// mount table, which the next test may replace. A test that stopped before the probe started has nothing to wait
+	// for.
+	t.Cleanup(func() {
+		close(release)
+		if probed {
+			<-finished
+		}
+		statMountPoint = saved
+	})
+	statMountPoint = func(string) (os.FileInfo, error) {
 		<-release
-		return saved(path)
+		defer close(finished)
+		return nil, os.ErrNotExist
 	}
 
 	start := time.Now()
+	probed = true
 	down := ShareDownWithin(context.Background(), t.TempDir(), 50*time.Millisecond)
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("ShareDownWithin took %v; it must stop waiting at its limit", took)
