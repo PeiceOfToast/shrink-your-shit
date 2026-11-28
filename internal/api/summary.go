@@ -119,8 +119,9 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		}
 		out.NewErrors = counts[events.LevelError]
 	}
+	// workers.paused is the all-workers pause only: a worker's own pause shows on its own row.
 	ps := pauseState(rs, true)
-	out.Workers.Paused = ps.Paused
+	out.Workers.Paused = ps.PausedGlobally
 	out.Workers.Finishing = ps.Finishing
 	writeJSON(w, http.StatusOK, out)
 }
