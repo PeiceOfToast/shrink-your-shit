@@ -8,14 +8,15 @@ const page = () => readFileSync(new URL("./Dashboard.tsx", import.meta.url), "ut
 
 test("the pace sentence takes its number from the overview, in words, and is left out before any conversion", () => {
   const src = page();
-  assert.match(src, /\{o\.converted\.total > 0 && \(/);
+  assert.match(src, /\{o\.avgShrink\.secPerGB > 0 && \(/);
   assert.match(src, /About <b>\{paceWords\(o\.avgShrink\.secPerGB\)\}<\/b> of converting per GB on this computer/);
   assert.doesNotMatch(src, /2 min 10 s/, "the literal sample pace is gone");
+  assert.match(src, /import \{ paceLabel, paceWords \} from "\.\.\/format\/pace\.ts";/);
 });
 
 test("before any conversion the Avg shrink tile shows a dash and 'No conversions yet', not zeros", () => {
   const src = page();
-  assert.match(src, /\{o\.converted\.total === 0 \? \(/);
+  assert.match(src, /\{o\.avgShrink\.secPerGB === 0 \? \(/);
   assert.match(src, /<span className="v ">—<\/span>\s*\n\s*<span className="d">No conversions yet<\/span>/);
 });
 
