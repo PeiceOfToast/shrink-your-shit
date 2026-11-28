@@ -214,7 +214,7 @@ export function Dashboard() {
               {o.avgShrink.secPerGB === 0 ? (
                 <>
                   <span className="v ">—</span>
-                  <span className="d">No conversions yet</span>
+                  <span className="d">No conversions this week</span>
                 </>
               ) : (
                 <>
