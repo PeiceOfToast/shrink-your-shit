@@ -18,6 +18,11 @@ function paceLabel(secPerGB: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+// The same pace in words, for the sentence under the tiles (minutes and seconds).
+function paceWords(secPerGB: number): string {
+  return `${Math.floor(secPerGB / 60)} min ${Math.round(secPerGB % 60)} s`;
+}
+
 // The charts draw GB and job counts; the day records are bytes and counts.
 const savedBars = (days: DaySeries[]): Series[] => [
   { c: "ok", v: days.map((d) => (d.freedBytes == null ? null : d.freedBytes / 1e9)) },
@@ -212,12 +217,21 @@ export function Dashboard() {
             <div className="kpi">
               <span className="l">Failed 24 h</span>
               <span className={o.failed24h.count > 0 ? "v bad" : "v "}>{o.failed24h.count}</span>
-              <span className="d">{o.failed24h.pct} %</span>
+              {o.last24h.done + o.last24h.skipped + o.last24h.failed > 0 && <span className="d">{o.failed24h.pct} %</span>}
             </div>
             <div className="kpi">
               <span className="l">Avg shrink</span>
-              <span className="v ">{o.avgShrink.pct} %</span>
-              <span className="d">{paceLabel(o.avgShrink.secPerGB)} / GB</span>
+              {o.converted.total === 0 ? (
+                <>
+                  <span className="v ">—</span>
+                  <span className="d">No conversions yet</span>
+                </>
+              ) : (
+                <>
+                  <span className="v ">{o.avgShrink.pct} %</span>
+                  <span className="d">{paceLabel(o.avgShrink.secPerGB)} / GB</span>
+                </>
+              )}
             </div>
           </div>
 
@@ -298,9 +312,11 @@ export function Dashboard() {
                   <b>{o.converted.perDay} per day</b> lately · last 24 h: {o.last24h.done} done, {o.last24h.skipped} skipped,{" "}
                   <Link to="/jobs?state=failed">{o.last24h.failed} failed</Link>
                 </span>
-                <span>
-                  About <b>2 min 10 s</b> of converting per GB on this computer
-                </span>
+                {o.converted.total > 0 && (
+                  <span>
+                    About <b>{paceWords(o.avgShrink.secPerGB)}</b> of converting per GB on this computer
+                  </span>
+                )}
               </div>
               <ul className="legend">
                 <li>
