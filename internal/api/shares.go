@@ -119,12 +119,17 @@ func (s *Server) postShare(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	sh, err := svc.Create(r.Context(), body.input())
+	sh, created, err := svc.Create(r.Context(), body.input())
 	if err != nil {
 		writeShareError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, shareRowOf(sh))
+	// A share saved again is the same row, updated: 200 says so, where a new row is 201.
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, shareRowOf(sh))
 }
 
 func (s *Server) testShare(w http.ResponseWriter, r *http.Request) {

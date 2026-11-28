@@ -19,6 +19,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
 
 // DefaultTick is the fallback wake for an idle slot, in case a wake is missed.
@@ -69,6 +70,10 @@ type Config struct {
 	Bus           Emitter
 	Tick          time.Duration
 	ShutdownGrace time.Duration
+	// DB holds the pause (settings keys workers.<id>.paused and workers.all.paused). nil means it is not kept.
+	DB *store.DB
+	// afterClaim is a test seam: it runs after a claim returns and before the job is registered as running.
+	afterClaim func(Work)
 	// MayClaim is the worker's hours (page 10): whether it may take a new job now. nil means any time.
 	// A slot outside the hours waits for its next wake or its next look; a job already running always
 	// finishes.
@@ -97,6 +102,12 @@ type Worker struct {
 	// CancelJob when a person cancels a running job (S3-6a).
 	mu    sync.Mutex
 	stops map[int64]context.CancelFunc
+
+	// pmu guards the pause: own is this worker's pause, all the pause for every worker, and stoppedForPause the
+	// jobs a Stop now cancelled, so their run is put back to waiting rather than cancelled.
+	pmu             sync.Mutex
+	own, all        bool
+	stoppedForPause map[int64]bool
 }
 
 // New returns a worker with defaults filled in. Slots below 1 means 1.
@@ -113,11 +124,12 @@ func New(cfg Config) *Worker {
 	if cfg.WorkerID == "" {
 		cfg.WorkerID = "local"
 	}
-	w := &Worker{cfg: cfg, stops: make(map[int64]context.CancelFunc)}
+	w := &Worker{cfg: cfg, stops: make(map[int64]context.CancelFunc), stoppedForPause: make(map[int64]bool)}
 	w.wake = make([]chan struct{}, cfg.Slots)
 	for i := range w.wake {
 		w.wake[i] = make(chan struct{}, 1)
 	}
+	w.loadPause(context.Background())
 	return w
 }
 
@@ -163,6 +175,11 @@ func (w *Worker) Run(ctx context.Context) {
 
 func (w *Worker) slot(ctx context.Context, i int) {
 	for ctx.Err() == nil {
+		if w.paused() {
+			// A paused worker starts no new file; a running one finishes or is stopped by the pause itself.
+			w.idle(ctx, i)
+			continue
+		}
 		if w.cfg.MayClaim != nil && !w.cfg.MayClaim() {
 			// Outside its hours the worker takes nothing new; a wake (the hours were saved, a job was
 			// queued) or the tick brings the slot back for another look.
@@ -181,6 +198,9 @@ func (w *Worker) slot(ctx context.Context, i int) {
 		if work == nil {
 			w.idle(ctx, i)
 			continue
+		}
+		if w.cfg.afterClaim != nil {
+			w.cfg.afterClaim(*work)
 		}
 		w.execute(ctx, *work)
 	}
@@ -228,6 +248,14 @@ func (w *Worker) execute(ctx context.Context, work Work) {
 		delete(w.stops, j.ID)
 		w.mu.Unlock()
 	}()
+	// A pause or Stop now that landed between the claim and this registration found nothing to stop. The file has not
+	// started, so its job goes back to waiting (not a try), the same as a Stop now would have left it.
+	if w.paused() {
+		if err := w.cfg.Source.Requeue(wctx, j.ID, "stopped for a pause"); err != nil {
+			w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "requeue.failed", err.Error())
+		}
+		return
+	}
 	// A person may have cancelled the job between the claim and this point: the row is already cancelled, and
 	// nothing should be encoded for it. A read that fails leaves the run going; if the job really was cancelled,
 	// the result write is refused and startup recovery has nothing left to do.
@@ -262,7 +290,13 @@ func (w *Worker) execute(ctx context.Context, work Work) {
 	}
 
 	stopping := ctx.Err() != nil
+	pausedStop := w.takePauseStop(j.ID)
 	r, end := settle(res, stopping)
+	if pausedStop && end == EndCancel {
+		// A Stop now was not the person's cancel: the job goes back to waiting, and the attempt is not a try.
+		end = EndRequeue
+		res.Reason = "stopped for a pause"
+	}
 	switch end {
 	case EndFinish:
 		w.finish(wctx, j, r)

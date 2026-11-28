@@ -1,5 +1,5 @@
 // Workers for the mock. Writes change an in-memory copy, so a session behaves like the app.
-import type { JoinRequest, Pairing, Worker, WorkerDetail, WorkerLibrary, WorkerState } from "./types.ts";
+import type { JoinRequest, Pairing, Worker, WorkerDetail, WorkerLibrary } from "./types.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, respond } from "./mockState.ts";
 import { WORKERS } from "./fixtures/workers.ts";
@@ -22,6 +22,8 @@ const JOINER: WorkerDetail = {
   now: null,
   doneToday: 0,
   pausedGlobally: false,
+  paused: false,
+  finishing: 0,
   test: null,
   hours: null,
   primaryEncoder: null,
@@ -43,6 +45,8 @@ const summary = (w: WorkerDetail): Worker => ({
   now: w.now,
   doneToday: w.doneToday,
   pausedGlobally: globalPaused,
+  paused: globalPaused || w.paused,
+  finishing: 0,
   test: w.test,
 });
 
@@ -173,23 +177,25 @@ export function patchWorker(id: string, patch: WorkerPatch): Promise<WorkerDetai
   });
 }
 
-// Pause or resume one worker. Pausing with finish: true lets the files it is on finish first.
-function setState(id: string, state: WorkerState, since: string | null): Promise<Worker> {
+// Pause or resume one worker, as the server does: the worker's own pause sets paused and leaves its state as the queue
+// has it (idle or converting). The page reads paused, not state, so a pause shows and can be undone.
+function setOwnPause(id: string, paused: boolean): Promise<Worker> {
   return respond(() => {
     const w = find(id);
     if (w.state === "offline") throw new ApiError("worker_offline", "This worker is offline.");
-    w.state = state;
-    w.since = since;
+    w.paused = paused;
+    w.since = paused ? new Date().toISOString() : null;
     return summary(w);
   });
 }
 
+// Pausing with finish: true lets the files it is on finish first; false stops the running one now.
 export function pauseWorker(id: string, _finish: boolean): Promise<Worker> {
-  return setState(id, "paused", new Date().toISOString());
+  return setOwnPause(id, true);
 }
 
 export function resumeWorker(id: string): Promise<Worker> {
-  return setState(id, "converting", null);
+  return setOwnPause(id, false);
 }
 
 // The command the other machine runs. The mock's join request appears after the command runs (see waitForJoinRequest).

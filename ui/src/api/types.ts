@@ -396,9 +396,19 @@ export interface Worker {
   doneToday: number;
   // True while the all-workers switch is off. The worker's own state is kept, so it returns when the switch goes back on.
   pausedGlobally: boolean;
+  // True while this worker takes no new file: its own pause, or the pause for all.
+  paused: boolean;
+  // Files still running while paused; 0 otherwise.
+  finishing: number;
   // The latest encoder test this page asked for (POST .../capabilities/test): null before the first one. Poll until
   // runId is the one POST answered and running is false; finishedAt is then an RFC 3339 time.
   test: { runId: string; running: boolean; finishedAt: string | null } | null;
+}
+
+// POST /workers/{id}/pause. finish true lets the running files end; false (Stop now) stops them, and their jobs go
+// back to waiting.
+export interface PauseWorkerBody {
+  finish: boolean;
 }
 
 export interface WorkerLibrary {
@@ -450,7 +460,7 @@ export interface JoinRequest {
 
 // ---- Settings (page 11). Shapes are the ones in pages/11-settings.md "Data and API".
 
-export type SettingsSection = "general" | "appearance" | "processing" | "trash" | "connections" | "notifications" | "backup" | "health" | "access";
+export type SettingsSection = "general" | "appearance" | "processing" | "trash" | "connections" | "shares" | "notifications" | "backup" | "health" | "access";
 
 // First run and sign-in shapes (the server's goldens, workshop 4a59822c).
 export type Setup = { needsAccount: boolean; starting: boolean };
@@ -652,8 +662,6 @@ export interface LogEvent {
   jobId: string | null;
   libraryId: string | null;
   workerId: string | null;
-  // On an error or a failed run: what happens now or what the person can do.
-  nextAction?: string;
   // Repeats folded by the server; count is every time this line happened.
   repeat?: { count: number; firstAt: string; lastAt: string };
 }
@@ -668,6 +676,9 @@ export interface LogPage {
   // Oldest first; the newest line is last.
   items: LogEvent[];
   counts: LogCounts;
+  // The cursor for the next older page (the server's nextBefore): set only when the raw page was full. A fold can make
+  // a page shorter than its limit, so the length is not the test; the cursor is.
+  nextBefore?: number;
 }
 
 // GET /api/v2/access/token and POST /api/v2/access/token/rotate (page 11, Access). The token is a secret: show it, never log it.
@@ -703,3 +714,4 @@ export interface LogParams {
 
 // The body of any refusal (4xx/5xx): http.ts turns it into an ApiError.
 export type ErrorReply = { error: { code: string; message: string; field?: string } };
+

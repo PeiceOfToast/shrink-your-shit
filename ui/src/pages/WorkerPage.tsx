@@ -204,7 +204,7 @@ export function WorkerPage({ id }: { id: string }) {
         </div>
         <span className="sp"></span>
         <StatePill w={w} />
-        {!offline && w.state !== "paused" && (
+        {!offline && !w.paused && (
           <button
             type="button"
             className={`btn sm${w.pausedGlobally ? " dis" : ""}`}
@@ -215,7 +215,7 @@ export function WorkerPage({ id }: { id: string }) {
             Pause
           </button>
         )}
-        {w.state === "paused" && (
+        {w.paused && (
           <button
             type="button"
             className={`btn sm${w.pausedGlobally ? " dis" : ""}`}

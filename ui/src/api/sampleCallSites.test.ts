@@ -10,14 +10,18 @@ test("SampleBanner shows only when sampleOnly says so (not inverted)", () => {
   assert.match(src("../ui/SampleBanner.tsx"), /if \(!sampleOnly\(group\)\) return null;/);
 });
 
-test("Workers and a worker are the Not built yet placeholder while the workers group is off; System log while sample data is shown", () => {
+test("Workers and a worker are the Not built yet placeholder while the workers group is off; System log is always its own page", () => {
   const app = src("../app.tsx");
   assert.equal((app.match(/sampleOnly\("workers"\) \? <Placeholder title="Workers"/g) ?? []).length, 2);
-  assert.match(app, /sampleOnly\(\) \? <Placeholder title="System log"/);
+  assert.doesNotMatch(app, /sampleOnly\("log"\)/);
+  assert.match(app, /page = <SystemLog \/>;/);
 });
 
-test("Settings > Access says Not built yet while sample data is shown, with no token or password form", () => {
+test("Settings > Access is the real page on the real build: no placeholder, and the mock answers with the server's wording", () => {
   const page = src("../pages/settings/SettingsPage.tsx");
-  assert.match(page, /case "access":\n\s*return sampleOnly\(\) \? \(/);
-  assert.match(page, /Not built yet\. Changing the password and the access token come in a later batch\./);
+  assert.match(page, /case "access": return <><SampleBanner group="access" \/><Access \/><\/>;/);
+  assert.doesNotMatch(page, /Not built yet\. Changing the password/);
+  const mock = src("mockSettings.ts");
+  assert.match(mock, /"There is no access token yet\."/);
+  assert.match(mock, /"Use at most 72 bytes; fewer if the characters are wider\."/);
 });

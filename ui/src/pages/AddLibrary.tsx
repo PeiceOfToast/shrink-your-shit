@@ -54,11 +54,22 @@ export function AddLibrary({ onClose, onAdded }: { onClose: () => void; onAdded:
     setProblem(null);
     try {
       if (!name.trim()) throw new ApiError("name_required", "Give the library a name.", "name");
-      if (src.where === "share" && !src.shareId) throw new ApiError("share_untested", "Test the connection first.");
+      if (src.where === "share" && !src.testRes) throw new ApiError("share_untested", "Test the connection first.");
+      let shareId = src.shareId;
+      if (src.where === "share" && !shareId) {
+        // The share is saved here, once. A retry after a failed add reuses the saved id (kept on the page).
+        const auth = src.guest
+          ? { address: src.address, guest: true }
+          : { address: src.address, username: src.user || undefined, password: src.password || undefined, guest: false };
+        const created = await api.createShare(auth);
+        setSrc((s) => ({ ...s, shareId: created.id }));
+        if (!created.connected) throw new ApiError("share_not_connected", created.reason ?? "The share is saved but not connected.");
+        shareId = created.id;
+      }
       const lib = await api.createLibrary({
         name: name.trim(),
         path: src.where === "local" ? src.path.trim() : undefined,
-        shareId: src.where === "share" ? src.shareId! : undefined,
+        shareId: src.where === "share" ? shareId! : undefined,
         watch,
       });
       onAdded(lib);
@@ -104,7 +115,9 @@ export function AddLibrary({ onClose, onAdded }: { onClose: () => void; onAdded:
             <div className="row">
               <span className="lbl">Check this folder</span>
               <span className="sp" style={{ flex: 1 }}></span>
-              <button type="button" className="btn sm" onClick={runCheck} disabled={busy}>Check</button>
+              {src.where !== "share" && (
+                <button type="button" className="btn sm" onClick={runCheck} disabled={busy}>Check</button>
+              )}
             </div>
             {check ? (
               <div className="check">

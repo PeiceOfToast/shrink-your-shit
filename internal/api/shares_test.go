@@ -585,3 +585,239 @@ func TestHostModeSaysSoAndRefusesAShareAdd(t *testing.T) {
 		t.Errorf("host mode tried to mount: %d calls, want %d", got, before)
 	}
 }
+
+// TestSavingTheSameShareTwiceKeepsOneRow: the address written another way and the same sign-in is
+// the same share, so the second save answers 200 with the first row's id and its password replaced,
+// instead of adding a row (#922). A different sign-in is a different share.
+func TestSavingTheSameShareTwiceKeepsOneRow(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	first := mustJSON(t, map[string]any{"address": `\\nas\media\Films`, "username": `WORKGROUP\viewer`, "password": "first-password"})
+	if rec := e.do(http.MethodPost, "/api/v2/shares", first, write(shareHeaders(cookie)), false); rec.Code != http.StatusCreated {
+		t.Fatalf("first save: %d %s", rec.Code, rec.Body)
+	}
+	second := mustJSON(t, map[string]any{"address": "//nas/media/Films", "username": `WORKGROUP\viewer`, "password": "second-password"})
+	rec := e.do(http.MethodPost, "/api/v2/shares", second, write(shareHeaders(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second save: %d %s, want 200", rec.Code, rec.Body)
+	}
+	var row struct {
+		ID          string `json:"id"`
+		HasPassword bool   `json:"hasPassword"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &row); err != nil {
+		t.Fatal(err)
+	}
+	if row.ID != "1" || !row.HasPassword {
+		t.Errorf("second save answered %+v, want the first share with a password", row)
+	}
+	var rows int
+	if err := e.db.Read().QueryRow(`SELECT COUNT(*) FROM shares`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Errorf("shares rows = %d, want 1", rows)
+	}
+	// The helper is asked to mount the share again with the password just saved, and that is the
+	// password the row keeps sealed.
+	specs := e.mounter.mountCalls()
+	if last := specs[len(specs)-1]; string(last.Password) != "second-password" {
+		t.Errorf("the helper got password %q, want the one just saved", last.Password)
+	}
+	var sealed []byte
+	if err := e.db.Read().QueryRow(`SELECT password_sealed FROM shares WHERE id = 1`).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := e.access.Unseal(sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(plain) != "second-password" {
+		t.Errorf("the saved password opened to %q", plain)
+	}
+
+	other := mustJSON(t, map[string]any{"address": "//nas/media/Films", "username": "someone", "password": "other-password"})
+	if rec := e.do(http.MethodPost, "/api/v2/shares", other, write(shareHeaders(cookie)), false); rec.Code != http.StatusCreated {
+		t.Fatalf("other sign-in: %d %s, want a new share", rec.Code, rec.Body)
+	}
+	if err := e.db.Read().QueryRow(`SELECT COUNT(*) FROM shares`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 {
+		t.Errorf("shares rows = %d after a second sign-in, want 2", rows)
+	}
+
+	// The Guest tick follows the form on a re-save (#952 review2): with no username a guest save and a
+	// credentialed one share a key, so each direction must reach the same row and change its sign-in.
+	type signInRow struct {
+		ID          string `json:"id"`
+		Guest       bool   `json:"guest"`
+		HasPassword bool   `json:"hasPassword"`
+	}
+	save := func(body map[string]any) (int, signInRow, share.Spec) {
+		t.Helper()
+		rec := e.do(http.MethodPost, "/api/v2/shares", mustJSON(t, body), write(shareHeaders(cookie)), false)
+		var row signInRow
+		if rec.Code == http.StatusCreated || rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		specs := e.mounter.mountCalls()
+		return rec.Code, row, specs[len(specs)-1]
+	}
+	code, signed, spec := save(map[string]any{"address": "//nas/media/Films", "guest": true})
+	if code != http.StatusCreated || !signed.Guest || signed.HasPassword {
+		t.Fatalf("guest save: %d %+v, want a new guest row with no password", code, signed)
+	}
+	if !spec.Guest || len(spec.Password) != 0 {
+		t.Errorf("the helper got guest=%v with a password, want a guest mount", spec.Guest)
+	}
+	guestID := signed.ID
+
+	// Guest to a login: the same row takes the credentials, and the retried mount carries them.
+	code, signed, spec = save(map[string]any{"address": "//nas/media/Films", "password": "pw-1234-5678"})
+	if code != http.StatusOK || signed.ID != guestID || signed.Guest || !signed.HasPassword {
+		t.Fatalf("guest to login: %d %+v, want the guest row now with a password", code, signed)
+	}
+	if spec.Guest || string(spec.Password) != "pw-1234-5678" {
+		t.Errorf("the helper got guest=%v password=%q, want the credentials just saved", spec.Guest, spec.Password)
+	}
+
+	// A login back to guest: the tick clears the password, and the mount asks for a guest sign-in.
+	code, signed, spec = save(map[string]any{"address": "//nas/media/Films", "guest": true})
+	if code != http.StatusOK || signed.ID != guestID || !signed.Guest || signed.HasPassword {
+		t.Fatalf("login to guest: %d %+v, want the row back to guest with no password", code, signed)
+	}
+	if !spec.Guest || len(spec.Password) != 0 {
+		t.Errorf("the helper got guest=%v with a password, want a guest mount", spec.Guest)
+	}
+	var guest, hasPassword int
+	if err := e.db.Read().QueryRow(`SELECT guest, password_sealed IS NOT NULL FROM shares WHERE id = ?`, guestID).Scan(&guest, &hasPassword); err != nil {
+		t.Fatal(err)
+	}
+	if guest != 1 || hasPassword != 0 {
+		t.Errorf("row guest=%d hasPassword=%d, want a guest row with no sealed password", guest, hasPassword)
+	}
+	if err := e.db.Read().QueryRow(`SELECT COUNT(*) FROM shares`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 3 {
+		t.Errorf("shares rows = %d after the guest saves, want 3", rows)
+	}
+}
+
+// TestCheckLibraryFolderOnAShare: Check this folder takes a shareId and answers as it does for a
+// folder on this computer, at the folder Add would use: the share's point.
+func TestCheckLibraryFolderOnAShare(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	point := mustAddShare(t, e, cookie, `\\nas\media`, "viewer", "pw-1234-5678")
+	for name, content := range map[string]string{"one.mkv": "12345", "two.mp4": "123", "readme.txt": "hi"} {
+		if err := os.WriteFile(filepath.Join(point, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := e.do(http.MethodPost, "/api/v2/libraries/check", `{"shareId":"1"}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("check share: %d %s", rec.Code, rec.Body)
+	}
+	var check struct {
+		Videos    int   `json:"videos"`
+		SizeBytes int64 `json:"sizeBytes"`
+		Problems  []struct{ Code, Message string }
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &check); err != nil {
+		t.Fatal(err)
+	}
+	if check.Videos != 2 || check.SizeBytes != 8 || len(check.Problems) != 0 {
+		t.Fatalf("check %+v; want 2 videos, 8 bytes, no problems", check)
+	}
+	// The same answer Add then gets: once a library watches the folder, the check says so.
+	if rec := e.do(http.MethodPost, "/api/v2/libraries", `{"shareId":"1"}`, write(withSession(cookie)), false); rec.Code != http.StatusCreated {
+		t.Fatalf("add library: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(http.MethodPost, "/api/v2/libraries/check", `{"shareId":"1"}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("watched check: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &check); err != nil {
+		t.Fatal(err)
+	}
+	if len(check.Problems) != 1 || check.Problems[0].Code != "already_watched" {
+		t.Fatalf("watched check %+v", check)
+	}
+}
+
+// TestCheckLibraryFolderOnAShareUsesTheSharesSubfolder: the share's own folder is what is checked,
+// and one the share no longer has is refused with the sentence Add uses.
+func TestCheckLibraryFolderOnAShareUsesTheSharesSubfolder(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	point := mustAddShare(t, e, cookie, `\\nas\media\Films`, "viewer", "pw-1234-5678")
+
+	rec := e.do(http.MethodPost, "/api/v2/libraries/check", `{"shareId":"1"}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "no folder named Films") {
+		t.Fatalf("missing subfolder: %d %s", rec.Code, rec.Body)
+	}
+	if err := os.MkdirAll(filepath.Join(point, "Films"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(point, "Films", "one.mkv"), []byte("12345"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A video at the share's root is not in the subfolder: only the subfolder is checked.
+	if err := os.WriteFile(filepath.Join(point, "root.mkv"), []byte("1234"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec = e.do(http.MethodPost, "/api/v2/libraries/check", `{"shareId":"1"}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("subfolder check: %d %s", rec.Code, rec.Body)
+	}
+	var check struct {
+		Videos    int   `json:"videos"`
+		SizeBytes int64 `json:"sizeBytes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &check); err != nil {
+		t.Fatal(err)
+	}
+	if check.Videos != 1 || check.SizeBytes != 5 {
+		t.Errorf("subfolder check %+v; want only the subfolder's video", check)
+	}
+}
+
+// TestCheckLibraryFolderOnAShareRefusals: an unknown share is 404, a share that stayed down is 409
+// with the helper's sentence, and a computer with no helper is 400 — the same answers Add gives.
+func TestCheckLibraryFolderOnAShareRefusals(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	mustAddShare(t, e, cookie, `\\nas\media`, "viewer", "pw-1234-5678")
+
+	rec := e.do(http.MethodPost, "/api/v2/libraries/check", `{"shareId":"9"}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown share: %d %s", rec.Code, rec.Body)
+	}
+	if code, _, env := errorBody(t, rec); code != "not_found" || env["field"] != "shareId" {
+		t.Fatalf("unknown share: %v", env)
+	}
+
+	const sentence = "The server did not answer. Check its address and try again."
+	e.mounter.failOn("//nas/media", &share.MountError{Reason: share.ReasonUnreachable, Message: sentence})
+	rec = e.do(http.MethodPost, "/api/v2/libraries/check", `{"shareId":"1"}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("down share: %d %s", rec.Code, rec.Body)
+	}
+	if body := rec.Body.String(); !strings.Contains(body, "share_down") || !strings.Contains(body, sentence) {
+		t.Fatalf("down share answer = %s", body)
+	}
+
+	e.mounter.heal()
+	e.shares.HostMode(share.NoHelperReason)
+	rec = e.do(http.MethodPost, "/api/v2/libraries/check", `{"shareId":"1"}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("host mode: %d %s", rec.Code, rec.Body)
+	}
+	if b := rec.Body.String(); !strings.Contains(b, "no share helper") || !strings.Contains(b, `"field":"shareId"`) {
+		t.Fatalf("host mode answer = %s", b)
+	}
+}
