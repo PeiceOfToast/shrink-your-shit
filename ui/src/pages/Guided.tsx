@@ -167,11 +167,11 @@ function GuidedForm({ id, initial }: { id: string; initial: Loaded }) {
         return;
       }
       // A new workflow's draft is made once: a refused publish keeps it, so the retry publishes the same draft.
-      const useId = await publishFlowOnce(api, { isNew, draftId, flow: fresh.flow, makeDraft: () => api.createDraft({ name: initial.name, answers }) }, (id, created) => {
+      const useId = (await publishFlowOnce(api, { isNew, draftId, flow: fresh.flow, makeDraft: () => api.createDraft({ name: initial.name, answers }) }, (id, created) => {
         madeRef.current = id;
         setDraftId(id);
         setRev(created);
-      });
+      })).id;
       navigate(`/workflows/${useId}`);
     } catch (e) {
       setErr(toErr(e));

@@ -3,21 +3,21 @@
 import type { Flow } from "../api/flowTypes.ts";
 
 export interface PublishApi {
-  publishFlow(id: string, flow: Flow): Promise<unknown>;
+  publishFlow(id: string, flow: Flow): Promise<{ rev: number }>;
 }
 
-// Returns the id of the draft that was published.
+// Returns the id of the draft that was published, and the revision the publish call answered with (the page holds it).
 export async function publishFlowOnce(
   api: PublishApi,
   input: { isNew: boolean; draftId: string; flow: Flow; makeDraft: () => Promise<{ id: string; rev: number }> },
   onCreated: (id: string, rev: number) => void,
-): Promise<string> {
+): Promise<{ id: string; rev: number }> {
   let id = input.draftId;
   if (input.isNew) {
     const created = await input.makeDraft();
     onCreated(created.id, created.rev);
     id = created.id;
   }
-  await api.publishFlow(id, input.flow);
-  return id;
+  const published = await api.publishFlow(id, input.flow);
+  return { id, rev: published.rev };
 }
