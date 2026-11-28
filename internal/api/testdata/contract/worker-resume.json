@@ -1,0 +1,30 @@
+{
+  "body": {
+    "address": "",
+    "doneToday": 0,
+    "finishing": 0,
+    "gpu": {
+      "family": "qsv",
+      "name": "Intel Quick Sync (hevc_qsv)"
+    },
+    "gpuSlots": 0,
+    "id": "local",
+    "local": true,
+    "name": "This computer",
+    "now": null,
+    "paused": false,
+    "pausedGlobally": false,
+    "since": null,
+    "slots": 2,
+    "state": "idle",
+    "test": {
+      "finishedAt": null,
+      "runId": "1",
+      "running": true
+    }
+  },
+  "method": "POST",
+  "path": "/api/v2/workers/local/resume",
+  "status": 200,
+  "type": "Worker"
+}

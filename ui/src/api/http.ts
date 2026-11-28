@@ -32,7 +32,9 @@ export interface RequestOpts {
   signal?: AbortSignal;
 }
 
-export async function request<T>(method: Method, path: string, body?: unknown, opts: RequestOpts = {}): Promise<T> {
+// One fetch to the API: the same-origin request with the X-SYP header, and the body read as text. A failed call to the
+// server (no answer) is "unreachable"; anything the server answered is returned for the caller to read.
+async function send(method: Method, path: string, body: unknown, opts: RequestOpts): Promise<{ res: Response; text: string }> {
   let res: Response;
   try {
     res = await fetch("/api/v2" + path, {
@@ -47,21 +49,56 @@ export async function request<T>(method: Method, path: string, body?: unknown, o
     setConnection(false);
     throw new ApiError("unreachable", "Can't reach the server.");
   }
-  setConnection(true);
-  const text = await res.text();
+  // The connection is up only when the server answered in its own format. A proxy's 502 page or a body that
+  // breaks off mid-way is not the server, so it counts as unreachable.
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (e) {
+    if (opts.signal?.aborted) throw e;
+    setConnection(false);
+    throw new ApiError("unreachable", "Can't reach the server.");
+  }
+  return { res, text };
+}
+
+// An error answer: the server's {error:{code, message, field}} becomes an ApiError whose message is shown as it is.
+function refuse(res: Response, text: string): never {
   let data: unknown = null;
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
-    if (!res.ok) throw new ApiError("unreachable", "The server sent something unexpected.");
+    data = null;
   }
-  if (!res.ok) {
-    const err = (data as { error?: { code?: string; message?: string; field?: string } } | null)?.error;
-    if (!err?.code || !err.message) throw new ApiError("unreachable", "The server sent something unexpected.");
-    onRouteCode(res.status, err.code);
-    throw new ApiError(err.code, err.message, err.field);
+  const err = (data as { error?: { code?: string; message?: string; field?: string } } | null)?.error;
+  if (!err?.code || !err.message) {
+    setConnection(false);
+    throw new ApiError("unreachable", "The server sent something unexpected.");
   }
+  setConnection(true);
+  onRouteCode(res.status, err.code);
+  throw new ApiError(err.code, err.message, err.field);
+}
+
+export async function request<T>(method: Method, path: string, body?: unknown, opts: RequestOpts = {}): Promise<T> {
+  const { res, text } = await send(method, path, body, opts);
+  if (!res.ok) refuse(res, text);
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // A 200 with a body that is not JSON is still the server answering; the caller gets null.
+  }
+  setConnection(true);
   return data as T;
+}
+
+// A plain-text answer (the log download): the text as it is.
+export async function requestText(path: string): Promise<string> {
+  const { res, text } = await send("GET", path, undefined, {});
+  if (!res.ok) refuse(res, text);
+  setConnection(true);
+  return text;
 }
 
 // A query string from the defined values: undefined, null and "" are left out.

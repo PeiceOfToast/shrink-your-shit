@@ -63,28 +63,6 @@
   background: var(--raised);
   font-size: 12px;
 }
-.start-starters {
-  display: grid;
-  gap: 8px;
-}
-.start-starter {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-height: 44px;
-  padding: 12px;
-  text-align: left;
-  font: inherit;
-  color: inherit;
-  background: var(--raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-.start-starter[aria-pressed="true"] {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-}
 .start-form {
   display: flex;
   flex-direction: column;

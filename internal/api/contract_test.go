@@ -2,17 +2,57 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	// The real steps, so the step-definitions golden is the registry the binary serves.
 	_ "github.com/PeiceOfToast/shrink-your-shit/internal/flow/steps"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 )
+
+// scrubDir replaces each normalize path in a marshalled JSON body with $DIR, in its raw and its
+// JSON-escaped form. JSON escapes a Windows path's backslashes, so the raw form does not appear in
+// the body; without the escaped form a Windows run cannot scrub the point and rewrites the goldens
+// with its local path.
+func scrubDir(raw []byte, normalize ...string) []byte {
+	for _, n := range normalize {
+		raw = bytes.ReplaceAll(raw, []byte(n), []byte("$DIR"))
+		esc, err := json.Marshal(n)
+		if err != nil {
+			continue
+		}
+		if e := string(esc[1 : len(esc)-1]); e != n {
+			raw = bytes.ReplaceAll(raw, []byte(e), []byte("$DIR"))
+		}
+	}
+	return raw
+}
+
+// TestScrubDirEscapedPath: a Windows point is JSON-escaped in the body, and the scrub still finds it.
+// On its own host the two forms are the same and the first replacement does the work.
+func TestScrubDirEscapedPath(t *testing.T) {
+	dir := `C:\Users\dev\AppData\Local\Temp\TestContract123\001`
+	body, err := json.Marshal(map[string]string{"point": dir, "output": dir + "/1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(scrubDir(body, dir))
+	if strings.Contains(got, "Users") {
+		t.Fatalf("the escaped path was not scrubbed: %s", got)
+	}
+	if !strings.Contains(got, `"point":"$DIR"`) {
+		t.Fatalf("body = %s, want the point as $DIR", got)
+	}
+}
 
 // writeGolden writes internal/api/testdata/contract/<slug>.json from a real response. The UI's `npm run contract`
 // checks each golden's body against the exported type named here, so a golden that drifts from types.ts fails CI.
@@ -30,10 +70,7 @@ func writeGolden(t *testing.T, slug, typeName, method, path string, rec *httptes
 			t.Fatal(err)
 		}
 		// Only the body is normalized: the request path is the same on every run.
-		for _, n := range normalize {
-			raw = bytes.ReplaceAll(raw, []byte(n), []byte("$DIR"))
-		}
-		body = raw
+		body = scrubDir(raw, normalize...)
 	} else {
 		body = json.RawMessage("null")
 	}
@@ -114,6 +151,32 @@ func TestContractGoldens(t *testing.T) {
 	writeGolden(t, "library-delete", "LibraryRemoved", http.MethodDelete, "/api/v2/libraries/2",
 		e.do(http.MethodDelete, "/api/v2/libraries/2", "", write(withSession(cookie)), false), dir)
 
+	// Shares (S3-7): Add, the list, Test's two answers, Try again and Remove. The fake mounter is
+	// the API tests' stand-in for the root helper, so this golden run needs no privilege. It makes
+	// each share's point under its own base, which the golden writes as $DIR.
+	shareBody := mustJSON(t, map[string]any{
+		"address": "//nas/media", "username": "viewer", "password": "share-password",
+	})
+	writeGolden(t, "share-post", "Share", http.MethodPost, "/api/v2/shares",
+		e.do(http.MethodPost, "/api/v2/shares", shareBody, write(withSession(cookie)), false), e.mounter.base)
+	writeGolden(t, "shares", "Shares", http.MethodGet, "/api/v2/shares",
+		e.do(http.MethodGet, "/api/v2/shares", "", withSession(cookie), false), e.mounter.base)
+	writeGolden(t, "share-test", "ShareTest", http.MethodPost, "/api/v2/shares/test",
+		e.do(http.MethodPost, "/api/v2/shares/test", shareBody, write(withSession(cookie)), false))
+	e.mounter.failOn("//offline/media", &share.MountError{
+		Reason: share.ReasonUnreachable, Message: "The share did not answer.",
+	})
+	offlineBody := mustJSON(t, map[string]any{
+		"address": "//offline/media", "username": "viewer", "password": "share-password",
+	})
+	writeGolden(t, "share-test-failed", "ShareTest", http.MethodPost, "/api/v2/shares/test",
+		e.do(http.MethodPost, "/api/v2/shares/test", offlineBody, write(withSession(cookie)), false))
+	e.mounter.heal()
+	writeGolden(t, "share-reconnect", "Share", http.MethodPost, "/api/v2/shares/1/reconnect",
+		e.do(http.MethodPost, "/api/v2/shares/1/reconnect", "", write(withSession(cookie)), false), e.mounter.base)
+	writeGolden(t, "share-delete", "none", http.MethodDelete, "/api/v2/shares/1",
+		e.do(http.MethodDelete, "/api/v2/shares/1", "", write(withSession(cookie)), false))
+
 	// The steps' cards (S2-1): page 07's form, from the registry.
 	writeGolden(t, "step-definitions", "StepDefinition[]", http.MethodGet, "/api/v2/step-definitions",
 		e.do(http.MethodGet, "/api/v2/step-definitions", "", withSession(cookie), false))
@@ -134,6 +197,21 @@ func TestContractGoldens(t *testing.T) {
 	writeGolden(t, "workflow-validate", "FlowCheck", http.MethodPost, "/api/v2/workflows/1/validate",
 		e.do(http.MethodPost, "/api/v2/workflows/1/validate",
 			mustJSON(t, map[string]any{"flow": starter.Flow}), write(withSession(cookie)), false))
+	// The same check with Advanced's bitrate set: the closed Video card names the number, in the editor
+	// mock's words, instead of the quality.
+	bitrateFlow := starter.Flow
+	bitrateFlow.Steps = append([]flow.StepRef(nil), starter.Flow.Steps...)
+	var videoSet map[string]any
+	if err := json.Unmarshal(bitrateFlow.Steps[0].Settings, &videoSet); err != nil {
+		t.Fatalf("the starter's video settings: %v", err)
+	}
+	videoSet["rateControl"] = "vbr"
+	videoSet["bitrateLevel"] = "custom"
+	videoSet["avgMbps"] = 3.6
+	bitrateFlow.Steps[0].Settings = json.RawMessage(mustJSON(t, videoSet))
+	writeGolden(t, "workflow-validate-bitrate", "FlowCheck", http.MethodPost, "/api/v2/workflows/1/validate",
+		e.do(http.MethodPost, "/api/v2/workflows/1/validate",
+			mustJSON(t, map[string]any{"flow": bitrateFlow}), write(withSession(cookie)), false))
 
 	// Workflows (S2-3): the list, the editor's document, create, save, publish, the history, restore,
 	// duplicate, and delete refused while a library uses the workflow.
@@ -176,9 +254,42 @@ func TestContractGoldens(t *testing.T) {
 	writeGolden(t, "workflow-delete", "WorkflowDeleted", http.MethodDelete, "/api/v2/workflows/1",
 		e.do(http.MethodDelete, "/api/v2/workflows/1", "", write(withSession(cookie)), false))
 
-	// Summary and attention (R1-9a).
+	// Summary (R1-9a). Attention's golden is in attention_test.go, beside the failed job and event it shows.
 	writeGolden(t, "summary", "Summary", http.MethodGet, "/api/v2/summary",
 		e.do(http.MethodGet, "/api/v2/summary", "", withSession(cookie), false), dir)
-	writeGolden(t, "attention", "Attention[]", http.MethodGet, "/api/v2/attention",
-		e.do(http.MethodGet, "/api/v2/attention", "", withSession(cookie), false), dir)
+	// The health check (page 11): the checks over the test's clock, at a library folder the golden normalizes. The
+	// first pass is run here because the route only answers once there is a result.
+	if e.doctor != nil {
+		e.doctor.Run(context.Background())
+	}
+	writeGolden(t, "doctor", "Doctor", http.MethodGet, "/api/v2/doctor",
+		e.do(http.MethodGet, "/api/v2/doctor", "", withSession(cookie), false), dir)
+
+	// The Workers page's goldens come from an env whose detector found an Intel card, so the detail
+	// carries the card and its encoders rather than the empty-answer shape.
+	w := newEnv(t, false)
+	w.cards = qsvCards()
+	w.pauser = worker.New(worker.Config{WorkerID: "local", DB: w.db, Tick: time.Millisecond})
+	w.ready()
+	wcookie := w.setup()
+	writeGolden(t, "workers", "Worker[]", http.MethodGet, "/api/v2/workers",
+		w.do(http.MethodGet, "/api/v2/workers", "", withSession(wcookie), false))
+	writeGolden(t, "worker", "WorkerDetail", http.MethodGet, "/api/v2/workers/local",
+		w.do(http.MethodGet, "/api/v2/workers/local", "", withSession(wcookie), false))
+	writeGolden(t, "worker-patch", "WorkerDetail", http.MethodPatch, "/api/v2/workers/local",
+		w.do(http.MethodPatch, "/api/v2/workers/local",
+			`{"slots":2,"gpuSlots":0,"hours":{"from":"22:00","to":"06:00"},"primaryEncoder":"hevc_qsv"}`,
+			write(withSession(wcookie)), false))
+	// Test the encoders (page 10): the run's id. Its results arrive as probe events on /api/v2/events.
+	writeGolden(t, "worker-capabilities-test", "WorkerTest", http.MethodPost, "/api/v2/workers/local/capabilities/test",
+		w.do(http.MethodPost, "/api/v2/workers/local/capabilities/test", "", write(withSession(wcookie)), false))
+	// The pause routes (page 10): a Stop now, a resume, pause for all, and start for all. Each answers the worker's row.
+	writeGolden(t, "worker-pause", "Worker", http.MethodPost, "/api/v2/workers/local/pause",
+		w.do(http.MethodPost, "/api/v2/workers/local/pause", `{"finish":false}`, write(withSession(wcookie)), false))
+	writeGolden(t, "worker-resume", "Worker", http.MethodPost, "/api/v2/workers/local/resume",
+		w.do(http.MethodPost, "/api/v2/workers/local/resume", "", write(withSession(wcookie)), false))
+	writeGolden(t, "workers-drain", "Worker[]", http.MethodPost, "/api/v2/workers/all/drain",
+		w.do(http.MethodPost, "/api/v2/workers/all/drain", "", write(withSession(wcookie)), false))
+	writeGolden(t, "workers-start", "Worker[]", http.MethodPost, "/api/v2/workers/all/start",
+		w.do(http.MethodPost, "/api/v2/workers/all/start", "", write(withSession(wcookie)), false))
 }

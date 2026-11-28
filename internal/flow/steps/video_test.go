@@ -409,9 +409,9 @@ func TestVideoNotYet(t *testing.T) {
 	if !disabled {
 		t.Errorf("disabled = %+v, want the Quality slider greyed", check.Disabled)
 	}
-	// The card's line names the bitrate, not the quality.
-	if !strings.HasPrefix(check.Summary, "HEVC · variable bitrate") || strings.Contains(check.Summary, "quality") {
-		t.Errorf("summary = %q, want the bitrate in place of the quality", check.Summary)
+	// The card's line states the bitrate's rule, not the quality: a recommended level reads from each file.
+	if want := "HEVC · variable bitrate, set by each file's resolution"; check.Summary != want || strings.Contains(check.Summary, "quality") {
+		t.Errorf("summary = %q, want %q", check.Summary, want)
 	}
 
 	// The defaults are the engine's current behaviour: nothing to report.
@@ -421,6 +421,67 @@ func TestVideoNotYet(t *testing.T) {
 	}
 	if problems := (VideoStep{}).Validate(def, flow.ValidateContext{}).Problems; len(problems) != 0 {
 		t.Errorf("defaults problems = %+v, want none", problems)
+	}
+}
+
+// TestVideoSummaryNamesTheBitrate: the closed card names a number only where the person typed one — Custom's
+// average, variable or constant — and every recommended (ladder) level states the rule instead, because the
+// plan takes each file's number from its own resolution. A picture size does not change that: an HDR or 48 fps+
+// source is raised above the row's number (#947). The words are the editor's mock's.
+func TestVideoSummaryNamesTheBitrate(t *testing.T) {
+	named := videoSettings("hevc", 3)
+	named.RateControl = ptr("vbr")
+	named.BitrateLevel = "high"
+	named.Size = ptr("1080")
+	namedCbr := named
+	namedCbr.RateControl = ptr("cbr")
+	namedCbr.BitrateLevel = "low"
+	noSize := named
+	noSize.BitrateLevel = "medium"
+	noSize.Size = nil
+	noSizeCbr := noSize
+	noSizeCbr.RateControl = ptr("cbr")
+	box := noSize
+	box.Size = ptr("custom")
+	box.Width = ptr(1920)
+	box.Height = ptr(1080)
+	custom := named
+	custom.BitrateLevel = "custom"
+	custom.AvgMbps = ptr(3.6)
+	customCbr := custom
+	customCbr.RateControl = ptr("cbr")
+	customSize := custom
+	customSize.Size = ptr("2160")
+	untyped := custom
+	untyped.AvgMbps = nil
+	cases := []struct {
+		name     string
+		set      VideoSettings
+		want     string
+		noNumber bool
+	}{
+		{"a recommended level states the rule, even with a size set", named, "HEVC · variable bitrate, set by each file's resolution", true},
+		{"a recommended level, constant", namedCbr, "HEVC · constant bitrate, set by each file's resolution", true},
+		{"a recommended level with the size left alone", noSize, "HEVC · variable bitrate, set by each file's resolution", true},
+		{"a recommended level, constant, size left alone", noSizeCbr, "HEVC · constant bitrate, set by each file's resolution", true},
+		{"a recommended level in a Custom box", box, "HEVC · variable bitrate, set by each file's resolution", true},
+		{"Custom's typed average", custom, "HEVC · variable bitrate about 3.6 Mb/s", false},
+		{"Custom's typed average, constant", customCbr, "HEVC · constant bitrate about 3.6 Mb/s", false},
+		{"Custom names its average whatever the size", customSize, "HEVC · variable bitrate about 3.6 Mb/s", false},
+		{"Custom without an average has no number", untyped, "HEVC · variable bitrate", true},
+		{"quality, no bitrate", videoSettings("hevc", 3), "HEVC · quality 3 · graphics card off", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := (VideoStep{}).Validate(c.set, flow.ValidateContext{}).Summary
+			if got != c.want {
+				t.Errorf("summary = %q, want %q", got, c.want)
+			}
+			// A card that states the rule must not also read like a single number for every file.
+			if c.noNumber && (strings.Contains(got, "Mb/s") || strings.ContainsAny(got, "0123456789")) {
+				t.Errorf("summary = %q, want no number", got)
+			}
+		})
 	}
 }
 

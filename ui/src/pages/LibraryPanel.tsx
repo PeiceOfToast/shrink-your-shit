@@ -5,7 +5,6 @@ import { api, formatCount, formatGB, type LibraryDetail, type LibraryPatch, type
 import { useApi } from "../api/useApi.ts";
 import { libraryStatus } from "../ui/libraryStatus.ts";
 import { useKeys } from "../ui/useKeys.ts";
-import { SampleBanner } from "../ui/SampleBanner.tsx";
 import { FolderBrowser } from "./FolderBrowser.tsx";
 
 // Library panel (drafts/add-library/a-side-panel.html#lib). Opens on a row click and after Add. Save sends only the
@@ -38,7 +37,8 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
   const L = lib.data;
   const wfId = form?.workflowId ?? "";
   // The chosen workflow's three lines and its preview for this library.
-  const sum = useApi(() => (wfId ? api.getWorkflow(wfId) : Promise.resolve(null)), [wfId]);
+  // The workflow's three lines come from its flow (GET /workflows/{id}); the block shows only when the server sends them.
+  const sum = useApi(() => (wfId ? api.getFlow(wfId) : Promise.resolve(null)), [wfId]);
   const prev = useApi(() => (wfId ? api.getPreview(id, wfId) : Promise.resolve(null)), [wfId, id]);
 
   useEffect(() => {
@@ -108,7 +108,8 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
     setBusy(true);
     setErr(null);
     try {
-      await api.reconnectShare(id);
+      if (!L?.shareId) throw new Error("This library has no share to reconnect.");
+      await api.reconnectShare(L.shareId);
       lib.reload();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -151,7 +152,6 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
         </div>
 
         <div className="ovb">
-          <SampleBanner text="the workflow preview and reconnecting a share aren't connected yet." />
           {err && <p className="err" role="alert">{err}</p>}
           {lib.error && !L && (
             <p className="bad">
@@ -208,7 +208,7 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
                     <option key={w.id} value={w.id}>{w.name}</option>
                   ))}
                 </select>
-                {sum.data && (
+                {!!sum.data?.summary?.converts && (
                   <div className="wfsum">
                     <span>{sum.data.summary.converts}</span>
                     <span>{sum.data.summary.leavesAlone}</span>
@@ -220,6 +220,7 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
                     With this workflow: {formatCount(prev.data.wouldConvert)} of {formatCount(prev.data.total)} would be converted
                   </span>
                 )}
+                {prev.error && <span className="hint">Couldn&apos;t work out the preview: {prev.error}</span>}
                 <div className="row">
                   {form.workflowId && <Link to={`/workflows/${form.workflowId}`}>Edit this workflow</Link>}
                   <Link to="/workflows/new">New workflow</Link>

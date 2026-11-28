@@ -64,6 +64,12 @@ func (r *eventRecorder) ofKind(kind events.Kind) []events.Event {
 	return out
 }
 
+func (r *eventRecorder) all() []events.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]events.Event(nil), r.events...)
+}
+
 func (r *eventRecorder) firstErr() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -371,7 +377,45 @@ func TestScanReportsAMissingFolder(t *testing.T) {
 	}
 	if got := st.events.ofKind(events.KindError); len(got) != 1 {
 		t.Errorf("error events = %d, want one naming the folder", len(got))
+	} else if got[0].Source != "library" {
+		t.Errorf("error event source = %q, want library", got[0].Source)
 	}
+}
+
+// TestScanEventsNameTheirSource guards the System log: a scan line shows under Scanner and is found by its filter only
+// when the event names its source, and a blank one is found by none (#907 review).
+func TestScanEventsNameTheirSource(t *testing.T) {
+	check := func(t *testing.T, st *scanTest) {
+		t.Helper()
+		all := st.events.all()
+		if len(all) == 0 {
+			t.Fatal("the scan emitted no events")
+		}
+		for _, e := range all {
+			if e.Source != "library" {
+				t.Errorf("%s event %q has source %q, want library", e.Kind, e.Message, e.Source)
+			}
+		}
+	}
+
+	t.Run("a normal scan", func(t *testing.T) {
+		st := newScanTest(t)
+		st.write("clip.mp4", "0123456789")
+		st.run()
+		check(t, st)
+	})
+	t.Run("a missing folder", func(t *testing.T) {
+		st := newScanTest(t)
+		st.write("clip.mp4", "0123456789")
+		st.run()
+		if err := os.RemoveAll(st.dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.scanner.Scan(context.Background(), st.lib); err == nil {
+			t.Fatal("scan of a removed folder succeeded, want an error")
+		}
+		check(t, st)
+	})
 }
 
 func TestScanWaitsForAGrowingFile(t *testing.T) {
@@ -888,4 +932,36 @@ func TestQueueFilesSkipsARowWhoseFileMovedSinceTheCount(t *testing.T) {
 		t.Fatalf("next scan = %+v, want the changed file queued", res)
 	}
 	wantQueued(t, st.queue.names(), "clip.mp4")
+}
+
+// TestScanCountsOnlyVideoFiles: a TV folder holds artwork, .nfo and subtitles beside the videos. Only
+// the videos are found; the rest are not counted, probed, skipped or given a row (user 11-28: 34 mkv
+// among 110 files were reported as 94 found, 94 skipped).
+func TestScanCountsOnlyVideoFiles(t *testing.T) {
+	st := newScanTest(t)
+	st.write("Show S01E01.mkv", "0123456789")
+	st.write("Show S01E02.MKV", "0123456789")
+	st.write("poster.jpg", "jpg")
+	st.write("Show S01E01.nfo", "nfo")
+	st.write("Show S01E01.en.srt", "srt")
+	st.write("readme", "no extension")
+
+	res := st.run()
+	if res.Found != 2 || res.New != 2 || res.Queued != 2 || res.Skipped != 0 {
+		t.Errorf("result = %+v, want the 2 videos found and queued, nothing skipped", res)
+	}
+	if st.prober.callCount() != 2 {
+		t.Errorf("probe calls = %d, want 2 (only the videos)", st.prober.callCount())
+	}
+	files, err := st.c.Files(context.Background(), st.lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 {
+		names := []string{}
+		for _, f := range files {
+			names = append(names, f.RelPath)
+		}
+		t.Errorf("rows = %v, want only the 2 videos", names)
+	}
 }
