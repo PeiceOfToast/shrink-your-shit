@@ -284,15 +284,18 @@ type runner struct {
 	d        *Deliverer
 	mu       sync.Mutex
 	queues   map[string]*targetQueue
+	wg       sync.WaitGroup // the target sender goroutines
 	saidDrop bool
 }
 
 // Run subscribes to the bus and delivers until ctx is done or the bus closes. A subscriber the bus drops
-// for falling behind is replaced, so a burst never ends delivery for good.
+// for falling behind is replaced, so a burst never ends delivery for good. It returns only after every
+// sender goroutine has stopped, so nothing touches the store once Run is done.
 func (d *Deliverer) Run(ctx context.Context) {
 	runCtx, stop := context.WithCancel(ctx)
-	defer stop()
 	r := &runner{d: d, queues: map[string]*targetQueue{}}
+	defer r.wg.Wait() // after stop: the senders see the cancellation, then Run waits for them
+	defer stop()
 	for {
 		ch, cancel := d.Bus.Subscribe(events.Filter{})
 		if d.Subscribed != nil {
@@ -394,7 +397,11 @@ func (r *runner) queue(ctx context.Context, id string) *targetQueue {
 	}
 	q := &targetQueue{ch: make(chan outbox, queueDepth)}
 	r.queues[id] = q
-	go r.send(ctx, id, q)
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		r.send(ctx, id, q)
+	}()
 	return q
 }
 
