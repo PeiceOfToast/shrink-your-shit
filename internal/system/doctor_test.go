@@ -102,7 +102,7 @@ func TestDoctorSaysWhatIsWrong(t *testing.T) {
 		{"data folder unwritable", func(s *Sources) { s.DataDir = filepath.Join(t.TempDir(), "gone") }, "disk", Bad, "can't be written"},
 		{"disk too full", func(s *Sources) {
 			s.DiskFree = func(string) (uint64, error) { return 3 << 30, nil }
-		}, "disk", Bad, "3 GB"},
+		}, "disk", Bad, "Only 3 GB free on the data disk; new jobs wait until there is 10 GB."},
 		{"free space unreadable", func(s *Sources) {
 			s.DiskFree = func(string) (uint64, error) { return 0, errors.New("no such volume") }
 		}, "disk", Bad, "couldn't be read"},
@@ -125,11 +125,11 @@ func TestDoctorSaysWhatIsWrong(t *testing.T) {
 		}, "libraries", Bad, "database is locked"},
 		{"library disk low", func(s *Sources) {
 			s.DiskFree = func(string) (uint64, error) { return 3 << 30, nil }
-		}, "library-1", Warn, "low space"},
+		}, "library-1", Warn, "Only 3 GB free on the library's disk; new jobs wait until there is 10 GB."},
 		{"library disk low against a raised limit", func(s *Sources) {
 			s.DiskFree = func(string) (uint64, error) { return 40 << 30, nil }
 			s.LowSpaceGB = func() int { return 50 }
-		}, "library-1", Warn, "low space"},
+		}, "library-1", Warn, "new jobs wait until there is 50 GB."},
 		{"library free space unreadable", func(s *Sources) {
 			s.DiskFree = func(string) (uint64, error) { return 0, errors.New("no such volume") }
 		}, "library-1", Warn, "couldn't be read"},
