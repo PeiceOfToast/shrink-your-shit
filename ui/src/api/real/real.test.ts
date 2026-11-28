@@ -7,9 +7,10 @@ import { ApiError } from "../errors.ts";
 import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
 import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, reconnectShare } from "./libraries.ts";
 import { PREVIEW } from "../fixtures/libraries.ts";
+import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, createPairing, waitForJoinRequest, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
 import { getSettings, patchSettings } from "./settings.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
-import { getAttention, getOverview } from "./overview.ts";
+import { getAttention, getOverview, runAction } from "./overview.ts";
 import { createDraft, deleteWorkflow, duplicateWorkflow, exportWorkflow, getFlow, getGuideAnswers, guidePreview, listWorkflows, publishFlow, putAnswers, putDraft, tryFlow, validateFlow } from "./workflows.ts";
 
 type Call = { url: string; init: RequestInit };
@@ -255,6 +256,78 @@ test("the sample preview's skipped reasons are the server's reason codes", () =>
   const codes = new Set(["nothing_to_do", "plan_failed", "workflow_missing", "unknown"]);
   const fixtures = [...Object.values(PREVIEW)];
   for (const p of fixtures) for (const s of p.skipped) assert.ok(codes.has(s.reason), s.reason);
+});
+
+test("the workers list and one worker are GETs of their paths", async () => {
+  const calls = stub(200, "[]");
+  assert.deepEqual(await getWorkers(), []);
+  assert.equal(calls[0].url, "/api/v2/workers");
+  assert.equal(calls[0].init.method, "GET");
+  stub(200, "{}");
+  await getWorker("local");
+});
+
+test("saving a worker's settings sends PATCH with only the changed fields, and returns the worker", async () => {
+  const calls = stub(200, JSON.stringify({ id: "local", slots: 2 }));
+  const out = await patchWorker("local", { slots: 2, hours: { from: "22:00", to: "06:00" } });
+  assert.equal(calls[0].url, "/api/v2/workers/local");
+  assert.equal(calls[0].init.method, "PATCH");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { slots: 2, hours: { from: "22:00", to: "06:00" } });
+  assert.equal(out.slots, 2);
+});
+
+test("a worker setting the server refuses shows the server's sentence on its field", async () => {
+  stub(400, JSON.stringify({ error: { code: "invalid_setting", message: "Files at once is at least 1.", field: "slots" } }));
+  await assert.rejects(patchWorker("local", { slots: 0 }), (e: unknown) =>
+    e instanceof ApiError && e.code === "invalid_setting" && e.field === "slots" && e.message === "Files at once is at least 1.");
+});
+
+test("worker actions the server has no route for say so, and send nothing", async () => {
+  const cases: [string, () => Promise<unknown>, string][] = [
+    ["pause", () => pauseWorker("local", false), "Pausing a worker isn't connected yet."],
+    ["resume", () => resumeWorker("local"), "Resuming a worker isn't connected yet."],
+    ["remove", () => removeWorker("local"), "Removing a worker isn't connected yet."],
+    ["pairing", () => createPairing(), "Adding a worker isn't connected yet."],
+    ["join wait", () => waitForJoinRequest("p1"), "Adding a worker isn't connected yet."],
+    ["join allow", () => allowJoinRequest("r1"), "Adding a worker isn't connected yet."],
+    ["join deny", () => denyJoinRequest("r1"), "Adding a worker isn't connected yet."],
+    ["folder test", () => testWorkerPath("local", "1"), "Testing a worker's folder isn't connected yet."],
+    ["folder test wait", () => waitForPathTest("local", "1"), "Testing a worker's folder isn't connected yet."],
+    ["encoder test", () => testEncoders("local"), "Testing the encoders isn't connected yet."],
+    ["pause all", () => drainAllWorkers(), "Pausing all workers isn't connected yet."],
+    ["start all", () => startAllWorkers(), "Starting all workers isn't connected yet."],
+  ];
+  for (const [name, call, message] of cases) {
+    const calls = stub(200, "{}");
+    await assert.rejects(call(), { code: "not_yet", message }, name);
+    assert.equal(calls.length, 0, name);
+  }
+});
+
+test("a Needs attention action sends its own method, path and body once, under /api/v2", async () => {
+  const calls = stub(200, '{"line":"Retry started."}');
+  const out = await runAction("POST", "/api/v2/jobs/actions", { action: "retry", ids: ["j1", "j2"] });
+  assert.equal(calls[0].url, "/api/v2/jobs/actions");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { action: "retry", ids: ["j1", "j2"] });
+  assert.deepEqual(out, { line: "Retry started." });
+});
+
+test("an action with no line in its reply shows nothing", async () => {
+  stub(200, "null");
+  assert.deepEqual(await runAction("POST", "/api/v2/jobs/actions", { action: "retry", ids: [] }), {});
+});
+
+test("an action path outside /api/v2 is refused, and nothing is sent", async () => {
+  const calls = stub(200, "{}");
+  await assert.rejects(runAction("POST", "/jobs/actions", {}), (e: unknown) => e instanceof ApiError && e.code === "invalid_request");
+  assert.equal(calls.length, 0);
+});
+
+test("a Needs attention action where every item is refused shows the refusal, not done", async () => {
+  stub(200, JSON.stringify({ done: [], refused: [{ id: "j1", code: "job_busy", message: "Still running." }] }));
+  await assert.rejects(runAction("POST", "/api/v2/jobs/actions", { action: "retry", ids: ["j1"] }), (e: unknown) =>
+    e instanceof ApiError && e.code === "job_busy" && e.message === "Still running.");
 });
 
 test("reconnecting a share says it is not connected yet, and sends nothing", async () => {
