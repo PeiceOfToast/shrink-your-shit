@@ -14,7 +14,8 @@ export function NewWorkflow() {
   const starters = useApi(() => api.getStarters(), []);
   // The Blank card is the page's own (plan 05): the editor with defaults, no starter. The server's starters come first.
   const BLANK: Starter = { id: "blank", kind: "video", name: "Blank", line: "Opens the editor with defaults.", icon: "", guided: false };
-  const videos = [...(starters.data ?? []).filter((s) => s.kind === "video"), BLANK];
+  // Blank joins once the starters have loaded: before, it was the first card and a click on it opened the editor.
+  const videos = starters.data ? [...starters.data.filter((s) => s.kind === "video"), BLANK] : [];
   const [picked, setPicked] = useState<string | null>(null);
   const selected = videos.find((s) => s.id === picked) ?? videos[0] ?? null;
 
