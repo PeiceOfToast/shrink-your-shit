@@ -306,13 +306,30 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
   };
 }
 
-// The Recommended bitrate for a video step, in Mb/s. A set custom value wins only when the level is "custom".
-function bitrateFor(s: Record<string, unknown>): number {
-  const row = ({ "2160": "2160", "1440": "1440", "1080": "1080", "720": "720", "480": "sd" } as Record<string, string>)[String(s.size ?? "1080")] ?? "1080";
-  const format = String(s.format ?? "hevc") as "hevc" | "h264" | "av1";
+// The ladder row a picture-size choice fixes. A size left alone, or a Custom box (which the source is fitted
+// into, so its height follows the file), has none: the plan takes each file's row from its own resolution.
+const ROW_FOR_SIZE: Record<string, string> = { "2160": "2160", "1440": "1440", "1080": "1080", "720": "720", "480": "sd" };
+
+// The one bitrate a video step fixes, in Mb/s, and whether it fixes one: Custom's typed average (the same for
+// every file), or a recommended level at a picture size that is set. Undefined when the plan takes each file's
+// number from its own resolution — the size is left alone or is a Custom box — or when Custom's average is not
+// typed yet.
+function bitrateFor(s: Record<string, unknown>): number | undefined {
   const level = String(s.bitrateLevel ?? "medium");
-  if (level === "custom") return Number(s.avgMbps ?? 0);
-  return LADDER.formats[format][row][level as "low" | "medium" | "high"];
+  if (level === "custom") return s.avgMbps == null ? undefined : Number(s.avgMbps);
+  const row = ROW_FOR_SIZE[String(s.size ?? "")];
+  if (row == null) return undefined;
+  const format = String(s.format ?? "hevc") as "hevc" | "h264" | "av1";
+  return LADDER.formats[format]?.[row]?.[level as "low" | "medium" | "high"];
+}
+
+// The closed Video card's bitrate line, in the server's words (internal/flow/steps/video.go videoSummary): the
+// number when the step fixes one, the rule when each file's resolution decides it (#947).
+function bitrateSummary(v: Record<string, unknown>): string {
+  const label = `${FORMAT_LABEL[String(v.format)]} · ${v.rateControl === "vbr" ? "variable" : "constant"} bitrate`;
+  const n = bitrateFor(v);
+  if (n != null) return `${label} about ${n} Mb/s`;
+  return String(v.bitrateLevel ?? "medium") === "custom" ? label : `${label}, set by each file's resolution`;
 }
 
 // The check (page 07 "Data and API"): the problems, the greyed fields and the closed cards' one-liners.
@@ -370,7 +387,7 @@ export function checkFlow(flow: Flow): FlowCheck {
   }
 
   const videoSummary = v.rateControl
-    ? `${FORMAT_LABEL[String(v.format)]} · ${v.rateControl === "vbr" ? "variable" : "constant"} bitrate about ${bitrateFor(v)} Mb/s`
+    ? bitrateSummary(v)
     : `${FORMAT_LABEL[String(v.format)]} · quality ${v.quality} · graphics card ${v.useGpu ? "automatic" : "off"}`;
   // Flag first, as the server's audio card: Keep every language wins over a list still picked.
   const langs = au.allLanguages !== false ? "every language" : Array.isArray(au.languages) && au.languages.length ? (au.languages as string[]).map(languageName).join(" and ") : "my languages";
