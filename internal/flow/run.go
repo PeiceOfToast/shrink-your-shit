@@ -674,6 +674,51 @@ func (e *engine) writeRaw(r media.Result) {
 	}
 }
 
+// rawLine writes one line to the raw file as it happens, so a step that runs for minutes is not
+// silent in the job's log until ffmpeg exits. A run without a raw file discards it.
+func (e *engine) rawLine(line string) {
+	if e.env.Raw == nil || line == "" {
+		return
+	}
+	fmt.Fprintln(e.env.Raw, line)
+}
+
+// progressLogEvery is how often a running step's progress lands in the job's log. One line every
+// ten seconds fills a long convert's log without burying the step's own lines.
+const progressLogEvery = 10 * time.Second
+
+// progress is the encode run's progress callback: the block goes to the worker as before, and at a
+// sane rate its line also lands in the job's log — a note event the Job log page reads while the
+// job runs, and the raw file.
+func (e *engine) progress() func(media.Progress) {
+	var next time.Time
+	return func(p media.Progress) {
+		if e.env.Progress != nil {
+			e.env.Progress(p)
+		}
+		now := e.env.now()
+		if !next.IsZero() && now.Before(next) {
+			return
+		}
+		next = now.Add(progressLogEvery)
+		line := progressLine(p)
+		e.emit(events.Event{Kind: events.KindNote, Level: events.LevelInfo, Message: line})
+		e.rawLine(line)
+	}
+}
+
+// progressLine is one progress line: how much of the file is encoded, its size so far and the speed.
+func progressLine(p media.Progress) string {
+	line := "Encoded " + p.OutTime.Truncate(time.Second).String()
+	if p.TotalSize > 0 {
+		line += ", " + humanBytes(p.TotalSize)
+	}
+	if p.Speed > 0 {
+		line += ", " + trimFloat(p.Speed) + "x"
+	}
+	return line
+}
+
 // The events. Each one names the job and the file's library and worker, so a log line read on its
 // own still says where it came from.
 
@@ -745,6 +790,8 @@ func (e *engine) stepEvent(kind events.Kind, ref StepRef, name string, index int
 		StepID: ref.ID, StepType: ref.Type, StepName: name, StepIndex: index,
 		DurationMS: dur.Milliseconds(), Data: data,
 	})
+	// The raw file gets the same step lines as they happen, so it reads as the run did.
+	e.rawLine(message)
 }
 
 func (e *engine) decisionEvent(sd StepDecision) {
