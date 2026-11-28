@@ -652,7 +652,6 @@ export interface LogEvent {
   jobId: string | null;
   libraryId: string | null;
   workerId: string | null;
-  // On an error or a failed run: what happens now or what the person can do.
   // Repeats folded by the server; count is every time this line happened.
   repeat?: { count: number; firstAt: string; lastAt: string };
 }
@@ -705,3 +704,4 @@ export interface LogParams {
 
 // The body of any refusal (4xx/5xx): http.ts turns it into an ApiError.
 export type ErrorReply = { error: { code: string; message: string; field?: string } };
+

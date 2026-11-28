@@ -1,5 +1,6 @@
 // Shared by the Job log (page 03) and the System log (page 12): the level words, copying and saving text.
-import type { JobStep, LogCounts, LogEvent, LogLine, LogPage, LogStep } from "../api/types.ts";
+import type { JobStep, LogCounts, LogEvent, LogLine, LogPage, LogParams, LogStep } from "../api/types.ts";
+import { clock } from "../format/time.ts";
 
 export type LogLevelName = "info" | "warn" | "error" | "detail";
 
@@ -139,3 +140,24 @@ export function startCountReads(
   };
 }
 
+// A line the live stream adds is shown only if it matches the filters on screen (the same rules as the server's filter).
+export function matches(e: LogEvent, p: LogParams): boolean {
+  if (e.level === "debug" && !p.detail) return false;
+  if (p.since != null && e.seq <= p.since) return false;
+  if (p.level && e.level !== p.level) return false;
+  if (p.source && e.source !== p.source) return false;
+  if (p.library && e.libraryId !== p.library) return false;
+  if (p.worker && e.workerId !== p.worker) return false;
+  if (p.q && !e.message.toLowerCase().includes(p.q.toLowerCase())) return false;
+  const t = Date.parse(e.ts);
+  if (p.from && t < Date.parse(p.from)) return false;
+  if (p.to && t > Date.parse(p.to)) return false;
+  return true;
+}
+
+// When a folded line happened: one time when the first and last are in the same minute ("at 19:46"), else a range.
+export function repeatWhen(firstAt: string, lastAt: string): string {
+  const a = clock(firstAt);
+  const b = clock(lastAt);
+  return a === b ? `at ${a}` : `${a} to ${b}`;
+}
