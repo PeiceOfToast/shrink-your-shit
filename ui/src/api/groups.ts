@@ -10,6 +10,7 @@ export const REAL = {
   overview: true,
   settings: true,
   trash: true,
+  workers: true,
 } as const;
 
 export type Group = keyof typeof REAL;
