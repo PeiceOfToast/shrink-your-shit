@@ -29,6 +29,8 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/share/helper"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/ui"
@@ -44,12 +46,16 @@ func main() {
 		fmt.Println("syp", version)
 		return
 	}
+	// The root helper is the same binary, run as root by syp-mount.service (S3-7).
+	if len(os.Args) >= 2 && os.Args[1] == "helper" {
+		os.Exit(helper.Main(os.Args[2:]))
+	}
 	fs := flag.NewFlagSet("syp", flag.ContinueOnError)
 	dataDir := fs.String("data", "", "the data folder (required)")
 	listen := fs.String("listen", "127.0.0.1:8484", "the address to serve on")
 	ffmpegDir := fs.String("ffmpeg", "", "the folder with ffmpeg and ffprobe (default: $SYP_FFMPEG_DIR, then PATH)")
 	if err := fs.Parse(os.Args[1:]); err != nil || *dataDir == "" {
-		fmt.Fprintln(os.Stderr, "usage: syp version | syp -data <dir> [-listen <addr>] [-ffmpeg <dir>]")
+		fmt.Fprintln(os.Stderr, "usage: syp version | syp helper [-socket <path>] | syp -data <dir> [-listen <addr>] [-ffmpeg <dir>]")
 		os.Exit(2)
 	}
 	dir := *ffmpegDir
@@ -271,6 +277,9 @@ func run(dataDir, listen string) error {
 		Doctor:   doctor,
 		// Try on one file (S2-5): the same engine as a job, with its own events that answer the
 		// page rather than going to the log.
+		// Shares (stage 3 item 7): the root helper's socket decides whether this computer mounts
+		// shares itself or the person does; GET /shares tells the page which.
+		Shares: shareService(share.Open(db, access), helper.SocketPath),
 		Try: func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error) {
 			// A sample is a real copy of the video (a 4K minute can be hundreds of MB), so it goes
 			// in the app's own data folder rather than the system temp, which is often a small
@@ -500,14 +509,7 @@ func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, 
 			if err != nil {
 				return false, "workflow_missing"
 			}
-			decisions, _, err := flow.PlanFile(rev, info, flow.Env{})
-			if err != nil {
-				return false, "plan_failed"
-			}
-			if !decisions.Work() {
-				return false, "nothing_to_do"
-			}
-			return true, ""
+			return flow.DecideFile(rev, info)
 		},
 		Enqueue: func(ctx context.Context, lib library.Library, f library.File) error {
 			if lib.WorkflowID == nil {
