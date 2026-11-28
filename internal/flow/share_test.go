@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -129,6 +130,42 @@ func TestShareGoneBeforeReplaceKeepsTheOriginal(t *testing.T) {
 	}
 	if got := sum(t, src); got != before {
 		t.Error("the original changed; the check must run before the first destructive move")
+	}
+}
+
+// TestShareGoneDuringTheEncodeWaitsNotFails: the staging folder sits beside its destination, so for
+// a share library the encoder writes onto the share. A share pulled while the encoder runs breaks
+// the steps after it (the result probe, the size stat), which would fail the file for the share's
+// fault. The run asks the share again as soon as the encode ends, so the job waits and the original
+// is untouched — the same requeue a share that is down before the run gets (risk 1).
+func TestShareGoneDuringTheEncodeWaitsNotFails(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	before := sum(t, src)
+	m := &fake.Media{
+		Probes: map[string]media.Info{src: info},
+		Runs:   []fake.RunScript{{Err: errors.New("input/output error")}},
+	}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	rp := &fakeReplacer{}
+	env := newEnv(m, sf, &recorder{}, replaceFlow(t), nil)
+	env.Replacer = rp
+	var asked int
+	env.ShareDown = func(context.Context, string) bool {
+		asked++
+		return asked > 1 // up at the start, gone while the encoder runs
+	}
+
+	in := runInput(t, root, src)
+	in.OnShare, in.SharePoint = true, root
+	res := flow.Run(context.Background(), in, env)
+	if res.Outcome != flow.OutcomeRequeue || res.Reason != flow.ReasonShareDropped {
+		t.Fatalf("result = %+v, want requeue %s", res, flow.ReasonShareDropped)
+	}
+	if rp.called {
+		t.Error("the original was swapped over a dropped share")
+	}
+	if got := sum(t, src); got != before {
+		t.Error("the original changed; a file whose share went must wait, not fail")
 	}
 }
 
