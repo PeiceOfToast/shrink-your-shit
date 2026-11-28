@@ -224,6 +224,13 @@ func TestShareFolderSwappedForALinkMarksNothingGone(t *testing.T) {
 	if after.SharePaused || after.ShareDownAt != nil {
 		t.Errorf("library = %+v, want no share pause: the share answered, only its folder is refused", after)
 	}
+	// The refusal is a scan line like every other (dev-review of #955): it must name the library source,
+	// or the System log shows it blank and no filter finds it.
+	refusal := st.events.ofKind(events.KindError)
+	if len(refusal) != 1 || refusal[0].Source != "library" ||
+		!strings.Contains(refusal[0].Message, "not a folder inside the share any more") {
+		t.Errorf("refusal events = %+v, want one naming the refused folder with the library source", refusal)
+	}
 }
 
 // TestShareBackClearsTheStalePause: a scan that finds the point answering again clears a pause an
