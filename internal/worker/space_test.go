@@ -5,7 +5,9 @@ package worker
 import (
 	"context"
 	"database/sql"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/fsx"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -81,6 +83,12 @@ func TestAJobWaitsBelowTheLimitAndStartsAboveIt(t *testing.T) {
 	}
 	if n := countCode(rec, "space.waiting"); n != 1 {
 		t.Errorf("space.waiting logged %d times, want once", n)
+	}
+	// The wait line names the disk in the health check's words (fsx.OnLibraryDisk), so the page and the log agree.
+	for _, e := range rec.all() {
+		if e.Code == "space.waiting" && !strings.Contains(e.Message, "free "+fsx.OnLibraryDisk+";") {
+			t.Errorf("space.waiting message = %q, want it to name the disk as %q", e.Message, fsx.OnLibraryDisk)
+		}
 	}
 
 	// The limit is the setting: 3 GB lets 4 GB start the job.
