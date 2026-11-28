@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
 import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
-import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview } from "./libraries.ts";
+import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, reconnectShare } from "./libraries.ts";
 import { PREVIEW } from "../fixtures/libraries.ts";
 import { getSettings, patchSettings } from "./settings.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
@@ -255,4 +255,10 @@ test("the sample preview's skipped reasons are the server's reason codes", () =>
   const codes = new Set(["nothing_to_do", "plan_failed", "workflow_missing", "unknown"]);
   const fixtures = [...Object.values(PREVIEW)];
   for (const p of fixtures) for (const s of p.skipped) assert.ok(codes.has(s.reason), s.reason);
+});
+
+test("reconnecting a share says it is not connected yet, and sends nothing", async () => {
+  const calls = stub(200, "{}");
+  await assert.rejects(reconnectShare("1"), { code: "not_yet", message: "Reconnecting a share isn't connected yet." });
+  assert.equal(calls.length, 0);
 });
