@@ -1,5 +1,6 @@
-// Real client, workers group (contract section 1): the list, one worker, and its own settings (PATCH). The server has no
-// route yet for pausing, removing, pairing or testing a worker, so those answer with a plain sentence and send nothing.
+// Real client, workers group (contract section 1): the list, one worker, its own settings (PATCH), and the pause, resume
+// and all-workers calls. The server has no route yet for removing, pairing or testing a worker, so those answer with a
+// plain sentence and send nothing.
 import type * as mock from "../mock.ts";
 import { request, type Out } from "../http.ts";
 import { ApiError } from "../errors.ts";
@@ -12,8 +13,11 @@ export const getWorker: typeof mock.getWorker = (id) =>
 export const patchWorker: typeof mock.patchWorker = (id, patch) =>
   request<Out<typeof mock.patchWorker>>("PATCH", `/workers/${encodeURIComponent(id)}`, patch);
 
-export const pauseWorker: typeof mock.pauseWorker = () => notYet("Pausing a worker isn't connected yet.");
-export const resumeWorker: typeof mock.resumeWorker = () => notYet("Resuming a worker isn't connected yet.");
+// Pause: finish true lets the file it is on finish first ("Finish them"); false stops it now ("Stop now").
+export const pauseWorker: typeof mock.pauseWorker = (id, finish) =>
+  request<Out<typeof mock.pauseWorker>>("POST", `/workers/${encodeURIComponent(id)}/pause`, { finish });
+export const resumeWorker: typeof mock.resumeWorker = (id) =>
+  request<Out<typeof mock.resumeWorker>>("POST", `/workers/${encodeURIComponent(id)}/resume`);
 export const removeWorker: typeof mock.removeWorker = () => notYet("Removing a worker isn't connected yet.");
 export const createPairing: typeof mock.createPairing = () => notYet("Adding a worker isn't connected yet.");
 export const waitForJoinRequest: typeof mock.waitForJoinRequest = () => notYet("Adding a worker isn't connected yet.");
@@ -22,5 +26,7 @@ export const denyJoinRequest: typeof mock.denyJoinRequest = () => notYet("Adding
 export const testWorkerPath: typeof mock.testWorkerPath = () => notYet("Testing a worker's folder isn't connected yet.");
 export const waitForPathTest: typeof mock.waitForPathTest = () => notYet("Testing a worker's folder isn't connected yet.");
 export const testEncoders: typeof mock.testEncoders = () => notYet("Testing the encoders isn't connected yet.");
-export const drainAllWorkers: typeof mock.drainAllWorkers = () => notYet("Pausing all workers isn't connected yet.");
-export const startAllWorkers: typeof mock.startAllWorkers = () => notYet("Starting all workers isn't connected yet.");
+export const drainAllWorkers: typeof mock.drainAllWorkers = () =>
+  request<Out<typeof mock.drainAllWorkers>>("POST", "/workers/all/drain");
+export const startAllWorkers: typeof mock.startAllWorkers = () =>
+  request<Out<typeof mock.startAllWorkers>>("POST", "/workers/all/start");
