@@ -94,6 +94,14 @@ func matches(path string, id Ident) bool {
 	return got.Size == id.Size && got.MTime == id.MTime && got.Hash == id.Hash
 }
 
+// sameContent reports whether got holds the same bytes as id: the same size and sample hash. The time is
+// left out on purpose. A share's client keeps the timestamp it set when the file was written, then reads
+// the server's own value back when the file is renamed, so a rename moves the mtime by a few milliseconds
+// without the file changing. The new file at its name is checked by what it holds, not by its time.
+func sameContent(got, id Ident) bool {
+	return got.Size == id.Size && got.Hash == id.Hash
+}
+
 // unchanged is the L-SAFE-5 check at swap time: the same file (identity), size, mtime and change time, with the
 // hard-link skip. A file that changed is kept, and nothing is swapped.
 func unchanged(path string, want Ident) error {
