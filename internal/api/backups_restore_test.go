@@ -464,3 +464,27 @@ func hasBackup(list []struct {
 	}
 	return false
 }
+
+// A keep count that cannot be read after a restore has committed is a warning on the success, not a 500 that reads as
+// "the restore failed": the set-up is already the backup's.
+func TestRestoreSucceedsWhenTheKeepCountFailsAfterwards(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	setServerName(t, e, cookie, "Den")
+	id := makeBackup(t, e, cookie)
+	setServerName(t, e, cookie, "Live")
+	pid := previewKept(t, e, cookie, id)
+	e.srv.keepCountErr = errors.New("settings are unreadable")
+	defer func() { e.srv.keepCountErr = nil }()
+	rec := applyPreview(e, cookie, pid)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("apply = %d %s, want 200 with a warning: the restore already happened", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), "keep count could not be read") {
+		t.Errorf("apply body %s does not carry the keep-count warning", rec.Body)
+	}
+	set := e.do(http.MethodGet, "/api/v2/settings", "", withSession(cookie), false)
+	if !strings.Contains(set.Body.String(), `"serverName":"Den"`) {
+		t.Errorf("server name after the restore = not Den: %s", set.Body)
+	}
+}

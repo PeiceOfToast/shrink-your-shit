@@ -261,3 +261,44 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return raw
 }
+
+// A workflow the person deleted (deleted_at set) is not something the restore kept: it is left out of the kept list.
+func TestKeptListLeavesOutDeletedWorkflows(t *testing.T) {
+	db := openRestoreStore(t)
+	b, err := db.MakeBackup("manual", "1", restoreAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two workflows the backup lacks: one live (kept, listed) and one the person deleted (not listed).
+	if err := db.Tx(context.Background(), func(tx *sql.Tx) error {
+		for _, row := range []struct {
+			id      int
+			name    string
+			deleted any
+		}{{7, "Live one", nil}, {8, "Deleted one", restoreAt.UnixMilli()}} {
+			if _, err := tx.Exec(`INSERT INTO workflows (id, name, created_at, updated_at, deleted_at) VALUES (?, ?, 1, 1, ?)`,
+				row.id, row.name, row.deleted); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := db.RestoreSetUp(context.Background(), filepath.Join(db.BackupFolder(), b.ID+".db"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, k := range rep.KeptNotInBackup {
+		if k.Type == "workflow" {
+			listed[k.Name] = true
+		}
+	}
+	if !listed["Live one"] {
+		t.Errorf("kept workflows = %+v, want the live workflow listed", rep.KeptNotInBackup)
+	}
+	if listed["Deleted one"] {
+		t.Errorf("kept workflows = %+v; a deleted workflow must not be listed as kept", rep.KeptNotInBackup)
+	}
+}

@@ -159,6 +159,8 @@ type Server struct {
 	// beforeRestore is called in an apply after the early running-jobs check and before the restore. nil in production;
 	// a test sets it to start a job in that gap.
 	beforeRestore func()
+	// keepCountErr, when set, is what the keep count read answers in a test; nil in production.
+	keepCountErr error
 }
 
 // New makes a server that answers 503 starting until Ready is called.

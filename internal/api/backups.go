@@ -58,6 +58,9 @@ func backupItemOf(b store.Backup) backupItem {
 
 // keepCount is how many backups are kept (page 11's backupKeep, 1 to 50).
 func (s *Server) keepCount(r *http.Request, rs *Deps) (int, error) {
+	if s.keepCountErr != nil {
+		return 0, s.keepCountErr
+	}
 	doc, err := settings.Load(r.Context(), rs.DB, s.settingsOptions(rs))
 	if err != nil {
 		return 0, err
