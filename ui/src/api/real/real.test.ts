@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
 import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
-import { getLibraries, createLibrary, patchLibrary, deleteLibrary } from "./libraries.ts";
+import { getLibraries, createLibrary, patchLibrary, deleteLibrary, reconnectShare } from "./libraries.ts";
 import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, createPairing, waitForJoinRequest, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
 import { getSettings, patchSettings } from "./settings.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
@@ -284,4 +284,10 @@ test("worker actions the server has no route for say so, and send nothing", asyn
     await assert.rejects(call(), { code: "not_yet", message }, name);
     assert.equal(calls.length, 0, name);
   }
+});
+
+test("reconnecting a share says it is not connected yet, and sends nothing", async () => {
+  const calls = stub(200, "{}");
+  await assert.rejects(reconnectShare("1"), { code: "not_yet", message: "Reconnecting a share isn't connected yet." });
+  assert.equal(calls.length, 0);
 });
