@@ -151,7 +151,7 @@ func writeFolderProblem(w http.ResponseWriter, err error) {
 	}
 }
 
-// checkBody is "Check this folder": a folder on this computer, or a share (not in stage 1).
+// checkBody is "Check this folder": a folder on this computer, or a share's folder.
 type checkBody struct {
 	Path    string `json:"path"`
 	ShareID string `json:"shareId"`
@@ -170,29 +170,43 @@ type folderProblem struct {
 }
 
 func (s *Server) checkLibraryFolder(w http.ResponseWriter, r *http.Request) {
-	rs := s.ready.Load()
 	var body checkBody
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.ShareID != "" {
-		writeError(w, http.StatusBadRequest, "invalid_request", "Shares aren't available yet. Choose a folder on this computer.", "shareId", 0)
+	if strings.TrimSpace(body.ShareID) != "" {
+		// A share is checked at the folder Add would use: the helper mounts it (a share this computer
+		// cannot mount says why), and the share's own subfolder must still be a real folder inside the
+		// mount and this share's own, not its neighbour's (#922).
+		var name, path string
+		if _, ok := s.libraryShare(w, r, body.ShareID, &name, &path); !ok {
+			return
+		}
+		s.writeFolderCheck(w, r, path, "shareId")
 		return
 	}
 	if strings.TrimSpace(body.Path) == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "Pick the folder with the videos.", "path", 0)
 		return
 	}
-	check, err := rs.Catalog.CheckFolder(r.Context(), body.Path)
+	s.writeFolderCheck(w, r, body.Path, "path")
+}
+
+// writeFolderCheck answers "Check this folder" for a folder on this computer or a share's point: the
+// videos it holds and what Add would refuse. field names the form input the page sent, so an answer
+// points at the field that was filled in.
+func (s *Server) writeFolderCheck(w http.ResponseWriter, r *http.Request, path, field string) {
+	rs := s.ready.Load()
+	check, err := rs.Catalog.CheckFolder(r.Context(), path)
 	if err != nil {
 		var pathErr *library.PathError
 		switch {
 		case errors.Is(err, library.ErrMissing):
-			writeError(w, http.StatusNotFound, "not_found", "That folder isn't there.", "path", 0)
+			writeError(w, http.StatusNotFound, "not_found", "That folder isn't there.", field, 0)
 		case errors.As(err, &pathErr):
-			writeError(w, http.StatusBadRequest, "invalid_request", pathErr.Error(), "path", 0)
+			writeError(w, http.StatusBadRequest, "invalid_request", pathErr.Error(), field, 0)
 		case errors.Is(err, library.ErrPathAlreadyWatched):
-			writeError(w, http.StatusBadRequest, "invalid_request", "Another library already watches this folder. Choose a different folder.", "path", 0)
+			writeError(w, http.StatusBadRequest, "invalid_request", "Another library already watches this folder. Choose a different folder.", field, 0)
 		default:
 			internalError(w)
 		}

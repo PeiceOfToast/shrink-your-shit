@@ -11,6 +11,7 @@ import { Appearance } from "./Appearance.tsx";
 import { General } from "./General.tsx";
 import { Trash } from "./Trash.tsx";
 import { Health } from "./Health.tsx";
+import { Shares } from "./Shares.tsx";
 import { Notifications } from "./Notifications.tsx";
 import { Processing } from "./Processing.tsx";
 
@@ -20,6 +21,7 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "processing", label: "Processing" },
   { key: "trash", label: "Trash" },
   { key: "connections", label: "Connections" },
+  { key: "shares", label: "Network shares" },
   { key: "notifications", label: "Notifications" },
   { key: "backup", label: "Backup" },
   { key: "health", label: "Health check" },
@@ -33,17 +35,11 @@ function Body({ section, onDoctor }: { section: SettingsSection; onDoctor: (d: D
     case "processing": return <Processing />;
     case "trash": return <Trash />;
     case "connections": return <><SampleBanner /><Connections /></>;
+    case "shares": return <><SampleBanner group="libraries" /><Shares /></>;
     case "notifications": return <><SampleBanner /><Notifications /></>;
     case "backup": return <><SampleBanner /><Backup /></>;
     case "health": return <><SampleBanner group="settings" text="these checks are made up. The health check isn't connected yet." /><Health onDoctor={onDoctor} /></>;
-    // Token and password changes have no server route yet; a made-up token would read as real.
-    case "access":
-      return sampleOnly() ? (
-        <>
-          <h2 className="set-title">Access</h2>
-          <p className="muted">Not built yet. Changing the password and the access token come in a later batch.</p>
-        </>
-      ) : <Access />;
+    case "access": return <><SampleBanner group="access" /><Access /></>;
   }
 }
 

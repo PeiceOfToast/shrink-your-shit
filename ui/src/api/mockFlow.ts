@@ -306,13 +306,21 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
   };
 }
 
-// The Recommended bitrate for a video step, in Mb/s. A set custom value wins only when the level is "custom".
-function bitrateFor(s: Record<string, unknown>): number {
-  const row = ({ "2160": "2160", "1440": "1440", "1080": "1080", "720": "720", "480": "sd" } as Record<string, string>)[String(s.size ?? "1080")] ?? "1080";
-  const format = String(s.format ?? "hevc") as "hevc" | "h264" | "av1";
-  const level = String(s.bitrateLevel ?? "medium");
-  if (level === "custom") return Number(s.avgMbps ?? 0);
-  return LADDER.formats[format][row][level as "low" | "medium" | "high"];
+// The bitrate the person typed on a video step, in Mb/s: Custom's average only. Every recommended level is the
+// ladder, whose number the plan takes from each file's own resolution (raised for HDR and 48 fps+), so it is not
+// one number the card can name (#947).
+function typedBitrate(s: Record<string, unknown>): number | undefined {
+  if (String(s.bitrateLevel ?? "medium") !== "custom" || s.avgMbps == null) return undefined;
+  return Number(s.avgMbps);
+}
+
+// The closed Video card's bitrate line, in the server's words (internal/flow/steps/video.go videoSummary): the
+// typed number when there is one, the rule for every recommended level (#947).
+function bitrateSummary(v: Record<string, unknown>): string {
+  const label = `${FORMAT_LABEL[String(v.format)]} · ${v.rateControl === "vbr" ? "variable" : "constant"} bitrate`;
+  const n = typedBitrate(v);
+  if (n != null) return `${label} about ${n} Mb/s`;
+  return String(v.bitrateLevel ?? "medium") === "custom" ? label : `${label}, set by each file's resolution`;
 }
 
 // The check (page 07 "Data and API"): the problems, the greyed fields and the closed cards' one-liners.
@@ -370,7 +378,7 @@ export function checkFlow(flow: Flow): FlowCheck {
   }
 
   const videoSummary = v.rateControl
-    ? `${FORMAT_LABEL[String(v.format)]} · ${v.rateControl === "vbr" ? "variable" : "constant"} bitrate about ${bitrateFor(v)} Mb/s`
+    ? bitrateSummary(v)
     : `${FORMAT_LABEL[String(v.format)]} · quality ${v.quality} · graphics card ${v.useGpu ? "automatic" : "off"}`;
   // Flag first, as the server's audio card: Keep every language wins over a list still picked.
   const langs = au.allLanguages !== false ? "every language" : Array.isArray(au.languages) && au.languages.length ? (au.languages as string[]).map(languageName).join(" and ") : "my languages";
@@ -559,15 +567,19 @@ export function linesFor(flow: Flow | undefined, keepDays: number): WorkflowLine
       parts.push("Keeps the audio as it is.");
     } else {
       const label = CODEC_LABEL[codec] ?? codec;
-      // A layout, a sample rate or loudness evening forces the conversion; then the "except" clause is left out.
-      const forced = au.loudnorm === true || au.sampleRate != null || (!!au.channels && au.channels !== "source");
-      parts.push(forced
+      // The server's three sentences (sentences.go): loudness evening converts every track; a channel layout or a sample
+      // rate converts a track only when it differs from the track's own; otherwise the plain "except" clause.
+      const except = `except tracks already in ${label} and lossy tracks already at or below the target bitrate`;
+      const layoutOrRate = au.sampleRate != null || (!!au.channels && au.channels !== "source");
+      parts.push(au.loudnorm === true
         ? `Converts audio to ${label}.`
-        : `Converts audio to ${label}, except tracks already in ${label} and lossy tracks already at or below the target bitrate.`);
+        : layoutOrRate
+          ? `Converts audio to ${label}, ${except}; a channel layout or sample rate that differs from a track converts that track.`
+          : `Converts audio to ${label}, ${except}.`);
     }
   }
   const leaves = [`Leaves the video alone when it is already in ${fmt}.`];
-  if (v.hdr === "skip") leaves.push("Leaves HDR files alone.");
+  if (v.hdr === "skip") leaves.push("Leaves the video in HDR files alone.");
   const where = String(sv.where);
   const original = where === "replace"
     ? (keepDays < 0 ? "" : `The original goes to the trash for ${keepDays === 1 ? "1 day" : `${keepDays} days`}.`)

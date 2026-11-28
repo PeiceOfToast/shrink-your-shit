@@ -629,9 +629,14 @@ func TestPatchLibrarySettingTheWorkflowLogsTheQueueCount(t *testing.T) {
 
 // TestDeleteLibraryCancelsWaitingAndLeavesTheRunning: Remove cancels what has not started, lets the
 // running file finish, and touches no file on disk (page 09).
-func TestDeleteLibraryCancelsWaitingAndLeavesTheRunning(t *testing.T) {
+// TestDeleteLibraryCancelsWaitingAndStopsTheRunning: removing a library cancels its waiting and retrying jobs, and
+// stops its running file the way a person's cancel does: the job ends cancelled, and its run is stopped.
+func TestDeleteLibraryCancelsWaitingAndStopsTheRunning(t *testing.T) {
 	ctx := context.Background()
-	e := newEnv(t, true)
+	e := newEnv(t, false)
+	var stopped []int64
+	e.stopJob = func(id int64) { stopped = append(stopped, id) }
+	e.ready()
 	cookie := e.setup()
 	clips := t.TempDir()
 	lib := mustAddLibraryWithWorkflow(t, e, 1, 1, clips)
@@ -667,8 +672,11 @@ func TestDeleteLibraryCancelsWaitingAndLeavesTheRunning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if running.State != jobs.Running {
-		t.Fatalf("running job after remove = %s, want running", running.State)
+	if running.State != jobs.Cancelled {
+		t.Fatalf("running job after remove = %s, want cancelled (not failed)", running.State)
+	}
+	if len(stopped) != 1 || stopped[0] != claimed.ID {
+		t.Fatalf("stopped runs = %v, want [%d]: the removal stops the running file", stopped, claimed.ID)
 	}
 	for _, id := range ids {
 		if id == claimed.ID {

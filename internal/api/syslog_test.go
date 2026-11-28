@@ -251,25 +251,59 @@ func TestLogSourceNamesMatchTheFilter(t *testing.T) {
 	}
 }
 
+// The filter offers a name only once its source has a line: ui-shop's review of #907 found Health check
+// offered with no stored "health" behind it, so it answered nothing.
 func TestLogSources(t *testing.T) {
+	const fixed = "Scanner|Web|Updates|Notifications"
+	cases := []struct {
+		name string
+		seed []events.Event
+		want string
+	}{
+		{"nothing logged", nil, fixed},
+		{"a health line", []events.Event{{Source: "health", Message: "Health check passed."}}, fixed + "|Health check"},
+		{"a graphics card line", []events.Event{{Source: "hw", Message: "hevc paused for 60 min."}}, fixed + "|Graphics card"},
+		{"both", []events.Event{
+			{Source: "health", Message: "Health check passed."},
+			{Source: "hw", Message: "hevc paused for 60 min."},
+		}, fixed + "|Health check|Graphics card"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t, true)
+			seedLog(t, e, tc.seed...)
+			rec := e.do("GET", "/api/v2/log/sources", "", logHeaders(), false)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET sources = %d", rec.Code)
+			}
+			var list []string
+			if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(list, "|"); got != tc.want {
+				t.Errorf("sources = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Health and the graphics card show as their page names, and each display name's filter finds the stored
+// source behind it: the review's defect was "Health check" offered while ?source=Health check answered [].
+func TestLogHealthAndGraphicsSourceNamesMatchTheFilter(t *testing.T) {
 	e := newEnv(t, true)
-	seedLog(t, e)
-	rec := e.do("GET", "/api/v2/log/sources", "", logHeaders(), false)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET sources = %d", rec.Code)
+	seedLog(t, e,
+		events.Event{Source: "health", Level: events.LevelInfo, Message: "Health check passed.", TS: logT0},
+		events.Event{Source: "hw", Level: events.LevelWarn, Message: "hevc paused for 60 min.", TS: logT0.Add(time.Minute)},
+	)
+	got := getLog(t, e, "/api/v2/log")
+	if len(got.Items) != 2 || got.Items[0].Source != "Health check" || got.Items[1].Source != "Graphics card" {
+		t.Fatalf("items = %+v, want the health line as Health check and the hw line as Graphics card", got.Items)
 	}
-	var list []string
-	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
-		t.Fatal(err)
+	if m := messages(getLog(t, e, "/api/v2/log?source=Health%20check")); strings.Join(m, "|") != "Health check passed." {
+		t.Errorf("source=Health check = %v, want the health line", m)
 	}
-	have := map[string]bool{}
-	for _, s := range list {
-		have[s] = true
-	}
-	for _, want := range []string{"Scanner", "Web", "Updates", "Notifications", "Health check"} {
-		if !have[want] {
-			t.Errorf("sources = %v, missing %s", list, want)
-		}
+	if m := messages(getLog(t, e, "/api/v2/log?source=Graphics%20card")); strings.Join(m, "|") != "hevc paused for 60 min." {
+		t.Errorf("source=Graphics card = %v, want the hw line", m)
 	}
 }
 

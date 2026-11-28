@@ -1,14 +1,18 @@
 // The real client's request paths and bodies, with a stubbed fetch (no server). Every call carries X-SYP: 1 and same-origin.
 import assert from "node:assert/strict";
+import { mock, test } from "node:test";
 import { readFileSync } from "node:fs";
-import { test } from "node:test";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
 import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
-import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, reconnectShare } from "./libraries.ts";
+import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, testShare, createShare, reconnectShare, getShares, deleteShare } from "./libraries.ts";
+import { getLog, getLogSources, getLogDownload, markLogSeen, subscribeAppEvents } from "./log.ts";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PREVIEW } from "../fixtures/libraries.ts";
 import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, createPairing, waitForJoinRequest, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
 import { getSettings, patchSettings, getDoctor, runHealthFix } from "./settings.ts";
+import { changePassword, getToken, rotateToken } from "./access.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
 import { getAttention, getOverview, runAction } from "./overview.ts";
 import { createDraft, deleteWorkflow, duplicateWorkflow, exportWorkflow, getFlow, getGuideAnswers, guidePreview, listWorkflows, publishFlow, putAnswers, putDraft, tryFlow, validateFlow } from "./workflows.ts";
@@ -242,6 +246,197 @@ test("removing a library sends DELETE and returns ok", async () => {
   assert.equal(calls[0].init.method, "DELETE");
 });
 
+// Settings > Access against the server: the password (204), the token (get and rotate), with the goldens' bodies.
+const accessGolden = (name: string) => JSON.parse(readFileSync(new URL(`../../../../internal/api/testdata/contract/${name}`, import.meta.url), "utf8"));
+
+test("changing the password posts it and expects a 204 with nothing back", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  assert.equal(await changePassword("correct horse battery"), null);
+  assert.equal(calls[0].url, "/api/v2/access/password");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { password: "correct horse battery" });
+});
+
+test("a password the server refuses shows its sentence on the password field", async () => {
+  stub(400, JSON.stringify({ error: { code: "password_too_short", message: "Use at least 8 characters.", field: "password" } }));
+  await assert.rejects(changePassword("short"), (e: unknown) =>
+    e instanceof ApiError && e.code === "password_too_short" && e.field === "password" && e.message === "Use at least 8 characters.");
+});
+
+test("the access token is read from its path, and has the golden's shape", async () => {
+  const golden = accessGolden("access-token.json");
+  const calls = stub(200, JSON.stringify(golden.body));
+  const out = await getToken();
+  assert.equal(calls[0].url, "/api/v2/access/token");
+  assert.equal(calls[0].init.method, "GET");
+  assert.deepEqual(Object.keys(out), Object.keys(golden.body));
+});
+
+test("no token yet is the server's no_token refusal", async () => {
+  stub(404, JSON.stringify({ error: { code: "no_token", message: "There is no access token yet." } }));
+  await assert.rejects(getToken(), (e: unknown) => e instanceof ApiError && e.code === "no_token");
+});
+
+test("rotating the token posts to its path and answers the new token", async () => {
+  const golden = accessGolden("access-token-rotate.json");
+  const calls = stub(200, JSON.stringify(golden.body));
+  const out = await rotateToken();
+  assert.equal(calls[0].url, "/api/v2/access/token/rotate");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(Object.keys(out), Object.keys(golden.body));
+});
+
+// The System log: the request's parameters and paths, and the replies (the goldens' bodies, read from the contract testdata).
+const golden = (name: string) => JSON.parse(readFileSync(new URL(`../../../../internal/api/testdata/contract/${name}`, import.meta.url), "utf8")).body;
+
+test("the log page sends its filters as the server reads them: level, source by display name, before, limit", async () => {
+  const calls = stub(200, JSON.stringify(golden("log.json")));
+  const page = await getLog({ level: "warn", source: "Web", before: 12, limit: 20 });
+  assert.equal(calls[0].url, "/api/v2/log?level=warn&source=Web&before=12&limit=20");
+  assert.equal(calls[0].init.method, "GET");
+  assert.deepEqual(page, golden("log.json"));
+});
+
+test("debug lines go out as detail=1, never detail=true (the server refuses true with a 400)", async () => {
+  const on = stub(200, JSON.stringify(golden("log.json")));
+  await getLog({ limit: 1, detail: true });
+  assert.equal(on[0].url, "/api/v2/log?limit=1&detail=1");
+  const off = stub(200, JSON.stringify(golden("log.json")));
+  await getLog({ limit: 1, detail: false });
+  assert.equal(off[0].url, "/api/v2/log?limit=1");
+});
+
+test("the log page with no filters asks for the bare path", async () => {
+  const calls = stub(200, JSON.stringify(golden("log.json")));
+  await getLog();
+  assert.equal(calls[0].url, "/api/v2/log");
+});
+
+test("the log's sources are the names the server lists", async () => {
+  const calls = stub(200, JSON.stringify(golden("log-sources.json")));
+  assert.deepEqual(await getLogSources(), golden("log-sources.json"));
+  assert.equal(calls[0].url, "/api/v2/log/sources");
+});
+
+test("the log download is the plain text the server sends, with the same filters", async () => {
+  const calls = stub(200, "2026-11-28 06:00 scan started\n", "text/plain");
+  assert.equal(await getLogDownload({ level: "error" }), "2026-11-28 06:00 scan started\n");
+  assert.equal(calls[0].url, "/api/v2/log/download?level=error");
+});
+
+test("marking the log seen posts the seq and answers the seen seq, as the golden does", async () => {
+  const calls = stub(200, JSON.stringify(golden("log-seen.json")));
+  const out = await markLogSeen(3);
+  assert.equal(calls[0].url, "/api/v2/log/seen");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { seq: 3 });
+  assert.deepEqual(out, golden("log-seen.json"));
+});
+
+// Follow: the page polls the log every 4 s (fake timers here). Lines are oldest first; the first poll only remembers.
+const logItem = (seq: number) => ({ seq, ts: "2026-11-28T07:30:00Z", level: "info", kind: "note", source: "Web", message: `line ${seq}`, jobId: null, libraryId: null, workerId: null });
+const logPage = (seqs: number[]) => JSON.stringify({ counts: { info: seqs.length, warn: 0, error: 0 }, items: seqs.map(logItem) });
+const settle = async () => {
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+};
+
+test("Follow: the first poll remembers the newest line, later polls emit only newer lines in order, and unsubscribing stops the polling", async () => {
+  const replies = [logPage([1, 2, 3]), logPage([1, 2, 3, 5, 4])];
+  const calls: string[] = [];
+  globalThis.fetch = (async (url: string) => {
+    calls.push(url);
+    const body = replies[Math.min(calls.length - 1, replies.length - 1)];
+    return new Response(body, { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    const got: number[] = [];
+    const off = subscribeAppEvents((e) => got.push(e.seq));
+    await settle();
+    assert.deepEqual(got, [], "the first poll emits nothing");
+    assert.equal(calls[0], "/api/v2/log?limit=50&detail=1");
+    mock.timers.tick(4000);
+    await settle();
+    assert.deepEqual(got, [4, 5], "later polls emit only the newer lines, oldest first");
+    off();
+    const polls = calls.length;
+    mock.timers.tick(12000);
+    await settle();
+    assert.equal(calls.length, polls, "unsubscribing stops the polling");
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("Follow: a failed poll is skipped, and the next poll emits what it missed", async () => {
+  const replies: (string | Error)[] = [logPage([1]), new Error("network down"), logPage([1, 2])];
+  let n = 0;
+  globalThis.fetch = (async () => {
+    const r = replies[Math.min(n++, replies.length - 1)];
+    if (r instanceof Error) throw r;
+    return new Response(r, { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    const got: number[] = [];
+    const off = subscribeAppEvents((e) => got.push(e.seq));
+    await settle();
+    mock.timers.tick(4000);
+    await settle();
+    assert.deepEqual(got, [], "the failed poll emits nothing and is not an error");
+    mock.timers.tick(4000);
+    await settle();
+    assert.deepEqual(got, [2]);
+    off();
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test("the log download sends the debug switch as detail=1", async () => {
+  const calls = stub(200, "line\n", "text/plain");
+  assert.equal(await getLogDownload({ detail: true }), "line\n");
+  assert.equal(calls[0].url, "/api/v2/log/download?detail=1");
+});
+
+// The share goldens (internal/api/testdata/contract, written by the Go contract test): the body each route answers with.
+const GOLDEN = join(dirname(fileURLToPath(import.meta.url)), "../../../../internal/api/testdata/contract");
+const shareGolden = (name: string) => JSON.stringify((JSON.parse(readFileSync(join(GOLDEN, `${name}.json`), "utf8")) as { body: unknown }).body);
+
+test("testing a share posts username, not user, and a working share answers {ok:true}", async () => {
+  const calls = stub(200, shareGolden("share-test"));
+  assert.deepEqual(await testShare({ address: "//nas/media", username: "viewer", password: "share-password" }), { ok: true });
+  assert.equal(calls[0].url, "/api/v2/shares/test");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { address: "//nas/media", username: "viewer", password: "share-password" });
+});
+
+test("a share that does not answer is a 200 with ok:false, not an error", async () => {
+  stub(200, shareGolden("share-test-failed"));
+  assert.deepEqual(await testShare({ address: "//offline/media" }), { ok: false, reason: "unreachable", message: "The share did not answer." });
+});
+
+test("saving a share posts to /shares and returns the Share with its id", async () => {
+  const calls = stub(201, shareGolden("share-post"));
+  const share = await createShare({ address: "//nas/media", username: "viewer", password: "share-password" });
+  assert.equal(share.id, "1");
+  assert.equal(share.username, "viewer");
+  assert.equal(calls[0].url, "/api/v2/shares");
+  assert.equal(calls[0].init.method, "POST");
+});
+
+test("reconnecting a share posts to its own id, not the library's", async () => {
+  const calls = stub(200, shareGolden("share-reconnect"));
+  const share = await reconnectShare("1");
+  assert.equal(share.connected, true);
+  assert.equal(calls[0].url, "/api/v2/shares/1/reconnect");
+  assert.equal(calls[0].init.method, "POST");
+});
+
 // The library preview: the server's preview of a workflow on a library, against the golden (type Preview).
 test("the library preview is read from its path with the workflow, and has the golden's shape", async () => {
   const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/library-preview.json", import.meta.url), "utf8")).body;
@@ -284,8 +479,6 @@ test("a worker setting the server refuses shows the server's sentence on its fie
 
 test("worker actions the server has no route for say so, and send nothing", async () => {
   const cases: [string, () => Promise<unknown>, string][] = [
-    ["pause", () => pauseWorker("local", false), "Pausing a worker isn't connected yet."],
-    ["resume", () => resumeWorker("local"), "Resuming a worker isn't connected yet."],
     ["remove", () => removeWorker("local"), "Removing a worker isn't connected yet."],
     ["pairing", () => createPairing(), "Adding a worker isn't connected yet."],
     ["join wait", () => waitForJoinRequest("p1"), "Adding a worker isn't connected yet."],
@@ -294,8 +487,6 @@ test("worker actions the server has no route for say so, and send nothing", asyn
     ["folder test", () => testWorkerPath("local", "1"), "Testing a worker's folder isn't connected yet."],
     ["folder test wait", () => waitForPathTest("local", "1"), "Testing a worker's folder isn't connected yet."],
     ["encoder test", () => testEncoders("local"), "Testing the encoders isn't connected yet."],
-    ["pause all", () => drainAllWorkers(), "Pausing all workers isn't connected yet."],
-    ["start all", () => startAllWorkers(), "Starting all workers isn't connected yet."],
   ];
   for (const [name, call, message] of cases) {
     const calls = stub(200, "{}");
@@ -328,12 +519,6 @@ test("a Needs attention action where every item is refused shows the refusal, no
   stub(200, JSON.stringify({ done: [], refused: [{ id: "j1", code: "job_busy", message: "Still running." }] }));
   await assert.rejects(runAction("POST", "/api/v2/jobs/actions", { action: "retry", ids: ["j1"] }), (e: unknown) =>
     e instanceof ApiError && e.code === "job_busy" && e.message === "Still running.");
-});
-
-test("reconnecting a share says it is not connected yet, and sends nothing", async () => {
-  const calls = stub(200, "{}");
-  await assert.rejects(reconnectShare("1"), { code: "not_yet", message: "Reconnecting a share isn't connected yet." });
-  assert.equal(calls.length, 0);
 });
 
 // Settings > Health against the server: the checks, and a check's fix. The encoder test's fix waits for its run on the
@@ -387,4 +572,61 @@ test("a fix the server refuses shows the server's message, and nothing else is r
 test("the checks answer 503 starting until the first run; that reads as the starting code", async () => {
   stub(503, JSON.stringify({ error: { code: "starting", message: "Starting up…" } }));
   await assert.rejects(getDoctor(), (e: unknown) => e instanceof ApiError && e.code === "starting" && e.message === "Starting up…");
+});
+
+// Settings > Network shares: the list is GET /shares (the golden's body), and a removal is DELETE /shares/{id} (204).
+test("the shares list is read from /shares, and has the golden's shape", async () => {
+  const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/shares.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(golden));
+  const out = await getShares();
+  assert.equal(calls[0].url, "/api/v2/shares");
+  assert.equal(calls[0].init.method, "GET");
+  assert.deepEqual(out, golden);
+});
+
+test("removing a share sends DELETE to its id and answers nothing", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  assert.equal(await deleteShare("1"), null);
+  assert.equal(calls[0].url, "/api/v2/shares/1");
+  assert.equal(calls[0].init.method, "DELETE");
+});
+
+test("a share a library uses is refused with the server's sentence", async () => {
+  stub(409, JSON.stringify({ error: { code: "share_in_use", message: "A library uses this share. Remove the library first." } }));
+  await assert.rejects(deleteShare("1"), (e: unknown) => e instanceof ApiError && e.code === "share_in_use" && e.message === "A library uses this share. Remove the library first.");
+});
+
+// Pause, resume and the all-workers switch: the method, path and body the server reads, and the goldens' bodies back.
+test("pausing sends finish as the server reads it ('Finish them' true, 'Stop now' false), and answers the worker", async () => {
+  const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/worker-pause.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await pauseWorker("local", true), golden);
+  assert.equal(calls[0].url, "/api/v2/workers/local/pause");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { finish: true });
+  await pauseWorker("local", false);
+  assert.deepEqual(JSON.parse(String(calls[1].init.body)), { finish: false });
+});
+
+test("resuming a worker posts to its resume path and answers the worker", async () => {
+  const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/worker-resume.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await resumeWorker("local"), golden);
+  assert.equal(calls[0].url, "/api/v2/workers/local/resume");
+  assert.equal(calls[0].init.method, "POST");
+});
+
+test("the all-workers switch posts to drain and start, and answers the list of workers", async () => {
+  const drain = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/workers-drain.json", import.meta.url), "utf8")).body;
+  const start = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/workers-start.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(drain));
+  assert.deepEqual(await drainAllWorkers(), drain);
+  assert.equal(calls[0].url, "/api/v2/workers/all/drain");
+  assert.equal(calls[0].init.method, "POST");
+  stub(200, JSON.stringify(start));
+  assert.deepEqual(await startAllWorkers(), start);
 });

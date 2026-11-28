@@ -5,6 +5,7 @@ package system
 import (
 	"context"
 	"fmt"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/fsx"
 	"os"
 	"strings"
 	"sync"
@@ -82,7 +83,7 @@ type Emitter interface {
 }
 
 // LowSpaceDefault is page 11's low-space limit when nothing is configured.
-const LowSpaceDefault = 10
+const LowSpaceDefault = fsx.LowSpaceDefault
 
 // The cadences. They are a Doctor's own fields (below); these are what NewDoctor starts a doctor with.
 const (
@@ -222,7 +223,7 @@ func (d *Doctor) disk() Check {
 		low = d.src.LowSpaceGB()
 	}
 	if free < uint64(low)<<30 {
-		return badCheck(c, "Only "+gb(free)+" free on the data disk; new jobs wait until there is "+fmt.Sprint(low)+" GB.",
+		return badCheck(c, fsx.WaitSentence(fsx.OnDataDisk, free, low),
 			"Free some space, or lower the limit in Processing.")
 	}
 	c.Status, c.Detail = OK, gb(free)+" free on the data disk."
@@ -340,7 +341,7 @@ func (d *Doctor) libraryCheck(lib Library) Check {
 			hint("Check the drive is connected.")
 	case free < uint64(low)<<30:
 		c.Status, c.Detail, c.Hint = Warn,
-			"The folder "+lib.Path+" is there and can be written, but its disk has low space: "+gb(free)+" free.",
+			"The folder "+lib.Path+" is there and can be written. "+fsx.WaitSentence(fsx.OnLibraryDisk, free, low),
 			hint("Free some space on that drive, or lower the limit in Processing.")
 	}
 	return c
@@ -389,9 +390,4 @@ func badCheck(c Check, detail, hintText string) Check {
 func hint(s string) *string { return &s }
 
 // gb is a byte count as whole gigabytes, or one decimal below a gigabyte.
-func gb(b uint64) string {
-	if b >= 1<<30 {
-		return fmt.Sprintf("%d GB", b>>30)
-	}
-	return fmt.Sprintf("%.1f GB", float64(b)/(1<<30))
-}
+func gb(b uint64) string { return fsx.GB(b) }

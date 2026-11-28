@@ -1,0 +1,38 @@
+{
+  "body": {
+    "disabled": [
+      {
+        "field": "quality",
+        "stepId": "video",
+        "why": "Not used: Advanced sets a bitrate instead."
+      },
+      {
+        "field": "useGpu",
+        "stepId": "video",
+        "why": "No worker has a graphics card."
+      },
+      {
+        "field": "where",
+        "stepId": "save",
+        "value": "folder",
+        "why": "Saving to a different folder comes in a later update; for now the new file is saved next to it."
+      },
+      {
+        "field": "container",
+        "stepId": "save",
+        "value": "webm",
+        "why": "WebM needs AV1 video. Pick AV1 in Video to use it."
+      }
+    ],
+    "problems": [],
+    "summaries": {
+      "audio": "Same as the source · same channels as the source · every language · subtitles: keep all",
+      "save": "MKV · next to the original",
+      "video": "HEVC · variable bitrate about 3.6 Mb/s"
+    }
+  },
+  "method": "POST",
+  "path": "/api/v2/workflows/1/validate",
+  "status": 200,
+  "type": "FlowCheck"
+}

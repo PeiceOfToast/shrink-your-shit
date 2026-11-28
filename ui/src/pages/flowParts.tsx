@@ -24,8 +24,8 @@ export function useBitrateLadder(): BitrateLadder | null {
 // no-card answer) gives none, so the line shows only the processor CRF. null while the workers load.
 export function useCardFamilies(useGpu: boolean): GpuFamily[] {
   const workers = useApi(() => api.getWorkers(), []).data;
-  // The workers list has no server route yet; the sample cards would add made-up GPU lines.
-  if (!useGpu || !workers || sampleOnly()) return [];
+  // The sample cards would add made-up GPU lines: only while the workers group is sample data.
+  if (!useGpu || !workers || sampleOnly("workers")) return [];
   return cardFamilies(workers);
 }
 

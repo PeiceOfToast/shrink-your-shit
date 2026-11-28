@@ -446,3 +446,17 @@ func AsRefusal(err error) (*Refusal, bool) {
 func Languages(ctx context.Context, db *store.DB) []string {
 	return Get(ctx, db, "general.languages", []string{})
 }
+
+// SetFlag stores a true or false value under key. It is for state the settings page does not hold (the worker's
+// pause), so it skips Patch's checks; Get reads it back like any stored setting.
+func SetFlag(ctx context.Context, db *store.DB, key string, v bool) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO app_settings (key, value) VALUES (?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, string(b))
+		return err
+	})
+}
