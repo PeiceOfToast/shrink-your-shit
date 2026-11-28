@@ -1,5 +1,6 @@
-// The real path on a real server (contract section 6). Test 1 is the first run: a password only, then the Dashboard; with
-// E2E_LIBRARY the library is added from Libraries > Add. Test 2 converts a clip and checks its Job log; it needs E2E_LIBRARY and E2E_CONVERT=1, so it
+// The real path on a real server (contract section 6). Test 1 is the first run: a password only, then the Dashboard. With
+// E2E_LIBRARY it also makes a workflow (New workflow, Save and use it), adds the library from Libraries > Add, picks the
+// workflow in the library's panel, and scans, so a job can reach Done in test 2. Test 2 converts a clip and checks its Job log; it needs E2E_LIBRARY and E2E_CONVERT=1, so it
 // waits until the jobs routes are live (workshop R1-9). Each test runs on the real client (?api=real).
 import { expect, test } from "@playwright/test";
 
@@ -19,12 +20,25 @@ test("first run: a password, then the Dashboard; the library is added from Libra
   await page.getByRole("button", { name: "Finish", exact: true }).click();
   await page.waitForURL((u) => new URL(u).pathname === "/");
   if (LIBRARY) {
+    // A workflow, made the way a person makes one: New workflow, a starting point, Start, then Save and use it.
+    await page.goto(`${BASE_URL}/workflows/new?api=real`);
+    await page.getByRole("listbox", { name: "Starting points" }).getByRole("option").first().click();
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await page.waitForURL((u) => /\/workflows\/new\/guided/.test(new URL(u).pathname));
+    await page.getByRole("button", { name: "Save and use it", exact: true }).click();
+    await page.waitForURL((u) => /^\/workflows\/[^/]+$/.test(new URL(u).pathname));
+
+    // The library: Libraries > Add. Adding it opens the library's panel, where the workflow is picked and saved.
     await page.goto(`${BASE_URL}/libraries?add=1&api=real`);
     const dialog = page.getByRole("dialog", { name: "Add library", exact: true });
     await dialog.getByLabel("Folder", { exact: true }).fill(LIBRARY);
     await dialog.getByLabel("Name", { exact: true }).fill("E2E library");
     await dialog.getByRole("button", { name: "Add library", exact: true }).click();
     await expect(dialog, "the library is added and the dialog closes").toHaveCount(0);
+    await page.waitForURL((u) => /^\/libraries\/[^/]+/.test(new URL(u).pathname));
+    await page.getByLabel("Workflow", { exact: true }).selectOption({ index: 1 });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await page.getByRole("button", { name: "Scan now", exact: true }).click();
   }
 });
 
