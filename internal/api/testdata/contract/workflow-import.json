@@ -1,0 +1,10 @@
+{
+  "body": {
+    "id": "4",
+    "problems": []
+  },
+  "method": "POST",
+  "path": "/api/v2/workflows/import",
+  "status": 201,
+  "type": "WorkflowImported"
+}
