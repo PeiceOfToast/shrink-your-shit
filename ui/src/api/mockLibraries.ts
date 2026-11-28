@@ -173,7 +173,8 @@ export function reconnectShare(shareId: string): Promise<Share> {
 export function checkFolder(target: { path?: string; shareId?: string }): Promise<FolderCheck> {
   return respond(() => {
     if (!target.path && !target.shareId) throw new ApiError("path_required", "Pick the folder with the videos.", "path");
-    if (target.shareId) return { videos: 1108, sizeBytes: 2.4e12, problems: [] };
+    // The server's folder check takes a path only (a share id is not accepted yet): a share is checked by its own test.
+    if (target.shareId) throw new ApiError("path_required", "Pick the folder with the videos.", "path");
     const info = FOLDERS[norm(target.path!)];
     if (!info) throw new ApiError("folder_not_found", "That folder isn't on this server.", "path");
     const hit = conflict(target.path!);
@@ -199,17 +200,22 @@ export function getFolders(path: string): Promise<FolderListing> {
 }
 
 // Test the connection (POST /shares/test): {ok:true}, or {ok:false, reason, message} for a share that does not answer.
-export function testShare(input: { address: string; username?: string; password?: string }): Promise<ShareTest> {
+export function testShare(input: { address: string; username?: string; password?: string; guest?: boolean }): Promise<ShareTest> {
   return respond(() => {
     if (!input.address.trim()) throw new ApiError("address_required", "Type the share's address.", "address");
+    // The server refuses a share with no user name or password unless it is a guest share.
+    if (!input.guest && (!input.username || !input.password)) throw new ApiError("credentials_required", "Type a user name and password, or check Guest.", "username");
     if (input.address.includes("offline")) return { ok: false as const, reason: "unreachable", message: "The share did not answer." };
     return { ok: true as const };
   });
 }
 
 // Save the share (POST /shares): from now on it is known by this id.
-export function createShare(input: { address: string; username?: string; password?: string }): Promise<Share> {
-  return respond(() => shareOf(String(nextShareId++), input.address, input));
+export function createShare(input: { address: string; username?: string; password?: string; guest?: boolean }): Promise<Share> {
+  return respond(() => {
+    if (!input.guest && (!input.username || !input.password)) throw new ApiError("credentials_required", "Type a user name and password, or check Guest.", "username");
+    return shareOf(String(nextShareId++), input.address, input);
+  });
 }
 
 // The mock's share is always SMB and mounted under /var/lib/syp/shares once connected.

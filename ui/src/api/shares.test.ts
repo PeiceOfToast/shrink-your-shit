@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { HOME_VIDEOS_SHARE } from "./fixtures/libraries.ts";
-import { reconnectShare } from "./mockLibraries.ts";
+import { checkFolder, reconnectShare, testShare } from "./mockLibraries.ts";
 import { runAction } from "./mock.ts";
 import { ApiError } from "./errors.ts";
 
@@ -28,3 +28,12 @@ test("the mock's share route (runAction) reconnects by the share id, and refuses
   await assert.rejects(runAction("POST", "/api/v2/shares/home-videos/reconnect"), (e: unknown) => e instanceof ApiError && e.code === "share_not_found");
 });
 
+
+test("a share with no user name or password is refused unless it is a guest share (as the server does)", async () => {
+  await assert.rejects(testShare({ address: "//nas/media" }), (e: unknown) => e instanceof ApiError && e.code === "credentials_required");
+  assert.deepEqual(await testShare({ address: "//nas/media", guest: true }), { ok: true });
+});
+
+test("the folder check takes a path: a share id is refused, as the server's check does today", async () => {
+  await assert.rejects(checkFolder({ shareId: "1" }), (e: unknown) => e instanceof ApiError && e.code === "path_required");
+});
