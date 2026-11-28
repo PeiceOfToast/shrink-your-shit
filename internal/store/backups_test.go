@@ -5,6 +5,7 @@ package store
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -184,5 +185,35 @@ func TestBackupRefusedWhenTheDiskCannotHoldIt(t *testing.T) {
 	}
 	if len(list) != 0 {
 		t.Errorf("a refused backup left %d files behind; want none", len(list))
+	}
+}
+
+// A start-up sweep removes the upload and download copies a stopped process left, by the app's own names, and nothing
+// else in the backups folder.
+func TestSweepBackupTempsRemovesOnlyOurOwnCopies(t *testing.T) {
+	db := openBackupStore(t)
+	dir := db.BackupFolder()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gone := []string{"upload-1795899379135276009.db", "download-1795899379135276010.db"}
+	kept := []string{"1795899379135276011.db", "upload-abc.db", "download-12x.db", "notes.txt", "upload-1.json"}
+	for _, n := range append(append([]string{}, gone...), kept...) {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.SweepBackupTemps(); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range gone {
+		if _, err := os.Stat(filepath.Join(dir, n)); !os.IsNotExist(err) {
+			t.Errorf("%s was not removed at start-up", n)
+		}
+	}
+	for _, n := range kept {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("%s was removed; only the app's own copies are swept: %v", n, err)
+		}
 	}
 }
