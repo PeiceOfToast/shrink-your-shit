@@ -332,6 +332,11 @@ func (s *Scanner) walk(ctx context.Context, lib Library, root string, res *ScanR
 		if skipName(d.Name()) {
 			return nil // our temp and staging names, and hidden files
 		}
+		if !IsVideoName(d.Name()) {
+			// Artwork, .nfo, subtitles and the like are not the library's files: not counted, not
+			// probed, no row (user 11-28). The folder check counts by the same list.
+			return nil
+		}
 		f, err := s.stat(path, root)
 		if err != nil {
 			res.skip(skipUnreadable)
