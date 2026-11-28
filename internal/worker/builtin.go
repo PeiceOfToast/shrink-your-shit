@@ -22,6 +22,8 @@ type Builtin struct {
 	Queue *jobs.Queue
 	DB    *store.DB
 	Flows *flow.Store
+	// Space is the low-space gate: a short disk takes no job (nil means no gate).
+	Space *Space
 }
 
 // Claim takes the next job, or returns nil when none is ready.
@@ -29,6 +31,15 @@ func (b Builtin) Claim(ctx context.Context, workerID string) (*Work, error) {
 	// The claim order is the queueOrder setting (page 11); an unset value is newest, and so is one the
 	// settings page would never save (a hand-edited database), rather than every claim failing.
 	var opts jobs.ClaimOptions
+	if b.Space != nil {
+		libs, stopAll := b.Space.Gate(ctx, b.DB)
+		if stopAll {
+			return nil, nil
+		}
+		if libs != nil {
+			opts.Libraries = libs
+		}
+	}
 	if b.DB != nil {
 		opts.Order = jobs.Order(settings.Get(ctx, b.DB, "processing.queueOrder", string(jobs.OrderNewest)))
 		switch opts.Order {
