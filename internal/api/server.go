@@ -68,10 +68,23 @@ type Deps struct {
 	// Shares is the SMB/NFS share service (stage 3 item 7): the store, validation, and the mount
 	// actions behind the Mounter. nil means a server without the shares group.
 	Shares *share.Service
+	// ShareDown answers whether a share's point is a live mount (S3-7): the reconnect and the resume
+	// loop ask it before they clear a pause. nil uses the library package's bounded predicate; a test
+	// sets its own, since a fake helper makes a folder rather than a mount.
+	ShareDown func(ctx context.Context, point string) bool
 	// Now is the server's clock, which decides where "Done today" starts. nil means time.Now.
 	Now func() time.Time
 	// Doctor is the app's own health check (page 11): GET /doctor serves its last run or runs it again.
 	Doctor *system.Doctor
+}
+
+// shareDown asks whether a share's point is a live mount, bounded: a stat on a dead mount can hang
+// (risk 2), so even the library package's predicate runs in a goroutine with a limit.
+func (d *Deps) shareDown(ctx context.Context, point string) bool {
+	if d.ShareDown != nil {
+		return d.ShareDown(ctx, point)
+	}
+	return library.ShareDownWithin(ctx, point, library.ShareProbeTimeout)
 }
 
 // now is when the server thinks it is, for the settings that turn on the server's local day.

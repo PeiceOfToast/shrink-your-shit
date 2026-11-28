@@ -225,6 +225,13 @@ func (s *Store) InUse(ctx context.Context, id int64) (bool, error) {
 
 func (s *Store) Delete(ctx context.Context, id int64) error {
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		// A library left waiting for a share that no longer exists would never scan or take a job
+		// again, so the pause goes with the share (S3-7). The API refuses to delete a share a
+		// library uses, so this is the guard for a removal that raced an add.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE libraries SET share_paused = 0, share_down_at = NULL WHERE share_id = ?`, id); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `DELETE FROM shares WHERE id = ?`, id)
 		if err != nil {
 			return err

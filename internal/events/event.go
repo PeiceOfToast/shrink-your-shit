@@ -56,6 +56,10 @@ const (
 	// KindLibraryChanged is a library's settings saved, or the library removed (page 09): the pages
 	// refetch the library list when the stream carries it.
 	KindLibraryChanged Kind = "library.changed"
+	// KindShareDown and KindShareUp are a library's share: it dropped, so the library waits for it
+	// (its status is share_down), and it answered again, so the pause is cleared (S3-7 slice 5).
+	KindShareDown Kind = "share.down"
+	KindShareUp   Kind = "share.up"
 	// History kinds (logging.md §6.1): a job's life as the app saw it.
 	KindQueued    Kind = "queued"
 	KindPicked    Kind = "picked"
@@ -77,6 +81,7 @@ var knownKinds = map[Kind]bool{
 	KindSize: true, KindVariable: true, KindMove: true, KindWarning: true,
 	KindError: true, KindNote: true,
 	KindScanStart: true, KindScanProgress: true, KindScanEnd: true, KindLibraryChanged: true,
+	KindShareDown: true, KindShareUp: true,
 	KindQueued: true, KindPicked: true, KindRetry: true, KindRequeued: true, KindCancelled: true,
 	KindDone: true, KindSkipped: true, KindFailed: true,
 }

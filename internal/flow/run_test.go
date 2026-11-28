@@ -73,7 +73,7 @@ type fakeSafety struct {
 	gotSource   media.Info
 }
 
-func (f *fakeSafety) Stage(base, dst string) (safety.Staged, error) {
+func (f *fakeSafety) Stage(base, dst string, _ int64) (safety.Staged, error) {
 	if f.stageE != nil {
 		return safety.Staged{}, f.stageE
 	}

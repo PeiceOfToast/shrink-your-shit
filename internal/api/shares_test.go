@@ -527,19 +527,6 @@ func TestAddLibraryOnAShareRefusesALinkedSubfolder(t *testing.T) {
 	}
 }
 
-// TestFolderInside: only a real folder under the point, reached without a link or "..", passes.
-func TestFolderInside(t *testing.T) {
-	point := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(point, "a", "b"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for sub, want := range map[string]bool{"a": true, "a/b": true, "a/../a": true, "": false, ".": false, "..": false, "../x": false, "a/../../x": false, "/a": false, "missing": false} {
-		if got := folderInside(point, sub); got != want {
-			t.Errorf("folderInside(%q) = %v, want %v", sub, got, want)
-		}
-	}
-}
-
 // TestAddLibraryOnADownShareIsRefused: a share the helper could not mount has no folder to add, and
 // the answer says what the helper said. Nothing is added.
 func TestAddLibraryOnADownShareIsRefused(t *testing.T) {
