@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/notify"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
@@ -91,7 +93,13 @@ type env struct {
 	shareDown func(ctx context.Context, point string) bool
 	// doctor is the health check GET /doctor serves, over the env's own clock and folders.
 	doctor *system.Doctor
-	scans  *scanRecorder
+	// notifyStore is the notification targets on the env's own store, with the env's clock and ids
+	// that count up so a golden does not change between runs.
+	notifyStore *notify.Store
+	// notifySender answers a Test without the network. A test that checks the POST itself swaps in a
+	// sender whose client reaches its own server before ready().
+	notifySender *notify.Sender
+	scans        *scanRecorder
 	// try answers the try route when a test sets it; the real flow.Try is not run here.
 	try func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error)
 	// stopJob records the worker stop a running job's Cancel asks for (S3-6a); a test sets it, then ready().
@@ -195,6 +203,14 @@ func newEnv(t *testing.T, ready bool) *env {
 	shareStore := share.Open(db, e.access)
 	shareStore.Now = e.clock.Now
 	e.shares = share.NewService(shareStore, e.mounter)
+	e.notifyStore = notify.Open(db, e.access)
+	e.notifyStore.Now = e.clock.Now
+	nextTarget := 0
+	e.notifyStore.NewID = func() string {
+		nextTarget++
+		return fmt.Sprintf("target-%d", nextTarget)
+	}
+	e.notifySender = &notify.Sender{Client: &http.Client{Transport: stubTransport(http.StatusNoContent)}}
 	e.doctor = system.NewDoctor(system.Sources{
 		Now:      e.clock.Now,
 		DataDir:  dir,
@@ -245,17 +261,19 @@ func (e *env) deps() Deps {
 	return Deps{
 		Access: e.access, Events: e.bus, DB: e.db,
 		Workflows: e.flows, Catalog: e.catalog, Jobs: e.queue, Scanner: e.scans,
-		Wake:      e.scans.wake,
-		StopJob:   e.stopJob,
-		Pauser:    e.pauser,
-		Try:       e.try,
-		Workers:   e.workers,
-		Shares:    e.shares,
-		ShareDown: e.shareDown,
-		Cards:     e.cards,
-		Now:       e.clock.Now,
-		DiskFree:  func(string) (uint64, error) { return 123456789, nil },
-		Doctor:    e.doctor,
+		Wake:         e.scans.wake,
+		StopJob:      e.stopJob,
+		Pauser:       e.pauser,
+		Try:          e.try,
+		Workers:      e.workers,
+		Shares:       e.shares,
+		ShareDown:    e.shareDown,
+		Cards:        e.cards,
+		Now:          e.clock.Now,
+		DiskFree:     func(string) (uint64, error) { return 123456789, nil },
+		Doctor:       e.doctor,
+		Notify:       e.notifyStore,
+		NotifySender: e.notifySender,
 	}
 }
 

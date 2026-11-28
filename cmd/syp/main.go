@@ -27,6 +27,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/notify"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
@@ -112,6 +113,11 @@ func run(dataDir, listen string) error {
 		bus.Close(context.Background())
 		return err
 	}
+	// Notification targets (page 11): their addresses are sealed under secret.key like a share's
+	// password, and one goroutine sends the bus's events to the targets that list them. It reads the
+	// bus, so a target that does not answer never holds a job.
+	notifyStore := notify.Open(db, access)
+	go (&notify.Deliverer{Store: notifyStore, Bus: bus}).Run(ctx)
 	flows := flow.Open(db)
 	// A replace that a crash left unsettled is settled from the files' identity before any job runs (L-SAFE-9).
 	journal := safety.NewJournal(db)
@@ -290,6 +296,7 @@ func run(dataDir, listen string) error {
 		DiskFree: fsx.FreeBytes,
 		Doctor:   doctor,
 		Pauser:   wk,
+		Notify:   notifyStore,
 		// Try on one file (S2-5): the same engine as a job, with its own events that answer the
 		// page rather than going to the log.
 		// Shares (stage 3 item 7): the root helper's socket decides whether this computer mounts

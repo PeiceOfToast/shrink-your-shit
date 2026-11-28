@@ -118,7 +118,7 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 		t.Fatalf("queue the old job: %v", err)
 	}
 
-	// Take the schema back to 6: remove what migrations 7 through 16 add, and say the database is
+	// Take the schema back to 6: remove what migrations 7 through 17 add, and say the database is
 	// at 6. All the data above stays, as it would on a real stage 1 install.
 	if err := db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, s := range []string{
@@ -131,6 +131,7 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 			`DROP TABLE IF EXISTS app_settings`,
 			`DROP TABLE IF EXISTS workers`,
 			`DROP TABLE IF EXISTS shares`,
+			`DROP TABLE IF EXISTS notify_targets`,
 			`ALTER TABLE libraries DROP COLUMN share_paused`,
 			`ALTER TABLE libraries DROP COLUMN share_down_at`,
 			`PRAGMA user_version = 6`,
@@ -162,10 +163,10 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	// The newest migration is 16 (shares, S3-7); 15 and 14 are the journal's, 13 the workers (S3-4), 12 the app settings
+	// The newest migration is 17 (notifications); 16 is the shares' (S3-7), 15 and 14 the journal's, 13 the workers (S3-4), 12 the app settings
 	// (S2-10c), 11 the failure code (S3-6a), 10 the replace journal, 9 the subtitles change (#854).
-	if version != 16 {
-		t.Errorf("schema version after the upgrade = %d, want 16", version)
+	if version != 17 {
+		t.Errorf("schema version after the upgrade = %d, want 17", version)
 	}
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'encoder_state'`).
 		Scan(&encoderState); err != nil {
@@ -308,7 +309,7 @@ func TestAnInstallAtSchemaNineUpgradesToThirteen(t *testing.T) {
 		t.Fatalf("add the library: %v", err)
 	}
 
-	// Take the schema back to 9: remove what migrations 10 through 16 add and say the database is at 9.
+	// Take the schema back to 9: remove what migrations 10 through 17 add and say the database is at 9.
 	if err := db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, s := range []string{
 			`DROP TABLE IF EXISTS replace_journal`,
@@ -316,6 +317,7 @@ func TestAnInstallAtSchemaNineUpgradesToThirteen(t *testing.T) {
 			`DROP TABLE IF EXISTS app_settings`,
 			`DROP TABLE IF EXISTS workers`,
 			`DROP TABLE IF EXISTS shares`,
+			`DROP TABLE IF EXISTS notify_targets`,
 			`ALTER TABLE libraries DROP COLUMN share_paused`,
 			`ALTER TABLE libraries DROP COLUMN share_down_at`,
 			`PRAGMA user_version = 9`,
@@ -346,8 +348,8 @@ func TestAnInstallAtSchemaNineUpgradesToThirteen(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 16 {
-		t.Errorf("schema version after the upgrade = %d, want 16", version)
+	if version != 17 {
+		t.Errorf("schema version after the upgrade = %d, want 17", version)
 	}
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'replace_journal'`).
 		Scan(&journal); err != nil {
@@ -402,6 +404,7 @@ func TestAnInstallAtSchemaTwelveUpgradesToThirteen(t *testing.T) {
 			`ALTER TABLE replace_journal DROP COLUMN trashed_at`,
 			`ALTER TABLE replace_journal DROP COLUMN left_at`,
 			`DROP TABLE IF EXISTS shares`,
+			`DROP TABLE IF EXISTS notify_targets`,
 			`ALTER TABLE libraries DROP COLUMN share_paused`,
 			`ALTER TABLE libraries DROP COLUMN share_down_at`,
 			`PRAGMA user_version = 12`,
@@ -432,8 +435,8 @@ func TestAnInstallAtSchemaTwelveUpgradesToThirteen(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 16 {
-		t.Errorf("schema version after the upgrade = %d, want 16", version)
+	if version != 17 {
+		t.Errorf("schema version after the upgrade = %d, want 17", version)
 	}
 	var workersTable int
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'workers'`).
@@ -482,6 +485,7 @@ func TestAnInstallAtSchemaThirteenUpgradesThroughFourteen(t *testing.T) {
 			`ALTER TABLE replace_journal DROP COLUMN trashed_at`,
 			`ALTER TABLE replace_journal DROP COLUMN left_at`,
 			`DROP TABLE IF EXISTS shares`,
+			`DROP TABLE IF EXISTS notify_targets`,
 			`ALTER TABLE libraries DROP COLUMN share_paused`,
 			`ALTER TABLE libraries DROP COLUMN share_down_at`,
 			`PRAGMA user_version = 13`,
@@ -522,8 +526,8 @@ func TestAnInstallAtSchemaThirteenUpgradesThroughFourteen(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 16 {
-		t.Errorf("schema version after the upgrade = %d, want 16", version)
+	if version != 17 {
+		t.Errorf("schema version after the upgrade = %d, want 17", version)
 	}
 	rows, err := db.Read().Query(`SELECT job_id, kind FROM replace_journal ORDER BY job_id`)
 	if err != nil {
