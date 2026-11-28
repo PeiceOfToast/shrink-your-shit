@@ -160,8 +160,11 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
     try {
       if (isNew) {
         const created = await api.createDraft({ name: flow.name, description: flow.description, flow });
+        // Stay on this page with its own state (the typed name, the flow): a remount would show the starter's flow.
         setDraftId(created.id);
-        navigate(`/workflows/${created.id}`);
+        setRev(created.rev);
+        setDirty(false);
+        replaceUrl(`/workflows/${created.id}`);
         return;
       }
       const r = await api.putDraft(draftId, flow, rev);
