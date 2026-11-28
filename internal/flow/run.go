@@ -101,17 +101,25 @@ const recheckLook = time.Second
 var renameSidecar = fsx.RenameNoReplace
 
 // shareDropped is the share predicate as a run uses it: a share library whose point is no longer a
-// live mount answers OutcomeRequeue with ReasonShareDropped. A local library, a try and a test that
-// sets no ShareDown are never stopped here.
+// live mount, or whose own folder is no longer a real folder inside that mount (the share's server
+// can swap the subfolder for a link after the library was added), answers OutcomeRequeue with
+// ReasonShareDropped. A local library, a try and a test that sets no ShareDown are never stopped
+// here.
 func (e *engine) shareDropped(ctx context.Context) Result {
 	if !e.in.OnShare || e.env.ShareDown == nil {
 		return Result{}
 	}
-	if !e.env.ShareDown(ctx, e.in.SharePoint) {
+	down := e.env.ShareDown(ctx, e.in.SharePoint)
+	if !down && !fsx.FolderInsideWithin(ctx, e.in.SharePoint, e.in.LibraryRoot, 0) {
+		// A refused folder never becomes a walk or a write outside the mount: it waits like a share
+		// that cannot answer (risk 1).
+		down = true
+	}
+	if !down {
 		return Result{}
 	}
 	return Result{Outcome: OutcomeRequeue, Reason: ReasonShareDropped,
-		Message: "The share is not connected, so nothing was changed and the file waits until it is back."}
+		Message: "The share is not connected, or its folder is no longer the one this library watches, so nothing was changed and the file waits until it is back."}
 }
 
 // Run does §7 steps 1-9 for one file and one revision: re-check, probe, plan, encode, check,

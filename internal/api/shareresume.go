@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/fsx"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 )
 
@@ -50,21 +52,42 @@ func (s *Server) resumePausedShares(ctx context.Context) {
 		}
 		return
 	}
-	tried := map[int64]bool{}
+	// One look per share, with every library that waits on it: a library whose folder is refused
+	// holds the whole share, so a pause a job set sticks until the folder is the one the library
+	// watches again (risk 1). Resuming it would clear the pause and let the queue claim the library's
+	// jobs, which could only be requeued.
+	byShare := map[int64][]library.Library{}
+	var order []int64
 	for _, lib := range paused {
-		if lib.ShareID == nil || tried[*lib.ShareID] {
+		if lib.ShareID == nil {
 			continue
 		}
 		id := *lib.ShareID
-		tried[id] = true
+		if _, ok := byShare[id]; !ok {
+			order = append(order, id)
+		}
+		byShare[id] = append(byShare[id], lib)
+	}
+	for _, id := range order {
+		libs := byShare[id]
 		if rs.Shares != nil && rs.Shares.Mode() == share.ModeHelper {
 			sh, err := rs.Shares.Reconnect(ctx, id)
 			if err != nil || !sh.Connected {
 				continue // still not mounted: the libraries keep waiting
 			}
 		}
-		if rs.shareDown(ctx, lib.SharePoint) {
+		if rs.shareDown(ctx, libs[0].SharePoint) {
 			continue // mounted, but its point does not answer: still down
+		}
+		refused := false
+		for _, lib := range libs {
+			if !fsx.FolderInsideWithin(ctx, lib.SharePoint, lib.Path, 0) {
+				refused = true
+				break
+			}
+		}
+		if refused {
+			continue // the share answers, but not at the folder this library watches
 		}
 		s.resumeShare(ctx, id)
 	}

@@ -172,6 +172,60 @@ func TestShareDroppedDuringTheWalkMarksNothingGone(t *testing.T) {
 	}
 }
 
+// TestShareFolderSwappedForALinkMarksNothingGone: the share's server can replace the subfolder with a
+// link out of the mount after the library was added. The scan asks the same folder rule before it
+// walks, so the link is refused: nothing outside the mount is walked, nothing is marked gone, the
+// last scan stands, and the scan fails visibly. The share itself did not drop, so its pause and drop
+// time are left alone (risk 1).
+func TestShareFolderSwappedForALinkMarksNothingGone(t *testing.T) {
+	st, _, _ := newShareScanTest(t)
+	st.write("a.mkv", "0123456789")
+	st.run()
+	before := st.lastScan()
+	if before == nil {
+		t.Fatal("the first scan kept no summary")
+	}
+
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "outside.mkv"), []byte("outside-file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(st.dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, st.dir); err != nil {
+		t.Skipf("this host will not make a link: %v", err)
+	}
+
+	lib, err := st.c.GetLibrary(context.Background(), st.lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := st.scanner.Scan(context.Background(), lib)
+	if err == nil {
+		t.Fatal("a folder swapped for a link scanned without an error")
+	}
+	if res.Found != 0 || res.Gone != 0 || res.Queued != 0 {
+		t.Fatalf("result = %+v, want nothing walked, gone or queued", res)
+	}
+	if f := st.row("a.mkv"); f.State != Queued {
+		t.Errorf("row state = %q, want the old state kept", f.State)
+	}
+	if queued := st.queue.names(); len(queued) != 1 || queued[0] != "a.mkv" {
+		t.Errorf("queued = %v, want only the first scan's a.mkv; nothing outside the mount is queued", queued)
+	}
+	after, err := st.c.GetLibrary(context.Background(), lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.LastScan == nil || !after.LastScan.At.Equal(before.At) {
+		t.Errorf("last scan = %+v, want the first scan's %v kept", after.LastScan, before.At)
+	}
+	if after.SharePaused || after.ShareDownAt != nil {
+		t.Errorf("library = %+v, want no share pause: the share answered, only its folder is refused", after)
+	}
+}
+
 // TestShareBackClearsTheStalePause: a scan that finds the point answering again clears a pause an
 // earlier drop left, then scans the library as usual (the person's own pause is not its business).
 func TestShareBackClearsTheStalePause(t *testing.T) {

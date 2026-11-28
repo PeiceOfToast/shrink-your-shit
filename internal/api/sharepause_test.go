@@ -5,6 +5,8 @@ package api
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -151,6 +153,68 @@ func TestResumeSharesLoopResumesWithoutThePerson(t *testing.T) {
 		t.Errorf("the helper was asked to mount %d times, want a mount attempt before the point was asked", len(calls))
 	}
 	_ = sh
+}
+
+// TestResumeSharesLoopHoldsForARefusedFolder: the share answers, but the library's folder is not the
+// folder inside the mount any more (here it is gone, as a swapped link would be). The loop leaves the
+// pause the job set for the next look: resuming would clear it and let the queue claim the library's
+// jobs, which would only be requeued (risk 1).
+func TestResumeSharesLoopHoldsForARefusedFolder(t *testing.T) {
+	e := newEnv(t, true)
+	e.shareDown = func(context.Context, string) bool { return false }
+	e.ready()
+	ctx := context.Background()
+	sh, err := e.shares.Create(ctx, share.Input{Address: "//nas/media", Username: "viewer", Password: "pw-1234-5678"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := filepath.Join(sh.Point, "first")
+	second := filepath.Join(sh.Point, "second")
+	for _, dir := range []string{first, second} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib, err := e.catalog.AddLibrary(ctx, library.NewLibrary{Path: first, ShareID: &sh.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedLib, err := e.catalog.AddLibrary(ctx, library.NewLibrary{Path: second, ShareID: &sh.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{lib.ID, refusedLib.ID} {
+		if _, err := e.catalog.MarkShareDown(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.RemoveAll(second); err != nil { // the point is still mounted; its folder is gone
+		t.Fatal(err)
+	}
+
+	saved := shareResumeEvery
+	shareResumeEvery = 5 * time.Millisecond
+	t.Cleanup(func() { shareResumeEvery = saved })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		e.srv.ResumeSharesLoop(ctx)
+		close(done)
+	}()
+	time.Sleep(50 * time.Millisecond) // several looks
+	cancel()
+	<-done
+
+	select {
+	case got := <-e.scans.done:
+		t.Fatalf("library %d was scanned, but its folder is refused", got.ID)
+	default:
+	}
+	for _, id := range []int64{lib.ID, refusedLib.ID} {
+		if got := e.sharePaused(t, id); !got.SharePaused || got.ShareDownAt == nil {
+			t.Errorf("library %d = %+v, want the pause kept while a folder on its share is refused", id, got)
+		}
+	}
 }
 
 // TestResumeSharesLoopWaitsForAPointThatDoesNotAnswer: the loop keeps looking and leaves the pause
