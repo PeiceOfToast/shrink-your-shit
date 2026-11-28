@@ -147,3 +147,4 @@
 .wf-chev .ic { width: 16px; height: 16px; }
 .wf-step.open .wf-chev { transform: rotate(-90deg); }
 .wf-step-body { max-width: 640px; }
+.wf-dirty { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: middle; }

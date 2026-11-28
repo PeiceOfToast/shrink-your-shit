@@ -116,3 +116,16 @@ test("the editor uses the one-open helper, and shows a summary only on a closed 
   assert.match(src, /<div className="wf-steps-label">Steps<\/div>/);
 });
 
+test("the editor's fixes from the audit: the fps wording, the fallback select, picture size chips, the advanced note, the preset fill, the save dot, and the icons", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  assert.match(src, /48 fps and above \(\+40%\)/);
+  assert.doesNotMatch(src, /50–60 fps/);
+  assert.match(src, /widget="select"\s*\n\s*label="If the graphics card can't do it"/);
+  assert.doesNotMatch(src, /widget="select" label="Picture size"/);
+  assert.match(src, /Advanced is set: \{rate === "vbr" \? "Variable bitrate" : "Constant bitrate"\}/);
+  assert.match(src, /maxMbps: Math\.round\(avg \* 1\.5 \* 10\) \/ 10/);
+  assert.match(src, /Save as a draft\s*\n\s*\{dirty && <span className="wf-dirty"/);
+  assert.match(src, /<Icon name="flask" \/> Try on one file/);
+  assert.match(src, /<Icon name="settings" \/> Flow settings/);
+});
+
