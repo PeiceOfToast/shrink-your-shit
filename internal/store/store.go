@@ -21,7 +21,9 @@ import (
 
 // DB is an open data folder: its database, its lock, and the migrations it was opened with.
 type DB struct {
-	dir        string
+	dir string
+	// freeBytes reads the free space of a folder's volume. nil means fsx.FreeBytes; a test sets it.
+	freeBytes  func(path string) (uint64, error)
 	write      *sql.DB
 	read       *sql.DB
 	unlock     func() error
@@ -165,3 +167,7 @@ func (db *DB) Close() error {
 	})
 	return db.closeErr
 }
+
+// SetFreeSpace replaces how the store reads a folder's free space. It is for tests that need a full disk; nil restores
+// the real read.
+func (db *DB) SetFreeSpace(fn func(path string) (uint64, error)) { db.freeBytes = fn }
