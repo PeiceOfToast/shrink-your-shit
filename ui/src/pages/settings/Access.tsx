@@ -16,7 +16,9 @@ export function Access() {
   const [copied, setCopied] = useState(false);
   const [tokErr, setTokErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const token = tok.data ?? null;
+  // The token the rotate answered: shown at once, so a failed follow-up read can't hide it.
+  const [fresh, setFresh] = useState<string | null>(null);
+  const token = fresh ?? tok.data ?? null;
 
   const changePw = () => {
     setPwErr(null);
@@ -33,8 +35,8 @@ export function Access() {
     setBusy(true);
     setTokErr(null);
     api.rotateToken().then(
-      () => {
-        tok.reload();
+      (r) => {
+        setFresh(r.token);
         setShown(true);
         setCopied(false);
       },
@@ -53,7 +55,7 @@ export function Access() {
       <section className="set-group">
         <div className="set-grouphead"><b>Password</b></div>
         <div className="set-row">
-          <div className="set-lab"><label htmlFor="a-pw">New password</label><div className="hint">At least 8 characters.</div></div>
+          <div className="set-lab"><label htmlFor="a-pw">New password</label><div className="hint">At least 8 characters. Changing it signs out every other device.</div></div>
           <div className="set-ctl">
             <input id="a-pw" className="inp" type="password" autoComplete="new-password" value={pw} onChange={(e) => { setPw(e.target.value); setPwSaved(false); }} />
             {pwErr && <p className="bad set-msg" role="alert">{pwErr}</p>}
@@ -81,7 +83,7 @@ export function Access() {
               <button type="button" className="btn ghost sm" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
             </div>
             <div className="row">
-              <span className="muted sm">Rotating makes the old token stop working at once.</span>
+              <span className="muted sm">Rotating makes the old token stop working at once, and signs out every other device.</span>
               <span className="sp" />
               <button type="button" className="btn ghost sm" onClick={rotate} disabled={busy}>Rotate token</button>
             </div>
