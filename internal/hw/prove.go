@@ -22,10 +22,10 @@ import (
 // TestTimeout bounds one test encode (L-HW-1). A variable so a test can shorten it.
 var TestTimeout = 15 * time.Second
 
-// nvidiaDeviceCheck is whether a missing card device means there is no NVIDIA card. Only Linux exposes a card as
+// deviceNodeCheck is whether a missing device node means there is no such card (NVIDIA, or Intel for QSV). Only Linux exposes a card as
 // /dev/nvidiaN; Windows and macOS find the driver without a node. A variable so a test can stand in for another
 // system.
-var nvidiaDeviceCheck = runtime.GOOS == "linux"
+var deviceNodeCheck = runtime.GOOS == "linux"
 
 // Candidate is one encoder to prove: its ffmpeg name, its family, its codec, and the device the family needs — the
 // render node for VAAPI, the card device for NVENC. A family whose device is missing is answered without a test.
@@ -77,12 +77,18 @@ func ProveOn(ctx context.Context, m media.Media, dir string, c Candidate, family
 		if _, err := os.Stat(c.Device); err != nil {
 			return noDevice(c, "no render node "+c.Device)
 		}
+	case encode.FamilyQSV:
+		// Linux shows an Intel card as a render node; with none, QSV cannot run and the answer needs no test. Windows
+		// and macOS have no such node, so there the test encode decides.
+		if deviceNodeCheck && c.Device == "" {
+			return noDevice(c, "no Intel card")
+		}
 	case encode.FamilyNVENC:
 		// Linux exposes a card as /dev/nvidiaN, so a machine with no such node (a basic display adapter, or the
 		// driver not loaded) cannot run NVENC at all: asked anyway, ffmpeg answers "driver refused ... exit 255",
 		// which says nothing a person can act on. Windows and macOS find the driver without a device node, so
 		// there the missing node says nothing and the test encode decides (#944).
-		if nvidiaDeviceCheck {
+		if deviceNodeCheck {
 			if _, err := os.Stat(c.Device); err != nil {
 				return noDevice(c, "no NVIDIA card")
 			}

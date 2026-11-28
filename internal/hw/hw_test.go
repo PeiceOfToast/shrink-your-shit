@@ -35,7 +35,7 @@ func fakeCard(t *testing.T) string {
 // An encoder counts only when the test output's ENCODER tag names it.
 func TestEncoderCountsOnlyWithItsTag(t *testing.T) {
 	dir := t.TempDir()
-	c := Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}
+	c := Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc", Device: "/dev/dri/renderD128"}
 	cases := []struct {
 		name, tag string
 		want      bool
@@ -80,7 +80,7 @@ func TestHungTestEncodeTimesOut(t *testing.T) {
 // A card whose driver refuses the encode reads as not available, with the plain reason.
 func TestRefusedQSVReadsInPlainWords(t *testing.T) {
 	dir := t.TempDir()
-	c := Candidate{Encoder: "av1_qsv", Family: encode.FamilyQSV, Codec: "av1"}
+	c := Candidate{Encoder: "av1_qsv", Family: encode.FamilyQSV, Codec: "av1", Device: "/dev/dri/renderD128"}
 	m := &fake.Media{Runs: []fake.RunScript{{Err: errString("Error creating a MFX session: -9")}}}
 	v := Prove(context.Background(), m, dir, c)
 	if v.Available || v.Reason != "no QSV runtime for this chip on this system" {
@@ -152,9 +152,9 @@ func TestReadRenderNodesAndCandidates(t *testing.T) {
 // and ffmpeg is not started, which is the whole answer on a machine with a basic display adapter. Only Linux has
 // that device-node convention, so the test stands in for it and means the same on every OS (#944).
 func TestNVENCIsNotProbedWithoutAnNVIDIACard(t *testing.T) {
-	saved := nvidiaDeviceCheck
-	nvidiaDeviceCheck = true
-	t.Cleanup(func() { nvidiaDeviceCheck = saved })
+	saved := deviceNodeCheck
+	deviceNodeCheck = true
+	t.Cleanup(func() { deviceNodeCheck = saved })
 	devDir := t.TempDir()
 	// A loaded driver's helper nodes are not a card.
 	for _, name := range []string{"nvidiactl", "nvidia-uvm"} {
@@ -205,9 +205,9 @@ func TestNVENCIsNotProbedWithoutAnNVIDIACard(t *testing.T) {
 // TestNVENCSystemsWithoutDeviceNodesStillProbe: Windows and macOS find the NVIDIA driver without /dev/nvidiaN, so a
 // missing node there says nothing. The test encode decides, and a machine with a card still offers NVENC (#944).
 func TestNVENCSystemsWithoutDeviceNodesStillProbe(t *testing.T) {
-	saved := nvidiaDeviceCheck
-	nvidiaDeviceCheck = false
-	t.Cleanup(func() { nvidiaDeviceCheck = saved })
+	saved := deviceNodeCheck
+	deviceNodeCheck = false
+	t.Cleanup(func() { deviceNodeCheck = saved })
 	dir := t.TempDir()
 	c := Candidate{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc"} // no device node
 	m := &fake.Media{Probes: map[string]media.Info{
@@ -224,8 +224,8 @@ func TestNVENCSystemsWithoutDeviceNodesStillProbe(t *testing.T) {
 // TestTheNVIDIADeviceCheckIsLinuxOnly: the rule the operating system gets. Only Linux refuses on a missing device
 // node; every other system keeps probing.
 func TestTheNVIDIADeviceCheckIsLinuxOnly(t *testing.T) {
-	if got, want := nvidiaDeviceCheck, runtime.GOOS == "linux"; got != want {
-		t.Fatalf("nvidiaDeviceCheck = %v on %s, want %v", got, runtime.GOOS, want)
+	if got, want := deviceNodeCheck, runtime.GOOS == "linux"; got != want {
+		t.Fatalf("deviceNodeCheck = %v on %s, want %v", got, runtime.GOOS, want)
 	}
 }
 
@@ -382,7 +382,7 @@ func TestTestRunReportsRunningThenFinished(t *testing.T) {
 	TestTimeout = 100 * time.Millisecond // every test hangs, so a run's tests end only at their timeout
 	dir := t.TempDir()
 	m := &fake.Media{Runs: []fake.RunScript{{Hang: true}}}
-	d := NewDetector(m, dir, []Candidate{{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264"}}, nil)
+	d := NewDetector(m, dir, []Candidate{{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"}}, nil)
 	if st, ok := d.Test(); ok {
 		t.Fatalf("Test before any run = %+v, %v; want nothing yet", st, ok)
 	}
@@ -417,8 +417,8 @@ func TestTestRunReportsRunningThenFinished(t *testing.T) {
 func TestTestRunReportsEachEncoderAsAProbe(t *testing.T) {
 	dir := t.TempDir()
 	cands := []Candidate{
-		{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264"},
-		{Encoder: "av1_qsv", Family: encode.FamilyQSV, Codec: "av1"},
+		{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"},
+		{Encoder: "av1_qsv", Family: encode.FamilyQSV, Codec: "av1", Device: "/dev/dri/renderD128"},
 	}
 	m := &fake.Media{
 		Runs: []fake.RunScript{{}, {Err: errString("Error creating a MFX session: -9")}},
@@ -467,7 +467,7 @@ func TestTestRunWhileRunningIsTheSameRun(t *testing.T) {
 	TestTimeout = 100 * time.Millisecond
 	dir := t.TempDir()
 	m := &fake.Media{Runs: []fake.RunScript{{Hang: true}}}
-	d := NewDetector(m, dir, []Candidate{{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264"}}, nil)
+	d := NewDetector(m, dir, []Candidate{{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"}}, nil)
 	first := d.TestRun("local")
 	second := d.TestRun("local")
 	if first == "" || second != first {
@@ -506,7 +506,7 @@ func TestTestRunFeedsThePauseRules(t *testing.T) {
 			outFor(dir, Candidate{Encoder: "h264_qsv"}): {Video: []media.VideoTrack{{Codec: "h264", Encoder: "Lavc61 h264_qsv"}}},
 		},
 	}
-	cands := []Candidate{{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264"}}
+	cands := []Candidate{{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"}}
 	d := NewDetector(m, dir, cands, nil).WithPauses(p)
 	if d.TestRun("local") == "" {
 		t.Fatal("TestRun returned no run id")
@@ -538,8 +538,8 @@ func TestTestRunFeedsThePauseRules(t *testing.T) {
 func TestCancelledPassKeepsTheLastFinishedPass(t *testing.T) {
 	dir := t.TempDir()
 	cands := []Candidate{
-		{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264"},
-		{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"},
+		{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"},
+		{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc", Device: "/dev/dri/renderD128"},
 	}
 	m := &fake.Media{
 		// Calls 0 and 1 are the first pass's two encodes, which pass; call 2 onward hangs until cancelled.
@@ -583,8 +583,8 @@ func TestCancelledPassKeepsTheLastFinishedPass(t *testing.T) {
 func TestDetectDropsTheEncodeInFlightWhenCancelled(t *testing.T) {
 	dir := t.TempDir()
 	cands := []Candidate{
-		{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264"},
-		{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"},
+		{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"},
+		{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc", Device: "/dev/dri/renderD128"},
 	}
 	m := &fake.Media{
 		Runs:   []fake.RunScript{{}, {Hang: true}},
@@ -679,23 +679,20 @@ func TestRenderNodeWithoutADeviceNodeIsLeftOut(t *testing.T) {
 	}
 }
 
-// TestNoCardIsNotAFailedCard: a machine with no render node and no NVIDIA device answers every candidate without a
-// test, and the pass has met no card, so Health says "No graphics card found", not a failed encoder test (walkthrough
+// TestNoCardIsNotAFailedCard: a machine with no render node and no NVIDIA device answers every candidate (QSV, VAAPI,
+// NVENC) without a test, and the pass has met no card, so Health says "No graphics card found", not a failed encoder test (walkthrough
 // f1cd52a finding 4). A card whose test encode fails is still a card that was found.
 func TestNoCardIsNotAFailedCard(t *testing.T) {
-	saved := nvidiaDeviceCheck
-	nvidiaDeviceCheck = true
-	t.Cleanup(func() { nvidiaDeviceCheck = saved })
+	saved := deviceNodeCheck
+	deviceNodeCheck = true
+	t.Cleanup(func() { deviceNodeCheck = saved })
 	dir := t.TempDir()
-	missing := filepath.Join(dir, "absent")
-	cands := []Candidate{
-		{Encoder: "hevc_vaapi", Family: encode.FamilyVAAPI, Codec: "hevc", Device: missing},
-		{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc", Device: ""},
-	}
+	// The real list on a machine with no render node and no NVIDIA device: QSV, NVENC for each codec.
+	cands := Candidates(nil, "")
 	m := &fake.Media{}
 	inv := Detect(context.Background(), m, dir, cands)
-	if len(inv.Verdicts) != 2 || inv.CardFound() {
-		t.Fatalf("inventory = %+v, CardFound = %v; want two no-device verdicts and no card found", inv, inv.CardFound())
+	if len(inv.Verdicts) != len(cands) || inv.CardFound() {
+		t.Fatalf("inventory = %+v, CardFound = %v; want only no-device verdicts and no card found", inv, inv.CardFound())
 	}
 	if got := m.Argvs(); len(got) != 0 {
 		t.Fatalf("ffmpeg was started with no card: %v", got)
