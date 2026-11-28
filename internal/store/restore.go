@@ -180,6 +180,13 @@ func StripSecrets(ctx context.Context, src, dst string) error {
 // RestoreSetUp copies the set-up of the backup at src into this database in one transaction. step, when set, is called
 // before each table; a non-nil error from it rolls the whole restore back (the tests use this to fail a restore midway).
 func (db *DB) RestoreSetUp(ctx context.Context, src string, step func(table string) error) (RestoreReport, error) {
+	return db.RestoreSetUpChecked(ctx, src, step, nil)
+}
+
+// RestoreSetUpChecked is RestoreSetUp with a check that runs inside the restore's transaction, after it has the write
+// lock. A check that returns an error restores nothing and returns that error. The apply uses it for the running-jobs
+// check, so no job can start between the check and the restore.
+func (db *DB) RestoreSetUpChecked(ctx context.Context, src string, step func(table string) error, check func(tx *sql.Tx) error) (RestoreReport, error) {
 	var rep RestoreReport
 	conn, err := db.write.Conn(ctx)
 	if err != nil {
@@ -194,6 +201,18 @@ func (db *DB) RestoreSetUp(ctx context.Context, src string, step func(table stri
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return rep, err
+	}
+	// An UPDATE that changes no row still makes this transaction a writer, so it takes the write lock now: no claim can
+	// commit between the check below and the restore.
+	if _, err := tx.ExecContext(ctx, `UPDATE app_settings SET value = value WHERE 0`); err != nil {
+		tx.Rollback()
+		return rep, err
+	}
+	if check != nil {
+		if err := check(tx); err != nil {
+			tx.Rollback()
+			return rep, err
+		}
 	}
 	for _, table := range setUpTables {
 		if step != nil {

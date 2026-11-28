@@ -424,3 +424,31 @@ func countBackups(t *testing.T, e *env, cookie *http.Cookie) int {
 	decodeInto(t, rec, &l)
 	return len(l.Backups)
 }
+
+// A job that starts after the early running-jobs check, in the gap before the restore, still stops the restore: the
+// check runs inside the restore's transaction, so the set-up is unchanged and the answer is 409 jobs_running.
+func TestApplyRefusedWhenAJobStartsAfterTheEarlyCheck(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	setServerName(t, e, cookie, "Den")
+	id := makeBackup(t, e, cookie)
+	setServerName(t, e, cookie, "Live")
+	pid := previewKept(t, e, cookie, id)
+	e.srv.beforeRestore = func() {
+		if err := e.db.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`INSERT INTO jobs(file_id, library_id, path, state, queued_at) VALUES(1, 1, '/y.mkv', 'running', 1)`)
+			return err
+		}); err != nil {
+			t.Error(err)
+		}
+	}
+	defer func() { e.srv.beforeRestore = nil }()
+	rec := applyPreview(e, cookie, pid)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "jobs_running") {
+		t.Fatalf("apply = %d %s, want 409 jobs_running", rec.Code, rec.Body)
+	}
+	set := e.do(http.MethodGet, "/api/v2/settings", "", withSession(cookie), false)
+	if !strings.Contains(set.Body.String(), `"serverName":"Live"`) {
+		t.Errorf("server name after a refused restore is not Live: %s", set.Body)
+	}
+}
