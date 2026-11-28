@@ -188,6 +188,7 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/v2/libraries", s.getLibraries)
 	s.mux.HandleFunc("POST /api/v2/libraries", s.postLibrary)
 	s.mux.HandleFunc("GET /api/v2/libraries/{id}", s.getLibrary)
+	s.mux.HandleFunc("GET /api/v2/libraries/{id}/preview", s.getLibraryPreview)
 	// The library panel (page 09): Save is one PATCH of the changed fields, Remove is a DELETE.
 	s.mux.HandleFunc("PATCH /api/v2/libraries/{id}", s.patchLibrary)
 	s.mux.HandleFunc("DELETE /api/v2/libraries/{id}", s.deleteLibrary)
