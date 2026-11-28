@@ -139,3 +139,38 @@ test("the page shows the reason under Not connected, names the libraries that us
   assert.match(shares, /\{!s\.connected && !host && <button type="button" className="btn sm" onClick=\{\(\) => tryAgain\(s\)\}/);
   assert.match(shares, /list\.data\.mode === "host"\s*\n\s*\? <p className="muted sm">\{list\.data\.modeReason\}<\/p>/);
 });
+
+// QA item 4 (#960): the server's ParseAddress decides what an address is. The two forms it accepts, and the two it refuses.
+test("the server accepts the nfs://server/export form and the server:export form (as ParseAddress does)", async () => {
+  assert.deepEqual(await testShare({ address: "nfs://nas/export" }), { ok: true });
+  assert.deepEqual(await testShare({ address: "nas:export" }), { ok: true });
+});
+
+test("an SMB server name that is not a valid host is refused with the server's sentence on the address", async () => {
+  await assert.rejects(testShare({ address: "//-bad/share", password: "p" }), (e: unknown) =>
+    e instanceof ApiError && e.code === "invalid_address" && e.field === "address" && e.message === "The server name in that address can't be used.");
+});
+
+test("a folder name that is . or .. is refused with the server's sentence on the address", async () => {
+  await assert.rejects(testShare({ address: "//nas/../x", password: "p" }), (e: unknown) =>
+    e instanceof ApiError && e.code === "invalid_address" && e.field === "address" && e.message === "The folder names in that address can't be used.");
+});
+
+// review2 F2 (#960): the other forms ParseAddress refuses for the host and the folder names, each with its sentence.
+test("the host and folder-name forms ParseAddress refuses are refused with its sentences (review2 F2)", async () => {
+  const host = "The server name in that address can't be used.";
+  const folder = "The folder names in that address can't be used.";
+  const cases: [string, string][] = [
+    ["//bad host/share", host],
+    ["//nas//share", folder],
+    ["//nas/media/..", folder],
+    ["//-nas/media", host],
+    ["//[::1]/media", host],
+    ["//nas/ media", folder],
+  ];
+  for (const [address, message] of cases) {
+    await assert.rejects(testShare({ address, password: "p" }), (e: unknown) =>
+      e instanceof ApiError && e.code === "invalid_address" && e.field === "address" && e.message === message, address);
+  }
+});
+

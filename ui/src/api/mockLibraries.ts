@@ -205,31 +205,75 @@ export function getFolders(path: string): Promise<FolderListing> {
   });
 }
 
-// The server reads the type from the address (ParseAddress): nfs:// or host:/path is NFS; \\ or // (or smb://) is SMB.
-function isNfs(address: string): boolean {
-  const s = address.trim().toLowerCase();
-  if (s.startsWith("nfs://")) return true;
-  if (s.startsWith("\\\\") || s.startsWith("//") || s.startsWith("smb://")) return false;
-  return s.includes(":");
+// The server's address rules (ParseAddress, parseSMB, parseNFS, validHost and validSegment in internal/share/address.go),
+// in its order. The type comes from the address: smb:// and // or \\ are SMB; nfs:// and host:path are NFS.
+type ParsedAddress = { type: "smb" | "nfs"; source: string; sub: string };
+function addressError(message: string): never {
+  throw new ApiError("invalid_address", message, "address");
 }
 
-// The server's address rules (ParseAddress in internal/share/address.go), for the shape of what was typed.
-function checkAddress(raw: string): void {
+// The host: an IPv4 address, or DNS labels that do not start or end with a hyphen. No colon, no control character.
+function validHost(h: string): boolean {
+  if (!h || h.length > 253 || h[0] === "-" || h.includes(":")) return false;
+  for (const ch of h) if (ch < " " || ch === "\x7f") return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h) && h.split(".").every((p) => Number(p) <= 255)) return true;
+  for (const label of h.split(".")) {
+    if (!label || label.length > 63 || label[0] === "-" || label[label.length - 1] === "-") return false;
+    if (!/^[A-Za-z0-9-]+$/.test(label)) return false;
+  }
+  return true;
+}
+
+// A folder name: not empty, not . or .., no surrounding spaces, no control character, no / \ or :.
+function validSegment(p: string): boolean {
+  if (!p || p.length > 255 || p === "." || p === "..") return false;
+  if (p.trim() !== p) return false;
+  for (const ch of p) if (ch < " " || ch === "\x7f" || ch === "/" || ch === "\\" || ch === ":") return false;
+  return true;
+}
+
+function parseSMB(raw: string): ParsedAddress {
+  const s = raw.replace(/\\/g, "/").replace(/^\/\//, "").replace(/^\/+|\/+$/g, "");
+  const parts = s.split("/");
+  if (parts.length < 2) addressError("An SMB address looks like //server/share.");
+  if (!validHost(parts[0])) addressError("The server name in that address can't be used.");
+  for (const part of parts.slice(1)) if (!validSegment(part)) addressError("The folder names in that address can't be used.");
+  return { type: "smb", source: `//${parts[0]}/${parts[1]}`, sub: parts.slice(2).join("/") };
+}
+
+// server:/export[/sub], or the nfs://server/export form. The export is the mount source; the rest is the subfolder.
+function parseNFS(raw: string): ParsedAddress {
+  let host: string;
+  let path: string;
+  const colon = raw.indexOf(":");
+  const slash = raw.indexOf("/");
+  if (colon >= 0) {
+    host = raw.slice(0, colon);
+    path = raw.slice(colon + 1);
+  } else if (slash >= 0) {
+    host = raw.slice(0, slash);
+    path = raw.slice(slash);
+  } else {
+    addressError("An NFS address looks like server:/export.");
+  }
+  if (!validHost(host)) addressError("The server name in that address can't be used.");
+  path = path.replace(/^\/+|\/+$/g, "");
+  if (!path) addressError("An NFS address looks like server:/export.");
+  const parts = path.split("/");
+  for (const part of parts) if (!validSegment(part)) addressError("The folder names in that address can't be used.");
+  return { type: "nfs", source: `${host}:/${parts[0]}`, sub: parts.slice(1).join("/") };
+}
+
+function parseAddress(raw: string): ParsedAddress {
   const s = raw.trim();
-  const bad = (message: string): never => {
-    throw new ApiError("invalid_address", message, "address");
-  };
-  if (!s) bad("Type the share's address.");
-  for (const ch of s) if (ch < " " || ch === "\x7f") bad("The share's address has a character that can't be used.");
-  if (/^(smb:\/\/|\\\\|\/\/)/i.test(s)) {
-    if (s.replace(/^(smb:\/\/|\\\\|\/\/)/i, "").split(/[\\/]/).filter(Boolean).length < 2) bad("An SMB address looks like //server/share.");
-    return;
-  }
-  if (/^nfs:\/\//i.test(s) || s.includes(":")) {
-    if (!/^[^:/\\]+:\/./.test(s.replace(/^nfs:\/\//i, ""))) bad("An NFS address looks like server:/export.");
-    return;
-  }
-  bad("A share's address looks like //server/share or server:/export.");
+  if (!s) addressError("Type the share's address.");
+  for (const ch of s) if (ch < " " || ch === "\x7f") addressError("The share's address has a character that can't be used.");
+  const lower = s.toLowerCase();
+  if (lower.startsWith("smb://")) return parseSMB(s.slice("smb://".length));
+  if (lower.startsWith("nfs://")) return parseNFS(s.slice("nfs://".length));
+  if (s.startsWith("\\\\") || s.startsWith("//")) return parseSMB(s);
+  if (s.includes(":")) return parseNFS(s);
+  return addressError("A share's address looks like //server/share or server:/export.");
 }
 
 // The characters the server allows (validUser, validDomain, validPassword in internal/share/service.go). Lengths are
@@ -259,7 +303,7 @@ function checkSignIn(address: string, input: { username?: string; password?: str
   const fail = (code: string, message: string, field: string): never => {
     throw new ApiError(code, message, field);
   };
-  if (isNfs(address)) {
+  if (parseAddress(address).type === "nfs") {
     if (input.password || username || domain || input.guest) fail("invalid_request", "An NFS share takes no username or password.", "password");
     return;
   }
@@ -319,7 +363,7 @@ export function deleteShare(id: string): Promise<void> {
 // Test the connection (POST /shares/test): {ok:true}, or {ok:false, reason, message} for a share that does not answer.
 export function testShare(input: { address: string; username?: string; password?: string; guest?: boolean; domain?: string }): Promise<ShareTest> {
   return respond(() => {
-    checkAddress(input.address);
+    parseAddress(input.address);
     checkSignIn(input.address, input);
     if (input.address.includes("offline")) return { ok: false as const, reason: "unreachable", message: "The share did not answer." };
     return { ok: true as const };
@@ -329,7 +373,7 @@ export function testShare(input: { address: string; username?: string; password?
 // Save the share (POST /shares): from now on it is known by this id.
 export function createShare(input: { address: string; username?: string; password?: string; guest?: boolean; domain?: string }): Promise<Share> {
   return respond(() => {
-    checkAddress(input.address);
+    parseAddress(input.address);
     checkSignIn(input.address, input);
     const share = shareOf(String(nextShareId++), input.address, input);
     shares = [...shares, share];
@@ -342,7 +386,7 @@ function shareOf(id: string, address: string, input: { username?: string; passwo
   return {
     id,
     name: address.split("/").filter(Boolean).pop() ?? address,
-    type: isNfs(address) ? "nfs" : "smb",
+    type: parseAddress(address).type,
     address,
     username: input.username ?? "",
     guest: !!input.guest,
