@@ -271,6 +271,26 @@ func TestContractGoldens(t *testing.T) {
 	writeGolden(t, "doctor", "Doctor", http.MethodGet, "/api/v2/doctor",
 		e.do(http.MethodGet, "/api/v2/doctor", "", withSession(cookie), false), dir)
 
+	// Notifications (page 11): the opening page, the events a target can be subscribed to, a target
+	// made and read back masked, the summary and link base saved, and a Test the env's stub answers
+	// without a network.
+	writeGolden(t, "notifications", "Notifications", http.MethodGet, "/api/v2/notifications",
+		e.do(http.MethodGet, "/api/v2/notifications", "", withSession(cookie), false))
+	writeGolden(t, "notifications-events", "NotifyEvent[]", http.MethodGet, "/api/v2/notifications/events",
+		e.do(http.MethodGet, "/api/v2/notifications/events", "", withSession(cookie), false))
+	writeGolden(t, "notification-target", "NotifyTarget", http.MethodPost, "/api/v2/notifications/targets",
+		e.do(http.MethodPost, "/api/v2/notifications/targets",
+			mustJSON(t, map[string]any{"kind": "discord", "url": "https://discord.com/api/webhooks/1234/tok3n",
+				"events": []string{"job.failed", "health.failed"}}),
+			write(withSession(cookie)), false))
+	writeGolden(t, "notifications-patch", "Notifications", http.MethodPatch, "/api/v2/notifications",
+		e.do(http.MethodPatch, "/api/v2/notifications",
+			mustJSON(t, map[string]any{"summary": map[string]any{"mode": "daily", "at": "08:00"}, "linkBase": "http://nas:8484"}),
+			write(withSession(cookie)), false))
+	writeGolden(t, "notification-test", "NotifyTest", http.MethodPost, "/api/v2/notifications/test",
+		e.do(http.MethodPost, "/api/v2/notifications/test",
+			mustJSON(t, map[string]any{"id": "target-1"}), write(withSession(cookie)), false))
+
 	// The Workers page's goldens come from an env whose detector found an Intel card, so the detail
 	// carries the card and its encoders rather than the empty-answer shape.
 	w := newEnv(t, false)

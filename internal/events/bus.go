@@ -269,6 +269,14 @@ func (b *Bus) Subscribe(f Filter) (<-chan Event, func()) {
 	return ch, cancel
 }
 
+// Closed says whether Close has run. A subscription taken after it is already closed, which is how a
+// subscriber that resubscribes tells the bus shutting down from itself being dropped for falling behind.
+func (b *Bus) Closed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed
+}
+
 // Close stops the bus and flushes every sink. It returns the first sink error, or ctx's error if the flush ran out of time.
 func (b *Bus) Close(ctx context.Context) error {
 	b.mu.Lock()

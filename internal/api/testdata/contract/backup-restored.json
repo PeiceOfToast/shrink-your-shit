@@ -21,7 +21,7 @@
       "id": "$DIR",
       "name": "$DIR",
       "reason": "before_restore",
-      "sizeBytes": 176128
+      "sizeBytes": 184320
     },
     "warnings": []
   },
