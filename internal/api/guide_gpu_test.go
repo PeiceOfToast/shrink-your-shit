@@ -56,3 +56,14 @@ func TestGuideKeepsUseGPUWithACard(t *testing.T) {
 		t.Errorf("use_gpu = available %v, why %q; want available with no reason", c.Available, c.Why)
 	}
 }
+
+// Before the detector's first pass there is no answer, so the chip stays available: nothing is known to grey it on.
+func TestGuideKeepsUseGPUBeforeTheFirstPass(t *testing.T) {
+	e := newEnv(t, false)
+	e.cards = &fakeCards{ok: false}
+	e.ready()
+	cookie := e.setup()
+	if c := guideUseGPU(t, e, cookie); !c.Available || c.Why != "" {
+		t.Errorf("before the first pass: use_gpu = available %v, why %q; want available with no reason", c.Available, c.Why)
+	}
+}
