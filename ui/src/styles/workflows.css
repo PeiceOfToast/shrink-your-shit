@@ -80,7 +80,8 @@
 .wf-num.done { border-color: var(--ok); color: var(--ok); }
 .wf-step-title { font-weight: 700; }
 .wf-step-sum { display: block; font-size: 13px; color: var(--text2); font-weight: 400; }
-.wf-step-body { padding: 4px 16px 16px; border-top: 1px solid var(--border); }
+.wf-step-body { padding: 4px 16px 16px; }
+.wf-step.open > .wf-step-head { border-bottom: 1px solid var(--border); }
 .wf-step-nav { display: flex; justify-content: space-between; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .wf-step-of { font-size: 13px; color: var(--text2); }
 .wf-step-nav .btn.primary { margin-left: auto; }
@@ -147,4 +148,8 @@
 .wf-chev .ic { width: 16px; height: 16px; }
 .wf-step.open .wf-chev { transform: rotate(-90deg); }
 .wf-step-body { max-width: 640px; }
-.wf-dirty { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-left: 6px; vertical-align: middle; }
+
+.wf-settings > summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wf-fs-sub { flex-basis: 100%; font-size: 13px; color: var(--text2); font-weight: 400; }
+.wf-settings > summary .wf-chev { margin-left: auto; }
+.wf-settings[open] > summary .wf-chev { transform: rotate(-90deg); }
