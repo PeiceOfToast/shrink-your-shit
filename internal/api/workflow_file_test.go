@@ -153,6 +153,46 @@ func TestWorkflowExportThenImportMakesANewDraft(t *testing.T) {
 	}
 }
 
+// TestWorkflowExportCarriesThePublishedRevision: a draft saved after the publish is not what a
+// library runs until it is published, so the export still carries the published flow.
+func TestWorkflowExportCarriesThePublishedRevision(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	published := apiFlow(t, "Holidays", 4)
+	id := saveAndPublish(t, e, cookie, published)
+
+	// Edit the draft and leave it unpublished: a library still runs the flow that was published.
+	draft := apiFlow(t, "Holidays", 6)
+	var opened struct {
+		Rev int `json:"rev"`
+	}
+	get(t, e, cookie, "/api/v2/workflows/"+id, &opened)
+	rec := e.do(http.MethodPut, "/api/v2/workflows/"+id+"/draft",
+		mustJSON(t, map[string]any{"flow": draft, "baseRev": opened.Rev}), write(withSession(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save the draft: %d %s", rec.Code, rec.Body)
+	}
+	var served struct {
+		Flow flow.Flow `json:"flow"`
+	}
+	get(t, e, cookie, "/api/v2/workflows/"+id, &served)
+	if !reflect.DeepEqual(flowShape(t, served.Flow), flowShape(t, draft)) {
+		t.Fatalf("the draft edit did not take: %v", flowShape(t, served.Flow))
+	}
+
+	rec = e.do(http.MethodGet, "/api/v2/workflows/"+id+"/export", "", withSession(cookie), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("export: %d %s", rec.Code, rec.Body)
+	}
+	var file exportFile
+	if err := json.Unmarshal(rec.Body.Bytes(), &file); err != nil || file.Flow == nil {
+		t.Fatalf("export body: %v; %s", err, rec.Body)
+	}
+	if got, want := flowShape(t, *file.Flow), flowShape(t, published); !reflect.DeepEqual(got, want) {
+		t.Errorf("exported %v; want the published flow %v, not the unpublished draft", got, want)
+	}
+}
+
 // TestWorkflowImportRefusesFilesThatAreNotItsOwn: anything that is not this app's file — the old
 // app's export, a file that is not JSON, one with no flow — is refused with the row's sentence, a
 // version this build does not read is refused plainly, and neither adds a workflow.
