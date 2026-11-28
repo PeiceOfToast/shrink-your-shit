@@ -330,7 +330,8 @@ func sorted(s []string) []string {
 
 // sameTag is a track's language as this check compares it: trimmed and lower-cased, with the undetermined code "und" and
 // no tag at all both "" (L-AUD-17). A muxer writes no tag where the source said und, so the plan's "und" and an untagged
-// output are the same language. flow.CanonLang keeps the same rule; safety cannot import flow.
+// output are the same language. This is the und part of flow.CanonLang's rule only (CanonLang also maps aliases
+// such as en to eng); safety cannot import flow.
 func sameTag(code string) string {
 	c := strings.ToLower(strings.TrimSpace(code))
 	if c == "und" {

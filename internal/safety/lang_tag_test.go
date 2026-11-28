@@ -95,3 +95,18 @@ func TestLanguageRefusalPrintsUnd(t *testing.T) {
 		t.Errorf("message %q does not print the untagged track as und", v.Message)
 	}
 }
+
+// The pairing keys use the same tag rule as the language check: a planned "und" 6-channel track and an untagged
+// 2-channel output are the same language, so the channel count is checked and refused (with raw tags as keys, the
+// untagged track would find no bucket and skip the channel check).
+func TestChannelsPairAcrossUndAndUntagged(t *testing.T) {
+	out := media.Info{
+		Video: []media.VideoTrack{{Codec: "h264"}},
+		Audio: []media.AudioTrack{{Codec: "aac", Language: "", Channels: 2}},
+	}
+	want := Want{Audio: []WantedAudio{{Language: "und", Channels: 6}}}
+	v := checkStreams(out, want)
+	if v == nil || v.Code != CodeAudioChannels {
+		t.Errorf("und 6ch planned, untagged 2ch out = %+v, want the audio channels refusal", v)
+	}
+}
