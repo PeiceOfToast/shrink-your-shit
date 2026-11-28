@@ -29,7 +29,7 @@ for (const [label, makeDraftFor] of variants) {
         state.draftId = id;
         state.rev = rev;
         state.isNew = false;
-      });
+      }).then((r) => r.id);
     await assert.rejects(run(refused(name)), (e: { code?: string }) => e.code === "has_problems");
     const usedId = await run(fixed(name));
     const drafts = (await listWorkflows()).filter((w) => w.name === name);
@@ -42,7 +42,7 @@ for (const [label, makeDraftFor] of variants) {
 // The helper returns the draft it published: on a first-try publish that is the draft it made.
 test("publishFlowOnce returns the id of the draft it published on a first-try publish", async () => {
   const made: string[] = [];
-  const id = await publishFlowOnce({ publishFlow }, {
+  const { id } = await publishFlowOnce({ publishFlow }, {
     isNew: true,
     draftId: "new",
     flow: fixed("Pin return"),
