@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 )
@@ -142,6 +143,53 @@ func TestAStatThatFailsDoesNotStopWork(t *testing.T) {
 	}
 	if w == nil {
 		t.Fatal("a failed space read stopped the job; it must not")
+	}
+}
+
+// hangFree never answers until the test ends: a share that hangs.
+type hangFree struct{ done chan struct{} }
+
+func (h *hangFree) read(string) (uint64, error) {
+	<-h.done
+	return 0, context.Canceled
+}
+
+// TestTheGateWaitsOneBoundForAllItsDisks: with several libraries on shares that never answer, the claim waits the
+// bound once, not once per disk, and the disks it could not read count as unknown, so the job starts.
+func TestTheGateWaitsOneBoundForAllItsDisks(t *testing.T) {
+	const mtime = int64(1_700_000_000_000_000_000)
+	s := newStoredJob(t, mtime)
+	if err := s.db.Tx(s.ctx, func(tx *sql.Tx) error {
+		for i := int64(2); i <= 6; i++ {
+			if _, err := tx.Exec(`INSERT INTO libraries (id, name, path, paused) VALUES (?, ?, ?, 0)`,
+				i, "lib"+strconv.FormatInt(i, 10), "/lib/"+strconv.FormatInt(i, 10)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hang := &hangFree{done: make(chan struct{})}
+	t.Cleanup(func() { close(hang.done) })
+
+	// Six libraries and the data folder at one bound each: read one after another, this would wait seven times.
+	const bound = 100 * time.Millisecond
+	b := Builtin{Queue: s.q, DB: s.db, Flows: s.flows, Space: &Space{
+		Free: hang.read, DataDir: t.TempDir(), WorkerID: "local", Timeout: bound,
+	}}
+	start := time.Now()
+	w, err := b.Claim(s.ctx, "local")
+	took := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took > 4*bound {
+		t.Errorf("claim took %s with hanging disks at a %s bound; want about one bound (7 one by one = %s)",
+			took, bound, 7*bound)
+	}
+	if w == nil {
+		t.Fatal("hanging disk reads stopped the job; a disk not read in time must count as unknown")
 	}
 }
 
