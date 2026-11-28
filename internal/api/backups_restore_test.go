@@ -324,8 +324,9 @@ func TestApplyKeepsOnlyTheSafetyBackupAtKeepOne(t *testing.T) {
 		} `json:"backups"`
 	}
 	decodeInto(t, list, &l)
-	if len(l.Backups) != 1 || l.Backups[0].ID != out.SafetyBackup.ID {
-		t.Errorf("kept backups = %+v, want only the safety backup %s", l.Backups, out.SafetyBackup.ID)
+	// The hand-made backup is never pruned; of the app-made copies, only the safety backup is kept at keep 1.
+	if len(l.Backups) != 2 || !hasBackup(l.Backups, out.SafetyBackup.ID) || !hasBackup(l.Backups, id) {
+		t.Errorf("kept backups = %+v, want the safety backup %s and the hand-made %s", l.Backups, out.SafetyBackup.ID, id)
 	}
 }
 
@@ -451,4 +452,15 @@ func TestApplyRefusedWhenAJobStartsAfterTheEarlyCheck(t *testing.T) {
 	if !strings.Contains(set.Body.String(), `"serverName":"Live"`) {
 		t.Errorf("server name after a refused restore is not Live: %s", set.Body)
 	}
+}
+
+func hasBackup(list []struct {
+	ID string `json:"id"`
+}, id string) bool {
+	for _, b := range list {
+		if b.ID == id {
+			return true
+		}
+	}
+	return false
 }

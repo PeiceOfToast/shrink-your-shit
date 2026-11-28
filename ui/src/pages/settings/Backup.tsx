@@ -8,6 +8,7 @@ const REASON: Record<BackupItem["reason"], string> = {
   before_update: "Before an update",
   before_migration: "Before a migration",
   before_import: "Before an import",
+  before_restore: "Before a restore",
 };
 const size = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 ? `${Math.round(n / 1e6)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 const dayMonth = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });

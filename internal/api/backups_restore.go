@@ -300,7 +300,7 @@ func (s *Server) postBackupApply(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, "jobs_running", "Wait for the running jobs to finish, then restore.", "", 0)
 		return
 	}
-	safety, err := rs.DB.MakeBackup("manual", rs.AppVersion, now)
+	safety, err := rs.DB.MakeBackup("before_restore", rs.AppVersion, now)
 	if err != nil {
 		internalError(w)
 		return

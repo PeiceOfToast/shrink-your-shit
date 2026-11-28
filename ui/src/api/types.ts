@@ -614,7 +614,7 @@ export interface BackupItem {
   id: string;
   name: string;
   createdAt: string;
-  reason: "manual" | "before_update" | "before_migration" | "before_import";
+  reason: "manual" | "before_update" | "before_migration" | "before_import" | "before_restore";
   appVersion: string;
   sizeBytes: number;
 }
