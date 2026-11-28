@@ -121,6 +121,21 @@ export interface WorkflowCreated {
   rev: number;
 }
 
+// GET /workflows/{id}/export: the workflow file a browser saves, and what POST /workflows/import
+// reads. The flow carries the workflow's name and description.
+export interface WorkflowFile {
+  format: "syp-workflow";
+  formatVersion: 1;
+  appVersion: string;
+  flow: Flow;
+}
+
+// POST /workflows/import: the new workflow's id and the editor's check of the flow it holds.
+export interface WorkflowImported {
+  id: string;
+  problems: FlowProblem[];
+}
+
 // PUT /workflows/{id}/draft: the draft's new revision, what the page sends back next time.
 export interface DraftSaved {
   rev: number;

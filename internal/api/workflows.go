@@ -58,6 +58,9 @@ func (s *Server) workflowSubtree(w http.ResponseWriter, r *http.Request) {
 		case len(segs) == 2 && segs[1] == "revisions":
 			id()
 			s.listWorkflowRevisions(w, r)
+		case len(segs) == 2 && segs[1] == "export":
+			id()
+			s.exportWorkflow(w, r)
 		case len(segs) == 2 && segs[1] == "answers":
 			// "new" is not an id: the guided page asks for the answers it starts from.
 			r.SetPathValue("id", segs[0])
