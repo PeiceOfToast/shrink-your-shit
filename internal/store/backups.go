@@ -239,3 +239,40 @@ func (db *DB) liveSize() int64 {
 func isDiskFull(err error) bool {
 	return err != nil && (errors.Is(err, syscall.ENOSPC) || strings.Contains(err.Error(), "database or disk is full"))
 }
+
+// SweepBackupTemps removes the upload and download copies a process left behind when it stopped. Only files in the
+// backups folder with the names the app gives them (upload-<digits>.db and download-<digits>.db) are touched.
+func (db *DB) SweepBackupTemps() error {
+	dir := db.BackupFolder()
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range entries {
+		if e.IsDir() || !isTempBackupName(e.Name()) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// isTempBackupName is one of the names an upload or download copy gets: its prefix, its time in nanoseconds, and .db.
+func isTempBackupName(name string) bool {
+	for _, prefix := range []string{"upload-", "download-"} {
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".db") {
+			continue
+		}
+		digits := name[len(prefix) : len(name)-len(".db")]
+		if digits != "" && strings.Trim(digits, "0123456789") == "" {
+			return true
+		}
+	}
+	return false
+}
