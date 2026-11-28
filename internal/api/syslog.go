@@ -30,7 +30,14 @@ const (
 
 // logSources is the list the page's source filter offers, in the names a person reads. A line's source is shown as its
 // display name, and the filter matches the stored names behind it. A new worker is added here when the workers land (#896).
-var logSources = []string{"Scanner", "Web", "Updates", "Notifications", "Health check"}
+var logSources = []string{"Scanner", "Web", "Updates", "Notifications"}
+
+// logSourceWhenSeen are the names the filter offers only once an event with their stored source exists: a filter that
+// can only ever answer nothing is a dead end on the page (ui-shop review of #907).
+var logSourceWhenSeen = []struct{ stored, display string }{
+	{"health", "Health check"},
+	{"hw", "Graphics card"}, // the hw events are about graphics cards and encoders
+}
 
 // storedToDisplay maps a stored source (the lowercase names the emitters write today) to the name the page shows.
 // A stored name with no entry is shown as it is.
@@ -39,6 +46,8 @@ var storedToDisplay = map[string]string{
 	"safety":   "Scanner",
 	"settings": "Web",
 	"api":      "Web", // page 12: API errors are under Web
+	"health":   "Health check",
+	"hw":       "Graphics card",
 }
 
 func displayOf(stored string) string {
@@ -271,7 +280,23 @@ func lineOf(e events.Event) appLine {
 
 // getLogSources is GET /api/v2/log/sources: the names the source filter offers, as a string array.
 func (s *Server) getLogSources(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, logSources)
+	out := append([]string(nil), logSources...)
+	if rs := s.ready.Load(); rs != nil && rs.Events != nil {
+		for _, src := range logSourceWhenSeen {
+			if sourceSeen(r.Context(), rs.Events, src.stored) {
+				out = append(out, src.display)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// sourceSeen reports whether the log can show any line with this stored source, by the same view the page's default
+// list uses: app-wide lines, info and up.
+func sourceSeen(ctx context.Context, bus *events.Bus, stored string) bool {
+	evs, _, err := bus.Query(ctx, events.Filter{AppOnly: true, Sources: []string{stored}, MinLevel: events.LevelInfo},
+		events.Page{Limit: 1})
+	return err == nil && len(evs) > 0
 }
 
 // logDownload is GET /api/v2/log/download: the lines the filter matches, oldest first, as plain text. Every line is in
