@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -148,8 +149,12 @@ func TestReadRenderNodesAndCandidates(t *testing.T) {
 }
 
 // NVENC is probed only when the driver exposes a card device: without one the verdict says there is no NVIDIA card
-// and ffmpeg is not started, which is the whole answer on a machine with a basic display adapter.
+// and ffmpeg is not started, which is the whole answer on a machine with a basic display adapter. Only Linux has
+// that device-node convention, so the test stands in for it and means the same on every OS (#944).
 func TestNVENCIsNotProbedWithoutAnNVIDIACard(t *testing.T) {
+	saved := nvidiaDeviceCheck
+	nvidiaDeviceCheck = true
+	t.Cleanup(func() { nvidiaDeviceCheck = saved })
 	devDir := t.TempDir()
 	// A loaded driver's helper nodes are not a card.
 	for _, name := range []string{"nvidiactl", "nvidia-uvm"} {
@@ -194,6 +199,33 @@ func TestNVENCIsNotProbedWithoutAnNVIDIACard(t *testing.T) {
 	}
 	if got := m.Argvs(); len(got) != 1 {
 		t.Fatalf("ffmpeg runs = %d, want 1", len(got))
+	}
+}
+
+// TestNVENCSystemsWithoutDeviceNodesStillProbe: Windows and macOS find the NVIDIA driver without /dev/nvidiaN, so a
+// missing node there says nothing. The test encode decides, and a machine with a card still offers NVENC (#944).
+func TestNVENCSystemsWithoutDeviceNodesStillProbe(t *testing.T) {
+	saved := nvidiaDeviceCheck
+	nvidiaDeviceCheck = false
+	t.Cleanup(func() { nvidiaDeviceCheck = saved })
+	dir := t.TempDir()
+	c := Candidate{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc"} // no device node
+	m := &fake.Media{Probes: map[string]media.Info{
+		outFor(dir, c): {Video: []media.VideoTrack{{Codec: "hevc", Encoder: "Lavc61.3.100 hevc_nvenc"}}},
+	}}
+	if v := Prove(context.Background(), m, dir, c); !v.Available {
+		t.Fatalf("verdict = %+v; want available: without device nodes the driver is probed", v)
+	}
+	if got := m.Argvs(); len(got) != 1 {
+		t.Fatalf("ffmpeg runs = %d, want 1", len(got))
+	}
+}
+
+// TestTheNVIDIADeviceCheckIsLinuxOnly: the rule the operating system gets. Only Linux refuses on a missing device
+// node; every other system keeps probing.
+func TestTheNVIDIADeviceCheckIsLinuxOnly(t *testing.T) {
+	if got, want := nvidiaDeviceCheck, runtime.GOOS == "linux"; got != want {
+		t.Fatalf("nvidiaDeviceCheck = %v on %s, want %v", got, runtime.GOOS, want)
 	}
 }
 
