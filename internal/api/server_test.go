@@ -426,13 +426,8 @@ func TestSetupRulesAndCookie(t *testing.T) {
 		t.Fatalf("7 chars: %v", env)
 	}
 
-	rec = post(`{"account":{"password":"` + testPassword + `"},"library":null}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("no starter: %d, want 400", rec.Code)
-	}
-	if code, _, env := errorBody(t, rec); code != "invalid_request" || env["field"] != "starter" {
-		t.Fatalf("no starter: %v", env)
-	}
+	// No starter is allowed (user 11-28: the first run needs only the password); see
+	// TestSetupNeedsOnlyThePassword.
 
 	rec = post(`{"account":{"password":"` + testPassword + `"},"library":null,"starter":{"id":"other","answers":{}}}`)
 	if rec.Code != http.StatusBadRequest {

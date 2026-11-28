@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { onForcedStateChange } from "./mock.ts";
-import { setConnection } from "./connection.ts";
+import { connectionAfterError, setConnection } from "./connection.ts";
 import { ApiError } from "./errors.ts";
 import { onRefresh } from "./refresh.ts";
 
@@ -28,12 +28,14 @@ export function useApi<T>(load: () => Promise<T>, deps: unknown[] = []): ApiStat
     load().then(
       (data) => {
         if (!alive) return;
-        setConnection(true);
+        // No connection change here: a load can resolve from sample data without a server call, and http.ts
+        // already records whether the server answered.
         setState({ data, loading: false });
       },
       (e: unknown) => {
         if (!alive) return;
-        setConnection(false);
+        const conn = connectionAfterError(e);
+        if (conn !== null) setConnection(conn);
         setState({ loading: false, error: e instanceof Error ? e.message : String(e), code: e instanceof ApiError ? e.code : undefined });
       },
     );
