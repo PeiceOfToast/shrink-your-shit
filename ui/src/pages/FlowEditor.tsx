@@ -77,7 +77,7 @@ export function FlowEditor({ id }: { id: string }) {
       const g = await api.getGuideAnswers(NEW);
       // A new workflow started from a starter takes the starter's name, not the default.
       const detail = starter ? await api.getStarter(starter) : null;
-      if (detail && !row) name = detail.name;
+      if (detail && detail.guided && !row) name = detail.name;
       const p = await api.guidePreview({ ...g.answers, ...(detail?.answers ?? {}) });
       return { flow: { ...p.flow, name }, rev: 0, name, usedBy, defs };
     }
@@ -180,11 +180,16 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
     madeRef.current = null;
     try {
       // A new workflow's draft is made once: a refused publish keeps it, so the retry publishes the same draft.
-      await publishFlowOnce(api, { isNew, draftId, flow, makeDraft: () => api.createDraft({ name: flow.name, description: flow.description, flow }) }, (id, created) => {
+      const publishedId = await publishFlowOnce(api, { isNew, draftId, flow, makeDraft: () => api.createDraft({ name: flow.name, description: flow.description, flow }) }, (id, created) => {
         madeRef.current = id;
         setDraftId(id);
         setRev(created);
       });
+      // Publish moves the draft's revision on: the page takes the current one, so a Save as a draft after it is not "saved somewhere else".
+      const fresh = await api.getFlow(publishedId);
+      setRev(fresh.rev);
+      // A new workflow's address is its own from now on: a reload opens the published workflow, not a new editor.
+      replaceUrl(`/workflows/${publishedId}`);
       setDirty(false);
       setPublished(true);
     } catch (e) {
@@ -433,7 +438,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
       <details className="wf-settings">
         <summary>
           <Icon name="settings" /> <span className="wf-fs-title">Flow settings</span>
-          <span className="wf-fs-sub">{flow.name} · {flow.description}</span>
+          <span className="wf-fs-sub">{flow.description ? `${flow.name} · ${flow.description}` : flow.name}</span>
           <span className="wf-chev" aria-hidden="true"><Icon name="chev" /></span>
         </summary>
         <Row label="Name">
@@ -582,10 +587,21 @@ function VideoAdvanced({
 }) {
   const rate = (s.rateControl as string | null) ?? null;
   const level = String(valueOf(V, s, "bitrateLevel"));
+  // A picture-size change refills At most once the new size's line has loaded (for VBR with a preset).
+  const fillAfterSize = useRef(false);
   const size = valueOf(V, s, "size");
   const row = ROW_FOR_SIZE[String(s.size ?? "1080")] ?? "1080";
   const rec = useLadder(format, row);
   const recLine = rec?.line;
+  useEffect(() => {
+    if (!fillAfterSize.current || !recLine) return;
+    fillAfterSize.current = false;
+    if (rate === "vbr" && (level === "low" || level === "medium" || level === "high")) {
+      set({ maxMbps: Math.round(recLine[level] * 1.5 * 10) / 10 });
+    }
+    // The new size's line has loaded: At most follows it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recLine]);
   const avgShown = level === "custom" ? (s.avgMbps ?? "") : recLine ? recLine[level as "low" | "medium" | "high"] : "";
   // Variable bitrate doesn't work with AV1 yet: greyed here, whatever the definitions say.
   const rateOff: Off = { ...greyed("rateControl") };
@@ -598,7 +614,16 @@ function VideoAdvanced({
           Advanced is set: {rate === "vbr" ? "Variable bitrate" : "Constant bitrate"}, about {String(avgShown)} Mb/s. It replaces the quality slider.
         </p>
       )}
-      <Choose label="Picture size" choices={choicesOf(V, "size")} value={size} off={greyed("size")} onChange={(v) => set({ size: v })} />
+      <Choose
+        label="Picture size"
+        choices={choicesOf(V, "size")}
+        value={size}
+        off={greyed("size")}
+        onChange={(v) => {
+          fillAfterSize.current = true;
+          set({ size: v });
+        }}
+      />
       {size === "custom" && (
         <Row label="Custom size">
           <span style={{ display: "flex", gap: 8, alignItems: "center" }}>

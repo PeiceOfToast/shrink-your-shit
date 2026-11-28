@@ -131,7 +131,7 @@ test("the editor's fixes from the audit: the fps wording, the fallback select, p
 
 test("a new workflow started from a starter takes the starter's name (the editor; the guided page is its own PR)", () => {
   const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
-  assert.match(src, /if \(detail && !row\) name = detail\.name;/);
+  assert.match(src, /if \(detail && detail\.guided && !row\) name = detail\.name;/);
 });
 
 test("after Publish the page says what happens next and does not jump to the list", () => {
@@ -163,3 +163,20 @@ test("the head: the back link sits beside the title (not above it), and the titl
   assert.match(src, /<div className="wf-head-text">/);
   assert.match(css, /\.wf-head \{ display: flex; align-items: center;/);
 });
+
+test("publishing re-reads the draft's revision, and moves the address bar to the published workflow (the two review blockers)", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  assert.match(src, /const publishedId = await publishFlowOnce\(/);
+  assert.match(src, /const fresh = await api\.getFlow\(publishedId\);\s*\n\s*setRev\(fresh\.rev\);/);
+  assert.match(src, /replaceUrl\(`\/workflows\/\$\{publishedId\}`\);/);
+});
+
+test("the small fixes: the Flow settings line without a dangling separator, Blank keeps its name, the open numeral on the page background, At most refilled after a size change", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../styles/workflows.css", import.meta.url), "utf8");
+  assert.match(src, /flow\.description \? `\$\{flow\.name\} · \$\{flow\.description\}` : flow\.name/);
+  assert.match(css, /\.wf-step\.open \.wf-num \{ background: var\(--accent\); border-color: var\(--accent\); color: var\(--bg\); \}/);
+  assert.match(src, /fillAfterSize\.current = true;/);
+  assert.match(src, /set\(\{ maxMbps: Math\.round\(recLine\[level\] \* 1\.5 \* 10\) \/ 10 \}\);/);
+});
+

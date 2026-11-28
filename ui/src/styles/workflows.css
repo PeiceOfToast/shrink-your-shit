@@ -145,7 +145,7 @@
 .wf-step { position: relative; }
 .wf-step:not(:last-child)::after { content: ""; position: absolute; left: 24px; top: 100%; width: 2px; height: 10px; background: var(--border); }
 .wf-step.open { box-shadow: inset 3px 0 0 var(--accent); }
-.wf-step.open .wf-num { background: var(--accent); border-color: var(--accent); color: #fff; }
+.wf-step.open .wf-num { background: var(--accent); border-color: var(--accent); color: var(--bg); }
 .wf-chev { display: inline-flex; color: var(--text2); transform: rotate(90deg); transition: transform 0.15s; }
 .wf-chev .ic { width: 16px; height: 16px; }
 .wf-step.open .wf-chev { transform: rotate(-90deg); }
