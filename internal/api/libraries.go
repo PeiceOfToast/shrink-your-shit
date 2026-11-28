@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
 	"os"
@@ -250,7 +251,8 @@ type libraryPatchInput struct {
 
 // patchLibrary is PATCH /libraries/{id}: one Save of the library panel. The whole body is checked
 // before anything is saved, and a saved change puts library.changed on the log and the live stream.
-// Giving a needs_workflow library its workflow queues the files it already counted, with no rescan.
+// Setting a workflow on a library that had none, or changing it, re-decides the files the library
+// already counted, with no rescan, and the log gets one line with how many that queued.
 func (s *Server) patchLibrary(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	id, ok := libraryID(r)
@@ -354,19 +356,40 @@ func (s *Server) patchLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A needs_workflow library that is given its workflow starts queueing the files it already
-	// counted: the same Decide a scan asks, over the catalog's rows, with no walk and no rescan.
-	if setWorkflow && !hadWorkflow && rs.Scanner != nil {
-		if _, err := rs.Scanner.QueueFiles(r.Context(), upd); err != nil {
+	// A workflow set on a library that had none, or changed to another one, re-decides the files it
+	// already counted: the same Decide a scan asks, over the catalog's rows, with no walk and no
+	// rescan. A job already waiting keeps the workflow it was queued with; the re-decision is for
+	// files that were skipped or counted before the workflow changed.
+	workflowChanged := setWorkflow && patch.WorkflowID != nil &&
+		(!hadWorkflow || *lib.WorkflowID != *patch.WorkflowID)
+	if workflowChanged && rs.Scanner != nil {
+		n, qerr := rs.Scanner.QueueFiles(r.Context(), upd)
+		if qerr != nil {
 			// The save stands and the next scan queues the files; the log says what happened.
 			if rs.Events != nil {
 				_ = rs.Events.Emit(events.Event{
 					Level: events.LevelWarn, Kind: events.KindWarning, Source: "library",
 					Code:      "library.queue_failed",
 					LibraryID: strconv.FormatInt(upd.ID, 10),
-					Message:   "Could not queue the files already counted: " + err.Error() + ". The next scan queues them.",
+					Message:   "Could not queue the files already counted: " + qerr.Error() + ". The next scan queues them.",
 				})
 			}
+		} else if rs.Events != nil {
+			// Silence read as "nothing queued" on a user's box, so the count goes on the log even
+			// when it is zero: the save happened, and this is what it queued.
+			what := "after the workflow was set"
+			if hadWorkflow {
+				what = "after the workflow changed"
+			}
+			files := "files"
+			if n == 1 {
+				files = "file"
+			}
+			_ = rs.Events.Emit(events.Event{
+				Level: events.LevelInfo, Kind: events.KindNote, Source: "library",
+				LibraryID: strconv.FormatInt(upd.ID, 10),
+				Message:   fmt.Sprintf("Queued %d %s %s", n, files, what),
+			})
 		}
 	}
 
