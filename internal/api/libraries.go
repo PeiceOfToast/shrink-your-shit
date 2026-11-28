@@ -4,19 +4,24 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/fsx"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 )
 
 // The libraries group (page 09): the list, one library, Add, the panel's Save and Remove, and the two
@@ -39,6 +44,8 @@ type libraryRow struct {
 	Watch      string       `json:"watch"`
 	Paused     bool         `json:"paused"`
 	NextScanAt *string      `json:"nextScanAt"`
+	// ShareDownAt is when the library's share dropped, while its status is share_down (S3-7).
+	ShareDownAt *string `json:"shareDownAt,omitempty"`
 }
 
 type workflowRef struct {
@@ -102,7 +109,9 @@ func (s *Server) getLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, row)
 }
 
-// libraryInput is page 09's Add: the folder, a name, and the watch. Shares are not in stage 1.
+// libraryInput is page 09's Add: the folder, a name, and the watch. A shareId adds a library on the
+// share's own folder instead of a folder on this computer; the share decides the path then, and
+// path is only the folder inside the share.
 type libraryInput struct {
 	Name    string `json:"name"`
 	Path    string `json:"path"`
@@ -116,12 +125,18 @@ func (s *Server) postLibrary(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	if body.ShareID != "" {
-		writeError(w, http.StatusBadRequest, "invalid_request", "Shares aren't available yet. Choose a folder on this computer.", "shareId", 0)
-		return
+	name, path := body.Name, body.Path
+	var shareID *int64
+	if strings.TrimSpace(body.ShareID) != "" {
+		id, ok := s.libraryShare(w, r, body.ShareID, &name, &path)
+		if !ok {
+			// libraryShare already answered the page.
+			return
+		}
+		shareID = &id
 	}
 	lib, err := rs.Catalog.AddLibrary(r.Context(), library.NewLibrary{
-		Name: body.Name, Path: body.Path, Watch: library.Watch(body.Watch),
+		Name: name, Path: path, ShareID: shareID, Watch: library.Watch(body.Watch),
 	})
 	if err != nil {
 		if !writeLibraryFolderError(w, err) {
@@ -146,6 +161,66 @@ func (s *Server) postLibrary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, row)
 }
 
+// libraryShare turns Add's shareId into the folder to add. The helper mounts the share (leaving one
+// it already mounted alone, so a dropped share is healed here too), and the library's folder is the
+// share's point with the share's own subfolder inside it. name is filled in from the share when the
+// form left it empty. In host mode there is no helper to mount with, so this refuses with the same
+// sentence GET /shares carries; verifying a person's own mount is slice 6.
+func (s *Server) libraryShare(w http.ResponseWriter, r *http.Request, raw string, name, path *string) (int64, bool) {
+	rs := s.ready.Load()
+	id, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, http.StatusNotFound, "not_found", "That share doesn't exist.", "shareId", 0)
+		return 0, false
+	}
+	if rs.Shares == nil {
+		internalError(w)
+		return 0, false
+	}
+	if rs.Shares.Mode() != share.ModeHelper {
+		writeError(w, http.StatusBadRequest, "invalid_request", share.NoHelperReason, "shareId", 0)
+		return 0, false
+	}
+	sh, err := rs.Shares.EnsureMounted(r.Context(), id)
+	switch {
+	case errors.Is(err, share.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "That share doesn't exist.", "shareId", 0)
+		return 0, false
+	case errors.Is(err, share.ErrDown):
+		writeError(w, http.StatusConflict, "share_down", shareDownSentence(sh), "shareId", 0)
+		return 0, false
+	case err != nil:
+		internalError(w)
+		return 0, false
+	}
+	point := sh.Point
+	if sh.Sub != "" {
+		point = filepath.Join(point, filepath.FromSlash(sh.Sub))
+		// The same rule the scan and a replace ask again: the folder must still be a real folder
+		// inside the mount, reached without a link or "..". The check is bounded, so a dead mount
+		// cannot hold the answer (risk 2).
+		if !fsx.FolderInsideWithin(r.Context(), sh.Point, point, 0) {
+			writeError(w, http.StatusBadRequest, "invalid_request",
+				"The share has no folder named "+sh.Sub+".", "shareId", 0)
+			return 0, false
+		}
+	}
+	*path = point
+	if strings.TrimSpace(*name) == "" {
+		*name = sh.Name
+	}
+	return id, true
+}
+
+// shareDownSentence is why a library cannot be added on a down share: the share's own words, or the
+// plain fact when the store has none.
+func shareDownSentence(sh share.Share) string {
+	if sh.Reason != "" {
+		return sh.Reason
+	}
+	return "The share is not connected."
+}
+
 // libraryPatchInput is page 09's Save: only the changed fields are sent. workflowId is raw JSON
 // because absent, null and an id mean three different things: absent leaves it alone, null takes the
 // workflow away, and an id sets it.
@@ -159,7 +234,8 @@ type libraryPatchInput struct {
 
 // patchLibrary is PATCH /libraries/{id}: one Save of the library panel. The whole body is checked
 // before anything is saved, and a saved change puts library.changed on the log and the live stream.
-// Giving a needs_workflow library its workflow queues the files it already counted, with no rescan.
+// Setting a workflow on a library that had none, or changing it, re-decides the files the library
+// already counted, with no rescan, and the log gets one line with how many that queued.
 func (s *Server) patchLibrary(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	id, ok := libraryID(r)
@@ -263,19 +339,40 @@ func (s *Server) patchLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A needs_workflow library that is given its workflow starts queueing the files it already
-	// counted: the same Decide a scan asks, over the catalog's rows, with no walk and no rescan.
-	if setWorkflow && !hadWorkflow && rs.Scanner != nil {
-		if _, err := rs.Scanner.QueueFiles(r.Context(), upd); err != nil {
+	// A workflow set on a library that had none, or changed to another one, re-decides the files it
+	// already counted: the same Decide a scan asks, over the catalog's rows, with no walk and no
+	// rescan. A job already waiting keeps the workflow it was queued with; the re-decision is for
+	// files that were skipped or counted before the workflow changed.
+	workflowChanged := setWorkflow && patch.WorkflowID != nil &&
+		(!hadWorkflow || *lib.WorkflowID != *patch.WorkflowID)
+	if workflowChanged && rs.Scanner != nil {
+		n, qerr := rs.Scanner.QueueFiles(r.Context(), upd)
+		if qerr != nil {
 			// The save stands and the next scan queues the files; the log says what happened.
 			if rs.Events != nil {
 				_ = rs.Events.Emit(events.Event{
 					Level: events.LevelWarn, Kind: events.KindWarning, Source: "library",
 					Code:      "library.queue_failed",
 					LibraryID: strconv.FormatInt(upd.ID, 10),
-					Message:   "Could not queue the files already counted: " + err.Error() + ". The next scan queues them.",
+					Message:   "Could not queue the files already counted: " + qerr.Error() + ". The next scan queues them.",
 				})
 			}
+		} else if rs.Events != nil {
+			// Silence read as "nothing queued" on a user's box, so the count goes on the log even
+			// when it is zero: the save happened, and this is what it queued.
+			what := "after the workflow was set"
+			if hadWorkflow {
+				what = "after the workflow changed"
+			}
+			files := "files"
+			if n == 1 {
+				files = "file"
+			}
+			_ = rs.Events.Emit(events.Event{
+				Level: events.LevelInfo, Kind: events.KindNote, Source: "library",
+				LibraryID: strconv.FormatInt(upd.ID, 10),
+				Message:   fmt.Sprintf("Queued %d %s %s", n, files, what),
+			})
 		}
 	}
 
@@ -312,6 +409,12 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 	lib, err := rs.Catalog.GetLibrary(r.Context(), id)
 	if err != nil {
 		writeLibraryError(w, err)
+		return
+	}
+	// A running file of this library is stopped first, the way a person's cancel stops one: its row is cancelled,
+	// then its run is stopped (the original is untouched and the temp goes). It ends cancelled, not failed.
+	if err := s.stopRunningIn(r.Context(), rs, id); err != nil {
+		internalError(w)
 		return
 	}
 	// The cancellations and the row go in one transaction, so a failure leaves both as they were.
@@ -453,8 +556,8 @@ func (s *Server) libraryRowOf(r *http.Request, lib library.Library, files int) (
 		LastScan: nil,
 	}
 	if lib.ShareID != nil {
-		share := strconv.FormatInt(*lib.ShareID, 10)
-		row.ShareID = &share
+		shareID := strconv.FormatInt(*lib.ShareID, 10)
+		row.ShareID = &shareID
 	}
 	if lib.NextScanAt != nil {
 		next := rfc3339(*lib.NextScanAt)
@@ -477,7 +580,15 @@ func (s *Server) libraryRowOf(r *http.Request, lib library.Library, files int) (
 			return libraryRow{}, err
 		}
 	}
+	// A share that dropped wins: the library cannot scan or take jobs whatever else it says, and
+	// its drop time is the moment it went, not the moment a later look noticed (S3-7 §3).
 	switch {
+	case lib.SharePaused:
+		row.Status = "share_down"
+		if lib.ShareDownAt != nil {
+			at := rfc3339(*lib.ShareDownAt)
+			row.ShareDownAt = &at
+		}
 	case lib.Paused:
 		row.Status = "paused"
 	case row.Workflow == nil:
@@ -493,7 +604,8 @@ func (s *Server) libraryRowOf(r *http.Request, lib library.Library, files int) (
 	return row, nil
 }
 
-// libraryID reads the {id} part of a library route. A non-number is no library, so it answers 404.
+// libraryID reads the {id} part of a route whose id is a row (libraries, shares). A non-number is
+// no row, so the caller answers 404.
 func libraryID(r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
@@ -512,4 +624,38 @@ func writeLibraryError(w http.ResponseWriter, err error) {
 
 func rfc3339(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
+}
+
+// stopRunningIn cancels the library's running jobs and stops their runs, the same way a person's cancel does.
+func (s *Server) stopRunningIn(ctx context.Context, rs *Deps, libraryID int64) error {
+	if rs.Jobs == nil || rs.DB == nil {
+		return nil
+	}
+	rows, err := rs.DB.Read().QueryContext(ctx, `SELECT id FROM jobs WHERE library_id = ? AND state = ?`, libraryID, string(jobs.Running))
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		res, err := rs.Jobs.Cancel(ctx, id)
+		var changed *jobs.ErrChangedSince
+		if err != nil && !errors.As(err, &changed) && !errors.Is(err, jobs.ErrNotFound) {
+			return err
+		}
+		if res.WasRunning && rs.StopJob != nil {
+			rs.StopJob(id)
+		}
+	}
+	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -21,7 +22,13 @@ import (
 // TestTimeout bounds one test encode (L-HW-1). A variable so a test can shorten it.
 var TestTimeout = 15 * time.Second
 
-// Candidate is one encoder to prove: its ffmpeg name, its family, its codec, and for VAAPI the render node it uses.
+// nvidiaDeviceCheck is whether a missing card device means there is no NVIDIA card. Only Linux exposes a card as
+// /dev/nvidiaN; Windows and macOS find the driver without a node. A variable so a test can stand in for another
+// system.
+var nvidiaDeviceCheck = runtime.GOOS == "linux"
+
+// Candidate is one encoder to prove: its ffmpeg name, its family, its codec, and the device the family needs — the
+// render node for VAAPI, the card device for NVENC. A family whose device is missing is answered without a test.
 type Candidate struct {
 	Encoder string
 	Family  encode.Family
@@ -45,9 +52,27 @@ type Inventory struct {
 // Prove runs one real test encode through c and reports whether the result counts. The output is the test's own
 // file: it is removed whatever the answer, since a test keeps nothing (L-HW-1).
 func Prove(ctx context.Context, m media.Media, dir string, c Candidate) Verdict {
-	if c.Family == encode.FamilyVAAPI {
+	return ProveOn(ctx, m, dir, c, false)
+}
+
+// ProveOn is Prove for a candidate whose family already proved another encoder (familyWorks). That is what tells a
+// driver's "Conversion failed!" on AV1 apart from the rest: on a card that works for something else it means the card
+// has no AV1 encoder, and on a card that proved nothing it does not.
+func ProveOn(ctx context.Context, m media.Media, dir string, c Candidate, familyWorks bool) Verdict {
+	switch c.Family {
+	case encode.FamilyVAAPI:
 		if _, err := os.Stat(c.Device); err != nil {
 			return no(c, "no render node "+c.Device)
+		}
+	case encode.FamilyNVENC:
+		// Linux exposes a card as /dev/nvidiaN, so a machine with no such node (a basic display adapter, or the
+		// driver not loaded) cannot run NVENC at all: asked anyway, ffmpeg answers "driver refused ... exit 255",
+		// which says nothing a person can act on. Windows and macOS find the driver without a device node, so
+		// there the missing node says nothing and the test encode decides (#944).
+		if nvidiaDeviceCheck {
+			if _, err := os.Stat(c.Device); err != nil {
+				return no(c, "no NVIDIA card")
+			}
 		}
 	}
 	out := filepath.Join(dir, c.Encoder+".test.mkv")
@@ -64,7 +89,7 @@ func Prove(ctx context.Context, m media.Media, dir string, c Candidate) Verdict 
 		if errors.Is(tctx.Err(), context.DeadlineExceeded) {
 			return no(c, fmt.Sprintf("the test encode did not finish in %d s", int(TestTimeout.Seconds())))
 		}
-		return no(c, plainReason(c, err))
+		return no(c, plainReasonOn(c, err, familyWorks))
 	}
 	info, err := m.Probe(ctx, out)
 	if err != nil {
@@ -115,13 +140,20 @@ func testArgs(c Candidate, out string) []string {
 // comes from ffmpeg as it fails on real hardware (the proofs in slices/15-rebuild/s3-1b-hw-proofs.md). Anything not
 // recognised keeps its own words, capped at 300 characters.
 func plainReason(c Candidate, err error) string {
+	return plainReasonOn(c, err, false)
+}
+
+// plainReasonOn is plainReason for a card whose family already proved another encoder (familyWorks). The drivers say
+// "Conversion failed!" both when the card has no AV1 encoder and for failures of their own, so that reading waits for
+// proof that the card works at all.
+func plainReasonOn(c Candidate, err error, familyWorks bool) string {
 	msg := err.Error()
 	low := strings.ToLower(msg)
 	switch {
 	case strings.Contains(low, "error creating a mfx session"),
 		strings.Contains(low, "error parsing global options") && c.Family == encode.FamilyQSV:
 		return "no QSV runtime for this chip on this system"
-	case strings.Contains(low, "conversion failed") && c.Codec == "av1":
+	case strings.Contains(low, "conversion failed") && c.Codec == "av1" && familyWorks:
 		return "this card has no AV1 encoder"
 	case strings.Contains(low, "no usable encoding entrypoint"):
 		return fmt.Sprintf("this card's VA-API driver has no %s encoder", codecName(c.Codec))

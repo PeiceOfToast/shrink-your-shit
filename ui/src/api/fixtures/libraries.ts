@@ -1,4 +1,4 @@
-import type { Library, WorkflowSummary } from "../types.ts";
+import type { Library } from "../types.ts";
 import { localAt, minsAgo } from "./clock.ts";
 import { nextScanFor } from "../schedule.ts";
 
@@ -12,19 +12,11 @@ export const LIBRARIES: Library[] = [
   { id: "home-videos", name: "Home videos", path: "/media/home-videos", shareId: HOME_VIDEOS_SHARE, workflow: { id: "keep-surround", name: "Keep surround" }, files: 164, waiting: 46, savedBytes: 28.3e9, savedPct: 29, lastScan: { at: localAt(-1, 22, 10), found: 164, new: 0, changed: 0 }, status: "share_down", shareDownAt: minsAgo(40), watch: "weekly", paused: true, nextScanAt: null },
 ];
 
-// The chosen workflow's three lines in the library panel (a-side-panel.html). The list itself is fixtures/workflowRows.ts.
-// "original" for Keep surround is an assumption (its draft has no line for it).
-export const WORKFLOW_SUMMARY: Record<string, WorkflowSummary["summary"]> = {
-  "shrink-videos": { converts: "Converts files over 1 GB to HEVC on the graphics card, at Balanced quality.", leavesAlone: "Leaves alone files under 1 GB, samples and extras.", original: "The original goes to the trash for 30 days." },
-  "keep-surround": { converts: "Converts to HEVC and keeps every 5.1 and 7.1 audio track.", leavesAlone: "Leaves alone files that are already HEVC.", original: "The original goes to the trash for 30 days." },
-  "shrink-anime": { converts: "Converts files over 300 MB to HEVC tuned for animation, at Smaller quality.", leavesAlone: "Leaves alone files under 300 MB, openings and endings.", original: "The original goes to the trash for 30 days." },
-};
-
 // Preview counts per workflow (draft: "702 of 1,108 would be converted (2.4 TB); 406 left alone.").
 export const PREVIEW: Record<string, { wouldConvert: number; total: number; skipped: { reason: string; count: number }[] }> = {
-  "shrink-videos": { wouldConvert: 702, total: 1108, skipped: [{ reason: "under_1_gb_or_sample", count: 406 }] },
-  "keep-surround": { wouldConvert: 737, total: 1108, skipped: [{ reason: "already_hevc", count: 371 }] },
-  "shrink-anime": { wouldConvert: 702, total: 1108, skipped: [{ reason: "under_300_mb_or_opening", count: 406 }] },
+  "shrink-videos": { wouldConvert: 702, total: 1108, skipped: [{ reason: "nothing_to_do", count: 406 }] },
+  "keep-surround": { wouldConvert: 737, total: 1108, skipped: [{ reason: "nothing_to_do", count: 371 }] },
+  "shrink-anime": { wouldConvert: 702, total: 1108, skipped: [{ reason: "nothing_to_do", count: 406 }] },
 };
 
 // The folder browser on this server (a-side-panel.html tree). note is what the draft shows beside the folder.
@@ -38,4 +30,3 @@ export const FOLDERS: Record<string, { name: string; parent: string | null; chil
   "/downloads": { name: "/downloads", parent: null, children: [] },
 };
 
-export const SHARE_FOLDERS = ["anime", "concerts", "movies", "tv"];

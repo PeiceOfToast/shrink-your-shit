@@ -18,12 +18,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
 const (
@@ -64,15 +69,29 @@ func (c *clock) Sleeps() []time.Duration {
 }
 
 type env struct {
-	t       *testing.T
-	srv     *Server
-	db      *store.DB
+	t   *testing.T
+	srv *Server
+	db  *store.DB
+	// pauser is the worker this env runs, for the pause routes; nil means none.
+	pauser  *worker.Worker
 	access  *system.Access
 	bus     *events.Bus
 	flows   *flow.Store
 	catalog *library.Catalog
 	queue   *jobs.Queue
-	scans   *scanRecorder
+	workers *workers.Store
+	// shares is the share service on the fake mounter, so a share test can assert what it asked
+	// the helper for without mounting anything.
+	shares  *share.Service
+	mounter *fakeMounter
+	// cards answers the Workers page's card and encoders when a test sets it before ready().
+	cards CardAnswer
+	// shareDown answers the share predicate when a test sets it before ready(); a fake helper makes
+	// a folder rather than a mount, so the real predicate would call every share down.
+	shareDown func(ctx context.Context, point string) bool
+	// doctor is the health check GET /doctor serves, over the env's own clock and folders.
+	doctor *system.Doctor
+	scans  *scanRecorder
 	// try answers the try route when a test sets it; the real flow.Try is not run here.
 	try func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error)
 	// stopJob records the worker stop a running job's Cancel asks for (S3-6a); a test sets it, then ready().
@@ -171,6 +190,49 @@ func newEnv(t *testing.T, ready bool) *env {
 	e.catalog = library.NewCatalog(db)
 	e.catalog.Now = e.clock.Now
 	e.queue = jobs.New(jobs.Options{DB: db, Bus: e.bus, Clock: e.clock.Now})
+	e.workers = workers.Open(db)
+	e.mounter = newFakeMounter(t.TempDir())
+	shareStore := share.Open(db, e.access)
+	shareStore.Now = e.clock.Now
+	e.shares = share.NewService(shareStore, e.mounter)
+	e.doctor = system.NewDoctor(system.Sources{
+		Now:      e.clock.Now,
+		DataDir:  dir,
+		DiskFree: func(string) (uint64, error) { return 400 << 30, nil },
+		Tools:    func(context.Context) (string, string, error) { return "7.0.2", "7.0.2", nil },
+		Libraries: func(ctx context.Context) ([]system.Library, error) {
+			libs, err := e.catalog.ListLibraries(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]system.Library, 0, len(libs))
+			for _, l := range libs {
+				out = append(out, system.Library{ID: l.ID, Name: l.Name, Path: l.Path})
+			}
+			return out, nil
+		},
+		// The page's card answer, as cmd/syp reads the detector: the families that passed a test.
+		Cards: func() ([]string, bool, bool) {
+			if e.cards == nil {
+				return nil, false, false
+			}
+			ans, ok := e.cards.Current()
+			if !ok {
+				return nil, false, false
+			}
+			seen := map[encode.Family]bool{}
+			var ready []string
+			for _, v := range ans.Inventory.Verdicts {
+				if !v.Available || seen[v.Family] {
+					continue
+				}
+				seen[v.Family] = true
+				ready = append(ready, hw.ProductName(v.Family))
+			}
+			return ready, len(ans.Inventory.Verdicts) > 0, true
+		},
+		Emit: e.bus,
+	})
 	if ready {
 		e.ready()
 	}
@@ -183,10 +245,17 @@ func (e *env) deps() Deps {
 	return Deps{
 		Access: e.access, Events: e.bus, DB: e.db,
 		Workflows: e.flows, Catalog: e.catalog, Jobs: e.queue, Scanner: e.scans,
-		Wake:     e.scans.wake,
-		StopJob:  e.stopJob,
-		Try:      e.try,
-		DiskFree: func(string) (uint64, error) { return 123456789, nil },
+		Wake:      e.scans.wake,
+		StopJob:   e.stopJob,
+		Pauser:    e.pauser,
+		Try:       e.try,
+		Workers:   e.workers,
+		Shares:    e.shares,
+		ShareDown: e.shareDown,
+		Cards:     e.cards,
+		Now:       e.clock.Now,
+		DiskFree:  func(string) (uint64, error) { return 123456789, nil },
+		Doctor:    e.doctor,
 	}
 }
 
@@ -418,13 +487,8 @@ func TestSetupRulesAndCookie(t *testing.T) {
 		t.Fatalf("7 chars: %v", env)
 	}
 
-	rec = post(`{"account":{"password":"` + testPassword + `"},"library":null}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("no starter: %d, want 400", rec.Code)
-	}
-	if code, _, env := errorBody(t, rec); code != "invalid_request" || env["field"] != "starter" {
-		t.Fatalf("no starter: %v", env)
-	}
+	// No starter is allowed (user 11-28: the first run needs only the password); see
+	// TestSetupNeedsOnlyThePassword.
 
 	rec = post(`{"account":{"password":"` + testPassword + `"},"library":null,"starter":{"id":"other","answers":{}}}`)
 	if rec.Code != http.StatusBadRequest {

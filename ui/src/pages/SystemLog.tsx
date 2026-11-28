@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { api, type LogEvent, type LogParams } from "../api/index.ts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { api, type LogCounts, type LogEvent, type LogParams } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { clock, clockPrecise } from "../format/time.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
 import { Icon } from "../ui/Icon.tsx";
-import { LEVEL_LABEL, copyText, saveText, type LogLevelName } from "./logParts.ts";
+import { LEVEL_LABEL, addLiveLine, copyText, followsBottom, keptScrollTop, levelBadges, matches, olderCursorAfter, pagingCursor, repeatWhen, saveText, shownCounts, showLines, showLoadOlder, startCountReads, type LogLevelName } from "./logParts.ts";
 
 // The System log (page 12): every app-wide event, newest last. Filters live in the URL, so a link can open a filtered log.
 const LEVELS = [
@@ -59,25 +59,13 @@ function writeQuery(patch: Record<string, string | null>, replace = false) {
   }
 }
 
-// A line the live stream adds is shown only if it matches the filters on screen.
-function matches(e: LogEvent, p: LogParams): boolean {
-  if (e.level === "debug" && !p.detail) return false;
-  if (p.since != null && e.seq <= p.since) return false;
-  if (p.level && e.level !== p.level) return false;
-  if (p.source && e.source !== p.source) return false;
-  if (p.library && e.libraryId !== p.library) return false;
-  if (p.worker && e.workerId !== p.worker) return false;
-  if (p.q && !e.message.toLowerCase().includes(p.q.toLowerCase())) return false;
-  return true;
-}
-
 // A muted line under the message: how many more times it repeated, and the first and last times.
 function Repeat({ e }: { e: LogEvent }) {
   if (!e.repeat) return null;
   const more = e.repeat.count - 1;
   return (
     <span className="rep">
-      The same line {more} more {more === 1 ? "time" : "times"}, {clock(e.repeat.firstAt)} to {clock(e.repeat.lastAt)}
+      The same line {more} more {more === 1 ? "time" : "times"}, {repeatWhen(e.repeat.firstAt, e.repeat.lastAt)}
     </span>
   );
 }
@@ -102,7 +90,6 @@ function Line({ e }: { e: LogEvent }) {
       <span className="src">{e.source}</span>
       <span className="msg">
         {e.message}
-        {e.nextAction && <span className="next"> {e.nextAction}</span>}
         {links.map((l, i) => (
           <span key={l.to}>
             {i === 0 ? " " : " · "}
@@ -155,7 +142,9 @@ export function SystemLog() {
   const sources = useApi(() => api.getLogSources(), []);
 
   const [older, setOlder] = useState<LogEvent[]>([]);
-  const [hasMore, setHasMore] = useState(true);
+  // The cursor for the next older page: undefined until an older page is loaded (then the first page's nextBefore is used).
+  const [olderCursor, setOlderCursor] = useState<number | null | undefined>(undefined);
+  const [liveCounts, setLiveCounts] = useState<LogCounts | null>(null);
   const [live, setLive] = useState<LogEvent[]>([]);
   const [follow, setFollow] = useState(true);
   const [paused, setPaused] = useState(false);
@@ -168,7 +157,8 @@ export function SystemLog() {
   useEffect(() => {
     setOlder([]);
     setLive([]);
-    setHasMore(true);
+    setOlderCursor(undefined);
+    setLiveCounts(null);
   }, [paramKey]);
 
   // Typing in the search box: the URL follows after a short pause.
@@ -193,25 +183,54 @@ export function SystemLog() {
       .catch(() => {});
   }, []);
 
+  // A fresh load carries its own counts, so the last live read is dropped.
+  useEffect(() => {
+    setLiveCounts(null);
+  }, [log.data]);
+
+  // While Follow is on, the level counts are read again from the server every poll (4 s), for this page's own filter.
+  useEffect(() => {
+    if (!follow) return;
+    return startCountReads(() => api.getLog({ ...paramsFor(), limit: 1 }).then((p) => p.counts), setLiveCounts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [follow, paramKey]);
+
   // Follow: new lines arrive while the page is open. Scrolling up pauses; Follow resumes.
   useEffect(() => {
     if (!follow) return;
     return api.subscribeAppEvents((e) => {
       const p = paramsFor();
-      if (matches(e, p)) setLive((l) => [...l, e]);
+      if (matches(e, p)) setLive((l) => addLiveLine(l, e));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [follow, paramKey]);
 
   const base = log.data?.items ?? [];
-  const items = [...older, ...base, ...live];
-  const counts = { ...(log.data?.counts ?? { info: 0, warn: 0, error: 0 }) };
-  for (const e of live) if (e.level !== "debug") counts[e.level]++;
+  const loaded = [...older, ...base];
+  const items = showLines(loaded, live);
+  // The badges: the live read of the server's counts while Follow is on, else the last load's. Live lines are not added on top.
+  const counts = levelBadges(shownCounts(liveCounts, log.data?.counts), live);
 
+  // Follow scrolls to the newest line when a new line arrives at the bottom. Older lines prepended by Load older are not new
+  // lines at the bottom, so they do not move the view.
+  const newestSeq = items[items.length - 1]?.seq;
+  const seen = useRef<{ newest: number | undefined; on: boolean }>({ newest: undefined, on: false });
   useEffect(() => {
+    const go = followsBottom(seen.current.newest, newestSeq, follow, paused, seen.current.on);
+    seen.current = { newest: newestSeq, on: follow && !paused };
     const el = listRef.current;
-    if (el && follow && !paused) el.scrollTop = el.scrollHeight;
-  }, [items.length, follow, paused]);
+    if (el && go) el.scrollTop = el.scrollHeight;
+  }, [newestSeq, follow, paused]);
+
+  // Load older keeps the distance from the bottom: the lines the person was reading stay where they were.
+  const keepFromBottom = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (el && keepFromBottom.current != null) {
+      el.scrollTop = keptScrollTop(el.scrollHeight, keepFromBottom.current);
+      keepFromBottom.current = null;
+    }
+  }, [older]);
 
   const onScroll = () => {
     const el = listRef.current;
@@ -220,12 +239,14 @@ export function SystemLog() {
   };
 
   const loadOlder = async () => {
-    const oldest = items[0]?.seq;
-    if (oldest == null) return;
+    const before = pagingCursor(olderCursor, log.data?.nextBefore);
+    if (before == null) return;
     try {
-      const p = await api.getLog({ ...paramsFor(), before: oldest, limit: api.LOG_PAGE_SIZE });
+      const p = await api.getLog({ ...paramsFor(), before, limit: api.LOG_PAGE_SIZE });
+      const el = listRef.current;
+      if (el) keepFromBottom.current = el.scrollHeight - el.scrollTop;
       setOlder((o) => [...p.items, ...o]);
-      if (p.items.length < api.LOG_PAGE_SIZE) setHasMore(false);
+      setOlderCursor(olderCursorAfter(p));
     } catch (e) {
       setMsg(e instanceof Error ? e.message : "Couldn't load older lines. Try again.");
     }
@@ -358,7 +379,7 @@ export function SystemLog() {
 
       {log.data && items.length > 0 && (
         <div className="log syslog syslog-list" ref={listRef} onScroll={onScroll} aria-label="System log lines" role="log">
-          {hasMore && base.length >= api.LOG_PAGE_SIZE && (
+          {showLoadOlder(pagingCursor(olderCursor, log.data?.nextBefore) != null, items.length) && (
             <button type="button" className="btn ghost sm" onClick={loadOlder}>
               Load older lines
             </button>

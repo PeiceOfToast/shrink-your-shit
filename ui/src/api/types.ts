@@ -76,12 +76,6 @@ export interface WorkflowRow {
 // DELETE /workflows/{id}: deleted, or refused while a library uses it (the page names them).
 export type WorkflowDeleted = { ok: true } | { ok: false; code: "in_use"; usedBy: WorkflowUse[] };
 
-export interface WorkflowSummary {
-  id: string;
-  name: string;
-  summary: { converts: string; leavesAlone: string; original: string };
-}
-
 export interface Preview {
   wouldConvert: number;
   total: number;
@@ -116,6 +110,36 @@ export interface LibraryPatch {
   watch?: Watch;
   paused?: boolean;
 }
+
+// Shares (page 09, stage 3 item 7). The address decides the type; the form never asks.
+export type ShareType = "smb" | "nfs";
+
+export interface Share {
+  id: string;
+  name: string;
+  type: ShareType;
+  address: string;
+  username: string;
+  guest: boolean;
+  hasPassword: boolean;
+  connected: boolean;
+  // Where the helper mounted it.
+  point?: string;
+  // RFC 3339 UTC time of the last connection attempt.
+  since?: string;
+  // Why it is not connected, in the page's words.
+  reason?: string;
+}
+
+// GET /shares: the list, and how this computer mounts shares ("host" when it cannot).
+export interface Shares {
+  mode: "helper" | "host";
+  modeReason?: string;
+  items: Share[];
+}
+
+// POST /shares/test: {ok:true}, or a short code and the sentence to show.
+export type ShareTest = { ok: true } | { ok: false; reason: string; message: string };
 
 // GET /api/v2/overview, in pages/08 "Data and API" nesting. Sizes are whole bytes; times are RFC 3339 UTC.
 export interface Overview {
@@ -367,10 +391,24 @@ export interface Worker {
   slots: number; // files at once
   gpuSlots: number;
   gpu: { name: string; family: GpuFamily } | null;
-  now: { jobId: string; file: string; step: JobStepRef } | null;
+  // The latest step the running job reached; null before the job's first step starts.
+  now: { jobId: string; file: string; step: JobStepRef | null } | null;
   doneToday: number;
   // True while the all-workers switch is off. The worker's own state is kept, so it returns when the switch goes back on.
   pausedGlobally: boolean;
+  // True while this worker takes no new file: its own pause, or the pause for all.
+  paused: boolean;
+  // Files still running while paused; 0 otherwise.
+  finishing: number;
+  // The latest encoder test this page asked for (POST .../capabilities/test): null before the first one. Poll until
+  // runId is the one POST answered and running is false; finishedAt is then an RFC 3339 time.
+  test: { runId: string; running: boolean; finishedAt: string | null } | null;
+}
+
+// POST /workers/{id}/pause. finish true lets the running files end; false (Stop now) stops them, and their jobs go
+// back to waiting.
+export interface PauseWorkerBody {
+  finish: boolean;
 }
 
 export interface WorkerLibrary {
@@ -399,6 +437,12 @@ export interface WorkerDetail extends Worker {
   newLibraries: { libraryId: string; name: string }[];
 }
 
+// POST /api/v2/workers/{id}/capabilities/test: the run's id. Its results arrive as `probe` events on
+// /api/v2/events, scoped to the worker, and are kept in the System log.
+export interface WorkerTest {
+  runId: string;
+}
+
 export interface Pairing {
   id: string;
   code: string;
@@ -416,7 +460,7 @@ export interface JoinRequest {
 
 // ---- Settings (page 11). Shapes are the ones in pages/11-settings.md "Data and API".
 
-export type SettingsSection = "general" | "appearance" | "processing" | "trash" | "connections" | "notifications" | "backup" | "health" | "access";
+export type SettingsSection = "general" | "appearance" | "processing" | "trash" | "connections" | "shares" | "notifications" | "backup" | "health" | "access";
 
 // First run and sign-in shapes (the server's goldens, workshop 4a59822c).
 export type Setup = { needsAccount: boolean; starting: boolean };
@@ -649,8 +693,6 @@ export interface LogEvent {
   jobId: string | null;
   libraryId: string | null;
   workerId: string | null;
-  // On an error or a failed run: what happens now or what the person can do.
-  nextAction?: string;
   // Repeats folded by the server; count is every time this line happened.
   repeat?: { count: number; firstAt: string; lastAt: string };
 }
@@ -665,6 +707,22 @@ export interface LogPage {
   // Oldest first; the newest line is last.
   items: LogEvent[];
   counts: LogCounts;
+  // The cursor for the next older page (the server's nextBefore): set only when the raw page was full. A fold can make
+  // a page shorter than its limit, so the length is not the test; the cursor is.
+  nextBefore?: number;
+}
+
+// GET /api/v2/access/token and POST /api/v2/access/token/rotate (page 11, Access). The token is a secret: show it, never log it.
+export interface AccessToken {
+  token: string;
+}
+
+// GET /api/v2/log/sources: the source filter's names, in the words a person reads (page 12).
+export type LogSources = string[];
+
+// POST /api/v2/log/seen {seq} answers the seq the shell's "new errors" now counts from (page 01, page 12).
+export interface LogSeen {
+  seenSeq: number;
 }
 
 export interface LogParams {
@@ -687,3 +745,4 @@ export interface LogParams {
 
 // The body of any refusal (4xx/5xx): http.ts turns it into an ApiError.
 export type ErrorReply = { error: { code: string; message: string; field?: string } };
+
