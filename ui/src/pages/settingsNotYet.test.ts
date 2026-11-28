@@ -8,8 +8,9 @@ const page = () => readFileSync(new URL("./settings/SettingsPage.tsx", import.me
 
 test("Connections and Notifications render the not-yet line on the real build, and the sample page only under ?api=mock", () => {
   const src = page();
-  assert.match(src, /case "connections": return sampleOnly\("settings"\) \? <><SampleBanner \/><Connections \/><\/> : <NotYet title="Connections" \/>;/);
-  assert.match(src, /case "notifications": return sampleOnly\("settings"\) \? <><SampleBanner \/><Notifications \/><\/> : <NotYet title="Notifications" \/>;/);
+  assert.match(src, /case "connections": return isReal\("settings"\) \? <NotYet title="Connections" \/> : <><SampleBanner \/><Connections \/><\/>;/);
+  assert.match(src, /case "notifications": return isReal\("settings"\) \? <NotYet title="Notifications" \/> : <><SampleBanner \/><Notifications \/><\/>;/);
+  assert.doesNotMatch(src, /sampleOnly\("settings"\) \?/);
 });
 
 test("the not-yet section makes no API call and says no sample data", () => {

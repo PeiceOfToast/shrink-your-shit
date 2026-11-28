@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, sampleOnly, type SettingsSection } from "../../api/index.ts";
+import { api, isReal, sampleOnly, type SettingsSection } from "../../api/index.ts";
 import { SampleBanner } from "../../ui/SampleBanner.tsx";
 import { useApi } from "../../api/useApi.ts";
 import { Link, navigate } from "../../router.tsx";
@@ -36,9 +36,9 @@ function Body({ section }: { section: SettingsSection }) {
     case "processing": return <Processing />;
     case "trash": return <Trash />;
     // The settings group is real on the real build: these two have no route yet, so they say so. ?api=mock keeps the sample page.
-    case "connections": return sampleOnly("settings") ? <><SampleBanner /><Connections /></> : <NotYet title="Connections" />;
+    case "connections": return isReal("settings") ? <NotYet title="Connections" /> : <><SampleBanner /><Connections /></>;
     case "shares": return <><SampleBanner group="libraries" /><Shares /></>;
-    case "notifications": return sampleOnly("settings") ? <><SampleBanner /><Notifications /></> : <NotYet title="Notifications" />;
+    case "notifications": return isReal("settings") ? <NotYet title="Notifications" /> : <><SampleBanner /><Notifications /></>;
     case "backup": return <><SampleBanner /><Backup /></>;
     case "health": return <><SampleBanner group="settings" text="these checks are made up. The health check isn't connected yet." /><Health /></>;
     case "access": return <><SampleBanner group="access" /><Access /></>;
