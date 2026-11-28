@@ -126,7 +126,7 @@ test("the editor's fixes from the audit: the fps wording, the fallback select, p
   assert.match(src, /maxMbps: Math\.round\(avg \* 1\.5 \* 10\) \/ 10/);
   assert.match(src, /Save as a draft\s*\n\s*\{dirty && <span className="wf-dirty"/);
   assert.match(src, /<Icon name="flask" \/> Try on one file/);
-  assert.match(src, /<Icon name="settings" \/> Flow settings/);
+  assert.match(src, /<Icon name="settings" \/> <span className="wf-fs-title">Flow settings<\/span>/);
 });
 
 test("a new workflow started from a starter takes the starter's name (the editor; the guided page is its own PR)", () => {
@@ -141,3 +141,17 @@ test("after Publish the page says what happens next and does not jump to the lis
   assert.doesNotMatch(src, /navigate\("\/workflows"\);\s*\n\s*\} catch \(e\) \{\s*\n\s*setErr/);
 });
 
+
+test("one unsaved dot only: the Save as a draft button's; the CSS keeps one dot rule; publishing clears it", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../styles/workflows.css", import.meta.url), "utf8");
+  assert.equal((src.match(/className="wf-dirty"/g) ?? []).length, 1, "one dot in the editor");
+  assert.equal((css.match(/^\.wf-dirty \{/gm) ?? []).length, 1, "one dot rule in the CSS");
+  assert.match(src, /setDirty\(false\);\s*\n\s*setPublished\(true\);/);
+});
+
+test("a preset already chosen fills At most at 1.5 x its average when the mode becomes VBR", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  assert.match(src, /const avg = v === "vbr" && recLine && \(level === "low" \|\| level === "medium" \|\| level === "high"\) \? recLine\[level\] : null;/);
+  assert.match(src, /set\(\{ rateControl: v, \.\.\.\(avg != null \? \{ maxMbps: Math\.round\(avg \* 1\.5 \* 10\) \/ 10 \} : \{\}\) \}\);/);
+});

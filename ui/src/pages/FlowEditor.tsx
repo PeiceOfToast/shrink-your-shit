@@ -185,6 +185,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
         setDraftId(id);
         setRev(created);
       });
+      setDirty(false);
       setPublished(true);
     } catch (e) {
       setErr(toErr(e));
@@ -373,7 +374,6 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           </div>
           <span className="muted sm">
             Video{initial.usedBy.length > 0 ? ` · used by ${initial.usedBy.join(", ")}` : ""}
-            {dirty ? <span className="wf-dirty" aria-label="Unsaved changes" /> : null}
           </span>
         </div>
         <span className="sp" />
@@ -430,7 +430,9 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
       )}
       <details className="wf-settings">
         <summary>
-          <Icon name="settings" /> Flow settings
+          <Icon name="settings" /> <span className="wf-fs-title">Flow settings</span>
+          <span className="wf-fs-sub">{flow.name} · {flow.description}</span>
+          <span className="wf-chev" aria-hidden="true"><Icon name="chev" /></span>
         </summary>
         <Row label="Name">
           <input className="inp" aria-label="Name" value={flow.name} onChange={(e) => setMeta({ name: e.target.value })} />
@@ -603,7 +605,18 @@ function VideoAdvanced({
           </span>
         </Row>
       )}
-      <Choose label="Bitrate" choices={choicesOf(V, "rateControl")} value={rate} off={rateOff} hint={disabledRate} onChange={(v) => set({ rateControl: v })} />
+      <Choose
+        label="Bitrate"
+        choices={choicesOf(V, "rateControl")}
+        value={rate}
+        off={rateOff}
+        hint={disabledRate}
+        onChange={(v) => {
+          // A preset already chosen fills At most (1.5 x the preset's average) when the mode becomes VBR.
+          const avg = v === "vbr" && recLine && (level === "low" || level === "medium" || level === "high") ? recLine[level] : null;
+          set({ rateControl: v, ...(avg != null ? { maxMbps: Math.round(avg * 1.5 * 10) / 10 } : {}) });
+        }}
+      />
       {rate != null && (
         <>
           <Choose
