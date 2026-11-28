@@ -165,12 +165,12 @@ test("the head: the back link sits beside the title (not above it), and the titl
   assert.match(css, /\.wf-head \{ display: flex; align-items: center;/);
 });
 
-test("publishing re-reads the draft's revision, and moves the address bar to the published workflow (the two review blockers)", () => {
+test("publish takes the revision from the publish response, and moves the address bar to the published workflow", () => {
   const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
-  assert.match(src, /const publishedId = await publishFlowOnce\(/);
-  assert.match(src, /api\s*\n?\s*\.getFlow\(publishedId\)\s*\n?\s*\.then\(\(fresh\) => setRev\(fresh\.rev\)\)/);
-  assert.doesNotMatch(src, /await\s+api\s*\n?\s*\.getFlow\(publishedId\)/);
-  assert.match(src, /replaceUrl\(`\/workflows\/\$\{publishedId\}`\);/);
+  assert.match(src, /const published = await publishFlowOnce\(/);
+  assert.match(src, /setRev\(published\.rev\);/);
+  assert.match(src, /replaceUrl\(`\/workflows\/\$\{published\.id\}`\);/);
+  assert.doesNotMatch(src, /getFlow\(publishedId\)|getFlow\(published\.id\)/, "no read on the publish path");
 });
 
 test("the small fixes: the Flow settings line without a dangling separator, Blank keeps its name, the open numeral on the page background, At most refilled after a size change", () => {
