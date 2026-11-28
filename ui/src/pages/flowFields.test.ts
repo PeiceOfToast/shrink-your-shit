@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createDraft, getFlow, putDraft } from "../api/mockFlow.ts";
 import { DRAWN, greyedChoices, offeredChoices, valueGreys, nextOpenStep } from "./flowFields.ts";
 import { answersToFlow, checkFlow, DEFAULT_ANSWERS } from "../api/mockFlow.ts";
 import { STEP_DEFINITIONS } from "../api/fixtures/stepDefinitions.ts";
@@ -178,5 +179,21 @@ test("the small fixes: the Flow settings line without a dangling separator, Blan
   assert.match(css, /\.wf-step\.open \.wf-num \{ background: var\(--accent\); border-color: var\(--accent\); color: var\(--bg\); \}/);
   assert.match(src, /fillAfterSize\.current = true;/);
   assert.match(src, /set\(\{ maxMbps: Math\.round\(recLine\[level\] \* 1\.5 \* 10\) \/ 10 \}\);/);
+});
+
+test("the first Save of a new workflow keeps the typed name: the saved draft carries it, and the page's revision is the created one", async () => {
+  const base = (await getFlow("shrink-videos")).flow;
+  const typed = { ...base, name: "Typed name" };
+  const created = await createDraft({ name: "Typed name", flow: typed });
+  const saved = await putDraft(created.id, typed, created.rev);
+  assert.equal((await getFlow(created.id)).flow.name, "Typed name");
+  assert.equal(saved.rev, created.rev + 1);
+  await assert.rejects(putDraft(created.id, typed, created.rev), "a second save with the old revision is refused: the page must hold the new one");
+});
+
+test("the editor's first Save stays on the page: no navigate to the created draft (the remount showed the starter's flow)", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /navigate\(`\/workflows\/\$\{created\.id\}`\)/);
+  assert.match(src, /setRev\(created\.rev\);\s*\n\s*setDirty\(false\);\s*\n\s*replaceUrl\(`\/workflows\/\$\{created\.id\}`\);/);
 });
 
