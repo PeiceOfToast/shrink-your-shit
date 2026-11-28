@@ -101,9 +101,6 @@ export function LibrarySource({
         </div>
       ) : (
         <div className="field">
-          <div className="note" role="note" style={{ margin: "0 0 12px" }}>
-            <span>Network shares can't be added on this build yet, so use a folder on this server for now.</span>
-          </div>
           <input
             className="inp mono"
             value={value.address}
