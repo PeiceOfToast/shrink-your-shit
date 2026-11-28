@@ -142,6 +142,12 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 	if s.Catalog == nil || s.Prober == nil || s.Decide == nil || s.Enqueue == nil {
 		return res, errors.New("scan: the scanner needs a catalog, a prober, a Decide and an Enqueue")
 	}
+	// A share that dropped is not an empty folder: nothing is walked, nothing is marked gone and
+	// the last scan stands (L-SCAN-3). The predicate is bounded and runs before the walk, which
+	// would otherwise sit on a mount that does not answer (risk 2).
+	if lib.ShareID != nil && s.shareDown(ctx, lib) {
+		return res, nil
+	}
 	if info, err := os.Stat(lib.Path); err != nil {
 		s.event(events.Event{Level: events.LevelError, Kind: events.KindError, Message: fmt.Sprintf("Cannot scan %s: %v", lib.Path, err)})
 		return res, fmt.Errorf("scan %s: %w", lib.Path, err)
@@ -166,6 +172,15 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 	})
 
 	seen, complete, err := s.walk(ctx, lib, root, &res)
+	// The share is asked again before the catalog is believed: a mount detached while the walk ran
+	// (umount -l leaves its empty folder in place) must not mark the library's files gone, and the
+	// drop time is the moment the scan noticed it (S3-7 §3, risk 1).
+	if cerr := ctx.Err(); cerr != nil {
+		return res, cerr
+	}
+	if lib.ShareID != nil && s.shareDown(ctx, lib) {
+		return res, nil
+	}
 	if err != nil {
 		return res, err
 	}
@@ -282,6 +297,33 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 		},
 	})
 	return res, nil
+}
+
+// shareDown asks the one predicate about a share library's point, bounded. Down marks the library's
+// share pause and answers true, so the scan stops there; up clears a pause an earlier drop left, and
+// the scan carries on (the share answered, so it is scanned as usual).
+func (s *Scanner) shareDown(ctx context.Context, lib Library) bool {
+	if ShareDownWithin(ctx, lib.SharePoint, ShareProbeTimeout) {
+		if _, err := s.Catalog.MarkShareDown(ctx, lib.ID); err != nil {
+			s.event(events.Event{
+				Level: events.LevelError, Kind: events.KindError, Source: "library",
+				Message:   "Cannot record that the share is down: " + err.Error(),
+				LibraryID: strconv.FormatInt(lib.ID, 10),
+			})
+		}
+		return true
+	}
+	// The pause is cleared whether or not this copy of the library knows about it: a drop an earlier
+	// scan or a job recorded may have set it since the copy was read. MarkShareUp does nothing when
+	// there is nothing to clear.
+	if _, err := s.Catalog.MarkShareUp(ctx, lib.ID); err != nil {
+		s.event(events.Event{
+			Level: events.LevelError, Kind: events.KindError, Source: "library",
+			Message:   "Cannot record that the share is back: " + err.Error(),
+			LibraryID: strconv.FormatInt(lib.ID, 10),
+		})
+	}
+	return false
 }
 
 // walk lists the files the guards allow. seen holds every regular file the walk met, including the

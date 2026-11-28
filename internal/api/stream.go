@@ -221,6 +221,10 @@ func contractKind(k events.Kind) (string, bool) {
 		return "job.failed", true
 	case events.KindScanStart, events.KindScanProgress, events.KindScanEnd, events.KindLibraryChanged:
 		return string(k), true
+	case events.KindShareDown, events.KindShareUp:
+		// A share's pause is part of the library's row, so the page refetches the libraries on it
+		// exactly as it does for any other change to one (S3-7).
+		return "library.changed", true
 	}
 	return "", false
 }
