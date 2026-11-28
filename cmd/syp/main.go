@@ -166,7 +166,7 @@ func run(dataDir, listen string) error {
 		cards = hw.NewDetector(
 			media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture},
 			scratch,
-			hw.Candidates(hw.ReadRenderNodes("/sys/class/drm", "/dev/dri")),
+			hw.Candidates(hw.ReadRenderNodes("/sys/class/drm", "/dev/dri"), hw.ReadNVIDIA("/dev")),
 			bus,
 		).WithDevices().WithPauses(pauses)
 		cards.Start(ctx)

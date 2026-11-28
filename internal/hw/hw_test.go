@@ -21,6 +21,16 @@ import (
 // outFor is where Prove writes its test encode for c in dir.
 func outFor(dir string, c Candidate) string { return filepath.Join(dir, c.Encoder+".test.mkv") }
 
+// fakeCard is a file standing in for an NVIDIA card device, so a test can run the NVENC probe without one.
+func fakeCard(t *testing.T) string {
+	t.Helper()
+	card := filepath.Join(t.TempDir(), "nvidia0")
+	if err := os.WriteFile(card, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return card
+}
+
 // An encoder counts only when the test output's ENCODER tag names it.
 func TestEncoderCountsOnlyWithItsTag(t *testing.T) {
 	dir := t.TempDir()
@@ -57,7 +67,8 @@ func TestHungTestEncodeTimesOut(t *testing.T) {
 	defer func(d time.Duration) { TestTimeout = d }(TestTimeout)
 	TestTimeout = 50 * time.Millisecond
 	dir := t.TempDir()
-	c := Candidate{Encoder: "h264_nvenc", Family: encode.FamilyNVENC, Codec: "h264"}
+	card := fakeCard(t)
+	c := Candidate{Encoder: "h264_nvenc", Family: encode.FamilyNVENC, Codec: "h264", Device: card}
 	m := &fake.Media{Runs: []fake.RunScript{{Hang: true}}}
 	v := Prove(context.Background(), m, dir, c)
 	if v.Available || !strings.Contains(v.Reason, "did not finish") {
@@ -123,7 +134,7 @@ func TestReadRenderNodesAndCandidates(t *testing.T) {
 		t.Fatalf("nodes = %+v", nodes)
 	}
 	vaapi := 0
-	for _, c := range Candidates(nodes) {
+	for _, c := range Candidates(nodes, "") {
 		if c.Family == encode.FamilyVAAPI {
 			vaapi++
 			if c.Device == "/dev/dri/renderD129" {
@@ -136,11 +147,61 @@ func TestReadRenderNodesAndCandidates(t *testing.T) {
 	}
 }
 
+// NVENC is probed only when the driver exposes a card device: without one the verdict says there is no NVIDIA card
+// and ffmpeg is not started, which is the whole answer on a machine with a basic display adapter.
+func TestNVENCIsNotProbedWithoutAnNVIDIACard(t *testing.T) {
+	devDir := t.TempDir()
+	// A loaded driver's helper nodes are not a card.
+	for _, name := range []string{"nvidiactl", "nvidia-uvm"} {
+		if err := os.WriteFile(filepath.Join(devDir, name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := ReadNVIDIA(devDir); got != "" {
+		t.Fatalf("ReadNVIDIA = %q with no card device, want none", got)
+	}
+	dir := t.TempDir()
+	c := Candidate{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc", Device: ReadNVIDIA(devDir)}
+	m := &fake.Media{}
+	v := Prove(context.Background(), m, dir, c)
+	if v.Available || v.Reason != "no NVIDIA card" {
+		t.Fatalf("verdict = %+v; want not available, no NVIDIA card", v)
+	}
+	if got := m.Argvs(); len(got) != 0 {
+		t.Fatalf("ffmpeg was started without a card: %v", got)
+	}
+
+	// With a card device, the NVENC candidates carry it and the test encode runs.
+	card := filepath.Join(devDir, "nvidia0")
+	if err := os.WriteFile(card, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nvidia := ReadNVIDIA(devDir)
+	if nvidia != card {
+		t.Fatalf("ReadNVIDIA = %q, want the card device %q", nvidia, card)
+	}
+	for _, cand := range Candidates(nil, nvidia) {
+		if cand.Family == encode.FamilyNVENC && cand.Device != nvidia {
+			t.Errorf("NVENC candidate = %+v; want the card device on it", cand)
+		}
+	}
+	c.Device = nvidia
+	m = &fake.Media{Probes: map[string]media.Info{
+		outFor(dir, c): {Video: []media.VideoTrack{{Codec: "hevc", Encoder: "Lavc61.3.100 hevc_nvenc"}}},
+	}}
+	if v := Prove(context.Background(), m, dir, c); !v.Available {
+		t.Fatalf("verdict with a card = %+v; want available", v)
+	}
+	if got := m.Argvs(); len(got) != 1 {
+		t.Fatalf("ffmpeg runs = %d, want 1", len(got))
+	}
+}
+
 // Detection does not block: Start returns at once even when a test encode hangs, and the last answer is served
 // until the pass ends.
 func TestDetectionDoesNotBlock(t *testing.T) {
 	dir := t.TempDir()
-	c := Candidate{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc"}
+	c := Candidate{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc", Device: fakeCard(t)}
 	m := &fake.Media{Runs: []fake.RunScript{{Hang: true}}}
 	ctx, cancel := context.WithCancel(context.Background())
 	d := NewDetector(m, dir, []Candidate{c}, nil)
@@ -429,7 +490,7 @@ func TestTestRunFeedsThePauseRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := &fake.Media{Runs: []fake.RunScript{{Err: errString("no NVENC")}}}
-	dc := []Candidate{{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc"}}
+	dc := []Candidate{{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc", Device: fakeCard(t)}}
 	d2 := NewDetector(bad, dir, dc, nil).WithPauses(p)
 	if d2.TestRun("local") == "" {
 		t.Fatal("TestRun returned no run id")
