@@ -99,9 +99,13 @@ test("jobResultText: a size-kept job keeps its percentage", () => {
   assert.equal(jobResultText(job({ result: result({ sizeAfter: 10.8 * GB, outcome: "bigger_kept" }) })), "8% bigger · original kept");
 });
 
-test("jobResultText: a check-kept job shows its reason, not a percentage", () => {
+test("jobResultText: a check-kept job says Original kept, then its reason, not a percentage", () => {
   const reason = "The playback test of the new file played nothing from its sample, so the original is kept.";
-  assert.equal(jobResultText(job({ result: result({ sizeAfter: null, outcome: "bigger_kept", reason }) })), reason);
+  assert.equal(jobResultText(job({ result: result({ sizeAfter: null, outcome: "bigger_kept", reason }) })), `Original kept · ${reason}`);
+});
+
+test("jobResultText: a check-kept job keeps its warnings after the reason", () => {
+  assert.equal(jobResultText(job({ result: result({ sizeAfter: null, outcome: "bigger_kept", reason: "similarity 0.852 below 0.93", warnings: 2 }) })), "Original kept · similarity 0.852 below 0.93 · 2 warnings");
 });
 
 test("jobResultText: a check-kept job with no reason says Original kept", () => {

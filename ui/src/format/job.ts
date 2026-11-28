@@ -32,7 +32,8 @@ export function jobResultText(job: Job): string {
         const grew = r.sizeAfter - r.sizeBefore;
         return `${Math.round((grew / r.sizeBefore) * 100)}% bigger · original kept${warn}`;
       }
-      return `${r.reason ?? "Original kept"}${warn}`;
+      // A check kept the original: say so, then the reason (the user can tell nothing was converted).
+      return r.reason ? `Original kept · ${r.reason}${warn}` : `Original kept${warn}`;
     }
     case "failed":
       return `${r.reason ?? "Failed"}${warn}`;
