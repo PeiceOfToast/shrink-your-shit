@@ -38,18 +38,23 @@ type Want struct {
 }
 
 // Attempt is a picker's answer: the rungs to try in order (L-HW-5), the line the job log shows for
-// the card it chose, and, when it chose none, why in plain words (L-HW-9). A picker may name the
-// processor rung itself; the engine adds it otherwise, unless the step's ifGpuFails stops first.
+// the card it chose, and, when it chose none, why in plain words (L-HW-9). Skipped says why a card
+// was passed over when another one took the job; the job log shows each sentence. A picker may name
+// the processor rung itself; the engine adds it otherwise, unless the step's ifGpuFails stops first.
 type Attempt struct {
-	Rungs  []encode.Rung
-	Line   string
-	Reason string
+	Rungs   []encode.Rung
+	Line    string
+	Reason  string
+	Skipped []string
 }
 
 // Env is the world a flow is planned and run against: what this worker can encode, and the
 // services the engine needs. A step reads only Encoders and CardFamily from it; the rest belongs
 // to the engine.
 type Env struct {
+	// KeepDays is processing.keepOriginalsDays, read when a flow is checked, so the save step's words name the days
+	// the run keeps a replaced original. nil uses the setting's default (7).
+	KeepDays func() int
 	// Encoders names the encoders this worker lists; a choice no worker can run is greyed.
 	Encoders []string
 	// CardFamily is the graphics card family this worker has, "" for none.
