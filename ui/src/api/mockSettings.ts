@@ -380,7 +380,7 @@ export function deleteBackup(id: string): Promise<void> {
 export function downloadBackup(id: string): Promise<Blob> {
   return respond(() => {
     const b = backups.find((x) => x.id === id);
-    if (!b) throw new ApiError("not_found", "That backup doesn't exist any more.");
+    if (!b) throw new ApiError("backup_not_found", "That backup doesn't exist.");
     return new Blob([JSON.stringify({ backup: b.id, settings, note: "mock backup" }, null, 2)], { type: "application/json" });
   });
 }

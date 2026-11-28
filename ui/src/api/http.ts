@@ -118,9 +118,17 @@ export async function requestBlob(path: string, opts: RequestOpts = {}): Promise
     setConnection(false);
     throw new ApiError("unreachable", "Can't reach the server.");
   }
-  if (!res.ok) refuse(res, await res.text());
-  setConnection(true);
-  return res.blob();
+  // A body that breaks off mid-read is not the server: it counts as unreachable, as request does.
+  try {
+    if (!res.ok) refuse(res, await res.text());
+    const blob = await res.blob();
+    setConnection(true);
+    return blob;
+  } catch (e) {
+    if (e instanceof ApiError || opts.signal?.aborted) throw e;
+    setConnection(false);
+    throw new ApiError("unreachable", "Can't reach the server.");
+  }
 }
 
 // A plain-text answer (the log download): the text as it is.
