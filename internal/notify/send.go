@@ -253,6 +253,9 @@ type Deliverer struct {
 	// Stderr receives one line per failed send and per stall. A line names the event and the target's
 	// id, never the address.
 	Stderr io.Writer
+	// Subscribed, when set, is called after Run takes a subscription. A test sets it to know the
+	// reader is listening before it emits; Run calls it again after a resubscribe.
+	Subscribed func()
 }
 
 // queueDepth bounds what waits for one target. A burst may lose the oldest waiting messages of a target
@@ -292,6 +295,9 @@ func (d *Deliverer) Run(ctx context.Context) {
 	r := &runner{d: d, queues: map[string]*targetQueue{}}
 	for {
 		ch, cancel := d.Bus.Subscribe(events.Filter{})
+		if d.Subscribed != nil {
+			d.Subscribed()
+		}
 		closed := r.read(runCtx, ch)
 		cancel()
 		if !closed || runCtx.Err() != nil || d.Bus.Closed() {
