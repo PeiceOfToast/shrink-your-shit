@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { api, type BackupItem, type BackupPreview } from "../../api/index.ts";
+import { api, type BackupItem, type BackupPreview, type BackupRestored } from "../../api/index.ts";
 import { useApi } from "../../api/useApi.ts";
 import { LoadState, Row, SaveBar, errText, useDirty, useDraft } from "./parts.tsx";
 
@@ -23,7 +23,7 @@ export function Backup() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [preview, setPreview] = useState<BackupPreview | null>(null);
-  const [restored, setRestored] = useState(false);
+  const [restored, setRestored] = useState<BackupRestored | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const saveKeep = () => {
@@ -63,9 +63,9 @@ export function Backup() {
   };
   const apply = () => {
     if (!preview) return;
-    run(api.applyBackup(preview.previewId).then(() => {
+    run(api.applyBackup(preview.previewId).then((r) => {
       setPreview(null);
-      setRestored(true);
+      setRestored(r);
       s.reload();
     }));
   };
@@ -106,6 +106,11 @@ export function Backup() {
 
       {err && <p className="bad" role="alert">{err}</p>}
       {restored && <p className="muted sm" role="status">Restored. Settings and workflows are back to that backup.</p>}
+      {restored && restored.keptNotInBackup.length > 0 && (
+        <p className="muted sm">
+          Kept, not in this backup: {restored.keptNotInBackup.map((k) => `${k.type === "library" ? "Library" : "Workflow"} ${k.name}`).join(", ")}.
+        </p>
+      )}
 
       {preview && (
         <div className="scrim">
