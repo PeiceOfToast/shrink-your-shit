@@ -1,3 +1,4 @@
+import { paceLabel, paceWords } from "../format/pace.ts";
 import { jobHint, sizeText } from "../format/job.ts";
 import { clock, dayClock, dayOf } from "../format/time.ts";
 import { Fragment, useState, type MouseEvent } from "react";
@@ -11,17 +12,6 @@ import { libraryStatus } from "../ui/libraryStatus.ts";
 import { Link, navigate } from "../router.tsx";
 
 // Built exactly as draft-b/dashboard.html (see that file for the markup this mirrors). Batch 1, 11-26.
-
-function paceLabel(secPerGB: number): string {
-  const m = Math.floor(secPerGB / 60);
-  const s = Math.round(secPerGB % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
-
-// The same pace in words, for the sentence under the tiles (minutes and seconds).
-function paceWords(secPerGB: number): string {
-  return `${Math.floor(secPerGB / 60)} min ${Math.round(secPerGB % 60)} s`;
-}
 
 // The charts draw GB and job counts; the day records are bytes and counts.
 const savedBars = (days: DaySeries[]): Series[] => [
@@ -221,7 +211,7 @@ export function Dashboard() {
             </div>
             <div className="kpi">
               <span className="l">Avg shrink</span>
-              {o.converted.total === 0 ? (
+              {o.avgShrink.secPerGB === 0 ? (
                 <>
                   <span className="v ">—</span>
                   <span className="d">No conversions yet</span>
@@ -312,7 +302,7 @@ export function Dashboard() {
                   <b>{o.converted.perDay} per day</b> lately · last 24 h: {o.last24h.done} done, {o.last24h.skipped} skipped,{" "}
                   <Link to="/jobs?state=failed">{o.last24h.failed} failed</Link>
                 </span>
-                {o.converted.total > 0 && (
+                {o.avgShrink.secPerGB > 0 && (
                   <span>
                     About <b>{paceWords(o.avgShrink.secPerGB)}</b> of converting per GB on this computer
                   </span>
