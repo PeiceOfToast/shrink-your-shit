@@ -199,6 +199,8 @@ func New(version string) *Server {
 	s.mux.HandleFunc("POST /api/v2/workflows/preview", s.previewWorkflow)
 	// Trying a flow on one file (S2-5). Literal beside the preview, for the same reason.
 	s.mux.HandleFunc("POST /api/v2/workflows/try", s.tryWorkflow)
+	// The workflow file (row 11): import is literal for the same reason; export is in the subtree.
+	s.mux.HandleFunc("POST /api/v2/workflows/import", s.importWorkflow)
 	// Everything below /workflows/ is the {id} subtree. It is one handler per method because Go's
 	// mux cannot rank "{id}/revisions" against the starters' literal "/workflows/starters/{id}"
 	// (both match "/workflows/starters/revisions"), and neither is more specific. The trailing

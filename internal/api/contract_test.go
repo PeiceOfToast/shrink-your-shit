@@ -231,12 +231,18 @@ func TestContractGoldens(t *testing.T) {
 	writeGolden(t, "workflow-publish", "WorkflowPublished", http.MethodPost, "/api/v2/workflows/2/publish",
 		e.do(http.MethodPost, "/api/v2/workflows/2/publish",
 			mustJSON(t, map[string]any{"flow": editorFlow}), write(withSession(cookie)), false))
+	// The workflow file (row 11): the published flow exported. The import comes after the duplicate so
+	// its new workflow does not shift the ids the goldens below name.
+	exported := e.do(http.MethodGet, "/api/v2/workflows/2/export", "", withSession(cookie), false)
+	writeGolden(t, "workflow-export", "WorkflowFile", http.MethodGet, "/api/v2/workflows/2/export", exported)
 	writeGolden(t, "workflow-revisions", "WorkflowRevision[]", http.MethodGet, "/api/v2/workflows/2/revisions",
 		e.do(http.MethodGet, "/api/v2/workflows/2/revisions", "", withSession(cookie), false))
 	writeGolden(t, "workflow-restore", "WorkflowRestored", http.MethodPost, "/api/v2/workflows/2/revisions/1/restore",
 		e.do(http.MethodPost, "/api/v2/workflows/2/revisions/1/restore", "", write(withSession(cookie)), false))
 	writeGolden(t, "workflow-duplicate", "WorkflowRow", http.MethodPost, "/api/v2/workflows/2/duplicate",
 		e.do(http.MethodPost, "/api/v2/workflows/2/duplicate", "", write(withSession(cookie)), false))
+	writeGolden(t, "workflow-import", "WorkflowImported", http.MethodPost, "/api/v2/workflows/import",
+		e.do(http.MethodPost, "/api/v2/workflows/import", exported.Body.String(), write(withSession(cookie)), false))
 	// The guided builder (S2-4): the answers a workflow opens on, "new" for the defaults, the save
 	// that turns them into the draft, and "What this does" from the starter's answers.
 	writeGolden(t, "workflow-answers", "GuideAnswers", http.MethodGet, "/api/v2/workflows/1/answers",
