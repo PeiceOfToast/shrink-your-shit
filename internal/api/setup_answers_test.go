@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
@@ -183,5 +184,53 @@ func TestSetupWithoutAnswersMakesTheStarter(t *testing.T) {
 	if rev.Flow.Name != st.Name || rev.Flow.Description != st.Description {
 		t.Errorf("the setup workflow = %q/%q; want the starter's %q/%q",
 			rev.Flow.Name, rev.Flow.Description, st.Name, st.Description)
+	}
+}
+
+// TestSetupNeedsOnlyThePassword: the first run asks for no folder and no workflow (user 11-28). The
+// account is made, the browser is signed in, no workflow exists and no scan starts.
+func TestSetupNeedsOnlyThePassword(t *testing.T) {
+	e := newEnv(t, true)
+	rec := e.do(http.MethodPost, "/api/v2/setup", `{"account":{"password":"`+testPassword+`"}}`, write(nil), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("password-only setup = %d %s; want 200", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"scanStarted":false`) {
+		t.Errorf("setup body %s; want scanStarted false", rec.Body)
+	}
+	if len(rec.Result().Cookies()) == 0 {
+		t.Error("the browser was not signed in")
+	}
+	if _, err := e.flows.Revision(context.Background(), 1, 1); err == nil {
+		t.Error("a workflow was made with no starter picked")
+	}
+	again := e.do(http.MethodPost, "/api/v2/setup", `{"account":{"password":"`+testPassword+`"}}`, write(nil), false)
+	if again.Code != http.StatusConflict {
+		t.Errorf("a second setup = %d; want 409 setup_done", again.Code)
+	}
+}
+
+// TestSetupWithAFolderButNoWorkflow: a first folder without a starter is added with no workflow, so it
+// shows "needs a workflow" (page 09) and nothing is queued until one is picked.
+func TestSetupWithAFolderButNoWorkflow(t *testing.T) {
+	e := newEnv(t, true)
+	body := mustJSON(t, map[string]any{
+		"account": map[string]any{"password": testPassword},
+		"library": map[string]any{"name": "Films", "path": t.TempDir()},
+	})
+	rec := e.do(http.MethodPost, "/api/v2/setup", body, write(nil), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("setup with a folder and no starter = %d %s; want 200", rec.Code, rec.Body)
+	}
+	cookies := rec.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("the browser was not signed in")
+	}
+	list := e.do(http.MethodGet, "/api/v2/libraries", "", withSession(cookies[0]), false)
+	if !strings.Contains(list.Body.String(), `"workflow":null`) || !strings.Contains(list.Body.String(), `"needs_workflow"`) {
+		t.Errorf("libraries = %s; want the folder with no workflow, needs_workflow", list.Body)
+	}
+	if _, err := e.flows.Revision(context.Background(), 1, 1); err == nil {
+		t.Error("a workflow was made with no starter picked")
 	}
 }
