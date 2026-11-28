@@ -46,6 +46,8 @@ interface Loaded {
   // the page opened is refused instead of silently overwritten.
   rev: number;
   name: string;
+  // The starter's line is the workflow's description (the list row's line): a new workflow from a starter keeps it.
+  description: string;
 }
 
 export function Guided({ id }: { id: string }) {
@@ -61,7 +63,8 @@ export function Guided({ id }: { id: string }) {
       ]);
       const row = rows.find((r) => r.id === id);
       const answers = st ? { ...a.answers, ...st.answers } : a.answers;
-      return { guide, answers, fitsGuided: a.fitsGuided, rev: a.rev, name: row?.name ?? "New workflow" };
+      // A new workflow from a starter takes the starter's name and line; the page's default name is only for a blank one.
+      return { guide, answers, fitsGuided: a.fitsGuided, rev: a.rev, name: row?.name ?? st?.name ?? "New workflow", description: row?.description ?? st?.line ?? "" };
     },
     [id, starter],
   );
@@ -76,6 +79,7 @@ export function Guided({ id }: { id: string }) {
 }
 
 function GuidedForm({ id, initial }: { id: string; initial: Loaded }) {
+  const tryInput = useRef<HTMLInputElement>(null);
   const [answers, setAnswers] = useState<Answers>(initial.answers);
   const [baseline, setBaseline] = useState(() => JSON.stringify(initial.answers));
   const [preview, setPreview] = useState<GuidePreview | null>(null);
@@ -126,7 +130,7 @@ function GuidedForm({ id, initial }: { id: string; initial: Loaded }) {
 
   const saveDraft = async (): Promise<string> => {
     if (isNew) {
-      const created = await api.createDraft({ name: initial.name, answers });
+      const created = await api.createDraft({ name: initial.name, description: initial.description, answers });
       setDraftId(created.id);
       setRev(created.rev);
       setBaseline(JSON.stringify(answers));
@@ -167,7 +171,7 @@ function GuidedForm({ id, initial }: { id: string; initial: Loaded }) {
         return;
       }
       // A new workflow's draft is made once: a refused publish keeps it, so the retry publishes the same draft.
-      const useId = await publishFlowOnce(api, { isNew, draftId, flow: fresh.flow, makeDraft: () => api.createDraft({ name: initial.name, answers }) }, (id, created) => {
+      const useId = await publishFlowOnce(api, { isNew, draftId, flow: fresh.flow, makeDraft: () => api.createDraft({ name: initial.name, description: initial.description, answers }) }, (id, created) => {
         madeRef.current = id;
         setDraftId(id);
         setRev(created);
@@ -224,6 +228,7 @@ function GuidedForm({ id, initial }: { id: string; initial: Loaded }) {
           </span>
         </div>
         <span className="sp" />
+        <button type="button" className="btn" onClick={() => { tryInput.current?.scrollIntoView({ block: "center" }); tryInput.current?.focus(); }}>Try on one file</button>
         <button type="button" className="btn" onClick={onOpenEditor}>Open in the editor</button>
         <button type="button" className="btn" disabled={busy !== ""} onClick={onSaveDraft}>Save as a draft</button>
         <button type="button" className="btn primary" disabled={busy !== "" || !preview || preview.problems.length > 0} onClick={onSaveAndUse}>
@@ -306,7 +311,7 @@ function GuidedForm({ id, initial }: { id: string; initial: Loaded }) {
           <div>
             <h3 style={{ margin: "0 0 6px", fontSize: 14 }}>Try on one file</h3>
             <div style={{ display: "flex", gap: 8 }}>
-              <input className="inp" aria-label="File to try" placeholder="Full path" aria-describedby="try-file-hint" value={tryFile} onChange={(e) => setTryFile(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
+              <input ref={tryInput} className="inp" aria-label="File to try" placeholder="Full path" aria-describedby="try-file-hint" value={tryFile} onChange={(e) => setTryFile(e.target.value)} style={{ flex: 1, minWidth: 0 }} />
               <button ref={tryRun.button} type="button" className="btn sm" disabled={!preview || tryRun.trying} onClick={onTry}>
                 {tryRun.trying ? "Trying… about a minute" : "Try"}
               </button>
