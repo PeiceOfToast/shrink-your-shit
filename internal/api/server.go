@@ -25,6 +25,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
@@ -72,6 +73,9 @@ type Deps struct {
 	Now func() time.Time
 	// Doctor is the app's own health check (page 11): GET /doctor serves its last run or runs it again.
 	Doctor *system.Doctor
+	// Pauser is the worker this process runs: the pause and resume routes and the page's pause state reach it.
+	// nil means no worker runs here.
+	Pauser *worker.Worker
 }
 
 // now is when the server thinks it is, for the settings that turn on the server's local day.
@@ -160,6 +164,10 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/v2/workers", s.listWorkers)
 	s.mux.HandleFunc("GET /api/v2/workers/{id}", s.getWorker)
 	s.mux.HandleFunc("PATCH /api/v2/workers/{id}", s.patchWorker)
+	s.mux.HandleFunc("POST /api/v2/workers/{id}/pause", s.pauseWorker)
+	s.mux.HandleFunc("POST /api/v2/workers/{id}/resume", s.resumeWorker)
+	s.mux.HandleFunc("POST /api/v2/workers/all/drain", s.drainWorkers)
+	s.mux.HandleFunc("POST /api/v2/workers/all/start", s.startWorkers)
 	// Test the encoders (page 10): a fresh pass over this computer's encoders, reported as probe events.
 	s.mux.HandleFunc("POST /api/v2/workers/{id}/capabilities/test", s.testWorkerCapabilities)
 	s.mux.HandleFunc("GET /api/v2/events", s.stream)

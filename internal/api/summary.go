@@ -119,8 +119,9 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		}
 		out.NewErrors = counts[events.LevelError]
 	}
-	out.Workers.Paused = false
-	out.Workers.Finishing = 0
+	ps := pauseState(rs, true)
+	out.Workers.Paused = ps.Paused
+	out.Workers.Finishing = ps.Finishing
 	writeJSON(w, http.StatusOK, out)
 }
 

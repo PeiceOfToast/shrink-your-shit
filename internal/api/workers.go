@@ -34,7 +34,9 @@ type workerJSON struct {
 	GPU            *workerGPU           `json:"gpu"`
 	Now            *workerNow           `json:"now"`
 	DoneToday      int                  `json:"doneToday"`
+	Paused         bool                 `json:"paused"`
 	PausedGlobally bool                 `json:"pausedGlobally"`
+	Finishing      int                  `json:"finishing"`
 	Test           *workerTestStateJSON `json:"test"`
 }
 
@@ -179,6 +181,8 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 		ID: wk.ID, Name: wk.Name, Address: wk.Address, Local: wk.Local,
 		State: "idle", Slots: wk.Slots, GPUSlots: wk.GPUSlots,
 	}
+	ps := pauseState(rs, wk.Local)
+	row.Paused, row.PausedGlobally, row.Finishing = ps.Paused, ps.PausedGlobally, ps.Finishing
 	gpu, _ := s.workerCard(rs, wk)
 	row.GPU = gpu
 	row.Test = workerTest(rs, wk)

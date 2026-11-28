@@ -4,6 +4,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -405,6 +406,12 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) {
 		writeLibraryError(w, err)
 		return
 	}
+	// A running file of this library is stopped first, the way a person's cancel stops one: its row is cancelled,
+	// then its run is stopped (the original is untouched and the temp goes). It ends cancelled, not failed.
+	if err := s.stopRunningIn(r.Context(), rs, id); err != nil {
+		internalError(w)
+		return
+	}
 	// The cancellations and the row go in one transaction, so a failure leaves both as they were.
 	var cancelledWaiting []jobs.CancelledWaiting
 	if err := rs.Catalog.DeleteLibraryWith(r.Context(), id, func(tx *sql.Tx) error {
@@ -604,4 +611,38 @@ func writeLibraryError(w http.ResponseWriter, err error) {
 
 func rfc3339(t time.Time) string {
 	return t.UTC().Format(time.RFC3339)
+}
+
+// stopRunningIn cancels the library's running jobs and stops their runs, the same way a person's cancel does.
+func (s *Server) stopRunningIn(ctx context.Context, rs *Deps, libraryID int64) error {
+	if rs.Jobs == nil || rs.DB == nil {
+		return nil
+	}
+	rows, err := rs.DB.Read().QueryContext(ctx, `SELECT id FROM jobs WHERE library_id = ? AND state = ?`, libraryID, string(jobs.Running))
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		res, err := rs.Jobs.Cancel(ctx, id)
+		var changed *jobs.ErrChangedSince
+		if err != nil && !errors.As(err, &changed) && !errors.Is(err, jobs.ErrNotFound) {
+			return err
+		}
+		if res.WasRunning && rs.StopJob != nil {
+			rs.StopJob(id)
+		}
+	}
+	return nil
 }
