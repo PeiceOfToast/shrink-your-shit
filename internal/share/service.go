@@ -128,7 +128,8 @@ func (s *Service) Get(ctx context.Context, id int64) (Share, error) {
 // failed first mount is not a refusal (question 1): the share is kept, not connected, with the
 // sentence that says why, and Reconnect tries again. Saving the same share again — the same
 // normalized address and sign-in — updates that row instead of adding a second one, so Add is also
-// how a password is changed (#922); created says which of the two happened.
+// how a password is changed (#922); created says which of the two happened, and the lookup and
+// write are one transaction so two saves at once still keep one row (#952).
 func (s *Service) Create(ctx context.Context, in Input) (Share, bool, error) {
 	p, err := prepare(in)
 	if err != nil {
@@ -138,32 +139,17 @@ func (s *Service) Create(ctx context.Context, in Input) (Share, bool, error) {
 	if err != nil {
 		return Share{}, false, err
 	}
-	sh, found, err := s.store.Find(ctx, p.address, p.username, p.domain)
+	sh, created, err := s.store.Save(ctx, NewShare{
+		Name: name, Address: p.address, Username: p.username, Domain: p.domain,
+		Guest: p.guest, Password: p.password,
+	})
 	if err != nil {
 		return Share{}, false, err
-	}
-	if found {
-		if err := s.store.SetSignIn(ctx, sh.ID, p.guest, p.password); err != nil {
-			return Share{}, false, err
-		}
-		// The mount below is built from this row: it must carry the sign-in just saved, not the one
-		// the dedupe match found (#952).
-		if sh, err = s.store.Get(ctx, sh.ID); err != nil {
-			return Share{}, false, err
-		}
-	} else {
-		sh, err = s.store.Insert(ctx, NewShare{
-			Name: name, Address: p.address, Username: p.username, Domain: p.domain,
-			Guest: p.guest, Password: p.password,
-		})
-		if err != nil {
-			return Share{}, false, err
-		}
 	}
 	if err := s.attempt(ctx, &sh); err != nil {
 		return Share{}, false, err
 	}
-	return sh, !found, nil
+	return sh, created, nil
 }
 
 // Test validates the form and tries a real mount at the helper's own test point, then unmounts it.
