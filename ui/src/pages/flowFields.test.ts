@@ -155,3 +155,11 @@ test("a preset already chosen fills At most at 1.5 x its average when the mode b
   assert.match(src, /const avg = v === "vbr" && recLine && \(level === "low" \|\| level === "medium" \|\| level === "high"\) \? recLine\[level\] : null;/);
   assert.match(src, /set\(\{ rateControl: v, \.\.\.\(avg != null \? \{ maxMbps: Math\.round\(avg \* 1\.5 \* 10\) \/ 10 \} : \{\}\) \}\);/);
 });
+
+test("the head: the back link sits beside the title (not above it), and the title and the buttons share one band", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../styles/workflows.css", import.meta.url), "utf8");
+  assert.match(src, /<div className="wf-head-main">\s*\n\s*<button type="button" className="wf-back"/);
+  assert.match(src, /<div className="wf-head-text">/);
+  assert.match(css, /\.wf-head \{ display: flex; align-items: center;/);
+});

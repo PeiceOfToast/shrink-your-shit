@@ -31,7 +31,9 @@
 .wf-note { font-size: 13px; color: var(--text2); margin: 6px 0 0; }
 
 /* ---- guided (06) ---- */
-.wf-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.wf-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.wf-head-main { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.wf-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .wf-head h1 { margin: 0; font-size: 22px; }
 .wf-head .sp { flex: 1; }
 .wf-guided { display: grid; grid-template-columns: 200px minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
@@ -153,3 +155,9 @@
 .wf-fs-sub { flex-basis: 100%; font-size: 13px; color: var(--text2); font-weight: 400; }
 .wf-settings > summary .wf-chev { margin-left: auto; }
 .wf-settings[open] > summary .wf-chev { transform: rotate(-90deg); }
+
+/* 390: the back link takes its own line above the title, as the mobile head does. */
+@media (max-width: 600px) {
+  .wf-head-main { flex-wrap: wrap; }
+  .wf-head-text { flex: 1 0 100%; }
+}
