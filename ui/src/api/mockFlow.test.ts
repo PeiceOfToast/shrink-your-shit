@@ -1,7 +1,7 @@
 // The workflow mock no longer carries "if a step fails" or flow variables: not in the flow, not in the guide, not in the summary.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answersToFlow, checkFlow, createDraft, DEFAULT_ANSWERS, getFlow, getGuide, getGuideAnswers, guidePreview, putAnswers, putDraft, tryFlow } from "./mockFlow.ts";
+import { answersToFlow, checkFlow, createDraft, DEFAULT_ANSWERS, getFlow, getGuide, getGuideAnswers, guidePreview, publishFlow, putAnswers, putDraft, tryFlow } from "./mockFlow.ts";
 import type { Answers } from "./flowTypes.ts";
 import { exportWorkflow, importWorkflow } from "./mockWorkflows.ts";
 import { ApiError } from "./errors.ts";
@@ -121,6 +121,8 @@ test("create from a flow keeps that flow, and a bad flow is refused with invalid
 
 test("an export then an import opens the same flow", async () => {
   const made = await createDraft({ name: "Round trip", answers: DEFAULT_ANSWERS });
+  // Export is of the published revision (the server refuses a draft nobody published), so publish first.
+  await publishFlow(made.id, (await getFlow(made.id)).flow);
   const file = JSON.stringify(await exportWorkflow(made.id));
   const data = JSON.parse(file);
   assert.equal(data.format, "syp-workflow");

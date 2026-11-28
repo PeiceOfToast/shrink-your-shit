@@ -4,8 +4,8 @@ import { ApiError } from "./errors.ts";
 import { getForcedState, isFreshInstall, respond } from "./mockState.ts";
 import { WORKFLOW_ROWS } from "./fixtures/workflowRows.ts";
 import { currentLibraries } from "./mockLibraries.ts";
-import { assertThreeSteps, createDraft, getFlow } from "./mockFlow.ts";
-import type { Flow } from "./flowTypes.ts";
+import { assertThreeSteps, createDraft, publishedFlowOf, validateFlow } from "./mockFlow.ts";
+import type { Flow, WorkflowFile, WorkflowImported } from "./flowTypes.ts";
 
 // The export file: the workflow's own flow, in the format the workshop's API uses. appVersion is the mock's app version (the one its backups report).
 const FORMAT = "syp-workflow";
@@ -77,34 +77,49 @@ export function deleteWorkflow(id: string): Promise<{ ok: true } | { ok: false; 
   });
 }
 
-// The file Export downloads: {format, formatVersion, appVersion, flow}. The flow carries its own name and description.
-export async function exportWorkflow(id: string): Promise<Record<string, unknown>> {
-  const { flow } = await getFlow(id);
-  return { format: FORMAT, formatVersion: FORMAT_VERSION, appVersion: APP_VERSION, flow };
+// GET /api/v2/workflows/{id}/export: the published revision as a file, named by the workflow's own name and description
+// (the server's exportWorkflow). A workflow nobody published has nothing a library runs, so it is refused.
+export function exportWorkflow(id: string): Promise<WorkflowFile> {
+  return respond(() => {
+    const published = publishedFlowOf(id);
+    if (!published) throw new ApiError("not_published", "Publish this workflow before exporting it.");
+    const row = peekWorkflowRow(id);
+    return {
+      format: FORMAT,
+      formatVersion: FORMAT_VERSION,
+      appVersion: APP_VERSION,
+      flow: { ...published, name: row?.name ?? published.name, description: row?.description ?? published.description },
+    };
+  });
 }
 
-// Import accepts only a syp-workflow file (formatVersion 1) with a valid three-step flow, and adds it as a draft
-// the editor can open. Anything else, including the old app's format, is not_a_workflow.
-export async function importWorkflow(text: string): Promise<{ id: string }> {
+// POST /api/v2/workflows/import: the file's flow becomes a NEW workflow's draft, never an existing one's. The refusals are
+// the server's (workflow_file.go): the old app's file, another format version, a flow that is not the three steps.
+// The answer carries the editor's check of the flow, as the server's does.
+export async function importWorkflow(text: string): Promise<WorkflowImported> {
   const flow = await respond((): Flow => {
-    const notWorkflow = () => new ApiError("not_a_workflow", "That file isn't a workflow export.");
-    let data: { format?: unknown; formatVersion?: unknown; flow?: unknown };
+    let data: { format?: unknown; formatVersion?: unknown; flow?: unknown } | null = null;
     try {
       data = JSON.parse(text);
     } catch {
-      throw notWorkflow();
+      data = null;
     }
-    if (!data || data.format !== FORMAT || data.formatVersion !== FORMAT_VERSION || !data.flow || typeof data.flow !== "object") {
-      throw notWorkflow();
+    if (!data || typeof data !== "object" || data.format !== FORMAT || !data.flow || typeof data.flow !== "object") {
+      throw new ApiError("not_a_workflow", "This file is from the old app. Make the workflow again here.");
     }
-    const flow = data.flow as Flow;
-    if (typeof flow.name !== "string" || !flow.name.trim() || !Array.isArray(flow.steps)) throw notWorkflow();
+    if (data.formatVersion !== FORMAT_VERSION) {
+      throw new ApiError("not_a_workflow", `This file is in format version ${String(data.formatVersion)}. This version of syp opens format version ${FORMAT_VERSION}.`);
+    }
+    const f = data.flow as Flow;
     try {
-      assertThreeSteps(flow);
+      assertThreeSteps(f);
     } catch {
-      throw notWorkflow();
+      throw new ApiError("invalid_flow", "A workflow has exactly three steps: Video, Audio and Save.");
     }
-    return flow;
+    return f;
   });
-  return createDraft({ name: flow.name, description: flow.description, flow });
+  const name = flow.name?.trim() ? flow.name : "Imported workflow";
+  const made = await createDraft({ name, description: flow.description, flow: { ...flow, name } });
+  const check = await validateFlow({ ...flow, name });
+  return { id: made.id, problems: check.problems };
 }
