@@ -98,8 +98,14 @@ export async function request<T>(method: Method, path: string, body?: unknown, o
 export async function requestForm<T>(method: Method, path: string, form: FormData, opts: RequestOpts = {}): Promise<T> {
   const { res, text } = await send(method, path, undefined, opts, form);
   if (!res.ok) refuse(res, text);
+  let data: unknown = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    // A 200 with a body that is not JSON is still the server answering; the caller gets null.
+  }
   setConnection(true);
-  return (text ? JSON.parse(text) : null) as T;
+  return data as T;
 }
 
 // A file answer (a backup's download): the bytes as a Blob. An error answer is read and refused like the others.

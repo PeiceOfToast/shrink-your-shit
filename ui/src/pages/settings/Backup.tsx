@@ -100,7 +100,7 @@ export function Backup() {
         ))}
         <div className="row">
           <button type="button" className="btn ghost sm" onClick={() => fileRef.current?.click()} disabled={busy}>Restore from a file…</button>
-          <input ref={fileRef} type="file" accept=".db" hidden onChange={(e) => pickFile(e.target.files?.[0])} aria-label="Backup file" />
+          <input ref={fileRef} type="file" accept=".db" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; pickFile(f); }} aria-label="Backup file" />
         </div>
       </section>
 

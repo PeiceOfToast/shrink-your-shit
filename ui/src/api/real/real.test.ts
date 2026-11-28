@@ -688,6 +688,8 @@ test("previewing a picked file posts it as the multipart part 'file'", async () 
   const file = new File(["db"], "syp-backup.db");
   await previewBackup({ file });
   assert.equal(calls[0].init.method, "POST");
+  const headers = (calls[0].init.headers ?? {}) as Record<string, string>;
+  assert.equal(headers["Content-Type"], undefined, "the multipart form sets its own Content-Type, not the JSON one");
   const body = calls[0].init.body as FormData;
   assert.ok(body instanceof FormData);
   assert.equal((body.get("file") as File).name, "syp-backup.db");
@@ -709,7 +711,7 @@ const backupRefusals: [string, () => Promise<unknown>, number, string, string][]
   ["jobs_running", () => applyBackup("pv-1"), 409, "jobs_running", "Wait for the running jobs to finish, then restore."],
   ["preview_expired", () => applyBackup("pv-1"), 404, "preview_expired", "That preview has expired. Preview the backup again."],
   ["not_a_backup", () => previewBackup({ backupId: "bk-1" }), 400, "not_a_backup", "That file is not a backup of this app."],
-  ["backup_too_new", () => applyBackup("pv-1"), 409, "backup_too_new", "That backup is from a newer version of the app. Update the app first."],
+  ["backup_too_new", () => previewBackup({ backupId: "bk-1" }), 409, "backup_too_new", "That backup is from a newer version of the app. Update the app first."],
   ["too_large", () => previewBackup({ file: new File(["x"], "big.db") }), 413, "too_large", "That file is too large to be a backup."],
   ["backup_not_found", () => downloadBackup("gone"), 404, "backup_not_found", "That backup doesn't exist."],
 ];
