@@ -201,6 +201,9 @@ func New(version string) *Server {
 	// Summary and attention (R1-9a).
 	s.mux.HandleFunc("GET /api/v2/summary", s.getSummary)
 	s.mux.HandleFunc("GET /api/v2/attention", s.getAttention)
+	s.mux.HandleFunc("POST /api/v2/access/password", s.postAccessPassword)
+	s.mux.HandleFunc("GET /api/v2/access/token", s.getAccessToken)
+	s.mux.HandleFunc("POST /api/v2/access/token/rotate", s.postAccessTokenRotate)
 	s.mux.HandleFunc("GET /api/v2/log", s.getLog)
 	s.mux.HandleFunc("GET /api/v2/log/sources", s.getLogSources)
 	s.mux.HandleFunc("GET /api/v2/log/download", s.logDownload)
