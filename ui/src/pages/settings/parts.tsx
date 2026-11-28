@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { cloneElement, isValidElement, useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { ApiError } from "../../api/index.ts";
 import type { ApiState } from "../../api/useApi.ts";
 import { setDirty } from "../../settings/leaveGuard.ts";
@@ -46,14 +46,18 @@ export function Row({
   children: ReactNode;
 }) {
   const msg = field && problem?.field === field ? problem.message : undefined;
+  // The hint is the control's description (a screen reader reads it with the field). Only where the row has an id and the
+  // control is one element; otherwise the children go in as they are.
+  const hintId = id && hint ? `${id}-hint` : undefined;
+  const control = hintId && isValidElement(children) ? cloneElement(children as ReactElement<{ "aria-describedby"?: string }>, { "aria-describedby": hintId }) : children;
   return (
     <div className="set-row">
       <div className="set-lab">
         <label htmlFor={id}>{label}</label>
-        {hint && <div className="hint">{hint}</div>}
+        {hint && <div className="hint" id={hintId}>{hint}</div>}
       </div>
       <div className="set-ctl">
-        {children}
+        {control}
         {msg && (
           <p className="bad set-msg" role="alert">
             {msg}
