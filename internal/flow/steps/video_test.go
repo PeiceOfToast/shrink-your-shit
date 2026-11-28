@@ -409,9 +409,9 @@ func TestVideoNotYet(t *testing.T) {
 	if !disabled {
 		t.Errorf("disabled = %+v, want the Quality slider greyed", check.Disabled)
 	}
-	// The card's line names the bitrate, not the quality.
-	if !strings.HasPrefix(check.Summary, "HEVC · variable bitrate") || strings.Contains(check.Summary, "quality") {
-		t.Errorf("summary = %q, want the bitrate in place of the quality", check.Summary)
+	// The card's line names the bitrate's number, not the quality: High at 1080p is the ladder's 5.4 Mb/s.
+	if want := "HEVC · variable bitrate about 5.4 Mb/s"; check.Summary != want || strings.Contains(check.Summary, "quality") {
+		t.Errorf("summary = %q, want %q", check.Summary, want)
 	}
 
 	// The defaults are the engine's current behaviour: nothing to report.
@@ -421,6 +421,43 @@ func TestVideoNotYet(t *testing.T) {
 	}
 	if problems := (VideoStep{}).Validate(def, flow.ValidateContext{}).Problems; len(problems) != 0 {
 		t.Errorf("defaults problems = %+v, want none", problems)
+	}
+}
+
+// TestVideoSummaryNamesTheBitrate: the closed card's line carries the number, in the words the editor's mock
+// uses: the ladder's number for a recommended level and the picked picture size, the typed average for
+// Custom, and the quality line when no bitrate is set.
+func TestVideoSummaryNamesTheBitrate(t *testing.T) {
+	vbr := videoSettings("hevc", 3)
+	vbr.RateControl = ptr("vbr")
+	vbr.BitrateLevel = "high"
+	vbr.Size = ptr("1080")
+	cbr := vbr
+	cbr.RateControl = ptr("cbr")
+	cbr.BitrateLevel = "low"
+	custom := vbr
+	custom.BitrateLevel = "custom"
+	custom.AvgMbps = ptr(3.6)
+	noSize := vbr
+	noSize.BitrateLevel = "medium"
+	noSize.Size = nil
+	cases := []struct {
+		name string
+		set  VideoSettings
+		want string
+	}{
+		{"variable, a recommended level", vbr, "HEVC · variable bitrate about 5.4 Mb/s"},
+		{"constant, a recommended level", cbr, "HEVC · constant bitrate about 1.8 Mb/s"},
+		{"variable, Custom's typed average", custom, "HEVC · variable bitrate about 3.6 Mb/s"},
+		{"a size left alone reads 1080p", noSize, "HEVC · variable bitrate about 3.6 Mb/s"},
+		{"quality, no bitrate", videoSettings("hevc", 3), "HEVC · quality 3 · graphics card off"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := (VideoStep{}).Validate(c.set, flow.ValidateContext{}).Summary; got != c.want {
+				t.Errorf("summary = %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
