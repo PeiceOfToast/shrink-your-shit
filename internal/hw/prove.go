@@ -41,12 +41,25 @@ type Verdict struct {
 	Candidate
 	Available bool
 	Reason    string
+	// NoDevice is set when the family's device is missing, so nothing was tested: the machine has no such card.
+	NoDevice bool
 }
 
 // Inventory is one pass's answer: every candidate, in the order they were tested.
 type Inventory struct {
 	At       time.Time
 	Verdicts []Verdict
+}
+
+// CardFound is whether the pass met a real card: a candidate whose device was there, whatever its test said. A
+// machine with no card at all answers every candidate with NoDevice, and that is not a failed card.
+func (inv Inventory) CardFound() bool {
+	for _, v := range inv.Verdicts {
+		if !v.NoDevice {
+			return true
+		}
+	}
+	return false
 }
 
 // Prove runs one real test encode through c and reports whether the result counts. The output is the test's own
@@ -62,7 +75,7 @@ func ProveOn(ctx context.Context, m media.Media, dir string, c Candidate, family
 	switch c.Family {
 	case encode.FamilyVAAPI:
 		if _, err := os.Stat(c.Device); err != nil {
-			return no(c, "no render node "+c.Device)
+			return noDevice(c, "no render node "+c.Device)
 		}
 	case encode.FamilyNVENC:
 		// Linux exposes a card as /dev/nvidiaN, so a machine with no such node (a basic display adapter, or the
@@ -71,7 +84,7 @@ func ProveOn(ctx context.Context, m media.Media, dir string, c Candidate, family
 		// there the missing node says nothing and the test encode decides (#944).
 		if nvidiaDeviceCheck {
 			if _, err := os.Stat(c.Device); err != nil {
-				return no(c, "no NVIDIA card")
+				return noDevice(c, "no NVIDIA card")
 			}
 		}
 	}
@@ -111,6 +124,11 @@ func ProveOn(ctx context.Context, m media.Media, dir string, c Candidate, family
 
 func no(c Candidate, reason string) Verdict {
 	return Verdict{Candidate: c, Reason: reason}
+}
+
+// noDevice is the answer for a candidate whose device is missing: no card of that family, not a card that failed.
+func noDevice(c Candidate, reason string) Verdict {
+	return Verdict{Candidate: c, Reason: reason, NoDevice: true}
 }
 
 // movieTrack is the first video stream that is not cover art.

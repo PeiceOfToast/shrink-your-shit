@@ -678,3 +678,36 @@ func TestRenderNodeWithoutADeviceNodeIsLeftOut(t *testing.T) {
 		t.Fatalf("nodes = %+v; want only renderD128, the one with a device node", nodes)
 	}
 }
+
+// TestNoCardIsNotAFailedCard: a machine with no render node and no NVIDIA device answers every candidate without a
+// test, and the pass has met no card, so Health says "No graphics card found", not a failed encoder test (walkthrough
+// f1cd52a finding 4). A card whose test encode fails is still a card that was found.
+func TestNoCardIsNotAFailedCard(t *testing.T) {
+	saved := nvidiaDeviceCheck
+	nvidiaDeviceCheck = true
+	t.Cleanup(func() { nvidiaDeviceCheck = saved })
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "absent")
+	cands := []Candidate{
+		{Encoder: "hevc_vaapi", Family: encode.FamilyVAAPI, Codec: "hevc", Device: missing},
+		{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc", Device: ""},
+	}
+	m := &fake.Media{}
+	inv := Detect(context.Background(), m, dir, cands)
+	if len(inv.Verdicts) != 2 || inv.CardFound() {
+		t.Fatalf("inventory = %+v, CardFound = %v; want two no-device verdicts and no card found", inv, inv.CardFound())
+	}
+	if got := m.Argvs(); len(got) != 0 {
+		t.Fatalf("ffmpeg was started with no card: %v", got)
+	}
+
+	// A render node that is there but whose test encode gives nothing usable: a found card that failed.
+	node := filepath.Join(dir, "renderD128")
+	if err := os.WriteFile(node, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	inv = Detect(context.Background(), &fake.Media{}, dir, []Candidate{{Encoder: "hevc_vaapi", Family: encode.FamilyVAAPI, Codec: "hevc", Device: node}})
+	if len(inv.Verdicts) != 1 || inv.Verdicts[0].Available || !inv.CardFound() {
+		t.Fatalf("inventory = %+v, CardFound = %v; want a failed test on a found card", inv, inv.CardFound())
+	}
+}

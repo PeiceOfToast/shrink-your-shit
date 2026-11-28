@@ -261,7 +261,7 @@ func run(dataDir, listen string) error {
 				seen[v.Family] = true
 				ready = append(ready, hw.ProductName(v.Family))
 			}
-			return ready, len(ans.Inventory.Verdicts) > 0, true
+			return ready, ans.Inventory.CardFound(), true
 		},
 		Emit: bus,
 	})
