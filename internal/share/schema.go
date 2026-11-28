@@ -11,15 +11,11 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
 
-// Migration 16 is the shares table (S3-7). The two library columns a share pause needs are migration
-// 17: 16 ships with the share contract and slice 4, and a database that has already run it would
-// never gain a column added inside it, because the store skips a version it has applied. Migration
-// 14 and 15 are the journal's; 13 is the workers.
+// Migration 16 is the shares table and the two library columns share-pause will use (S3-7). The
+// columns are here though slice 5 sets them, so the library's status, claim and scan rules need no
+// later migration. Migration 14 and 15 are the journal's; 13 is the workers.
 func init() {
-	store.Register(
-		store.Migration{Version: 16, Name: "shares", Up: createShares},
-		store.Migration{Version: 17, Name: "library-share-pause", Up: addSharePauseColumns},
-	)
+	store.Register(store.Migration{Version: 16, Name: "shares", Up: createShares})
 }
 
 func createShares(tx *sql.Tx) error {
@@ -43,22 +39,10 @@ func createShares(tx *sql.Tx) error {
 			reason          TEXT    NOT NULL DEFAULT '',
 			created         INTEGER NOT NULL
 		)`,
-	}
-	for _, stmt := range stmts {
-		if _, err := tx.Exec(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// addSharePauseColumns adds what a share pause records on a library: that its share is down, and the
-// moment of the drop (slice 5). The person's own paused column is untouched.
-func addSharePauseColumns(tx *sql.Tx) error {
-	for _, stmt := range []string{
 		`ALTER TABLE libraries ADD COLUMN share_paused INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE libraries ADD COLUMN share_down_at INTEGER`,
-	} {
+	}
+	for _, stmt := range stmts {
 		if _, err := tx.Exec(stmt); err != nil {
 			return err
 		}
