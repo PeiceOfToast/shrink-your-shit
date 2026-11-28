@@ -13,3 +13,9 @@ test("the Health checks banner is gated on the settings group (real settings: no
 test("the problem dot follows the settings group: real settings, and a bad check, shows it", () => {
   assert.match(page(), /const healthBad = !sampleOnly\("settings"\) && \(doctor\.data\?\.checks\.some\(\(c\) => c\.status === "bad"\)/);
 });
+
+// The page asks again while the server is starting (503 starting): the retry is wired in the page, not only in the helper.
+test("the Health page retries while the server is starting: the effect calls retryWhileStarting with the status and reload", () => {
+  const src = readFileSync(new URL("./settings/Health.tsx", import.meta.url), "utf8");
+  assert.match(src, /useEffect\(\(\) => retryWhileStarting\(s\.code, s\.reload\), \[s\.code, s\.reload\]\);/);
+});
