@@ -1,8 +1,8 @@
 // Libraries, workflows and folders for the mock. Writes change an in-memory copy, so a session behaves like the app.
-import type { FolderCheck, FolderListing, Library, LibraryDetail, LibraryInput, LibraryPatch, Preview, Share, ShareTest, Watch } from "./types.ts";
+import type { FolderCheck, FolderListing, Library, LibraryDetail, LibraryInput, LibraryPatch, Preview, Share, ShareTest, Shares, Watch } from "./types.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, noLibrariesYet, respond, setFreshInstall } from "./mockState.ts";
-import { FOLDERS, LIBRARIES, PREVIEW } from "./fixtures/libraries.ts";
+import { FOLDERS, HOME_VIDEOS_SHARE, LIBRARIES, PREVIEW } from "./fixtures/libraries.ts";
 import { WORKFLOW_ROWS } from "./fixtures/workflowRows.ts";
 import { nextScanFor } from "./schedule.ts";
 import { workersTaking } from "./mockWorkers.ts";
@@ -165,7 +165,10 @@ export function reconnectShare(shareId: string): Promise<Share> {
     if (!cur) throw new ApiError("share_not_found", "That share doesn't exist.");
     const next: Library = { ...cur, status: "watching", shareDownAt: undefined };
     rows = rows.map((r) => (r.id === cur.id ? next : r));
-    return shareOf(shareId, `//nas/${cur.name.toLowerCase()}`, {});
+    const base = shares.find((s) => s.id === shareId) ?? shareOf(shareId, `//nas/${cur.name.toLowerCase()}`, {});
+    const share: Share = { ...base, connected: true, reason: undefined, since: new Date().toISOString() };
+    shares = shares.some((s) => s.id === shareId) ? shares.map((s) => (s.id === shareId ? share : s)) : [...shares, share];
+    return share;
   });
 }
 
@@ -199,12 +202,65 @@ export function getFolders(path: string): Promise<FolderListing> {
   });
 }
 
+// The server reads the type from the address (ParseAddress): nfs:// or host:/path is NFS; \\ or // (or smb://) is SMB.
+function isNfs(address: string): boolean {
+  const s = address.trim().toLowerCase();
+  if (s.startsWith("nfs://")) return true;
+  if (s.startsWith("\\\\") || s.startsWith("//") || s.startsWith("smb://")) return false;
+  return s.includes(":");
+}
+
+// The server's sign-in rules (CheckSignIn in internal/share/service.go): an NFS export takes no user name, password or
+// Guest; an SMB share needs a password unless it is Guest (a user name is optional); a Guest share takes neither.
+function checkSignIn(address: string, input: { username?: string; password?: string; guest?: boolean }): void {
+  if (isNfs(address)) {
+    if (input.password || input.username || input.guest) throw new ApiError("invalid_request", "An NFS share takes no username or password.", "password");
+    return;
+  }
+  if (input.guest) {
+    if (input.password) throw new ApiError("invalid_request", "A guest share takes no password.", "password");
+    if (input.username) throw new ApiError("invalid_request", "A guest share takes no username.", "username");
+    return;
+  }
+  if (!input.password) throw new ApiError("missing_password", "Type the share's password, or tick Guest.", "password");
+}
+
+// The saved shares (GET /shares). The seeded one is the share the Home videos library uses; it is not connected.
+let shares: Share[] = [
+  {
+    id: HOME_VIDEOS_SHARE,
+    name: "Home videos",
+    type: "smb",
+    address: "//nas/home-videos",
+    username: "viewer",
+    guest: false,
+    hasPassword: true,
+    connected: false,
+    reason: "The share did not answer.",
+    since: new Date(Date.now() - 40 * 60_000).toISOString(),
+  },
+];
+
+// GET /api/v2/shares: the saved shares, in the helper's mode.
+export function getShares(): Promise<Shares> {
+  return respond(() => ({ mode: "helper" as const, items: shares }));
+}
+
+// DELETE /api/v2/shares/{id}: removes the saved share, never the files on it. A library that uses it blocks the removal.
+export function deleteShare(id: string): Promise<void> {
+  return respond(() => {
+    if (!shares.some((s) => s.id === id)) throw new ApiError("not_found", "That share doesn't exist.");
+    if (currentLibraries().some((l) => l.shareId === id)) throw new ApiError("share_in_use", "A library uses this share. Remove the library first.");
+    shares = shares.filter((s) => s.id !== id);
+  });
+}
+
 // Test the connection (POST /shares/test): {ok:true}, or {ok:false, reason, message} for a share that does not answer.
 export function testShare(input: { address: string; username?: string; password?: string; guest?: boolean }): Promise<ShareTest> {
   return respond(() => {
     if (!input.address.trim()) throw new ApiError("address_required", "Type the share's address.", "address");
     // The server refuses a share with no user name or password unless it is a guest share.
-    if (!input.guest && (!input.username || !input.password)) throw new ApiError("credentials_required", "Type a user name and password, or check Guest.", "username");
+    checkSignIn(input.address, input);
     if (input.address.includes("offline")) return { ok: false as const, reason: "unreachable", message: "The share did not answer." };
     return { ok: true as const };
   });
@@ -213,20 +269,22 @@ export function testShare(input: { address: string; username?: string; password?
 // Save the share (POST /shares): from now on it is known by this id.
 export function createShare(input: { address: string; username?: string; password?: string; guest?: boolean }): Promise<Share> {
   return respond(() => {
-    if (!input.guest && (!input.username || !input.password)) throw new ApiError("credentials_required", "Type a user name and password, or check Guest.", "username");
-    return shareOf(String(nextShareId++), input.address, input);
+    checkSignIn(input.address, input);
+    const share = shareOf(String(nextShareId++), input.address, input);
+    shares = [...shares, share];
+    return share;
   });
 }
 
-// The mock's share is always SMB and mounted under /var/lib/syp/shares once connected.
-function shareOf(id: string, address: string, input: { username?: string; password?: string }): Share {
+// A saved share: its type comes from the address, and it is mounted under /var/lib/syp/shares once connected.
+function shareOf(id: string, address: string, input: { username?: string; password?: string; guest?: boolean }): Share {
   return {
     id,
     name: address.split("/").filter(Boolean).pop() ?? address,
-    type: "smb",
+    type: isNfs(address) ? "nfs" : "smb",
     address,
     username: input.username ?? "",
-    guest: !input.username,
+    guest: !!input.guest,
     hasPassword: !!input.password,
     connected: true,
     point: `/var/lib/syp/shares/${id}`,

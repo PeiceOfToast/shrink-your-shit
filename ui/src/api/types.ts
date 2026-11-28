@@ -450,7 +450,7 @@ export interface JoinRequest {
 
 // ---- Settings (page 11). Shapes are the ones in pages/11-settings.md "Data and API".
 
-export type SettingsSection = "general" | "appearance" | "processing" | "trash" | "connections" | "notifications" | "backup" | "health" | "access";
+export type SettingsSection = "general" | "appearance" | "processing" | "trash" | "connections" | "shares" | "notifications" | "backup" | "health" | "access";
 
 // First run and sign-in shapes (the server's goldens, workshop 4a59822c).
 export type Setup = { needsAccount: boolean; starting: boolean };

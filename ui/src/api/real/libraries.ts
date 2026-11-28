@@ -22,5 +22,7 @@ export const getPreview: typeof mock.getPreview = (libraryId, workflowId) =>
 // Network shares (contract section 1, shares): test a share's address, save it, reconnect a dropped one.
 export const testShare: typeof mock.testShare = (input) => request<Out<typeof mock.testShare>>("POST", "/shares/test", input);
 export const createShare: typeof mock.createShare = (input) => request<Out<typeof mock.createShare>>("POST", "/shares", input);
+export const getShares: typeof mock.getShares = () => request<Out<typeof mock.getShares>>("GET", "/shares");
+export const deleteShare: typeof mock.deleteShare = (id) => request<void>("DELETE", `/shares/${encodeURIComponent(id)}`);
 export const reconnectShare: typeof mock.reconnectShare = (id) =>
   request<Out<typeof mock.reconnectShare>>("POST", `/shares/${encodeURIComponent(id)}/reconnect`);
