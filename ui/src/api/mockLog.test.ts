@@ -1,8 +1,8 @@
 // The mock's log route answers the server's cursor: a full page carries nextBefore (its oldest seq); a short page doesn't.
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { readFileSync } from "node:fs";
-import { getLog, getLogDownload, getLogSources } from "./mockLog.ts";
+import { getLog, getLogDownload, getLogSources, subscribeAppEvents } from "./mockLog.ts";
 import { ApiError } from "./errors.ts";
 
 test("a full page carries nextBefore = its oldest seq, and paging by it reaches the start with no short cursor", async () => {
@@ -61,14 +61,25 @@ for (const [name, params, message, field] of refusals) {
   });
 }
 
-test("a limit above 200 is answered with 200 lines, as the server caps it", async () => {
-  const page = await getLog({ limit: 100000 });
-  assert.ok(page.items.length <= 200);
-});
 
 // The page shows the refusal: its load error is written as text (SystemLog's error line), not swallowed.
 test("the log page shows the load error as its text", () => {
   const src = readFileSync(new URL("../pages/SystemLog.tsx", import.meta.url), "utf8");
   assert.match(src, /\{log\.error && !log\.data && \(/);
   assert.match(src, /<p>\{log\.error\}<\/p>/);
+});
+
+// The cap is only visible past 200 lines. The mock's stream adds a line every 4 s, so 210 ticks put it past the cap.
+test("a limit above 200 is answered with exactly 200 lines when the log holds more (the server's cap)", async () => {
+  mock.timers.enable({ apis: ["setInterval"] });
+  const off = subscribeAppEvents(() => {});
+  try {
+    for (let i = 0; i < 210; i++) mock.timers.tick(4000);
+  } finally {
+    off();
+    mock.timers.reset();
+  }
+  const page = await getLog({ limit: 100000 });
+  assert.equal(page.items.length, 200);
+  assert.ok(page.nextBefore != null, "more lines are older than the page");
 });
