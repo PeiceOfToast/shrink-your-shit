@@ -91,17 +91,36 @@ type NewShare struct {
 const shareColumns = `id, name, type, address, sub, username, domain, guest,
 	password_sealed IS NOT NULL, connected, point, since, reason, created`
 
-func (s *Store) Insert(ctx context.Context, in NewShare) (Share, error) {
+// Save stores the share with its password sealed, or keeps the row already saved with the same
+// normalized address and sign-in and applies the form's sign-in to it. The lookup and the write are
+// one writer transaction, so two saves at the same moment cannot both find nothing and add two rows
+// (a double click on Add, #952). On a match the Guest tick and the password go together — ticking
+// Guest clears the stored password, a login keeps the one just sent — so a re-save follows the form
+// (review2 of #952). created says the row is new.
+func (s *Store) Save(ctx context.Context, in NewShare) (Share, bool, error) {
 	var sealed []byte
-	if len(in.Password) > 0 {
+	if !in.Guest && len(in.Password) > 0 {
 		var err error
 		sealed, err = s.sealer.Seal(in.Password)
 		if err != nil {
-			return Share{}, fmt.Errorf("seal the share's password: %w", err)
+			return Share{}, false, fmt.Errorf("seal the share's password: %w", err)
 		}
 	}
 	var id int64
+	created := false
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT id FROM shares
+			WHERE type = ? AND address = ? AND sub = ? AND username = ? AND domain = ?
+			ORDER BY id LIMIT 1`,
+			string(in.Address.Type), in.Address.Source, in.Address.Sub, in.Username, in.Domain).Scan(&id)
+		switch {
+		case err == nil:
+			_, err = tx.ExecContext(ctx, `UPDATE shares SET guest = ?, password_sealed = ? WHERE id = ?`,
+				boolInt(in.Guest), sealed, id)
+			return err
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `INSERT INTO shares
 			(name, type, address, sub, username, domain, guest, password_sealed, created)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -110,62 +129,17 @@ func (s *Store) Insert(ctx context.Context, in NewShare) (Share, error) {
 		if err != nil {
 			return err
 		}
-		id, err = res.LastInsertId()
-		return err
-	})
-	if err != nil {
-		return Share{}, fmt.Errorf("save the share: %w", err)
-	}
-	return s.Get(ctx, id)
-}
-
-// Find answers the share saved with exactly this normalized address and sign-in, if there is one:
-// saving the same share again updates that row instead of adding a second one (#922).
-func (s *Store) Find(ctx context.Context, addr Address, username, domain string) (Share, bool, error) {
-	sh, err := scanShare(s.db.Read().QueryRowContext(ctx,
-		`SELECT `+shareColumns+` FROM shares
-		 WHERE type = ? AND address = ? AND sub = ? AND username = ? AND domain = ?
-		 ORDER BY id LIMIT 1`,
-		string(addr.Type), addr.Source, addr.Sub, username, domain))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Share{}, false, nil
-	}
-	if err != nil {
-		return Share{}, false, fmt.Errorf("find the share: %w", err)
-	}
-	return sh, true, nil
-}
-
-// SetSignIn applies the form's sign-in to an existing share: the Guest tick and the password go
-// together, so a re-save follows the form in both directions (review2 of #952). A guest share keeps
-// no password, so ticking Guest clears the stored one; a non-guest save keeps the password it sent.
-func (s *Store) SetSignIn(ctx context.Context, id int64, guest bool, plain []byte) error {
-	var sealed []byte
-	if !guest && len(plain) > 0 {
-		var err error
-		sealed, err = s.sealer.Seal(plain)
-		if err != nil {
-			return fmt.Errorf("seal the share's password: %w", err)
-		}
-	}
-	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE shares SET guest = ?, password_sealed = ? WHERE id = ?`,
-			boolInt(guest), sealed, id)
-		if err != nil {
+		if id, err = res.LastInsertId(); err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return ErrNotFound
-		}
+		created = true
 		return nil
 	})
-	if errors.Is(err, ErrNotFound) {
-		return ErrNotFound
-	}
 	if err != nil {
-		return fmt.Errorf("save the share's sign-in: %w", err)
+		return Share{}, false, fmt.Errorf("save the share: %w", err)
 	}
-	return nil
+	sh, err := s.Get(ctx, id)
+	return sh, created, err
 }
 
 func (s *Store) Get(ctx context.Context, id int64) (Share, error) {
