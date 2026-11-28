@@ -23,18 +23,27 @@ import (
 // workerJSON is one row of the Workers table, as types.ts shapes Worker. The live parts (state, now,
 // doneToday) come from the queue; the settings from the workers store.
 type workerJSON struct {
-	ID             string     `json:"id"`
-	Name           string     `json:"name"`
-	Address        string     `json:"address"`
-	Local          bool       `json:"local"`
-	State          string     `json:"state"`
-	Since          *string    `json:"since"`
-	Slots          int        `json:"slots"`
-	GPUSlots       int        `json:"gpuSlots"`
-	GPU            *workerGPU `json:"gpu"`
-	Now            *workerNow `json:"now"`
-	DoneToday      int        `json:"doneToday"`
-	PausedGlobally bool       `json:"pausedGlobally"`
+	ID             string               `json:"id"`
+	Name           string               `json:"name"`
+	Address        string               `json:"address"`
+	Local          bool                 `json:"local"`
+	State          string               `json:"state"`
+	Since          *string              `json:"since"`
+	Slots          int                  `json:"slots"`
+	GPUSlots       int                  `json:"gpuSlots"`
+	GPU            *workerGPU           `json:"gpu"`
+	Now            *workerNow           `json:"now"`
+	DoneToday      int                  `json:"doneToday"`
+	PausedGlobally bool                 `json:"pausedGlobally"`
+	Test           *workerTestStateJSON `json:"test"`
+}
+
+// workerTestStateJSON is where the latest encoder test the person asked for stands (page 10): its id, whether it is
+// still going, and when it finished. nil before any run.
+type workerTestStateJSON struct {
+	RunID      string  `json:"runId"`
+	Running    bool    `json:"running"`
+	FinishedAt *string `json:"finishedAt"`
 }
 
 // workerGPU is the card's friendly name and the family its HEVC encoder belongs to (page 10's
@@ -73,6 +82,12 @@ type workerDetailJSON struct {
 	Encoders       []workerEncoderJSON `json:"encoders"`
 	Libraries      []struct{}          `json:"libraries"`
 	NewLibraries   []struct{}          `json:"newLibraries"`
+}
+
+// workerTestJSON is POST /workers/{id}/capabilities/test's answer (page 10): the run's id. What the run finds
+// arrives as probe events on /api/v2/events.
+type workerTestJSON struct {
+	RunID string `json:"runId"`
 }
 
 // workerStore is the workers' settings: the one the program wired, or a store over the open database.
@@ -131,6 +146,33 @@ func (s *Server) findWorker(w http.ResponseWriter, r *http.Request, rs *Deps) (w
 	return wk, true
 }
 
+// testWorkerCapabilities re-runs the encoder pass for this computer's worker (page 10's Test the encoders). The
+// pass runs in the background and the page watches the probe events; one run at a time, so a click while one is
+// going gets that run's id rather than a second pass. Only this computer's encoders can be tested here.
+func (s *Server) testWorkerCapabilities(w http.ResponseWriter, r *http.Request) {
+	rs := s.ready.Load()
+	wk, ok := s.findWorker(w, r, rs)
+	if !ok {
+		return
+	}
+	if !wk.Local {
+		writeError(w, http.StatusConflict, "worker_offline",
+			"This worker isn't connected to this computer, so its encoders can't be tested from here.", "", 0)
+		return
+	}
+	if rs.Cards == nil {
+		writeError(w, http.StatusConflict, "encoder_test_unavailable", "This computer can't test its encoders.", "", 0)
+		return
+	}
+	id := rs.Cards.TestRun(wk.ID)
+	if id == "" {
+		writeError(w, http.StatusConflict, "worker_busy",
+			"The encoders are already being tested. The result is in the System log when it ends.", "", 0)
+		return
+	}
+	writeJSON(w, http.StatusOK, workerTestJSON{RunID: id})
+}
+
 // workerRow is one list row: the settings, and the live state from the queue.
 func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (workerJSON, error) {
 	row := workerJSON{
@@ -139,6 +181,7 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 	}
 	gpu, _ := s.workerCard(rs, wk)
 	row.GPU = gpu
+	row.Test = workerTest(rs, wk)
 	running, err := rs.Jobs.RunningFor(ctx, wk.ID)
 	if err != nil {
 		return workerJSON{}, err
@@ -157,6 +200,24 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 	}
 	row.DoneToday = done
 	return row, nil
+}
+
+// workerTest is where this computer's latest encoder test stands, or nil before the first run. A remote worker's
+// encoders are not tested here, so its item never carries one.
+func workerTest(rs *Deps, wk workers.Worker) *workerTestStateJSON {
+	if !wk.Local || rs.Cards == nil {
+		return nil
+	}
+	st, ok := rs.Cards.Test()
+	if !ok {
+		return nil
+	}
+	out := &workerTestStateJSON{RunID: st.RunID, Running: st.Running}
+	if !st.FinishedAt.IsZero() {
+		at := st.FinishedAt.UTC().Format(time.RFC3339)
+		out.FinishedAt = &at
+	}
+	return out
 }
 
 // workerDetail is the Worker page's answer: the list row and the settings it can change.

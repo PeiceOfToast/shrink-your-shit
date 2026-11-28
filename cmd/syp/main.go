@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/api"
+	encode "github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	_ "github.com/PeiceOfToast/shrink-your-shit/internal/flow/steps"
@@ -109,9 +110,8 @@ func run(dataDir, listen string) error {
 			Source: "safety", Code: "replace.recover_failed", Message: err.Error()})
 	} else {
 		// A restore a crash left was finished now: its job's History says so (page 03), as a live restore does.
-		for _, job := range rep.Restored {
-			_ = bus.Emit(events.Event{JobID: job, Level: events.LevelInfo, Kind: events.KindRestored,
-				Source: "safety", Code: "replace.restored", Message: safety.RestoredSentence})
+		for _, ev := range recoveredRestoreEvents(rep.Restored) {
+			_ = bus.Emit(ev)
 		}
 		if rep.Attention > 0 {
 			_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
@@ -147,20 +147,24 @@ func run(dataDir, listen string) error {
 	// says so in its log.
 	scratch := filepath.Join(dataDir, "tmp")
 	var cards *hw.Detector
+	var pauses *hw.Pauses
 	var pick func(flow.Want) (flow.Attempt, error)
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
 		_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
 			Source: "hw", Code: "hw.no_temp",
 			Message: "The graphics card cannot be tested, so every job runs on the processor: " + err.Error()})
 	} else {
+		// A test the person asks for (page 10) records each encoder that works with the pause rules, so an encoder
+		// that now works starts counting failures again from zero.
+		pauses = hw.NewPauses(db, nil, bus)
 		cards = hw.NewDetector(
 			media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture},
 			scratch,
 			hw.Candidates(hw.ReadRenderNodes("/sys/class/drm", "/dev/dri")),
 			bus,
-		).WithDevices()
+		).WithDevices().WithPauses(pauses)
 		cards.Start(ctx)
-		pick = cardPicker(cards)
+		pick = cardPicker(cards, pauses.Reader(workers.LocalID))
 	}
 	// The worker's own settings (page 10): the files it runs at once are its setting at start, its
 	// graphics slots are read per job, and its hours decide whether a slot may take a new job. The
@@ -194,6 +198,54 @@ func run(dataDir, listen string) error {
 	// finished; the same Wake is what the api's setup uses after the first scan.
 	catalog := library.NewCatalog(db)
 	reportLibraryOverlaps(ctx, catalog, bus)
+	// The health check (page 11): the app's checks on itself, run at start and then every few minutes. A change of
+	// a check's status is one event in the system log, which is what the attention row reads.
+	doctor := system.NewDoctor(system.Sources{
+		DataDir:  dataDir,
+		DiskFree: fsx.FreeBytes,
+		LowSpaceGB: func() int {
+			return settings.Get(ctx, db, "processing.lowSpaceGB", system.LowSpaceDefault)
+		},
+		Tools: func(ctx context.Context) (string, string, error) {
+			ffmpeg, err := media.ToolVersion(ctx, "ffmpeg")
+			if err != nil {
+				return "", "", err
+			}
+			ffprobe, err := media.ToolVersion(ctx, "ffprobe")
+			return ffmpeg, ffprobe, err
+		},
+		Libraries: func(ctx context.Context) ([]system.Library, error) {
+			libs, err := catalog.ListLibraries(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]system.Library, 0, len(libs))
+			for _, l := range libs {
+				out = append(out, system.Library{ID: l.ID, Name: l.Name, Path: l.Path})
+			}
+			return out, nil
+		},
+		Cards: func() (ready []string, found, tested bool) {
+			if cards == nil {
+				return nil, false, false
+			}
+			ans, ok := cards.Current()
+			if !ok {
+				return nil, false, false
+			}
+			seen := map[encode.Family]bool{}
+			for _, v := range ans.Inventory.Verdicts {
+				if !v.Available || seen[v.Family] {
+					continue
+				}
+				seen[v.Family] = true
+				ready = append(ready, hw.ProductName(v.Family))
+			}
+			return ready, len(ans.Inventory.Verdicts) > 0, true
+		},
+		Emit: bus,
+	})
+	doctor.Start(ctx)
 	// A detector that could not be built leaves the card answers nil, not a nil pointer behind the
 	// interface: the Workers page then shows no card.
 	var cardAnswer api.CardAnswer
@@ -216,6 +268,7 @@ func run(dataDir, listen string) error {
 		// context, which kills ffmpeg and lets the flow remove its staging.
 		StopJob:  func(id int64) { wk.CancelJob(id) },
 		DiskFree: fsx.FreeBytes,
+		Doctor:   doctor,
 		// Try on one file (S2-5): the same engine as a job, with its own events that answer the
 		// page rather than going to the log.
 		Try: func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error) {
@@ -379,14 +432,16 @@ func engineEnv(pick func(flow.Want) (flow.Attempt, error)) flow.Env {
 
 // cardPicker answers a job from the detector's last finished pass: the rungs the card's own tests
 // allow (L-HW-9). Before the first pass ends it answers "not yet", so the job converts on the
-// processor and its log says why.
-func cardPicker(cards *hw.Detector) func(flow.Want) (flow.Attempt, error) {
+// processor and its log says why. A family pause.go has paused after repeated failures is passed
+// over like a card that cannot take the job; paused is pause.go's Reader, which counts an
+// unreadable pause as "not paused" and says so once in the log.
+func cardPicker(cards *hw.Detector, paused func(encode.Family) (time.Time, bool)) func(flow.Want) (flow.Attempt, error) {
 	return func(want flow.Want) (flow.Attempt, error) {
 		ans, ok := cards.Current()
 		if !ok {
 			return flow.Attempt{Reason: "the graphics card has not been tested yet"}, nil
 		}
-		return flow.PickFromAnswer(ans, want), nil
+		return flow.PickFromAnswer(ans, want, paused), nil
 	}
 }
 
