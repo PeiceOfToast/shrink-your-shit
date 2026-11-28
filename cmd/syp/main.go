@@ -185,13 +185,22 @@ func run(dataDir, listen string) error {
 		bus.Close(context.Background())
 		return fmt.Errorf("read the worker's settings: %w", err)
 	}
+	// The library catalog is where a share's pause lives (S3-7): the worker marks a library down when
+	// its share drops, the scanner and the resume loop clear it, and its events go on the log.
+	catalog := library.NewCatalog(db)
+	catalog.Bus = bus
 	env := workerEnv(flows, bus, db, pick)
 	env.GPUSlots = gpuSlots(workerStore)
+	// Every look at a share runs in a bounded goroutine: a stat on a dead mount can hang (risk 2).
+	env.ShareDown = func(ctx context.Context, point string) bool {
+		return library.ShareDownWithin(ctx, point, library.ShareProbeTimeout)
+	}
 	wk := worker.New(worker.Config{
 		Slots: local.Slots, WorkerID: local.ID, DataDir: dataDir, Bus: bus,
-		MayClaim: mayClaim(workerStore),
-		Source:   worker.Builtin{Queue: q, DB: db, Flows: flows},
-		Run:      flow.Run, Env: env,
+		MayClaim:   mayClaim(workerStore),
+		SharePause: catalog,
+		Source:     worker.Builtin{Queue: q, DB: db, Flows: flows},
+		Run:        flow.Run, Env: env,
 	})
 	wctx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
@@ -202,7 +211,6 @@ func run(dataDir, listen string) error {
 
 	// Each job a scan enqueues wakes the worker, so the first encode starts before the scan has
 	// finished; the same Wake is what the api's setup uses after the first scan.
-	catalog := library.NewCatalog(db)
 	reportLibraryOverlaps(ctx, catalog, bus)
 	// The health check (page 11): the app's checks on itself, run at start and then every few minutes. A change of
 	// a check's status is one event in the system log, which is what the attention row reads.
@@ -293,6 +301,9 @@ func run(dataDir, listen string) error {
 			return flow.Try(ctx, f, file, engineEnv(pick), scratch)
 		},
 	})
+	// A share that comes back is noticed without the person pressing anything (S3-7 §5): the loop
+	// remounts in helper mode, asks the point, and resumes the libraries waiting for it.
+	go srv.ResumeSharesLoop(ctx)
 	fmt.Fprintln(os.Stderr, "syp serving on", ln.Addr())
 
 	var runErr error
