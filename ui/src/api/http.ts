@@ -49,8 +49,17 @@ async function send(method: Method, path: string, body: unknown, opts: RequestOp
     setConnection(false);
     throw new ApiError("unreachable", "Can't reach the server.");
   }
-  setConnection(true);
-  return { res, text: await res.text() };
+  // The connection is up only when the server answered in its own format. A proxy's 502 page or a body that
+  // breaks off mid-way is not the server, so it counts as unreachable.
+  let text: string;
+  try {
+    text = await res.text();
+  } catch (e) {
+    if (opts.signal?.aborted) throw e;
+    setConnection(false);
+    throw new ApiError("unreachable", "Can't reach the server.");
+  }
+  return { res, text };
 }
 
 // An error answer: the server's {error:{code, message, field}} becomes an ApiError whose message is shown as it is.
@@ -59,10 +68,14 @@ function refuse(res: Response, text: string): never {
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
-    throw new ApiError("unreachable", "The server sent something unexpected.");
+    data = null;
   }
   const err = (data as { error?: { code?: string; message?: string; field?: string } } | null)?.error;
-  if (!err?.code || !err.message) throw new ApiError("unreachable", "The server sent something unexpected.");
+  if (!err?.code || !err.message) {
+    setConnection(false);
+    throw new ApiError("unreachable", "The server sent something unexpected.");
+  }
+  setConnection(true);
   onRouteCode(res.status, err.code);
   throw new ApiError(err.code, err.message, err.field);
 }
@@ -74,8 +87,9 @@ export async function request<T>(method: Method, path: string, body?: unknown, o
   try {
     data = text ? JSON.parse(text) : null;
   } catch {
-    if (!res.ok) throw new ApiError("unreachable", "The server sent something unexpected.");
+    // A 200 with a body that is not JSON is still the server answering; the caller gets null.
   }
+  setConnection(true);
   return data as T;
 }
 
@@ -83,6 +97,7 @@ export async function request<T>(method: Method, path: string, body?: unknown, o
 export async function requestText(path: string): Promise<string> {
   const { res, text } = await send("GET", path, undefined, {});
   if (!res.ok) refuse(res, text);
+  setConnection(true);
   return text;
 }
 

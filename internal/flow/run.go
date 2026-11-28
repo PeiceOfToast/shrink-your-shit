@@ -34,6 +34,11 @@ const (
 	OutcomeRequeue    Outcome = "requeue"
 )
 
+// ReasonShareDropped is the run's reason when its library's share is no longer mounted: the job
+// waits for the share instead of failing (L-SCAN-7). The worker marks the library's share pause and
+// requeues the job; it is not a try, and no original was touched.
+const ReasonShareDropped = "share.dropped"
+
 // Result is what a run leaves the worker. Outcome is never empty after Run returns; the other
 // fields are filled in as far as the run got.
 type Result struct {
@@ -66,6 +71,11 @@ type RunInput struct {
 	// LibraryRoot is the library's folder; Source must be inside it.
 	LibraryRoot string
 	Source      string
+	// OnShare is true when the library's folder is a share's mount; SharePoint is that mount's
+	// point ("" for a share nothing was mounted from yet, which is treated as down). A run of a
+	// share library checks it before reading and before anything destructive.
+	OnShare    bool
+	SharePoint string
 	// Size, MTime and FileID are what the scan recorded for the file.
 	Size   int64
 	MTime  time.Time
@@ -82,21 +92,6 @@ type RunInput struct {
 	StageBase string
 }
 
-// Want is the codec the runner must be able to encode.
-type Want struct {
-	Codec encode.Codec
-}
-
-// ProcessorPick is stage 1's encoder choice: the processor encoder for the codec, software decode.
-// Stage 2 replaces it with hw.Pick.
-func ProcessorPick(want Want) (encode.Rung, error) {
-	encoder, ok := encode.CPUEncoder(want.Codec)
-	if !ok {
-		return encode.Rung{}, fmt.Errorf("no processor encoder for %s", want.Codec)
-	}
-	return encode.Rung{Encoder: encoder, Family: encode.FamilyCPU, Decode: encode.DecodeSoftware}, nil
-}
-
 // recheckLook is how long a run waits before looking again at a file that changed since it was
 // scanned: long enough for a copy that just ended to settle, short enough not to hold a worker.
 const recheckLook = time.Second
@@ -104,6 +99,28 @@ const recheckLook = time.Second
 // renameSidecar is fsx.RenameNoReplace; a test makes it fail after linking the file, which is the
 // portable fallback's one failure.
 var renameSidecar = fsx.RenameNoReplace
+
+// shareDropped is the share predicate as a run uses it: a share library whose point is no longer a
+// live mount, or whose own folder is no longer a real folder inside that mount (the share's server
+// can swap the subfolder for a link after the library was added), answers OutcomeRequeue with
+// ReasonShareDropped. A local library, a try and a test that sets no ShareDown are never stopped
+// here.
+func (e *engine) shareDropped(ctx context.Context) Result {
+	if !e.in.OnShare || e.env.ShareDown == nil {
+		return Result{}
+	}
+	down := e.env.ShareDown(ctx, e.in.SharePoint)
+	if !down && !fsx.FolderInsideWithin(ctx, e.in.SharePoint, e.in.LibraryRoot, 0) {
+		// A refused folder never becomes a walk or a write outside the mount: it waits like a share
+		// that cannot answer (risk 1).
+		down = true
+	}
+	if !down {
+		return Result{}
+	}
+	return Result{Outcome: OutcomeRequeue, Reason: ReasonShareDropped,
+		Message: "The share is not connected, or its folder is no longer the one this library watches, so nothing was changed and the file waits until it is back."}
+}
 
 // Run does §7 steps 1-9 for one file and one revision: re-check, probe, plan, encode, check,
 // size, place. It writes every event itself, so a job's log is the same whichever step failed,
@@ -127,6 +144,12 @@ func (e *engine) run(ctx context.Context) (res Result) {
 	e.started = e.env.now()
 	defer func() { e.runEnd(res) }()
 	e.runStart()
+
+	// 0. A share library whose share has dropped: the job waits for the share, not a failure and
+	// not a try (L-SCAN-7), and nothing is read from a mount that does not answer.
+	if res = e.shareDropped(ctx); res.Outcome != "" {
+		return res
+	}
 
 	// 1. Re-check the file against what the scan recorded.
 	if res = e.recheck(ctx); res.Outcome != "" {
@@ -208,10 +231,25 @@ func (e *engine) run(ctx context.Context) (res Result) {
 			}
 		}
 	}
+	// A run removes its staging folder on the way out, and a share that had gone made that removal
+	// fail, so the folder is still on the share. The job's next pass removes it before it stages,
+	// and removes only this job's: the folder is named for it, so another job staging beside it is
+	// never touched. A try has no job and nothing to clear (S3-7 slice 5).
+	if e.in.JobID != 0 {
+		rep, err := safety.SweepJob(e.in.StageBase, plan.Output, e.in.JobID)
+		for _, p := range rep.Removed {
+			e.emit(events.Event{Kind: events.KindMove, Level: events.LevelInfo,
+				Message: "Removed the staging folder an earlier attempt left: " + filepath.Base(p),
+				Data:    map[string]any{"from": p}})
+		}
+		if err != nil {
+			e.warn("The staging folder an earlier attempt left could not be removed: " + err.Error())
+		}
+	}
 	// The output is staged beside its destination (a try stages in the app's temp folder instead).
 	// The encoder writes the staged file, not the destination, so nothing appears there until Place
 	// has checked the result; extracted subtitles are staged in the same private folder.
-	staged, err := e.env.Safety.Stage(e.in.StageBase, plan.Output)
+	staged, err := e.env.Safety.Stage(e.in.StageBase, plan.Output, e.in.JobID)
 	if err != nil {
 		return fatal("save.stage_failed", err.Error(), "save", NextDestination)
 	}
@@ -225,43 +263,18 @@ func (e *engine) run(ctx context.Context) (res Result) {
 		plan.SidecarDir = staged.Folder
 	}
 
-	// 5. Build the command.
-	rung, err := e.pick(plan)
-	if err != nil {
-		return fatal("encoder.unavailable", err.Error(), "", NextEncoder)
-	}
-	built, err := encode.Build(plan, info, rung)
-	if err != nil {
-		if errors.Is(err, encode.ErrSkip) {
-			return skip("encode.skip", err.Error())
-		}
-		return fatal("encode.plan_failed", err.Error(), e.encodeOwner(decisions), NextFixWorkflow)
-	}
-	// A stream the file type cannot hold is left out of the output, and the note says which and
-	// why. Some of this is invisible to the check: Audio copies a track, so the flow's container
-	// rule sees "copy" and passes, while the source's own codec is one the file type refuses. The
-	// job log shows the plain sentence instead of dropping the track silently.
-	for _, note := range built.Notes {
-		e.emit(events.Event{Kind: events.KindWarning, Level: events.LevelWarn, Message: note})
-	}
-	argv := append([]string{"ffmpeg"}, built.Argv...)
-	// Build always ends the command with the plan's destination; the run writes the staged file.
-	if argv[len(argv)-1] != plan.Output {
-		return fatal("encode.plan_failed", "the command does not end in the output path", e.encodeOwner(decisions), NextFixWorkflow)
-	}
-	argv[len(argv)-1] = staged.Path
-	e.command(argv)
-
-	run, err := e.env.Media.Run(ctx, argv, e.env.Progress)
-	e.writeRaw(run)
-	if res = ctxStop(ctx); res.Outcome != "" {
+	// 5. Convert. Inside one attempt the file goes down the ladder — the full pipeline, then the
+	// hybrid, then the processor — and never back up (L-HW-5).
+	converted := e.convert(ctx, plan, info, decisions, staged)
+	// The staging folder sits beside its destination, so for a share library it is on the share. A
+	// share that goes while the file is being encoded breaks every path step after this one (the
+	// probe, the size stat), which would fail the file for the share's fault. Asked again here, it is
+	// a drop: the job waits, the original was never touched, and the share coming back converts it.
+	if res = e.shareDropped(ctx); res.Outcome != "" {
 		return res
 	}
-	if err != nil {
-		return Result{
-			Outcome: OutcomeFatal, Reason: "encode.failed", Message: err.Error(),
-			FailedStep: e.encodeOwner(decisions), NextAction: NextRetryLog, KeyLines: run.KeyLines,
-		}
+	if converted.Outcome != "" {
+		return converted
 	}
 
 	// 6. Check the result against the source (§7.1 checks 1-3 in stage 1).
@@ -320,6 +333,12 @@ func (e *engine) run(ctx context.Context) (res Result) {
 	// recorded before it is placed, so a name taken mid-run leaves nothing behind and a crash never
 	// leaves one of ours unaccounted for (L-AUD-25).
 	if res = ctxStop(ctx); res.Outcome != "" {
+		return res
+	}
+	// The share is asked again before the first destructive move: a share that went while the file
+	// was being encoded leaves the original where it is and the job waiting (risk 1). Only the
+	// staging in the data folder is removed, by the cleanup above.
+	if res = e.shareDropped(ctx); res.Outcome != "" {
 		return res
 	}
 	if e.replace {
@@ -531,14 +550,6 @@ func (e *engine) plan(ctx context.Context, rev Revision, info media.Info) (Decis
 	return d, plan, Result{}
 }
 
-// pick chooses this attempt's encoder. Nil means stage 1's processor picker.
-func (e *engine) pick(plan encode.Plan) (encode.Rung, error) {
-	if e.env.Pick == nil {
-		return ProcessorPick(Want{Codec: plan.Video.Codec})
-	}
-	return e.env.Pick(Want{Codec: plan.Video.Codec})
-}
-
 // encodeOwner is the step that owns the encoder: the video step, or the audio step when only the
 // audio is doing work.
 func (e *engine) encodeOwner(d Decisions) string {
@@ -730,6 +741,51 @@ func (e *engine) writeRaw(r media.Result) {
 	}
 }
 
+// rawLine writes one line to the raw file as it happens, so a step that runs for minutes is not
+// silent in the job's log until ffmpeg exits. A run without a raw file discards it.
+func (e *engine) rawLine(line string) {
+	if e.env.Raw == nil || line == "" {
+		return
+	}
+	fmt.Fprintln(e.env.Raw, line)
+}
+
+// progressLogEvery is how often a running step's progress lands in the job's log. One line every
+// ten seconds fills a long convert's log without burying the step's own lines.
+const progressLogEvery = 10 * time.Second
+
+// progress is the encode run's progress callback: the block goes to the worker as before, and at a
+// sane rate its line also lands in the job's log — a note event the Job log page reads while the
+// job runs, and the raw file.
+func (e *engine) progress() func(media.Progress) {
+	var next time.Time
+	return func(p media.Progress) {
+		if e.env.Progress != nil {
+			e.env.Progress(p)
+		}
+		now := e.env.now()
+		if !next.IsZero() && now.Before(next) {
+			return
+		}
+		next = now.Add(progressLogEvery)
+		line := progressLine(p)
+		e.emit(events.Event{Kind: events.KindNote, Level: events.LevelInfo, Message: line})
+		e.rawLine(line)
+	}
+}
+
+// progressLine is one progress line: how much of the file is encoded, its size so far and the speed.
+func progressLine(p media.Progress) string {
+	line := "Encoded " + p.OutTime.Truncate(time.Second).String()
+	if p.TotalSize > 0 {
+		line += ", " + humanBytes(p.TotalSize)
+	}
+	if p.Speed > 0 {
+		line += ", " + trimFloat(p.Speed) + "x"
+	}
+	return line
+}
+
 // The events. Each one names the job and the file's library and worker, so a log line read on its
 // own still says where it came from.
 
@@ -801,6 +857,8 @@ func (e *engine) stepEvent(kind events.Kind, ref StepRef, name string, index int
 		StepID: ref.ID, StepType: ref.Type, StepName: name, StepIndex: index,
 		DurationMS: dur.Milliseconds(), Data: data,
 	})
+	// The raw file gets the same step lines as they happen, so it reads as the run did.
+	e.rawLine(message)
 }
 
 func (e *engine) decisionEvent(sd StepDecision) {
