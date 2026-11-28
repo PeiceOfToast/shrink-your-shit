@@ -23,6 +23,13 @@ func GB(b uint64) string {
 	return fmt.Sprintf("%.1f GB", float64(b)/(1<<30))
 }
 
+// The two places a short disk can be, in the words both the health check and the gate's log line use, so the page and
+// the log can never name the same disk two ways.
+const (
+	OnDataDisk    = "on the data disk"
+	OnLibraryDisk = "on the library's disk"
+)
+
 // WaitSentence is the sentence for a disk that is short: where it is, how much is free, and what new jobs do. The
 // health check and the gate's log line both use it, so the page and the log say the same thing.
 func WaitSentence(where string, free uint64, limitGB int) string {

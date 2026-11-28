@@ -223,7 +223,7 @@ func (d *Doctor) disk() Check {
 		low = d.src.LowSpaceGB()
 	}
 	if free < uint64(low)<<30 {
-		return badCheck(c, fsx.WaitSentence("on the data disk", free, low),
+		return badCheck(c, fsx.WaitSentence(fsx.OnDataDisk, free, low),
 			"Free some space, or lower the limit in Processing.")
 	}
 	c.Status, c.Detail = OK, gb(free)+" free on the data disk."
@@ -341,7 +341,7 @@ func (d *Doctor) libraryCheck(lib Library) Check {
 			hint("Check the drive is connected.")
 	case free < uint64(low)<<30:
 		c.Status, c.Detail, c.Hint = Warn,
-			"The folder "+lib.Path+" is there and can be written. "+fsx.WaitSentence("on the library's disk", free, low),
+			"The folder "+lib.Path+" is there and can be written. "+fsx.WaitSentence(fsx.OnLibraryDisk, free, low),
 			hint("Free some space on that drive, or lower the limit in Processing.")
 	}
 	return c
