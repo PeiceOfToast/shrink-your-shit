@@ -88,8 +88,8 @@ export interface WorkflowDraft {
   flow: Flow;
   rev: number;
   fitsGuided: boolean;
-  // The library panel's three lines, built from the flow. Optional until the server's golden pins it.
-  summary?: WorkflowLines;
+  // The three lines (page 09), from the flow's own settings. Empty when the draft's settings do not read yet.
+  summary: WorkflowLines;
 }
 
 // The three lines a library panel shows for its workflow (converts, leaves alone, original).
