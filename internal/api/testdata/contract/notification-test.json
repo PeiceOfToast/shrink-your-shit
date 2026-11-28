@@ -1,0 +1,10 @@
+{
+  "body": {
+    "message": "Sent. Discord answered 204.",
+    "ok": true
+  },
+  "method": "POST",
+  "path": "/api/v2/notifications/test",
+  "status": 200,
+  "type": "NotifyTest"
+}

@@ -610,6 +610,11 @@ export interface Notifications {
   linkBase: string | null;
 }
 
+export interface NotifyTest {
+  ok: boolean;
+  message: string;
+}
+
 export interface BackupItem {
   id: string;
   name: string;
