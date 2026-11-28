@@ -231,6 +231,55 @@ func TestEditKeepingSizeAndTimeIsKept(t *testing.T) {
 	}
 }
 
+// TestStagedFileWhoseTimeMovesIsStillPlaced: on a share the client can read the same file's mtime back a little
+// different once its cached attributes are revalidated, and a stall while the original moves to the trash is long
+// enough for that. The staged file is our own new file, so its bytes are what is checked — the same content check
+// the placed file gets — and the swap goes through.
+func TestStagedFileWhoseTimeMovesIsStillPlaced(t *testing.T) {
+	f := newSwapFixture(t, "")
+	hookAfterOriginalMoved = func() {
+		st, err := os.Stat(f.staged)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The server's own time for the same bytes, a few milliseconds off what the client wrote.
+		shifted := st.ModTime().Add(-10 * time.Millisecond)
+		if err := os.Chtimes(f.staged, shifted, shifted); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { hookAfterOriginalMoved = func() {} })
+	res, err := Swap(context.Background(), f.j, f.plan(6, 1))
+	if err != nil {
+		t.Fatalf("Swap = %v; the staged file's time moved but its bytes are the ones the check recorded", err)
+	}
+	if got := readFile(t, f.final); got != newBytes {
+		t.Errorf("name = %q, want the new file", got)
+	}
+	if got := readFile(t, res.Trash); got != origBytes {
+		t.Errorf("trash = %q, want the original kept", got)
+	}
+}
+
+// TestStagedFileRewrittenInTheWindowIsKept: the time is what the staged check leaves out, not the bytes. A staged
+// file rewritten in the same window, at the same length, is still refused and the original goes back in place.
+func TestStagedFileRewrittenInTheWindowIsKept(t *testing.T) {
+	f := newSwapFixture(t, "")
+	hookAfterOriginalMoved = func() {
+		if err := os.WriteFile(f.staged, []byte("NEW-CONTENT-ABCDEFGHIJKLMNOPX"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { hookAfterOriginalMoved = func() {} })
+	_, err := Swap(context.Background(), f.j, f.plan(7, 1))
+	if !errors.Is(err, ErrSourceChanged) {
+		t.Fatalf("error = %v, want ErrSourceChanged for a staged file whose bytes changed", err)
+	}
+	if got := readFile(t, f.original); got != origBytes {
+		t.Errorf("original = %q, want it back in place", got)
+	}
+}
+
 // TestHardLinkedSourceIsSkipped: a file with more than one name is shared, so it is not replaced.
 func TestHardLinkedSourceIsSkipped(t *testing.T) {
 	if runtime.GOOS != "linux" {
