@@ -143,10 +143,13 @@ func (s *Service) Create(ctx context.Context, in Input) (Share, bool, error) {
 		return Share{}, false, err
 	}
 	if found {
-		if len(p.password) > 0 {
-			if err := s.store.SetPassword(ctx, sh.ID, p.password); err != nil {
-				return Share{}, false, err
-			}
+		if err := s.store.SetSignIn(ctx, sh.ID, p.guest, p.password); err != nil {
+			return Share{}, false, err
+		}
+		// The mount below is built from this row: it must carry the sign-in just saved, not the one
+		// the dedupe match found (#952).
+		if sh, err = s.store.Get(ctx, sh.ID); err != nil {
+			return Share{}, false, err
 		}
 	} else {
 		sh, err = s.store.Insert(ctx, NewShare{

@@ -136,18 +136,21 @@ func (s *Store) Find(ctx context.Context, addr Address, username, domain string)
 	return sh, true, nil
 }
 
-// SetPassword replaces the sealed password an existing share keeps. It is only called when the form
-// sent one, so saving the same share again without typing a password leaves the old one alone.
-func (s *Store) SetPassword(ctx context.Context, id int64, plain []byte) error {
-	if len(plain) == 0 {
-		return errors.New("share: no password to set")
+// SetSignIn applies the form's sign-in to an existing share: the Guest tick and the password go
+// together, so a re-save follows the form in both directions (review2 of #952). A guest share keeps
+// no password, so ticking Guest clears the stored one; a non-guest save keeps the password it sent.
+func (s *Store) SetSignIn(ctx context.Context, id int64, guest bool, plain []byte) error {
+	var sealed []byte
+	if !guest && len(plain) > 0 {
+		var err error
+		sealed, err = s.sealer.Seal(plain)
+		if err != nil {
+			return fmt.Errorf("seal the share's password: %w", err)
+		}
 	}
-	sealed, err := s.sealer.Seal(plain)
-	if err != nil {
-		return fmt.Errorf("seal the share's password: %w", err)
-	}
-	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE shares SET password_sealed = ? WHERE id = ?`, sealed, id)
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE shares SET guest = ?, password_sealed = ? WHERE id = ?`,
+			boolInt(guest), sealed, id)
 		if err != nil {
 			return err
 		}
@@ -160,7 +163,7 @@ func (s *Store) SetPassword(ctx context.Context, id int64, plain []byte) error {
 		return ErrNotFound
 	}
 	if err != nil {
-		return fmt.Errorf("save the share's password: %w", err)
+		return fmt.Errorf("save the share's sign-in: %w", err)
 	}
 	return nil
 }
