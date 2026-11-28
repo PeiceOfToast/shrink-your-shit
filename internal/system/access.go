@@ -613,4 +613,3 @@ func seal(key, plain []byte) ([]byte, error) {
 	}
 	return gcm.Seal(nonce, nonce, plain, nil), nil
 }
-
