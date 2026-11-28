@@ -3,11 +3,12 @@ import { navigate, replaceUrl, useLocation } from "../router.tsx";
 import { api, type Flow, type FlowCheck, type FlowStep, type StepDefinition, type StepId } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { QUALITY_NAMES, Row, Seg, toErr, useBitrateLadder, useCardFamilies, type Err } from "./flowParts.tsx";
-import { DRAWN, NO_LONGER_OFFERED, choiceKey, greyedChoices, offeredChoices, valueGreys, type Choice } from "./flowFields.ts";
+import { DRAWN, NO_LONGER_OFFERED, choiceKey, greyedChoices, nextOpenStep, offeredChoices, valueGreys, type Choice } from "./flowFields.ts";
 import { qualityMeaning } from "../format/quality.ts";
 import { fileTypeHint } from "../format/fileType.ts";
 import { nameExample } from "../format/nameExample.ts";
 import { LanguageChips } from "./LanguageChips.tsx";
+import { Icon } from "../ui/Icon.tsx";
 import { publishFlowOnce } from "./flowPublish.ts";
 import { useTryFile } from "./useTryFile.ts";
 
@@ -422,6 +423,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
         </Row>
       </details>
 
+      <div className="wf-steps-label">Steps</div>
       <div className="wf-steps">
         {ORDER.map((stepId, i) => {
           const isOpen = open === stepId;
@@ -429,7 +431,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           const summary = check?.summaries[stepId] ?? "";
           return (
             <section key={stepId} className={`wf-step${isOpen ? " open" : ""}`} aria-label={STEP_NAME[stepId]}>
-              <button type="button" className="wf-step-head" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : stepId)}>
+              <button type="button" className="wf-step-head" aria-expanded={isOpen} onClick={() => setOpen(nextOpenStep(open, stepId))}>
                 <span className={`wf-num${ps.length === 0 && !isOpen ? " done" : ""}`}>{i + 1}</span>
                 <span>
                   <span className="wf-step-title">{STEP_NAME[stepId]}</span>
@@ -438,6 +440,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
                 <span className="wf-step-right">
                   {ps.length > 0 && <span className="pill bad">{ps.length === 1 ? "1 problem" : `${ps.length} problems`}</span>}
                   <span className="wf-step-of">Step {i + 1} of 3</span>
+                  <span className="wf-chev" aria-hidden="true"><Icon name="chev" /></span>
                 </span>
               </button>
               {isOpen && (

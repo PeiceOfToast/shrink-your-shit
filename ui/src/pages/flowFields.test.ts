@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { DRAWN, greyedChoices, offeredChoices, valueGreys } from "./flowFields.ts";
+import { DRAWN, greyedChoices, offeredChoices, valueGreys, nextOpenStep } from "./flowFields.ts";
 import { answersToFlow, checkFlow, DEFAULT_ANSWERS } from "../api/mockFlow.ts";
 import { STEP_DEFINITIONS } from "../api/fixtures/stepDefinitions.ts";
 
@@ -102,3 +102,17 @@ test("Colour depth 10 is greyed with the server's sentence for H.264, and not fo
   assert.deepEqual(valueGreys(withVideo("h264"), "video", "bitDepth"), { "10": why });
   assert.deepEqual(valueGreys(withVideo("hevc"), "video", "bitDepth"), {});
 });
+
+test("one step card is open at a time: a click opens a closed card, closes the open one, and switches to another", () => {
+  assert.equal(nextOpenStep("video", "audio"), "audio", "another card: it opens and the open one closes");
+  assert.equal(nextOpenStep("video", "video"), null, "the open card closes");
+  assert.equal(nextOpenStep(null, "save"), "save", "none open: the clicked card opens");
+});
+
+test("the editor uses the one-open helper, and shows a summary only on a closed card", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  assert.match(src, /onClick=\{\(\) => setOpen\(nextOpenStep\(open, stepId\)\)\}/);
+  assert.match(src, /\{!isOpen && <span className="wf-step-sum">\{summary\}<\/span>\}/);
+  assert.match(src, /<div className="wf-steps-label">Steps<\/div>/);
+});
+
