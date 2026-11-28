@@ -138,7 +138,9 @@ func Swap(ctx context.Context, j *Journal, p SwapPlan) (SwapResult, error) {
 	if err := fsx.RenameNoReplace(p.Staged, p.Final); err != nil {
 		return SwapResult{}, restoreOriginal(ctx, j, id, row, false, fmt.Errorf("%w: %v", ErrSwapFailed, err))
 	}
-	if !matches(p.Final, newID) {
+	// The file was renamed into place, so it is checked by its content: on a share the client and the
+	// server can report the same file's mtime a few milliseconds apart after the rename.
+	if got, err := identify(p.Final); err != nil || !sameContent(got, newID) {
 		return SwapResult{}, restoreOriginal(ctx, j, id, row, true, ErrSwapFailed)
 	}
 	crashPoint(6)
