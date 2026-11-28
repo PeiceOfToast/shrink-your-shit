@@ -14,10 +14,10 @@ test("the pace sentence takes its number from the overview, in words, and is lef
   assert.match(src, /import \{ paceLabel, paceWords \} from "\.\.\/format\/pace\.ts";/);
 });
 
-test("before any conversion the Avg shrink tile shows a dash and 'No conversions yet', not zeros", () => {
+test("before any conversion the Avg shrink tile shows a dash and 'No conversions this week', not zeros", () => {
   const src = page();
   assert.match(src, /\{o\.avgShrink\.secPerGB === 0 \? \(/);
-  assert.match(src, /<span className="v ">—<\/span>\s*\n\s*<span className="d">No conversions yet<\/span>/);
+  assert.match(src, /<span className="v ">—<\/span>\s*\n\s*<span className="d">No conversions this week<\/span>/);
 });
 
 test("Failed 24 h shows its percentage only when there were jobs in the last 24 hours", () => {
