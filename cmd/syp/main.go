@@ -97,6 +97,10 @@ func run(dataDir, listen string) error {
 		httpSrv.Close()
 		return err
 	}
+	// A copy a stopped process left behind is only a file taking up room: remove it at start-up.
+	if err := db.SweepBackupTemps(); err != nil {
+		fmt.Fprintln(os.Stderr, "syp: could not clear the old backup copies:", err)
+	}
 	bus, err := events.New(events.Options{DataDir: dataDir, DB: db, Stderr: os.Stderr})
 	if err != nil {
 		httpSrv.Close()
