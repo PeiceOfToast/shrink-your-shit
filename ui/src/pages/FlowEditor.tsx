@@ -246,6 +246,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           onChange={(v) => set("video", { useGpu: v === "true" })}
         />
         <Choose
+          widget="select"
           label="If the graphics card can't do it"
           choices={choicesOf(V, "ifGpuFails")}
           value={valueOf(V, video, "ifGpuFails")}
@@ -372,8 +373,13 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           </span>
         </div>
         <span className="sp" />
-        <button type="button" className="btn" aria-expanded={tryOpen} onClick={() => setTryOpen((v) => !v)}>Try on one file</button>
-        <button type="button" className="btn" disabled={busy} onClick={save}>Save as a draft</button>
+        <button type="button" className="btn" aria-expanded={tryOpen} onClick={() => setTryOpen((v) => !v)}>
+          <Icon name="flask" /> Try on one file
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={save}>
+          Save as a draft
+          {dirty && <span className="wf-dirty" aria-label="Unsaved changes" role="img" />}
+        </button>
         <button type="button" className="btn primary" disabled={busy || problemCount > 0 || !check} onClick={publish}>Publish</button>
       </div>
 
@@ -414,7 +420,9 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
       {err && <p className="bad" role="alert">{err.message}</p>}
 
       <details className="wf-settings">
-        <summary>Flow settings</summary>
+        <summary>
+          <Icon name="settings" /> Flow settings
+        </summary>
         <Row label="Name">
           <input className="inp" aria-label="Name" value={flow.name} onChange={(e) => setMeta({ name: e.target.value })} />
         </Row>
@@ -572,7 +580,12 @@ function VideoAdvanced({
 
   return (
     <>
-      <Choose widget="select" label="Picture size" choices={choicesOf(V, "size")} value={size} off={greyed("size")} onChange={(v) => set({ size: v })} />
+      {rate != null && (
+        <p className="hint wf-hint">
+          Advanced is set: {rate === "vbr" ? "Variable bitrate" : "Constant bitrate"}, about {String(avgShown)} Mb/s. It replaces the quality slider.
+        </p>
+      )}
+      <Choose label="Picture size" choices={choicesOf(V, "size")} value={size} off={greyed("size")} onChange={(v) => set({ size: v })} />
       {size === "custom" && (
         <Row label="Custom size">
           <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -584,10 +597,19 @@ function VideoAdvanced({
       <Choose label="Bitrate" choices={choicesOf(V, "rateControl")} value={rate} off={rateOff} hint={disabledRate} onChange={(v) => set({ rateControl: v })} />
       {rate != null && (
         <>
-          <Choose label="Bitrate level" choices={choicesOf(V, "bitrateLevel")} value={valueOf(V, s, "bitrateLevel")} off={greyed("bitrateLevel")} onChange={(v) => set({ bitrateLevel: v })}>
+          <Choose
+            label="Bitrate level"
+            choices={choicesOf(V, "bitrateLevel")}
+            value={valueOf(V, s, "bitrateLevel")}
+            off={greyed("bitrateLevel")}
+            onChange={(v) => {
+              const avg = recLine && v !== "custom" ? recLine[v as "low" | "medium" | "high"] : null;
+              set({ bitrateLevel: v, ...(rate === "vbr" && avg != null ? { maxMbps: Math.round(avg * 1.5 * 10) / 10 } : {}) });
+            }}
+          >
             {rec && recLine && (
               <p className="hint wf-hint">
-                Recommended for {rec.rowLabel} {FORMAT_NAME[format] ?? format}: {recLine.low}–{recLine.high} Mb/s (Medium {recLine.medium}). More for HDR (+25%) and 50–60 fps (+40%), never above the source.
+                Recommended for {rec.rowLabel} {FORMAT_NAME[format] ?? format}: {recLine.low}–{recLine.high} Mb/s (Medium {recLine.medium}). More for HDR (+25%) and 48 fps and above (+40%), never above the source.
               </p>
             )}
           </Choose>
