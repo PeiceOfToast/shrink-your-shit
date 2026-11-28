@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
 import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
-import { getLibraries, createLibrary, patchLibrary, deleteLibrary } from "./libraries.ts";
+import { getLibraries, createLibrary, patchLibrary, deleteLibrary, reconnectShare } from "./libraries.ts";
 import { getSettings, patchSettings } from "./settings.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
 import { getAttention, getOverview, runAction } from "./overview.ts";
@@ -263,4 +263,10 @@ test("a Needs attention action where every item is refused shows the refusal, no
   stub(200, JSON.stringify({ done: [], refused: [{ id: "j1", code: "job_busy", message: "Still running." }] }));
   await assert.rejects(runAction("POST", "/api/v2/jobs/actions", { action: "retry", ids: ["j1"] }), (e: unknown) =>
     e instanceof ApiError && e.code === "job_busy" && e.message === "Still running.");
+});
+
+test("reconnecting a share says it is not connected yet, and sends nothing", async () => {
+  const calls = stub(200, "{}");
+  await assert.rejects(reconnectShare("1"), { code: "not_yet", message: "Reconnecting a share isn't connected yet." });
+  assert.equal(calls.length, 0);
 });

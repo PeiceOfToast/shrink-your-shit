@@ -38,12 +38,14 @@ type Want struct {
 }
 
 // Attempt is a picker's answer: the rungs to try in order (L-HW-5), the line the job log shows for
-// the card it chose, and, when it chose none, why in plain words (L-HW-9). A picker may name the
-// processor rung itself; the engine adds it otherwise, unless the step's ifGpuFails stops first.
+// the card it chose, and, when it chose none, why in plain words (L-HW-9). Skipped says why a card
+// was passed over when another one took the job; the job log shows each sentence. A picker may name
+// the processor rung itself; the engine adds it otherwise, unless the step's ifGpuFails stops first.
 type Attempt struct {
-	Rungs  []encode.Rung
-	Line   string
-	Reason string
+	Rungs   []encode.Rung
+	Line    string
+	Reason  string
+	Skipped []string
 }
 
 // Env is the world a flow is planned and run against: what this worker can encode, and the
@@ -68,6 +70,9 @@ type Env struct {
 	// over the hardware detector's answer). nil means this worker has no card and every job runs on
 	// the processor.
 	Pick func(Want) (Attempt, error)
+	// GPUSlots is the worker's graphics slots (the Workers page): how many jobs may encode on the card
+	// at once. nil means no limit is set; the card still counts the jobs that use it (L-HW-8).
+	GPUSlots func() int
 	// LoadRevision reads one saved revision; the store's Revision method has this shape.
 	LoadRevision func(ctx context.Context, workflowID int64, rev int) (Flow, error)
 	// Progress receives ffmpeg's progress blocks. It is live only and never stored.
