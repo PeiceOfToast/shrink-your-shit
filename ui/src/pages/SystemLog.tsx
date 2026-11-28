@@ -4,7 +4,7 @@ import { useApi } from "../api/useApi.ts";
 import { clock, clockPrecise } from "../format/time.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
 import { Icon } from "../ui/Icon.tsx";
-import { LEVEL_LABEL, addLiveLine, copyText, followsBottom, keptScrollTop, levelBadges, olderCursorAfter, pagingCursor, saveText, shownCounts, showLines, showLoadOlder, startCountReads, type LogLevelName } from "./logParts.ts";
+import { LEVEL_LABEL, addLiveLine, copyText, followsBottom, keptScrollTop, levelBadges, matches, olderCursorAfter, pagingCursor, repeatWhen, saveText, shownCounts, showLines, showLoadOlder, startCountReads, type LogLevelName } from "./logParts.ts";
 
 // The System log (page 12): every app-wide event, newest last. Filters live in the URL, so a link can open a filtered log.
 const LEVELS = [
@@ -59,25 +59,13 @@ function writeQuery(patch: Record<string, string | null>, replace = false) {
   }
 }
 
-// A line the live stream adds is shown only if it matches the filters on screen.
-function matches(e: LogEvent, p: LogParams): boolean {
-  if (e.level === "debug" && !p.detail) return false;
-  if (p.since != null && e.seq <= p.since) return false;
-  if (p.level && e.level !== p.level) return false;
-  if (p.source && e.source !== p.source) return false;
-  if (p.library && e.libraryId !== p.library) return false;
-  if (p.worker && e.workerId !== p.worker) return false;
-  if (p.q && !e.message.toLowerCase().includes(p.q.toLowerCase())) return false;
-  return true;
-}
-
 // A muted line under the message: how many more times it repeated, and the first and last times.
 function Repeat({ e }: { e: LogEvent }) {
   if (!e.repeat) return null;
   const more = e.repeat.count - 1;
   return (
     <span className="rep">
-      The same line {more} more {more === 1 ? "time" : "times"}, {clock(e.repeat.firstAt)} to {clock(e.repeat.lastAt)}
+      The same line {more} more {more === 1 ? "time" : "times"}, {repeatWhen(e.repeat.firstAt, e.repeat.lastAt)}
     </span>
   );
 }

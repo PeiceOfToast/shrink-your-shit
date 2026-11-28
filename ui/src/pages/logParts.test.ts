@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { JobStep, LogEvent, LogKind, LogLevel } from "../api/types.ts";
-import { addLiveLine, followsBottom, keptScrollTop, levelBadges, logsFromEvents, olderCursorAfter, pagingCursor, shownCounts, showLines, showLoadOlder, startCountReads } from "./logParts.ts";
+import { addLiveLine, followsBottom, keptScrollTop, levelBadges, logsFromEvents, matches, olderCursorAfter, pagingCursor, repeatWhen, shownCounts, showLines, showLoadOlder, startCountReads } from "./logParts.ts";
 import { readFileSync } from "node:fs";
 
 const steps: JobStep[] = [
@@ -334,3 +334,21 @@ test("a count read that lands while Follow is on is written", async () => {
   stop();
 });
 
+// The live stream's lines are kept only when they fit the filters on screen, the time range included (F2).
+const at = (iso: string, seq = 1): LogEvent => ({ seq, ts: iso, level: "info", kind: "note", source: "Web", message: "m", jobId: null, libraryId: null, workerId: null });
+test("a live line outside a custom past range is not shown: the time range is compared with the line's time", () => {
+  const range = { from: "2026-11-28T06:00:00.000Z", to: "2026-11-28T07:00:00.000Z" };
+  assert.equal(matches(at("2026-11-28T06:30:00.000Z"), range), true);
+  assert.equal(matches(at("2026-11-28T08:30:00.000Z"), range), false, "after the range's end");
+  assert.equal(matches(at("2026-11-28T05:30:00.000Z"), range), false, "before the range's start");
+  assert.equal(matches(at("2026-11-28T08:30:00.000Z"), {}), true, "no range: every time fits");
+});
+
+// The same minute reads once (F4): 'at 19:46'; a span across minutes reads as a range.
+test("a folded line whose first and last fall in one minute reads once: 'at 19:46'; across minutes it is a range", () => {
+  const first = new Date(2026, 10, 28, 19, 46, 5).toISOString();
+  const sameLast = new Date(2026, 10, 28, 19, 46, 50).toISOString();
+  const laterLast = new Date(2026, 10, 28, 19, 50, 0).toISOString();
+  assert.equal(repeatWhen(first, sameLast), "at 19:46");
+  assert.equal(repeatWhen(first, laterLast), "19:46 to 19:50");
+});
