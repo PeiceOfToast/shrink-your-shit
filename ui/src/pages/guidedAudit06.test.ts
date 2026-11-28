@@ -1,0 +1,27 @@
+// The guided page (06) against the audit (audit-06-guided.md): the picker's Blank card, a starter's name and line on the new
+// workflow, and "Try on one file" in the head. The pages can't render in a node test: source pins.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
+
+test("the picker offers a Blank card after the starters: the editor with defaults, no starter", () => {
+  const page = src("./NewWorkflow.tsx");
+  assert.match(page, /const BLANK: Starter = \{ id: "blank", kind: "video", name: "Blank"/);
+  assert.match(page, /if \(s\.id === "blank"\) return navigate\("\/workflows\/new\/editor"\);/);
+  assert.match(page, /\[\.\.\.\(starters\.data \?\? \[\]\)\.filter\(\(s\) => s\.kind === "video"\), BLANK\]/);
+});
+
+test("a new workflow from a starter takes the starter's name and line, and the default name is only for a blank one", () => {
+  const page = src("./Guided.tsx");
+  assert.match(page, /name: row\?\.name \?\? st\?\.name \?\? "New workflow", description: row\?\.description \?\? st\?\.line \?\? "" \}/);
+  assert.match(page, /api\.createDraft\(\{ name: initial\.name, description: initial\.description, answers \}\)/);
+});
+
+test("'Try on one file' is in the head, and it moves to the file field", () => {
+  const page = src("./Guided.tsx");
+  assert.match(page, /<button type="button" className="btn" onClick=\{\(\) => \{ tryInput\.current\?\.scrollIntoView/);
+  assert.match(page, />Try on one file<\/button>/);
+  assert.match(page, /<input ref=\{tryInput\} className="inp" aria-label="File to try"/);
+});
