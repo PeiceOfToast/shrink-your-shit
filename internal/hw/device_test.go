@@ -73,7 +73,7 @@ func TestProbePassesEveryStepOnAWorkingCard(t *testing.T) {
 func TestProbeDecodeFailureStopsTheRest(t *testing.T) {
 	answerHDR(t, media.HDR{MasteringDisplay: true, ContentLight: true})
 	dir := t.TempDir()
-	c := Candidate{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264"}
+	c := Candidate{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"}
 	m := probeMedia(dir, c, 240, "Lavc61.3.100 h264_qsv")
 	m.Runs = probeRuns(runDecode, errString("driver refused"))
 	rec := Probe(context.Background(), m, dir, c)

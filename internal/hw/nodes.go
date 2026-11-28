@@ -83,8 +83,17 @@ func ReadNVIDIA(devDir string) string {
 // running ffmpeg to hear the driver refuse.
 func Candidates(nodes []RenderNode, nvidia string) []Candidate {
 	var out []Candidate
+	// QSV runs on an Intel card, which Linux shows as an Intel render node; the candidate carries it so a machine
+	// with none is answered without a test. ffmpeg's QSV setup finds the card itself and does not read it.
+	intel := ""
+	for _, n := range nodes {
+		if n.Vendor == vendorIntel {
+			intel = n.Path
+			break
+		}
+	}
 	for _, codec := range []string{"hevc", "h264", "av1"} {
-		out = append(out, Candidate{Encoder: codec + "_qsv", Family: encode.FamilyQSV, Codec: codec})
+		out = append(out, Candidate{Encoder: codec + "_qsv", Family: encode.FamilyQSV, Codec: codec, Device: intel})
 		out = append(out, Candidate{Encoder: codec + "_nvenc", Family: encode.FamilyNVENC, Codec: codec, Device: nvidia})
 		for _, n := range nodes {
 			if n.Vendor == vendorNVIDIA {
