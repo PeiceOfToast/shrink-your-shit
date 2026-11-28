@@ -108,10 +108,14 @@ func sameContent(path string, id Ident) bool {
 	return got.Size == id.Size && got.Hash == id.Hash
 }
 
+// identRead is identify at the checks' call. It is a variable so a test can answer one read from a share's
+// attribute cache — a value a moment stale — and let the next read answer fresh; outside tests it is identify.
+var identRead = identify
+
 // unchanged is the L-SAFE-5 check at swap time: the same file (identity), size, mtime and change time, with the
 // hard-link skip. A file that changed is kept, and nothing is swapped.
 func unchanged(path string, want Ident) error {
-	got, err := identify(path)
+	got, err := identRead(path)
 	if err != nil {
 		return ErrSourceChanged
 	}
