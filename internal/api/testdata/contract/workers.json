@@ -3,6 +3,7 @@
     {
       "address": "",
       "doneToday": 0,
+      "finishing": 0,
       "gpu": {
         "family": "qsv",
         "name": "Intel Quick Sync (hevc_qsv)"
@@ -12,6 +13,7 @@
       "local": true,
       "name": "This computer",
       "now": null,
+      "paused": false,
       "pausedGlobally": false,
       "since": null,
       "slots": 1,

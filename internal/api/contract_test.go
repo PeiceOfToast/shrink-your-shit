@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	// The real steps, so the step-definitions golden is the registry the binary serves.
@@ -267,6 +269,7 @@ func TestContractGoldens(t *testing.T) {
 	// carries the card and its encoders rather than the empty-answer shape.
 	w := newEnv(t, false)
 	w.cards = qsvCards()
+	w.pauser = worker.New(worker.Config{WorkerID: "local", DB: w.db, Tick: time.Millisecond})
 	w.ready()
 	wcookie := w.setup()
 	writeGolden(t, "workers", "Worker[]", http.MethodGet, "/api/v2/workers",
@@ -280,4 +283,13 @@ func TestContractGoldens(t *testing.T) {
 	// Test the encoders (page 10): the run's id. Its results arrive as probe events on /api/v2/events.
 	writeGolden(t, "worker-capabilities-test", "WorkerTest", http.MethodPost, "/api/v2/workers/local/capabilities/test",
 		w.do(http.MethodPost, "/api/v2/workers/local/capabilities/test", "", write(withSession(wcookie)), false))
+	// The pause routes (page 10): a Stop now, a resume, pause for all, and start for all. Each answers the worker's row.
+	writeGolden(t, "worker-pause", "Worker", http.MethodPost, "/api/v2/workers/local/pause",
+		w.do(http.MethodPost, "/api/v2/workers/local/pause", `{"finish":false}`, write(withSession(wcookie)), false))
+	writeGolden(t, "worker-resume", "Worker", http.MethodPost, "/api/v2/workers/local/resume",
+		w.do(http.MethodPost, "/api/v2/workers/local/resume", "", write(withSession(wcookie)), false))
+	writeGolden(t, "workers-drain", "Worker[]", http.MethodPost, "/api/v2/workers/all/drain",
+		w.do(http.MethodPost, "/api/v2/workers/all/drain", "", write(withSession(wcookie)), false))
+	writeGolden(t, "workers-start", "Worker[]", http.MethodPost, "/api/v2/workers/all/start",
+		w.do(http.MethodPost, "/api/v2/workers/all/start", "", write(withSession(wcookie)), false))
 }

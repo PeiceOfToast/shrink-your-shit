@@ -196,7 +196,7 @@ func run(dataDir, listen string) error {
 		return library.ShareDownWithin(ctx, point, library.ShareProbeTimeout)
 	}
 	wk := worker.New(worker.Config{
-		Slots: local.Slots, WorkerID: local.ID, DataDir: dataDir, Bus: bus,
+		Slots: local.Slots, WorkerID: local.ID, DataDir: dataDir, Bus: bus, DB: db,
 		MayClaim:   mayClaim(workerStore),
 		SharePause: catalog,
 		Source: worker.Builtin{Queue: q, DB: db, Flows: flows, Space: &worker.Space{
@@ -285,6 +285,7 @@ func run(dataDir, listen string) error {
 		StopJob:  func(id int64) { wk.CancelJob(id) },
 		DiskFree: fsx.FreeBytes,
 		Doctor:   doctor,
+		Pauser:   wk,
 		// Try on one file (S2-5): the same engine as a job, with its own events that answer the
 		// page rather than going to the log.
 		// Shares (stage 3 item 7): the root helper's socket decides whether this computer mounts
