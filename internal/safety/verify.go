@@ -275,7 +275,7 @@ func checkStreams(out media.Info, want Want) *Verdict {
 		wantLanguages = append(wantLanguages, sameTag(a.Language))
 	}
 	if !sameMultiset(got, wantLanguages) {
-		v := noVerdict(CodeAudioLanguage, fmt.Sprintf("audio languages are %v, planned %v", got, wantLanguages))
+		v := noVerdict(CodeAudioLanguage, fmt.Sprintf("audio languages are %v, planned %v", shownTags(got), shownTags(wantLanguages)))
 		return &v
 	}
 	// Channels are paired by language. A planned count that is known must be matched exactly. One
@@ -337,6 +337,18 @@ func sameTag(code string) string {
 		return ""
 	}
 	return c
+}
+
+// shownTags is the language list as the message prints it: an empty (untagged) code is "und".
+func shownTags(codes []string) []string {
+	out := make([]string, len(codes))
+	for i, c := range codes {
+		if c == "" {
+			c = "und"
+		}
+		out[i] = c
+	}
+	return out
 }
 
 func sameMultiset(a, b []string) bool {

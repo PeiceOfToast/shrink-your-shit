@@ -3,6 +3,7 @@
 package safety
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
@@ -48,5 +49,47 @@ func TestUntaggedAudioStillRefusesAPlannedLanguage(t *testing.T) {
 	v := checkStreams(out, want)
 	if v == nil || v.Code != CodeAudioLanguage {
 		t.Errorf("untagged output against planned ger = %+v, want the audio language refusal", v)
+	}
+}
+
+// Channels pair per language: the eng track must have the eng channel count, whatever the track order.
+// (a) the output matches the plan, in the plan's order: accepted.
+func TestChannelsPairPerLanguageAccepted(t *testing.T) {
+	out := media.Info{
+		Video: []media.VideoTrack{{Codec: "h264"}},
+		Audio: []media.AudioTrack{{Codec: "aac", Language: "eng", Channels: 6}, {Codec: "aac", Language: "jpn", Channels: 2}},
+	}
+	want := Want{Audio: []WantedAudio{{Language: "eng", Channels: 6}, {Language: "jpn", Channels: 2}}}
+	if v := checkStreams(out, want); v != nil {
+		t.Errorf("matching output: %+v, want no verdict", v)
+	}
+}
+
+// (b) the same plan with the channel counts swapped between the languages: refused as a channel error.
+func TestChannelsPairPerLanguageRefusesASwap(t *testing.T) {
+	out := media.Info{
+		Video: []media.VideoTrack{{Codec: "h264"}},
+		Audio: []media.AudioTrack{{Codec: "aac", Language: "eng", Channels: 2}, {Codec: "aac", Language: "jpn", Channels: 6}},
+	}
+	want := Want{Audio: []WantedAudio{{Language: "eng", Channels: 6}, {Language: "jpn", Channels: 2}}}
+	v := checkStreams(out, want)
+	if v == nil || v.Code != CodeAudioChannels {
+		t.Errorf("swapped channels = %+v, want the audio channels refusal", v)
+	}
+}
+
+// The refusal prints an untagged language as "und" (the message only; the comparison keeps the empty tag).
+func TestLanguageRefusalPrintsUnd(t *testing.T) {
+	out := media.Info{
+		Video: []media.VideoTrack{{Codec: "h264"}},
+		Audio: []media.AudioTrack{{Codec: "aac", Language: "", Channels: 2}},
+	}
+	want := Want{Audio: []WantedAudio{{Language: "ger", Channels: 2}}}
+	v := checkStreams(out, want)
+	if v == nil || v.Code != CodeAudioLanguage {
+		t.Fatalf("verdict = %+v, want the audio language refusal", v)
+	}
+	if !strings.Contains(v.Message, "[und]") {
+		t.Errorf("message %q does not print the untagged track as und", v.Message)
 	}
 }
