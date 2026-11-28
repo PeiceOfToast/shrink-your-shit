@@ -22,6 +22,8 @@ const JOINER: WorkerDetail = {
   now: null,
   doneToday: 0,
   pausedGlobally: false,
+  paused: false,
+  finishing: 0,
   test: null,
   hours: null,
   primaryEncoder: null,
@@ -43,6 +45,8 @@ const summary = (w: WorkerDetail): Worker => ({
   now: w.now,
   doneToday: w.doneToday,
   pausedGlobally: globalPaused,
+  paused: globalPaused || w.paused,
+  finishing: 0,
   test: w.test,
 });
 
