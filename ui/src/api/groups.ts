@@ -10,6 +10,7 @@ export const REAL = {
   overview: true,
   settings: true,
   trash: true,
+  log: true,
   workers: true,
 } as const;
 
