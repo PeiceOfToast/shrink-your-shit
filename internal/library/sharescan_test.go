@@ -131,7 +131,7 @@ func TestShareDroppedDuringTheWalkMarksNothingGone(t *testing.T) {
 	saved := mountInfoSource
 	t.Cleanup(func() { mountInfoSource = saved })
 	root := "25 1 8:1 / / rw,relatime shared:0 - ext4 /dev/sda1 rw\n"
-	share := "36 25 0:32 / " + point + " rw,relatime shared:1 - nfs4 nas:/export rw,vers=4.2\n"
+	share := "36 25 0:32 / " + escapeMountField(point) + " rw,relatime shared:1 - nfs4 nas:/export rw,vers=4.2\n"
 	var reads int
 	mountInfoSource = func() (io.ReadCloser, error) {
 		reads++
