@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { api, ApiError } from "../api/index.ts";
 import { FolderBrowser } from "./FolderBrowser.tsx";
-import { SampleBanner } from "../ui/SampleBanner.tsx";
 
 // Where the videos are (page 09). On this server: a folder, typed or browsed. Or a network share: its address is
 // tested, and the test saves the share so a library can use it. Add library and first run both show this field.
@@ -25,9 +24,10 @@ export type Source = {
   password: string;
   shareId: string | null;
   testRes: string | null;
+  guest: boolean;
 };
 
-export const NO_SOURCE: Source = { where: "local", path: "", address: "", user: "", password: "", shareId: null, testRes: null };
+export const NO_SOURCE: Source = { where: "local", path: "", address: "", user: "", password: "", shareId: null, testRes: null, guest: false };
 
 // The owner passes changes as a patch, so a share test that finishes late never undoes what was typed meanwhile.
 export function LibrarySource({
@@ -49,10 +49,18 @@ export function LibrarySource({
     onBusy?.(true);
     onProblem(null);
     try {
-      const auth = { address: value.address, user: value.user || undefined, password: value.password || undefined };
+      // A guest share sends no user name or password; otherwise the signed-in fields go.
+      const auth = value.guest
+        ? { address: value.address, guest: true }
+        : { address: value.address, username: value.user || undefined, password: value.password || undefined, guest: false };
       const r = await api.testShare(auth);
-      const created = await api.createShare(auth);
-      onChange({ shareId: created.id, testRes: `Connected · ${r.folders.length} folders` });
+      if (!r.ok) {
+        onChange({ shareId: null, testRes: null });
+        onProblem({ message: r.message });
+        return;
+      }
+      // Test saves nothing: the share is saved once, when the library is added (AddLibrary).
+      onChange({ shareId: null, testRes: "Connected" });
     } catch (e) {
       onChange({ shareId: null, testRes: null });
       onProblem(toProblem(e));
@@ -97,7 +105,6 @@ export function LibrarySource({
         </div>
       ) : (
         <div className="field">
-          <SampleBanner text="network shares aren't connected yet, so the test answer is made up. Use a folder on this server for now." />
           <input
             className="inp mono"
             value={value.address}
@@ -105,17 +112,23 @@ export function LibrarySource({
             placeholder="//nas/videos or smb://nas/videos"
             aria-label="Share address"
           />
+          <label className="row" style={{ alignItems: "center", gap: 8 }}>
+            <input type="checkbox" checked={value.guest} onChange={(e) => onChange({ guest: e.target.checked, shareId: null, testRes: null })} />
+            <span>Guest (no user name or password)</span>
+          </label>
+          {!value.guest && (
           <div className="row">
-            <input className="inp" value={value.user} onChange={(e) => onChange({ user: e.target.value })} placeholder="User name" aria-label="User name" />
+            <input className="inp" value={value.user} onChange={(e) => onChange({ user: e.target.value, shareId: null, testRes: null })} placeholder="User name" aria-label="User name" />
             <input
               className="inp"
               type="password"
               value={value.password}
-              onChange={(e) => onChange({ password: e.target.value })}
+              onChange={(e) => onChange({ password: e.target.value, shareId: null, testRes: null })}
               placeholder="Password"
               aria-label="Password"
             />
           </div>
+          )}
           <div className="row">
             <button type="button" className="btn sm" onClick={test} disabled={testing || !value.address.trim()}>Test connection</button>
             <span className="hint">{value.testRes}</span>
