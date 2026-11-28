@@ -11,6 +11,7 @@ import { Appearance } from "./Appearance.tsx";
 import { General } from "./General.tsx";
 import { Trash } from "./Trash.tsx";
 import { Health } from "./Health.tsx";
+import { Shares } from "./Shares.tsx";
 import { Notifications } from "./Notifications.tsx";
 import { Processing } from "./Processing.tsx";
 
@@ -20,6 +21,7 @@ const SECTIONS: { key: SettingsSection; label: string }[] = [
   { key: "processing", label: "Processing" },
   { key: "trash", label: "Trash" },
   { key: "connections", label: "Connections" },
+  { key: "shares", label: "Network shares" },
   { key: "notifications", label: "Notifications" },
   { key: "backup", label: "Backup" },
   { key: "health", label: "Health check" },
@@ -33,6 +35,7 @@ function Body({ section }: { section: SettingsSection }) {
     case "processing": return <Processing />;
     case "trash": return <Trash />;
     case "connections": return <><SampleBanner /><Connections /></>;
+    case "shares": return <Shares />;
     case "notifications": return <><SampleBanner /><Notifications /></>;
     case "backup": return <><SampleBanner /><Backup /></>;
     case "health": return <><SampleBanner group="settings" text="these checks are made up. The health check isn't connected yet." /><Health /></>;
