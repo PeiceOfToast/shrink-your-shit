@@ -5,8 +5,10 @@ import { readFileSync } from "node:fs";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
 import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
-import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, reconnectShare } from "./libraries.ts";
+import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, testShare, createShare, reconnectShare } from "./libraries.ts";
 import { getLog, getLogSources, getLogDownload, markLogSeen, subscribeAppEvents } from "./log.ts";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PREVIEW } from "../fixtures/libraries.ts";
 import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, createPairing, waitForJoinRequest, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
 import { getSettings, patchSettings, getDoctor, runHealthFix } from "./settings.ts";
@@ -356,6 +358,40 @@ test("the log download sends the debug switch as detail=1", async () => {
   assert.equal(calls[0].url, "/api/v2/log/download?detail=1");
 });
 
+// The share goldens (internal/api/testdata/contract, written by the Go contract test): the body each route answers with.
+const GOLDEN = join(dirname(fileURLToPath(import.meta.url)), "../../../../internal/api/testdata/contract");
+const shareGolden = (name: string) => JSON.stringify((JSON.parse(readFileSync(join(GOLDEN, `${name}.json`), "utf8")) as { body: unknown }).body);
+
+test("testing a share posts username, not user, and a working share answers {ok:true}", async () => {
+  const calls = stub(200, shareGolden("share-test"));
+  assert.deepEqual(await testShare({ address: "//nas/media", username: "viewer", password: "share-password" }), { ok: true });
+  assert.equal(calls[0].url, "/api/v2/shares/test");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { address: "//nas/media", username: "viewer", password: "share-password" });
+});
+
+test("a share that does not answer is a 200 with ok:false, not an error", async () => {
+  stub(200, shareGolden("share-test-failed"));
+  assert.deepEqual(await testShare({ address: "//offline/media" }), { ok: false, reason: "unreachable", message: "The share did not answer." });
+});
+
+test("saving a share posts to /shares and returns the Share with its id", async () => {
+  const calls = stub(201, shareGolden("share-post"));
+  const share = await createShare({ address: "//nas/media", username: "viewer", password: "share-password" });
+  assert.equal(share.id, "1");
+  assert.equal(share.username, "viewer");
+  assert.equal(calls[0].url, "/api/v2/shares");
+  assert.equal(calls[0].init.method, "POST");
+});
+
+test("reconnecting a share posts to its own id, not the library's", async () => {
+  const calls = stub(200, shareGolden("share-reconnect"));
+  const share = await reconnectShare("1");
+  assert.equal(share.connected, true);
+  assert.equal(calls[0].url, "/api/v2/shares/1/reconnect");
+  assert.equal(calls[0].init.method, "POST");
+});
+
 // The library preview: the server's preview of a workflow on a library, against the golden (type Preview).
 test("the library preview is read from its path with the workflow, and has the golden's shape", async () => {
   const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/library-preview.json", import.meta.url), "utf8")).body;
@@ -442,12 +478,6 @@ test("a Needs attention action where every item is refused shows the refusal, no
   stub(200, JSON.stringify({ done: [], refused: [{ id: "j1", code: "job_busy", message: "Still running." }] }));
   await assert.rejects(runAction("POST", "/api/v2/jobs/actions", { action: "retry", ids: ["j1"] }), (e: unknown) =>
     e instanceof ApiError && e.code === "job_busy" && e.message === "Still running.");
-});
-
-test("reconnecting a share says it is not connected yet, and sends nothing", async () => {
-  const calls = stub(200, "{}");
-  await assert.rejects(reconnectShare("1"), { code: "not_yet", message: "Reconnecting a share isn't connected yet." });
-  assert.equal(calls.length, 0);
 });
 
 // Settings > Health against the server: the checks, and a check's fix. The encoder test's fix waits for its run on the
