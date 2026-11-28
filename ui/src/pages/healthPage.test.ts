@@ -11,7 +11,14 @@ test("the Health checks banner is gated on the settings group (real settings: no
 });
 
 test("the problem dot follows the settings group: real settings, and a bad check, shows it", () => {
-  assert.match(page(), /const healthBad = !sampleOnly\("settings"\) && \(doctor\.data\?\.checks\.some\(\(c\) => c\.status === "bad"\)/);
+  assert.match(page(), /const healthBad = !sampleOnly\("settings"\) && \(\(freshDoc \?\? doctor\.data\)\?\.checks\.some\(\(c\) => c\.status === "bad"\)/);
+});
+
+test("the dot follows the answer Health shows: Health reports it up, and the page takes it", () => {
+  assert.match(page(), /<Body section=\{section\} onDoctor=\{setFreshDoc\} \/>/);
+  assert.match(page(), /<Health onDoctor=\{onDoctor\} \/>/);
+  const src = readFileSync(new URL("./settings/Health.tsx", import.meta.url), "utf8");
+  assert.match(src, /useEffect\(\(\) => \{ if \(current\) onDoctor\?\.\(current\); \}, \[current, onDoctor\]\);/);
 });
 
 // The page asks again while the server is starting (503 starting): the retry is wired in the page, not only in the helper.
