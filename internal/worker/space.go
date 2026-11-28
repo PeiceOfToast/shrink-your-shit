@@ -91,7 +91,7 @@ func (s *Space) Gate(ctx context.Context, db *store.DB) (libs []int64, stopAll b
 
 func (s *Space) libraryNote(ctx context.Context, key string, name string, low bool, free uint64, limit int) {
 	s.note(ctx, key, low,
-		"Waiting for space: library "+name+". "+fsx.WaitSentence("on its disk", free, limit),
+		"Waiting for space: library "+name+". "+fsx.WaitSentence("on the library's disk", free, limit),
 		"Space is back on library "+name+": its jobs start again.")
 }
 
