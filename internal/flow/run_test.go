@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -191,10 +192,15 @@ func fileID(t *testing.T, path string) string {
 // newEnv is an Env whose services are the fakes and whose clock and sleep do nothing but what a
 // test says.
 func newEnv(m media.Media, sf *fakeSafety, bus *recorder, rev flow.Flow, raw *bytes.Buffer) flow.Env {
+	// A nil buffer means no raw file; the interface must be nil too, not a typed nil that panics on Write.
+	var rawOut io.Writer
+	if raw != nil {
+		rawOut = raw
+	}
 	return flow.Env{
 		Media: m, Safety: sf, Pick: flow.ProcessorPick,
 		LoadRevision: func(ctx context.Context, id int64, r int) (flow.Flow, error) { return rev, nil },
-		Bus:          bus, Raw: raw,
+		Bus:          bus, Raw: rawOut,
 		Now:        func() time.Time { return time.Unix(0, 0) },
 		Sleep:      func(time.Duration) {},
 		AppVersion: "test",
@@ -579,6 +585,52 @@ func TestRunEncodeFailureIsFatalWithKeyLines(t *testing.T) {
 	}
 	if _, err := os.Stat(sf.staged[0].Folder); !os.IsNotExist(err) {
 		t.Errorf("staging folder still there after a failure")
+	}
+}
+
+// TestRunWritesTheLogWhileAStepRuns: a long step's lines land in the log as they happen, not when
+// ffmpeg exits. On a user's box jobs/1/1.log was 0 bytes six minutes into a CPU convert, and the
+// Job log page had nothing to show while it worked.
+func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	var raw bytes.Buffer
+	var atStepStart, afterProgress string
+	bus := &recorder{}
+	m := media.MediaFuncs{
+		ProbeFunc: func(ctx context.Context, path string) (media.Info, error) { return info, nil },
+		RunFunc: func(ctx context.Context, argv []string, p func(media.Progress)) (media.Result, error) {
+			atStepStart = raw.String()
+			if p == nil {
+				t.Error("the encode ran without a progress callback")
+			} else {
+				p(media.Progress{OutTime: 90 * time.Second, TotalSize: 128000000, Speed: 4.2})
+			}
+			afterProgress = raw.String()
+			return media.Result{}, nil
+		},
+	}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), &raw))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("result = %+v, want smaller", res)
+	}
+	// The step line was in the file before the step did its work.
+	if !strings.Contains(atStepStart, "1. ") {
+		t.Errorf("raw file while the step ran = %q, want its step line", atStepStart)
+	}
+	// And the progress line was written inside the run, not after it.
+	if !strings.Contains(afterProgress, "Encoded 1m30s, 128.0 MB, 4.2x") {
+		t.Errorf("raw file after one progress block = %q, want the progress line", afterProgress)
+	}
+	// The Job log page reads the stored events: the same line is one.
+	found := false
+	for _, e := range bus.all() {
+		if e.Kind == events.KindNote && e.Message == "Encoded 1m30s, 128.0 MB, 4.2x" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no progress note in the job's log: %v", frameKinds(bus.all()))
 	}
 }
 
