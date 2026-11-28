@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PREVIEW } from "../fixtures/libraries.ts";
 import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, createPairing, waitForJoinRequest, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
-import { getSettings, patchSettings, getDoctor, runHealthFix } from "./settings.ts";
+import { getSettings, patchSettings, getDoctor, runHealthFix, getBackups, createBackup, deleteBackup, downloadBackup, previewBackup, applyBackup } from "./settings.ts";
 import { changePassword, getToken, rotateToken } from "./access.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
 import { getAttention, getOverview, runAction } from "./overview.ts";
@@ -630,3 +630,93 @@ test("the all-workers switch posts to drain and start, and answers the list of w
   stub(200, JSON.stringify(start));
   assert.deepEqual(await startAllWorkers(), start);
 });
+
+// Backups (page 11, #920): each call's method, path and body, and the goldens' shapes; the refusals reach the page as written.
+const backupGolden = (name: string) => JSON.parse(readFileSync(new URL(`../../../../internal/api/testdata/contract/${name}`, import.meta.url), "utf8")).body;
+
+test("the backups list is read from /backups and has the golden's shape", async () => {
+  const golden = backupGolden("backup-list.json");
+  const calls = stub(200, JSON.stringify(golden));
+  const out = await getBackups();
+  assert.equal(calls[0].url, "/api/v2/backups");
+  assert.equal(calls[0].init.method, "GET");
+  assert.deepEqual(Object.keys(out).sort(), Object.keys(golden).sort());
+  assert.equal(out.keep, golden.keep);
+});
+
+test("making a backup posts to /backups and answers the new backup, as the golden does", async () => {
+  const golden = backupGolden("backup-made.json");
+  const calls = stub(201, JSON.stringify(golden));
+  const out = await createBackup();
+  assert.equal(calls[0].url, "/api/v2/backups");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(Object.keys(out).sort(), Object.keys(golden).sort());
+});
+
+test("deleting a backup sends DELETE to its id and answers nothing", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  assert.equal(await deleteBackup("bk-1"), null);
+  assert.equal(calls[0].url, "/api/v2/backups/bk-1");
+  assert.equal(calls[0].init.method, "DELETE");
+});
+
+test("downloading a backup reads its file from /download as the bytes", async () => {
+  const calls = stub(200, "database bytes", "application/octet-stream");
+  const blob = await downloadBackup("bk-1");
+  assert.equal(calls[0].url, "/api/v2/backups/bk-1/download");
+  assert.equal(calls[0].init.method, "GET");
+  assert.equal(await blob.text(), "database bytes");
+});
+
+test("previewing a kept backup posts {backupId} and answers the preview, as the golden does", async () => {
+  const golden = backupGolden("backup-preview.json");
+  const calls = stub(200, JSON.stringify(golden));
+  const out = await previewBackup({ backupId: "bk-1" });
+  assert.equal(calls[0].url, "/api/v2/backups/preview");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { backupId: "bk-1" });
+  assert.deepEqual(Object.keys(out).sort(), Object.keys(golden).sort());
+});
+
+test("previewing a picked file posts it as the multipart part 'file'", async () => {
+  const golden = backupGolden("backup-preview.json");
+  const calls = stub(200, JSON.stringify(golden));
+  const file = new File(["db"], "syp-backup.db");
+  await previewBackup({ file });
+  assert.equal(calls[0].init.method, "POST");
+  const body = calls[0].init.body as FormData;
+  assert.ok(body instanceof FormData);
+  assert.equal((body.get("file") as File).name, "syp-backup.db");
+});
+
+test("restoring posts {previewId} and answers what the restore did, as the golden does", async () => {
+  const golden = backupGolden("backup-restored.json");
+  const calls = stub(200, JSON.stringify(golden));
+  const out = await applyBackup("pv-1");
+  assert.equal(calls[0].url, "/api/v2/backups/apply");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { previewId: "pv-1" });
+  assert.deepEqual(out.keptNotInBackup, golden.keptNotInBackup);
+});
+
+// Each refusal the server sends: its code and its sentence, as it is written.
+const backupRefusals: [string, () => Promise<unknown>, number, string, string][] = [
+  ["not_enough_space", () => createBackup(), 507, "not_enough_space", "There isn't room for the backup. Nothing was changed."],
+  ["jobs_running", () => applyBackup("pv-1"), 409, "jobs_running", "Wait for the running jobs to finish, then restore."],
+  ["preview_expired", () => applyBackup("pv-1"), 404, "preview_expired", "That preview has expired. Preview the backup again."],
+  ["not_a_backup", () => previewBackup({ backupId: "bk-1" }), 400, "not_a_backup", "That file is not a backup of this app."],
+  ["backup_too_new", () => applyBackup("pv-1"), 409, "backup_too_new", "That backup is from a newer version of the app. Update the app first."],
+  ["too_large", () => previewBackup({ file: new File(["x"], "big.db") }), 413, "too_large", "That file is too large to be a backup."],
+  ["backup_not_found", () => downloadBackup("gone"), 404, "backup_not_found", "That backup doesn't exist."],
+];
+for (const [name, call, status, code, message] of backupRefusals) {
+  test(`a backup refusal (${name}) shows the server's sentence`, async () => {
+    stub(status, JSON.stringify({ error: { code, message } }));
+    await assert.rejects(call(), (e: unknown) => e instanceof ApiError && e.code === code && e.message === message, name);
+  });
+}
+

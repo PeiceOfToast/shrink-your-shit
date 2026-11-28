@@ -34,14 +34,15 @@ export interface RequestOpts {
 
 // One fetch to the API: the same-origin request with the X-SYP header, and the body read as text. A failed call to the
 // server (no answer) is "unreachable"; anything the server answered is returned for the caller to read.
-async function send(method: Method, path: string, body: unknown, opts: RequestOpts): Promise<{ res: Response; text: string }> {
+async function send(method: Method, path: string, body: unknown, opts: RequestOpts, form?: FormData): Promise<{ res: Response; text: string }> {
   let res: Response;
   try {
     res = await fetch("/api/v2" + path, {
       method,
       credentials: "same-origin",
-      headers: { "X-SYP": "1", ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      // A form sets its own multipart Content-Type (with the boundary); a JSON body says it is JSON.
+      headers: { "X-SYP": "1", ...(form === undefined && body !== undefined ? { "Content-Type": "application/json" } : {}) },
+      body: form !== undefined ? form : body !== undefined ? JSON.stringify(body) : undefined,
       signal: opts.signal,
     });
   } catch (e) {
@@ -91,6 +92,29 @@ export async function request<T>(method: Method, path: string, body?: unknown, o
   }
   setConnection(true);
   return data as T;
+}
+
+// A multipart form (a file the person picked): the server reads the parts, and the browser sets the boundary.
+export async function requestForm<T>(method: Method, path: string, form: FormData, opts: RequestOpts = {}): Promise<T> {
+  const { res, text } = await send(method, path, undefined, opts, form);
+  if (!res.ok) refuse(res, text);
+  setConnection(true);
+  return (text ? JSON.parse(text) : null) as T;
+}
+
+// A file answer (a backup's download): the bytes as a Blob. An error answer is read and refused like the others.
+export async function requestBlob(path: string, opts: RequestOpts = {}): Promise<Blob> {
+  let res: Response;
+  try {
+    res = await fetch("/api/v2" + path, { method: "GET", credentials: "same-origin", headers: { "X-SYP": "1" }, signal: opts.signal });
+  } catch (e) {
+    if (opts.signal?.aborted) throw e;
+    setConnection(false);
+    throw new ApiError("unreachable", "Can't reach the server.");
+  }
+  if (!res.ok) refuse(res, await res.text());
+  setConnection(true);
+  return res.blob();
 }
 
 // A plain-text answer (the log download): the text as it is.
