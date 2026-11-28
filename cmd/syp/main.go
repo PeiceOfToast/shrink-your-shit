@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/api"
+	encode "github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	_ "github.com/PeiceOfToast/shrink-your-shit/internal/flow/steps"
@@ -29,6 +30,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/share/helper"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/ui"
@@ -44,12 +46,16 @@ func main() {
 		fmt.Println("syp", version)
 		return
 	}
+	// The root helper is the same binary, run as root by syp-mount.service (S3-7).
+	if len(os.Args) >= 2 && os.Args[1] == "helper" {
+		os.Exit(helper.Main(os.Args[2:]))
+	}
 	fs := flag.NewFlagSet("syp", flag.ContinueOnError)
 	dataDir := fs.String("data", "", "the data folder (required)")
 	listen := fs.String("listen", "127.0.0.1:8484", "the address to serve on")
 	ffmpegDir := fs.String("ffmpeg", "", "the folder with ffmpeg and ffprobe (default: $SYP_FFMPEG_DIR, then PATH)")
 	if err := fs.Parse(os.Args[1:]); err != nil || *dataDir == "" {
-		fmt.Fprintln(os.Stderr, "usage: syp version | syp -data <dir> [-listen <addr>] [-ffmpeg <dir>]")
+		fmt.Fprintln(os.Stderr, "usage: syp version | syp helper [-socket <path>] | syp -data <dir> [-listen <addr>] [-ffmpeg <dir>]")
 		os.Exit(2)
 	}
 	dir := *ffmpegDir
@@ -147,20 +153,24 @@ func run(dataDir, listen string) error {
 	// says so in its log.
 	scratch := filepath.Join(dataDir, "tmp")
 	var cards *hw.Detector
+	var pauses *hw.Pauses
 	var pick func(flow.Want) (flow.Attempt, error)
 	if err := os.MkdirAll(scratch, 0o700); err != nil {
 		_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
 			Source: "hw", Code: "hw.no_temp",
 			Message: "The graphics card cannot be tested, so every job runs on the processor: " + err.Error()})
 	} else {
+		// A test the person asks for (page 10) records each encoder that works with the pause rules, so an encoder
+		// that now works starts counting failures again from zero.
+		pauses = hw.NewPauses(db, nil, bus)
 		cards = hw.NewDetector(
 			media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture},
 			scratch,
 			hw.Candidates(hw.ReadRenderNodes("/sys/class/drm", "/dev/dri")),
 			bus,
-		).WithDevices()
+		).WithDevices().WithPauses(pauses)
 		cards.Start(ctx)
-		pick = cardPicker(cards)
+		pick = cardPicker(cards, pauses.Reader(workers.LocalID))
 	}
 	// The worker's own settings (page 10): the files it runs at once are its setting at start, its
 	// graphics slots are read per job, and its hours decide whether a slot may take a new job. The
@@ -175,13 +185,22 @@ func run(dataDir, listen string) error {
 		bus.Close(context.Background())
 		return fmt.Errorf("read the worker's settings: %w", err)
 	}
+	// The library catalog is where a share's pause lives (S3-7): the worker marks a library down when
+	// its share drops, the scanner and the resume loop clear it, and its events go on the log.
+	catalog := library.NewCatalog(db)
+	catalog.Bus = bus
 	env := workerEnv(flows, bus, db, pick)
 	env.GPUSlots = gpuSlots(workerStore)
+	// Every look at a share runs in a bounded goroutine: a stat on a dead mount can hang (risk 2).
+	env.ShareDown = func(ctx context.Context, point string) bool {
+		return library.ShareDownWithin(ctx, point, library.ShareProbeTimeout)
+	}
 	wk := worker.New(worker.Config{
 		Slots: local.Slots, WorkerID: local.ID, DataDir: dataDir, Bus: bus,
-		MayClaim: mayClaim(workerStore),
-		Source:   worker.Builtin{Queue: q, DB: db, Flows: flows},
-		Run:      flow.Run, Env: env,
+		MayClaim:   mayClaim(workerStore),
+		SharePause: catalog,
+		Source:     worker.Builtin{Queue: q, DB: db, Flows: flows},
+		Run:        flow.Run, Env: env,
 	})
 	wctx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
@@ -192,8 +211,55 @@ func run(dataDir, listen string) error {
 
 	// Each job a scan enqueues wakes the worker, so the first encode starts before the scan has
 	// finished; the same Wake is what the api's setup uses after the first scan.
-	catalog := library.NewCatalog(db)
 	reportLibraryOverlaps(ctx, catalog, bus)
+	// The health check (page 11): the app's checks on itself, run at start and then every few minutes. A change of
+	// a check's status is one event in the system log, which is what the attention row reads.
+	doctor := system.NewDoctor(system.Sources{
+		DataDir:  dataDir,
+		DiskFree: fsx.FreeBytes,
+		LowSpaceGB: func() int {
+			return settings.Get(ctx, db, "processing.lowSpaceGB", system.LowSpaceDefault)
+		},
+		Tools: func(ctx context.Context) (string, string, error) {
+			ffmpeg, err := media.ToolVersion(ctx, "ffmpeg")
+			if err != nil {
+				return "", "", err
+			}
+			ffprobe, err := media.ToolVersion(ctx, "ffprobe")
+			return ffmpeg, ffprobe, err
+		},
+		Libraries: func(ctx context.Context) ([]system.Library, error) {
+			libs, err := catalog.ListLibraries(ctx)
+			if err != nil {
+				return nil, err
+			}
+			out := make([]system.Library, 0, len(libs))
+			for _, l := range libs {
+				out = append(out, system.Library{ID: l.ID, Name: l.Name, Path: l.Path})
+			}
+			return out, nil
+		},
+		Cards: func() (ready []string, found, tested bool) {
+			if cards == nil {
+				return nil, false, false
+			}
+			ans, ok := cards.Current()
+			if !ok {
+				return nil, false, false
+			}
+			seen := map[encode.Family]bool{}
+			for _, v := range ans.Inventory.Verdicts {
+				if !v.Available || seen[v.Family] {
+					continue
+				}
+				seen[v.Family] = true
+				ready = append(ready, hw.ProductName(v.Family))
+			}
+			return ready, len(ans.Inventory.Verdicts) > 0, true
+		},
+		Emit: bus,
+	})
+	doctor.Start(ctx)
 	// A detector that could not be built leaves the card answers nil, not a nil pointer behind the
 	// interface: the Workers page then shows no card.
 	var cardAnswer api.CardAnswer
@@ -216,11 +282,12 @@ func run(dataDir, listen string) error {
 		// context, which kills ffmpeg and lets the flow remove its staging.
 		StopJob:  func(id int64) { wk.CancelJob(id) },
 		DiskFree: fsx.FreeBytes,
+		Doctor:   doctor,
 		// Try on one file (S2-5): the same engine as a job, with its own events that answer the
 		// page rather than going to the log.
-		// Shares (stage 3 item 7): the store, validation and API are here; the root helper's client
-		// lands in the next slice, so this build records a share honestly as not connected.
-		Shares: share.NewService(share.Open(db, access), share.Unavailable{}),
+		// Shares (stage 3 item 7): the root helper's socket decides whether this computer mounts
+		// shares itself or the person does; GET /shares tells the page which.
+		Shares: shareService(share.Open(db, access), helper.SocketPath),
 		Try: func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error) {
 			// A sample is a real copy of the video (a 4K minute can be hundreds of MB), so it goes
 			// in the app's own data folder rather than the system temp, which is often a small
@@ -234,6 +301,9 @@ func run(dataDir, listen string) error {
 			return flow.Try(ctx, f, file, engineEnv(pick), scratch)
 		},
 	})
+	// A share that comes back is noticed without the person pressing anything (S3-7 §5): the loop
+	// remounts in helper mode, asks the point, and resumes the libraries waiting for it.
+	go srv.ResumeSharesLoop(ctx)
 	fmt.Fprintln(os.Stderr, "syp serving on", ln.Addr())
 
 	var runErr error
@@ -382,14 +452,16 @@ func engineEnv(pick func(flow.Want) (flow.Attempt, error)) flow.Env {
 
 // cardPicker answers a job from the detector's last finished pass: the rungs the card's own tests
 // allow (L-HW-9). Before the first pass ends it answers "not yet", so the job converts on the
-// processor and its log says why.
-func cardPicker(cards *hw.Detector) func(flow.Want) (flow.Attempt, error) {
+// processor and its log says why. A family pause.go has paused after repeated failures is passed
+// over like a card that cannot take the job; paused is pause.go's Reader, which counts an
+// unreadable pause as "not paused" and says so once in the log.
+func cardPicker(cards *hw.Detector, paused func(encode.Family) (time.Time, bool)) func(flow.Want) (flow.Attempt, error) {
 	return func(want flow.Want) (flow.Attempt, error) {
 		ans, ok := cards.Current()
 		if !ok {
 			return flow.Attempt{Reason: "the graphics card has not been tested yet"}, nil
 		}
-		return flow.PickFromAnswer(ans, want), nil
+		return flow.PickFromAnswer(ans, want, paused), nil
 	}
 }
 
@@ -448,14 +520,7 @@ func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, 
 			if err != nil {
 				return false, "workflow_missing"
 			}
-			decisions, _, err := flow.PlanFile(rev, info, flow.Env{})
-			if err != nil {
-				return false, "plan_failed"
-			}
-			if !decisions.Work() {
-				return false, "nothing_to_do"
-			}
-			return true, ""
+			return flow.DecideFile(rev, info)
 		},
 		Enqueue: func(ctx context.Context, lib library.Library, f library.File) error {
 			if lib.WorkflowID == nil {

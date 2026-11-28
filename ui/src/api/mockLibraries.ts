@@ -1,8 +1,8 @@
 // Libraries, workflows and folders for the mock. Writes change an in-memory copy, so a session behaves like the app.
-import type { FolderCheck, FolderListing, Library, LibraryDetail, LibraryInput, LibraryPatch, Preview, Share, ShareTest, Watch, WorkflowSummary } from "./types.ts";
+import type { FolderCheck, FolderListing, Library, LibraryDetail, LibraryInput, LibraryPatch, Preview, Share, ShareTest, Watch } from "./types.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, noLibrariesYet, respond, setFreshInstall } from "./mockState.ts";
-import { FOLDERS, LIBRARIES, PREVIEW, WORKFLOW_SUMMARY } from "./fixtures/libraries.ts";
+import { FOLDERS, LIBRARIES, PREVIEW } from "./fixtures/libraries.ts";
 import { WORKFLOW_ROWS } from "./fixtures/workflowRows.ts";
 import { nextScanFor } from "./schedule.ts";
 import { workersTaking } from "./mockWorkers.ts";
@@ -226,14 +226,6 @@ function shareOf(id: string, address: string, input: { username?: string; passwo
     point: `/var/lib/syp/shares/${id}`,
     since: new Date().toISOString(),
   };
-}
-
-export function getWorkflow(id: string): Promise<WorkflowSummary> {
-  return respond(() => {
-    const wf = WORKFLOW_ROWS.find((w) => w.id === id);
-    if (!wf) throw new ApiError("workflow_not_found", "That workflow doesn't exist.");
-    return { id: wf.id, name: wf.name, summary: WORKFLOW_SUMMARY[id] };
-  });
 }
 
 // The preview counts this library's own files: the workflow's share of them, so "of N" matches the library's videos.

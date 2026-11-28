@@ -20,20 +20,29 @@ type Staged struct {
 }
 
 // Stage makes a private folder next to dst and creates the output file in it, exclusively, mode 0600. Nothing
-// appears at dst until Place. The folder name is unpredictable (MkdirTemp), so another program cannot guess it.
-func Stage(dst string) (Staged, error) {
-	return StageIn(filepath.Dir(dst), dst)
+// appears at dst until Place. The folder name is unpredictable (MkdirTemp), so another program cannot guess it;
+// jobID goes into it the way StageIn describes.
+func Stage(dst string, jobID int64) (Staged, error) {
+	return StageIn(filepath.Dir(dst), dst, jobID)
 }
 
 // StageIn is Stage with the private folder made in base instead of next to dst. A try uses it so a
 // killed process leaves nothing in the original's folder.
-func StageIn(base, dst string) (Staged, error) {
+//
+// jobID is the job the folder is staged for, or 0 for a try. A job's id goes into the folder's name
+// (.<stem>.job<N>.<random>.syp-tmp), so a later attempt of that job can find and remove what a dropped
+// share stopped this one from clearing, and another job staging beside it cannot match (SweepJob).
+func StageIn(base, dst string, jobID int64) (Staged, error) {
 	dir := base
 	name := filepath.Base(dst)
 	ext := filepath.Ext(name)
 	// MkdirTemp replaces the first "*" in the pattern, so a stray "*" in the name must not take its place.
 	stem := strings.ReplaceAll(strings.TrimSuffix(name, ext), "*", "_")
-	folder, err := os.MkdirTemp(dir, "."+stem+".*.syp-tmp")
+	tag := ""
+	if jobID != 0 {
+		tag = fmt.Sprintf(".job%d", jobID)
+	}
+	folder, err := os.MkdirTemp(dir, "."+stem+tag+".*.syp-tmp")
 	if err != nil {
 		return Staged{}, fmt.Errorf("stage %s: %w", dst, err)
 	}

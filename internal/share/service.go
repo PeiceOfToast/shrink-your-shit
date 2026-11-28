@@ -26,9 +26,16 @@ const (
 	ReasonNoSuchShare    = "no_such_share"
 	ReasonMountFailed    = "mount_failed"
 	ReasonTimeout        = "timeout"
-	testMountTimeout     = 10 * time.Second
-	testUnmountTimeout   = 5 * time.Second
+	// ReasonNoHelper is this computer's own state, not the share's: there is no root helper, so the
+	// app cannot mount anything. It is its own code so the page never blames the server.
+	ReasonNoHelper     = "no_helper"
+	testMountTimeout   = 10 * time.Second
+	testUnmountTimeout = 5 * time.Second
 )
+
+// NoHelperReason is the sentence both the host mode and the Unavailable mounter use, so the page
+// and a failed mount say the same thing.
+const NoHelperReason = "This computer has no share helper, so syp can't mount shares here. Mount the share on this computer and add its folder instead."
 
 // MountError is a failed mount or unmount with a code and the sentence the page shows.
 type MountError struct {
@@ -59,13 +66,12 @@ type Mounter interface {
 	Unmount(ctx context.Context, spec Spec) error
 }
 
-// Unavailable is the mounter this build runs with until the helper client lands: a share can be
-// recorded, and it honestly says it is not connected.
+// Unavailable is the mounter a computer without the root helper runs with. It mounts nothing and
+// says why with its own code, so a share saved here is honestly not connected.
 type Unavailable struct{}
 
 func (Unavailable) Mount(context.Context, Spec) (string, error) {
-	return "", &MountError{Reason: ReasonUnreachable,
-		Message: "This build can't mount shares yet. Add the folder on this computer instead."}
+	return "", &MountError{Reason: ReasonNoHelper, Message: NoHelperReason}
 }
 
 func (Unavailable) Unmount(context.Context, Spec) error { return nil }
@@ -191,6 +197,24 @@ func (s *Service) Reconnect(ctx context.Context, id int64) (Share, error) {
 	return sh, nil
 }
 
+// EnsureMounted mounts the saved share so a library can be added on its folder, and answers the
+// share with its point. The helper leaves a share it already mounted alone and mounts one that was
+// unmounted behind its back, so this is also how a library add heals a share that dropped.
+// ErrDown means the share stayed down; the share carries the sentence why.
+func (s *Service) EnsureMounted(ctx context.Context, id int64) (Share, error) {
+	sh, err := s.store.Get(ctx, id)
+	if err != nil {
+		return Share{}, err
+	}
+	if err := s.attempt(ctx, &sh); err != nil {
+		return Share{}, err
+	}
+	if !sh.Connected {
+		return sh, ErrDown
+	}
+	return sh, nil
+}
+
 // attempt mounts the saved share and records the result. A mount failure is the share's state,
 // not the caller's error; a store failure is a real error.
 func (s *Service) attempt(ctx context.Context, sh *Share) error {
@@ -260,43 +284,74 @@ func prepare(in Input) (prepared, error) {
 		return prepared{}, err
 	}
 	p := prepared{address: addr, guest: in.Guest}
-	if addr.Type == NFS {
-		if in.Password != "" || in.Username != "" || in.Domain != "" || in.Guest {
-			return prepared{}, &InvalidError{Code: "invalid_request", Field: "password",
-				Message: "An NFS share takes no username or password."}
-		}
-		return p, nil
-	}
 	// The username is kept as typed: a form with no domain field can still say DOMAIN\user, and
 	// the page shows it back. The mount splits the two.
 	p.username = strings.TrimSpace(in.Username)
 	p.domain = strings.TrimSpace(in.Domain)
-	if p.username != "" && !validUser(p.username) {
-		return prepared{}, &InvalidError{Code: "invalid_request", Field: "username", Message: "That username can't be used."}
+	if err := CheckSignIn(addr.Type, p.username, p.domain, in.Guest, in.Password); err != nil {
+		return prepared{}, err
 	}
-	if i := strings.IndexByte(p.username, '\\'); i >= 0 {
-		if !validDomain(p.username[:i]) || !validUser(p.username[i+1:]) {
-			return prepared{}, &InvalidError{Code: "invalid_request", Field: "username", Message: "That username can't be used."}
+	if in.Password != "" {
+		p.password = []byte(in.Password)
+	}
+	return p, nil
+}
+
+// CheckSignIn checks the sign-in a mount may carry. It is the form's rules and the root helper's
+// together, so a request that reaches /bin/mount has passed the same checks whichever way it came.
+// The username may still say DOMAIN\user; splitUser separates the two for the mount.
+func CheckSignIn(t Type, username, domain string, guest bool, password string) error {
+	if t == NFS {
+		if password != "" || username != "" || domain != "" || guest {
+			return &InvalidError{Code: "invalid_request", Field: "password",
+				Message: "An NFS share takes no username or password."}
+		}
+		return nil
+	}
+	if username != "" {
+		if !validUser(username) {
+			return &InvalidError{Code: "invalid_request", Field: "username", Message: "That username can't be used."}
+		}
+		if i := strings.IndexByte(username, '\\'); i >= 0 {
+			if !validDomain(username[:i]) || !validUser(username[i+1:]) {
+				return &InvalidError{Code: "invalid_request", Field: "username", Message: "That username can't be used."}
+			}
 		}
 	}
-	if p.domain != "" && !validDomain(p.domain) {
-		return prepared{}, &InvalidError{Code: "invalid_request", Field: "domain", Message: "That domain can't be used."}
+	if domain != "" && !validDomain(domain) {
+		return &InvalidError{Code: "invalid_request", Field: "domain", Message: "That domain can't be used."}
 	}
-	if in.Guest {
-		if in.Password != "" {
-			return prepared{}, &InvalidError{Code: "invalid_request", Field: "password", Message: "A guest share takes no password."}
+	if guest {
+		if password != "" {
+			return &InvalidError{Code: "invalid_request", Field: "password", Message: "A guest share takes no password."}
 		}
-		if p.username != "" {
-			return prepared{}, &InvalidError{Code: "invalid_request", Field: "username", Message: "A guest share takes no username."}
+		if username != "" {
+			return &InvalidError{Code: "invalid_request", Field: "username", Message: "A guest share takes no username."}
 		}
-		return p, nil
+		return nil
 	}
-	if in.Password == "" {
-		return prepared{}, &InvalidError{Code: "missing_password", Field: "password",
+	if password == "" {
+		return &InvalidError{Code: "missing_password", Field: "password",
 			Message: "Type the share's password, or tick Guest."}
 	}
-	p.password = []byte(in.Password)
-	return p, nil
+	// The password becomes one line of the credentials file, so a newline would start another
+	// line there, and the file is small by design.
+	if !validPassword(password) {
+		return &InvalidError{Code: "invalid_request", Field: "password", Message: "That password can't be used."}
+	}
+	return nil
+}
+
+func validPassword(password string) bool {
+	if len(password) > 4096 {
+		return false
+	}
+	for _, r := range password {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // splitUser separates DOMAIN\user, which a form without a domain field may type, for the mount.

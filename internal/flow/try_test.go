@@ -34,7 +34,7 @@ type trySafety struct {
 	gotSrc   media.Info
 }
 
-func (f *trySafety) Stage(base, dst string) (safety.Staged, error) {
+func (f *trySafety) Stage(base, dst string, _ int64) (safety.Staged, error) {
 	dir := base
 	if dir == "" {
 		dir = filepath.Dir(dst)

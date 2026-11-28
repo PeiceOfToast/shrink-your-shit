@@ -144,6 +144,14 @@ type Library struct {
 	Paused     bool
 	NextScanAt *time.Time
 	LastScan   *ScanSummary
+	// SharePoint is the share's mount point, "" for a folder on this computer and for a share
+	// nothing was mounted from yet; ShareAddress is the share's normalised address for the log.
+	// SharePaused is the share pause, separate from the person's Paused; ShareDownAt is when the
+	// share dropped, kept while paused (S3-7 slice 5).
+	SharePoint   string
+	ShareAddress string
+	SharePaused  bool
+	ShareDownAt  *time.Time
 }
 
 // ScanSummary is what the last scan found; it is stored as the library's last_scan JSON and shown
@@ -175,8 +183,11 @@ type File struct {
 // NewLibrary is what Add takes. WorkflowID is nil for a library with no workflow yet; the HTTP
 // layer does not send one on Add, Update sets it later.
 type NewLibrary struct {
-	Name       string
-	Path       string
+	Name string
+	Path string
+	// ShareID is the share this library lives on (S3-7), nil for a folder on this computer. The
+	// path is then the helper's mount point plus the address's subfolder.
+	ShareID    *int64
 	WorkflowID *int64
 	Watch      Watch
 }
@@ -197,6 +208,8 @@ type Catalog struct {
 	db *store.DB
 	// Now is the clock; tests set it. Nil means time.Now.
 	Now func() time.Time
+	// Bus receives share.down and share.up (S3-7 slice 5). Nil sends none.
+	Bus Emitter
 }
 
 // NewCatalog returns a Catalog on db.
@@ -214,6 +227,7 @@ func (c *Catalog) clock() time.Time {
 type PreparedLibrary struct {
 	Name       string
 	Path       string
+	ShareID    *int64
 	WorkflowID *int64
 	Watch      Watch
 	NextScanAt time.Time
@@ -238,7 +252,7 @@ func (c *Catalog) PrepareLibrary(ctx context.Context, in NewLibrary) (PreparedLi
 		return PreparedLibrary{}, err
 	}
 	return PreparedLibrary{
-		Name: name, Path: path, WorkflowID: in.WorkflowID, Watch: watch,
+		Name: name, Path: path, ShareID: in.ShareID, WorkflowID: in.WorkflowID, Watch: watch,
 		// Due at once: the caller starts its first scan (page 09 Add).
 		NextScanAt: c.clock().UTC().Truncate(time.Millisecond),
 	}, nil
@@ -248,8 +262,8 @@ func (c *Catalog) PrepareLibrary(ctx context.Context, in NewLibrary) (PreparedLi
 // the same all-or-nothing call as the account and the workflow.
 func (c *Catalog) AddLibraryTx(ctx context.Context, tx *sql.Tx, p PreparedLibrary) (int64, error) {
 	res, err := tx.ExecContext(ctx,
-		`INSERT INTO libraries(name, path, workflow_id, watch, paused, next_scan_at) VALUES(?, ?, ?, ?, 0, ?)`,
-		p.Name, p.Path, p.WorkflowID, string(p.Watch), p.NextScanAt.UnixMilli())
+		`INSERT INTO libraries(name, path, share_id, workflow_id, watch, paused, next_scan_at) VALUES(?, ?, ?, ?, ?, 0, ?)`,
+		p.Name, p.Path, p.ShareID, p.WorkflowID, string(p.Watch), p.NextScanAt.UnixMilli())
 	if err != nil {
 		return 0, fmt.Errorf("add the library %s: %w", p.Path, err)
 	}
@@ -277,7 +291,7 @@ func (c *Catalog) AddLibrary(ctx context.Context, in NewLibrary) (Library, error
 
 // GetLibrary reads one library.
 func (c *Catalog) GetLibrary(ctx context.Context, id int64) (Library, error) {
-	row := c.db.Read().QueryRowContext(ctx, librarySelect+` WHERE id = ?`, id)
+	row := c.db.Read().QueryRowContext(ctx, librarySelect+` WHERE l.id = ?`, id)
 	lib, err := scanLibrary(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Library{}, fmt.Errorf("%w: %d", ErrNotFound, id)
@@ -287,7 +301,7 @@ func (c *Catalog) GetLibrary(ctx context.Context, id int64) (Library, error) {
 
 // ListLibraries is every library, oldest first.
 func (c *Catalog) ListLibraries(ctx context.Context) ([]Library, error) {
-	rows, err := c.db.Read().QueryContext(ctx, librarySelect+` ORDER BY id`)
+	rows, err := c.db.Read().QueryContext(ctx, librarySelect+` ORDER BY l.id`)
 	if err != nil {
 		return nil, fmt.Errorf("list libraries: %w", err)
 	}
@@ -424,7 +438,7 @@ func (c *Catalog) DeleteLibraryWith(ctx context.Context, id int64, before func(t
 // due (their next_scan_at is NULL).
 func (c *Catalog) DueLibraries(ctx context.Context, now time.Time) ([]Library, error) {
 	rows, err := c.db.Read().QueryContext(ctx,
-		librarySelect+` WHERE paused = 0 AND next_scan_at IS NOT NULL AND next_scan_at <= ? ORDER BY next_scan_at`,
+		librarySelect+` WHERE l.paused = 0 AND l.next_scan_at IS NOT NULL AND l.next_scan_at <= ? ORDER BY l.next_scan_at`,
 		now.UTC().UnixMilli())
 	if err != nil {
 		return nil, fmt.Errorf("read the libraries due now: %w", err)
@@ -599,7 +613,9 @@ func (c *Catalog) arm(lib Library, now time.Time) *time.Time {
 	return &next
 }
 
-const librarySelect = `SELECT id, name, path, share_id, workflow_id, watch, paused, next_scan_at, last_scan FROM libraries`
+const librarySelect = `SELECT l.id, l.name, l.path, l.share_id, l.workflow_id, l.watch, l.paused,
+	l.next_scan_at, l.last_scan, l.share_paused, l.share_down_at, COALESCE(s.point, ''), COALESCE(s.address, '')
+	FROM libraries l LEFT JOIN shares s ON s.id = l.share_id`
 
 const fileSelect = `SELECT id, library_id, rel_path, size, mtime, file_id, probe, state, skip_reason, last_job_id FROM files`
 
@@ -609,17 +625,25 @@ type scanner interface {
 
 func scanLibrary(row scanner) (Library, error) {
 	var (
-		lib     Library
-		watch   string
-		paused  int
-		next    sql.NullInt64
-		lastRaw sql.NullString
+		lib        Library
+		watch      string
+		paused     int
+		next       sql.NullInt64
+		lastRaw    sql.NullString
+		sharePause int
+		downAt     sql.NullInt64
 	)
-	if err := row.Scan(&lib.ID, &lib.Name, &lib.Path, &lib.ShareID, &lib.WorkflowID, &watch, &paused, &next, &lastRaw); err != nil {
+	if err := row.Scan(&lib.ID, &lib.Name, &lib.Path, &lib.ShareID, &lib.WorkflowID, &watch, &paused, &next,
+		&lastRaw, &sharePause, &downAt, &lib.SharePoint, &lib.ShareAddress); err != nil {
 		return Library{}, err
 	}
 	lib.Watch = Watch(watch)
 	lib.Paused = paused != 0
+	lib.SharePaused = sharePause != 0
+	if downAt.Valid {
+		t := time.UnixMilli(downAt.Int64).UTC()
+		lib.ShareDownAt = &t
+	}
 	if next.Valid {
 		t := time.UnixMilli(next.Int64).UTC()
 		lib.NextScanAt = &t
