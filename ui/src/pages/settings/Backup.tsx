@@ -57,9 +57,15 @@ export function Backup() {
       (e: unknown) => setErr(errText(e)),
     );
   };
-  const pickBackup = (id: string) => run(api.previewBackup({ backupId: id }).then(setPreview));
+  // A new pick clears the last "Restored." line, so a refused pick does not leave it up (qa2-967 finding 2).
+  const pickBackup = (id: string) => {
+    setRestored(null);
+    run(api.previewBackup({ backupId: id }).then(setPreview));
+  };
   const pickFile = (f: File | undefined) => {
-    if (f) run(api.previewBackup({ file: f }).then(setPreview));
+    if (!f) return;
+    setRestored(null);
+    run(api.previewBackup({ file: f }).then(setPreview));
   };
   const apply = () => {
     if (!preview) return;

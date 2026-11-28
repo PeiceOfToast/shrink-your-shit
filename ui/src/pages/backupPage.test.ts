@@ -47,3 +47,10 @@ test("a refused restore closes the dialog, and a new restore clears the last 'Re
   assert.match(page, /const apply = \(\) => \{\s*\n\s*if \(!preview\) return;\s*\n\s*setRestored\(null\);/);
   assert.match(page, /\(e: unknown\) => \{\s*\n\s*setPreview\(null\);\s*\n\s*throw e;/);
 });
+
+// A new pick clears the last restore line, so a refused pick does not leave "Restored." up (qa2-967 finding 2).
+test("a new pick clears the last restore line, from a kept backup or a file", () => {
+  const page = src("./settings/Backup.tsx");
+  assert.match(page, /const pickBackup = \(id: string\) => \{\s*\n\s*setRestored\(null\);/);
+  assert.match(page, /const pickFile = \(f: File \| undefined\) => \{\s*\n\s*if \(!f\) return;\s*\n\s*setRestored\(null\);/);
+});
