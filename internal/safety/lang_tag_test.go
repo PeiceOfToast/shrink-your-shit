@@ -53,11 +53,13 @@ func TestUntaggedAudioStillRefusesAPlannedLanguage(t *testing.T) {
 }
 
 // Channels pair per language: the eng track must have the eng channel count, whatever the track order.
-// (a) the output matches the plan, in the plan's order: accepted.
+// The output's tracks are in the opposite order to the plan, so only pairing by language passes (a) and fails (b):
+// pairing by position would refuse (a) and accept (b).
+// (a) the output matches the plan per language: accepted.
 func TestChannelsPairPerLanguageAccepted(t *testing.T) {
 	out := media.Info{
 		Video: []media.VideoTrack{{Codec: "h264"}},
-		Audio: []media.AudioTrack{{Codec: "aac", Language: "eng", Channels: 6}, {Codec: "aac", Language: "jpn", Channels: 2}},
+		Audio: []media.AudioTrack{{Codec: "aac", Language: "jpn", Channels: 2}, {Codec: "aac", Language: "eng", Channels: 6}},
 	}
 	want := Want{Audio: []WantedAudio{{Language: "eng", Channels: 6}, {Language: "jpn", Channels: 2}}}
 	if v := checkStreams(out, want); v != nil {
@@ -69,7 +71,7 @@ func TestChannelsPairPerLanguageAccepted(t *testing.T) {
 func TestChannelsPairPerLanguageRefusesASwap(t *testing.T) {
 	out := media.Info{
 		Video: []media.VideoTrack{{Codec: "h264"}},
-		Audio: []media.AudioTrack{{Codec: "aac", Language: "eng", Channels: 2}, {Codec: "aac", Language: "jpn", Channels: 6}},
+		Audio: []media.AudioTrack{{Codec: "aac", Language: "jpn", Channels: 6}, {Codec: "aac", Language: "eng", Channels: 2}},
 	}
 	want := Want{Audio: []WantedAudio{{Language: "eng", Channels: 6}, {Language: "jpn", Channels: 2}}}
 	v := checkStreams(out, want)
