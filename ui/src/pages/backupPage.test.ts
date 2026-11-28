@@ -20,3 +20,11 @@ test("every backup reason has its words, and manual is one of them", () => {
   const page = src("./settings/Backup.tsx");
   for (const r of ["manual", "before_update", "before_migration", "before_import", "before_restore"]) assert.match(page, new RegExp(`${r}: "`));
 });
+
+// A downloaded backup is the server's file (<id>.db), and the picker takes that file back (it was .zip and .json).
+test("the download is named as the server names it, and the picker takes a .db backup back", () => {
+  const page = src("./settings/Backup.tsx");
+  assert.match(page, /onClick=\{\(\) => download\(b\.id, `\$\{b\.id\}\.db`\)\}/);
+  assert.match(page, /accept=".db"/);
+});
+
