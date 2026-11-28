@@ -71,12 +71,14 @@ export function FlowEditor({ id }: { id: string }) {
   const loaded = useApi<Loaded>(async () => {
     const [rows, defs] = await Promise.all([api.listWorkflows(), api.getStepDefinitions()]);
     const row = rows.find((r) => r.id === id);
-    const name = row?.name ?? "New workflow";
+    let name = row?.name ?? "New workflow";
     const usedBy = row?.usedBy.map((u) => u.name) ?? [];
     if (id === NEW) {
       const g = await api.getGuideAnswers(NEW);
-      const extra = starter ? (await api.getStarter(starter)).answers : {};
-      const p = await api.guidePreview({ ...g.answers, ...extra });
+      // A new workflow started from a starter takes the starter's name, not the default.
+      const detail = starter ? await api.getStarter(starter) : null;
+      if (detail && !row) name = detail.name;
+      const p = await api.guidePreview({ ...g.answers, ...(detail?.answers ?? {}) });
       return { flow: { ...p.flow, name }, rev: 0, name, usedBy, defs };
     }
     const f = await api.getFlow(id);
@@ -106,6 +108,8 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
   // The draft this page made, if it made one: a refused publish keeps the address bar on it.
   const madeRef = useRef<string | null>(null);
   const [tryOpen, setTryOpen] = useState(false);
+  // After Publish the page stays here and says what happens next; it does not jump to the list.
+  const [published, setPublished] = useState(false);
   const seq = useRef(0);
   const isNew = draftId === NEW;
 
@@ -181,7 +185,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
         setDraftId(id);
         setRev(created);
       });
-      navigate("/workflows");
+      setPublished(true);
     } catch (e) {
       setErr(toErr(e));
       // A refused publish of a draft made here: the address bar moves to that draft, so a reload opens it.
@@ -419,6 +423,11 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
       )}
       {err && <p className="bad" role="alert">{err.message}</p>}
 
+      {published && (
+        <p className="hint" role="status">
+          Published. Files in {initial.usedBy.length > 0 ? initial.usedBy.join(", ") : "your libraries"} are looked at again at the next scan; Scan again on Libraries does it now.
+        </p>
+      )}
       <details className="wf-settings">
         <summary>
           <Icon name="settings" /> Flow settings
