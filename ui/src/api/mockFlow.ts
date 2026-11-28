@@ -494,18 +494,8 @@ export function getStepDefinitions(): Promise<StepDefinition[]> {
   return Promise.resolve(STEP_DEFINITIONS);
 }
 
-// Whether a worker on this computer has a graphics card the flow can use. This computer has none (#938), and the guide
-// says so as the server does: the chip is greyed with "No worker has a graphics card." A test sets it.
-let graphicsCard = false;
-export function setGraphicsCard(on: boolean): void {
-  graphicsCard = on;
-}
-
 export function getGuide(): Promise<GuideDoc> {
-  return respond(() => ({
-    ...GUIDE,
-    chips: GUIDE.chips.map((c) => (c.id === "use_gpu" && !graphicsCard ? { ...c, available: false, why: "No worker has a graphics card." } : c)),
-  }));
+  return respond(() => GUIDE);
 }
 
 // Opening the guided page: the saved answers (or the defaults for a new one), whether the guide still fits,
