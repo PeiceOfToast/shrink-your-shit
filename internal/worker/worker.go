@@ -73,6 +73,15 @@ type Config struct {
 	// A slot outside the hours waits for its next wake or its next look; a job already running always
 	// finishes.
 	MayClaim func() bool
+	// SharePause marks a library's share down when a job hit a dropped share (S3-7): the job waits
+	// for the share instead of failing, and the library stays paused until it is back. nil means no
+	// share libraries.
+	SharePause SharePause
+}
+
+// SharePause is the library's share pause as the worker uses it. *library.Catalog has this shape.
+type SharePause interface {
+	MarkShareDown(ctx context.Context, libraryID int64) (time.Time, error)
 }
 
 // Worker runs jobs from a Source. Each of Slots slots claims and runs its own job, so the files at once run in
@@ -261,6 +270,12 @@ func (w *Worker) execute(ctx context.Context, work Work) {
 		why := res.Reason
 		if stopping {
 			why = "shutdown"
+		} else if why == flow.ReasonShareDropped && w.cfg.SharePause != nil {
+			// The library's share is the reason the job waits: say so on the library (its status
+			// and the log), then put the job back to waiting. Not a try, and no original touched.
+			if _, err := w.cfg.SharePause.MarkShareDown(wctx, j.LibraryID); err != nil {
+				w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "share.mark_failed", err.Error())
+			}
 		}
 		if why == "" {
 			why = "requeued"

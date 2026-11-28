@@ -311,6 +311,7 @@ func TestContractKindMapsTheLifecycle(t *testing.T) {
 		events.KindDone: "job.done", events.KindSkipped: "job.done", events.KindFailed: "job.failed",
 		events.KindScanStart: "scan.start", events.KindScanEnd: "scan.end",
 		events.KindLibraryChanged: "library.changed",
+		events.KindShareDown:      "library.changed", events.KindShareUp: "library.changed",
 		// A worker's encoder test reports as probe (page 10); a file probe is filtered out by the stream.
 		events.KindProbe: "probe",
 	}

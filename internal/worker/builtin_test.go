@@ -17,6 +17,7 @@ import (
 	_ "github.com/PeiceOfToast/shrink-your-shit/internal/flow/steps"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	_ "github.com/PeiceOfToast/shrink-your-shit/internal/share" // registers migration 16 (the shares table the library query joins)
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
 
