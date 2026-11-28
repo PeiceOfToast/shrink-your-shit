@@ -38,6 +38,8 @@ func TestPauseFinishLetsTheRunningFileEndAndClaimsNothingNew(t *testing.T) {
 
 	src.push(job(1))
 	<-started
+	// Empty polls before the push also count as claims, so the baseline is taken at the pause, not assumed to be 1.
+	_, _, _, claimsAtPause := src.snapshot()
 	if err := w.Pause(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
@@ -56,8 +58,8 @@ func TestPauseFinishLetsTheRunningFileEndAndClaimsNothingNew(t *testing.T) {
 	if f[0].Verdict != jobs.VerdictDone || len(requeued) != 0 || len(cancelled) != 0 {
 		t.Errorf("result %+v, requeued %v, cancelled %v; want the running file done and nothing else", f[0], requeued, cancelled)
 	}
-	if claims != 1 {
-		t.Errorf("claims = %d, want 1: the paused worker takes no new file", claims)
+	if claims != claimsAtPause {
+		t.Errorf("claims = %d, want %d (no claim after the pause): the paused worker takes no new file", claims, claimsAtPause)
 	}
 	if st := w.Status(); st.Finishing != 0 {
 		t.Errorf("finishing = %d after the file ended", st.Finishing)
