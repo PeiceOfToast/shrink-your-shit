@@ -722,3 +722,30 @@ for (const [name, call, status, code, message] of backupRefusals) {
   });
 }
 
+
+// The server's answers for a restore that conflicts or fails (backups_restore.go), shown as they are written.
+test("a restore that conflicts shows the server's sentence", async () => {
+  stub(409, JSON.stringify({ error: { code: "restore_conflict", message: "A library in the backup uses a folder that another library already has. Nothing was restored." } }));
+  await assert.rejects(applyBackup("pv-1"), (e: unknown) => e instanceof ApiError && e.code === "restore_conflict" && e.message.startsWith("A library in the backup uses a folder"));
+});
+
+test("a restore that fails shows the server's sentence, with the safety backup's id", async () => {
+  stub(500, JSON.stringify({ error: { code: "restore_failed", message: "The restore failed and nothing was changed. The backup made just before it is bk-safe." } }));
+  await assert.rejects(applyBackup("pv-1"), (e: unknown) => e instanceof ApiError && e.code === "restore_failed" && e.message.endsWith("bk-safe."));
+});
+
+// requestForm on a 200 whose body is not JSON does not throw (the parse guard); removing the guard fails this.
+test("previewing a file whose 200 answer is not JSON does not throw", async () => {
+  stub(200, "not json at all", "text/plain");
+  const out = await previewBackup({ file: new File(["db"], "x.db") });
+  assert.equal(out, null);
+});
+
+// A body that breaks off mid-read is unreachable, as request and requestForm map it.
+test("a download whose body breaks off mid-read is unreachable", async () => {
+  globalThis.fetch = (async () => {
+    const body = new ReadableStream({ start(c) { c.error(new Error("connection reset")); } });
+    return new Response(body, { status: 200 });
+  }) as typeof fetch;
+  await assert.rejects(downloadBackup("bk-1"), (e: unknown) => e instanceof ApiError && e.code === "unreachable" && e.message === "Can't reach the server.");
+});

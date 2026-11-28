@@ -40,3 +40,10 @@ test("the download is named as the server names it, and the picker takes a .db b
   assert.match(page, /accept=".db"/);
 });
 
+
+// A restore refused on the server closes the dialog (so the sentence is readable), and a new restore clears the last one.
+test("a refused restore closes the dialog, and a new restore clears the last 'Restored' line", () => {
+  const page = src("./settings/Backup.tsx");
+  assert.match(page, /const apply = \(\) => \{\s*\n\s*if \(!preview\) return;\s*\n\s*setRestored\(null\);/);
+  assert.match(page, /\(e: unknown\) => \{\s*\n\s*setPreview\(null\);\s*\n\s*throw e;/);
+});

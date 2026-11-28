@@ -63,11 +63,19 @@ export function Backup() {
   };
   const apply = () => {
     if (!preview) return;
-    run(api.applyBackup(preview.previewId).then((r) => {
-      setPreview(null);
-      setRestored(r);
-      s.reload();
-    }));
+    setRestored(null);
+    // A refused restore closes the dialog, so the server's sentence is readable on the page (the alert sat behind it).
+    run(api.applyBackup(preview.previewId).then(
+      (r) => {
+        setPreview(null);
+        setRestored(r);
+        s.reload();
+      },
+      (e: unknown) => {
+        setPreview(null);
+        throw e;
+      },
+    ));
   };
 
   if (!s.data) return <><h2 className="set-title">Backup</h2><LoadState s={s} /></>;
