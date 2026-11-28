@@ -222,9 +222,9 @@ export function Dashboard() {
           </div>
 
           {o.libraries.length === 0 ? (
-            // First run (no libraries): page 08 leads with this card; the other cards have nothing to show yet.
+            // No libraries yet: the one card, and its button goes to Libraries > Add. The other cards have nothing to show yet.
             <section className="card wide">
-              <h2>Add a library to start</h2>
+              <h2>Add your first library</h2>
               <p>
                 <Link className="btn primary" to="/libraries?add=1">
                   Add library
