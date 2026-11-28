@@ -83,8 +83,26 @@ func DefaultAnswers() Answers {
 	}
 }
 
-// Guide is the guided page's table as the API serves it.
-func Guide() GuideDoc {
+// Guide is the guided page's table as the API serves it, with a graphics card available.
+func Guide() GuideDoc { return GuideFor(true) }
+
+// GuideFor is the guided page's table when gpu says whether any worker has a graphics card that can convert. Without
+// one, the graphics-card chip is greyed with the reason.
+func GuideFor(gpu bool) GuideDoc {
+	doc := guideTable()
+	if gpu {
+		return doc
+	}
+	for i := range doc.Chips {
+		if doc.Chips[i].ID == "use_gpu" {
+			doc.Chips[i].Available = false
+			doc.Chips[i].Why = "No worker has a graphics card that can convert."
+		}
+	}
+	return doc
+}
+
+func guideTable() GuideDoc {
 	return GuideDoc{
 		Chips: []GuideChip{
 			{ID: "shrink_hevc", Label: "Shrink to HEVC", On: Answers{"format": "hevc"}, Off: Answers{"format": "h264"}, Available: true},
