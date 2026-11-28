@@ -1,13 +1,9 @@
 // Real client, workflows group (contract section 1): the list, create, the editor's draft, publish,
 // the check, the revisions and restore, duplicate and delete, the guided builder's answers and
-// preview, trying the flow on one file, and the bitrate ladder. Export and import are not built
-// and say so with a not-yet the page shows.
+// preview, trying the flow on one file, the bitrate ladder, and export and import of a workflow file.
 import type * as mock from "../mock.ts";
-import { request, type Out } from "../http.ts";
-import { ApiError } from "../errors.ts";
+import { request, requestRaw, type Out } from "../http.ts";
 
-// The page shows this message as it is: the call has no server route yet.
-const notYet = (message: string): Promise<never> => Promise.reject(new ApiError("not_yet", message));
 
 export const listWorkflows: typeof mock.listWorkflows = () => request<Out<typeof mock.listWorkflows>>("GET", "/workflows");
 export const duplicateWorkflow: typeof mock.duplicateWorkflow = (id) =>
@@ -45,6 +41,8 @@ export const tryFlow: typeof mock.tryFlow = (flow, file, signal) =>
 // the engine alike.
 export const getBitrateLadder: typeof mock.getBitrateLadder = () =>
   request<Out<typeof mock.getBitrateLadder>>("GET", "/bitrate-ladder");
-// Out of scope for S2-3 (the brief says so): export and import.
-export const exportWorkflow: typeof mock.exportWorkflow = () => notYet("Exporting a workflow is not built yet.");
-export const importWorkflow: typeof mock.importWorkflow = () => notYet("Importing a workflow is not built yet.");
+// The published revision as a file (GET), and a file made into a new draft (POST, the file's own bytes).
+export const exportWorkflow: typeof mock.exportWorkflow = (id) =>
+  request<Out<typeof mock.exportWorkflow>>("GET", `/workflows/${encodeURIComponent(id)}/export`);
+export const importWorkflow: typeof mock.importWorkflow = (text) =>
+  requestRaw<Out<typeof mock.importWorkflow>>("POST", "/workflows/import", text);

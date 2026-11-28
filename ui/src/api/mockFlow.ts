@@ -468,6 +468,11 @@ function starterFlow(name: string): Flow {
   };
 }
 
+// The flow the library runs: the revision set on publish. Undefined for a workflow nobody published.
+export function publishedFlowOf(id: string): Flow | undefined {
+  return docFor(id).published;
+}
+
 function docFor(id: string): Doc {
   const hit = DOCS.get(id);
   if (hit) return hit;
