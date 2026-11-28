@@ -34,3 +34,14 @@ test("save as a draft creates the new workflow with the starter's description", 
   assert.match(page.slice(at, at + 400), /api\.createDraft\(\{ name: initial\.name, description: initial\.description, answers \}\)/);
 });
 
+// Save and use it publishes the page's name and line: the preview's flow carries neither (review2-969).
+test("publishing keeps the page's name and line, not the preview's empty ones", () => {
+  const page = src("./Guided.tsx");
+  assert.match(page, /flow: \{ \.\.\.fresh\.flow, name: initial\.name, description: initial\.description \}/);
+});
+
+// Try on one file focuses its field, so the head's button leads there (review2-969 M2).
+test("the head's Try button focuses the file field", () => {
+  assert.match(src("./Guided.tsx"), /tryInput\.current\?\.focus\(\);/);
+});
+
