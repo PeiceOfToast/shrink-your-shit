@@ -326,10 +326,10 @@ func (VideoStep) Validate(s flow.Settings, vc flow.ValidateContext) flow.Check {
 }
 
 // videoSummary is the closed card's line in page 07's words: the format, the quality and the
-// graphics card, or the bitrate when Advanced sets one (then it names the bitrate's number, not the
-// quality). It names a number only where the run uses that one number for every file: Custom's typed
-// average, or a recommended level with the picture size set. With the size left alone it states the
-// rule instead (#947).
+// graphics card, or the bitrate when Advanced sets one (then it names the bitrate, not the quality). A
+// number appears only where the person typed one — Custom's average, variable or constant; a
+// recommended level states the rule instead, because the plan takes each file's number from its own
+// resolution, raised for HDR and 48 fps+, and never above the source (#947).
 func videoSummary(set VideoSettings) string {
 	name := codecName(encode.Codec(set.Format))
 	if set.RateControl == nil {
@@ -347,37 +347,16 @@ func videoSummary(set VideoSettings) string {
 	if level == "" {
 		level = "medium"
 	}
-	if mbps, fixed := summaryMbps(set, level); fixed {
-		return fmt.Sprintf("%s · %s bitrate about %s Mb/s", name, rate, strconv.FormatFloat(mbps, 'f', -1, 64))
-	}
 	if level != "custom" {
-		// Low, Medium and High with no picture size set: the plan takes each file's number from its own
-		// ladder row (and raises it for HDR and 48 fps+), so one number here would be false for most files.
+		// Low, Medium and High are the ladder: no one number is true for every file, not even with a
+		// picture size set, since an HDR or faster source is raised.
 		return fmt.Sprintf("%s · %s bitrate, set by each file's resolution", name, rate)
 	}
-	// Custom with no average typed yet: the check reports it missing rather than naming a number.
-	return name + " · " + rate + " bitrate"
-}
-
-// summaryMbps is the one number the closed card may name, in the words the editor's mock uses: Custom's
-// typed average (the same for every file), or a recommended level's number for a picture size that is
-// set. A size left alone, or a Custom box (which the source is fitted into, so its height follows the
-// file), has no single number; neither has a Custom average not typed yet.
-func summaryMbps(set VideoSettings, level string) (float64, bool) {
-	if level == "custom" {
-		if set.AvgMbps == nil {
-			return 0, false
-		}
-		return *set.AvgMbps, true
+	if set.AvgMbps == nil {
+		// Custom with no average typed yet: the check reports it missing rather than naming a number.
+		return name + " · " + rate + " bitrate"
 	}
-	if set.Size == nil {
-		return 0, false
-	}
-	row, ok := flow.Ladder().ResolutionRow[*set.Size]
-	if !ok {
-		return 0, false
-	}
-	return flow.Ladder().LevelFor(set.Format, row, level)
+	return fmt.Sprintf("%s · %s bitrate about %s Mb/s", name, rate, strconv.FormatFloat(*set.AvgMbps, 'f', -1, 64))
 }
 
 // tagDisabled is the greying the settings mean on their own, whatever the server: a bitrate

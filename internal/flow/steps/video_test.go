@@ -409,8 +409,8 @@ func TestVideoNotYet(t *testing.T) {
 	if !disabled {
 		t.Errorf("disabled = %+v, want the Quality slider greyed", check.Disabled)
 	}
-	// The card's line names the bitrate's number, not the quality: High at 1080p is the ladder's 5.4 Mb/s.
-	if want := "HEVC · variable bitrate about 5.4 Mb/s"; check.Summary != want || strings.Contains(check.Summary, "quality") {
+	// The card's line states the bitrate's rule, not the quality: a recommended level reads from each file.
+	if want := "HEVC · variable bitrate, set by each file's resolution"; check.Summary != want || strings.Contains(check.Summary, "quality") {
 		t.Errorf("summary = %q, want %q", check.Summary, want)
 	}
 
@@ -424,52 +424,50 @@ func TestVideoNotYet(t *testing.T) {
 	}
 }
 
-// TestVideoSummaryNamesTheBitrate: the closed card names a number only where the run uses that one number
-// for every file — Custom's typed average (whatever the size), or a recommended level at a picture size that
-// is set — and with the size left alone it states the rule instead, because the plan takes each file's row
-// from its own resolution. The words are the editor's mock's (#947).
+// TestVideoSummaryNamesTheBitrate: the closed card names a number only where the person typed one — Custom's
+// average, variable or constant — and every recommended (ladder) level states the rule instead, because the
+// plan takes each file's number from its own resolution. A picture size does not change that: an HDR or 48 fps+
+// source is raised above the row's number (#947). The words are the editor's mock's.
 func TestVideoSummaryNamesTheBitrate(t *testing.T) {
-	fixed := videoSettings("hevc", 3)
-	fixed.RateControl = ptr("vbr")
-	fixed.BitrateLevel = "high"
-	fixed.Size = ptr("1080")
-	bigger := fixed
-	bigger.BitrateLevel = "medium"
-	bigger.Size = ptr("2160")
-	cbr := fixed
-	cbr.RateControl = ptr("cbr")
-	cbr.BitrateLevel = "low"
-	custom := fixed
-	custom.BitrateLevel = "custom"
-	custom.AvgMbps = ptr(3.6)
-	customCbr := custom
-	customCbr.RateControl = ptr("cbr")
-	untyped := custom
-	untyped.AvgMbps = nil
-	noSize := fixed
+	named := videoSettings("hevc", 3)
+	named.RateControl = ptr("vbr")
+	named.BitrateLevel = "high"
+	named.Size = ptr("1080")
+	namedCbr := named
+	namedCbr.RateControl = ptr("cbr")
+	namedCbr.BitrateLevel = "low"
+	noSize := named
 	noSize.BitrateLevel = "medium"
 	noSize.Size = nil
 	noSizeCbr := noSize
 	noSizeCbr.RateControl = ptr("cbr")
-	box := videoSettings("hevc", 3)
-	box.RateControl = ptr("vbr")
+	box := noSize
 	box.Size = ptr("custom")
 	box.Width = ptr(1920)
 	box.Height = ptr(1080)
+	custom := named
+	custom.BitrateLevel = "custom"
+	custom.AvgMbps = ptr(3.6)
+	customCbr := custom
+	customCbr.RateControl = ptr("cbr")
+	customSize := custom
+	customSize.Size = ptr("2160")
+	untyped := custom
+	untyped.AvgMbps = nil
 	cases := []struct {
 		name     string
 		set      VideoSettings
 		want     string
 		noNumber bool
 	}{
-		{"variable, a set size names that row's number", fixed, "HEVC · variable bitrate about 5.4 Mb/s", false},
-		{"constant, a set size names that row's number", cbr, "HEVC · constant bitrate about 1.8 Mb/s", false},
-		{"a set 2160p size names the 2160 row's number", bigger, "HEVC · variable bitrate about 12 Mb/s", false},
+		{"a recommended level states the rule, even with a size set", named, "HEVC · variable bitrate, set by each file's resolution", true},
+		{"a recommended level, constant", namedCbr, "HEVC · constant bitrate, set by each file's resolution", true},
+		{"a recommended level with the size left alone", noSize, "HEVC · variable bitrate, set by each file's resolution", true},
+		{"a recommended level, constant, size left alone", noSizeCbr, "HEVC · constant bitrate, set by each file's resolution", true},
+		{"a recommended level in a Custom box", box, "HEVC · variable bitrate, set by each file's resolution", true},
 		{"Custom's typed average", custom, "HEVC · variable bitrate about 3.6 Mb/s", false},
 		{"Custom's typed average, constant", customCbr, "HEVC · constant bitrate about 3.6 Mb/s", false},
-		{"size left alone states the rule", noSize, "HEVC · variable bitrate, set by each file's resolution", true},
-		{"size left alone states the rule, constant", noSizeCbr, "HEVC · constant bitrate, set by each file's resolution", true},
-		{"a Custom box fits the source, so it states the rule", box, "HEVC · variable bitrate, set by each file's resolution", true},
+		{"Custom names its average whatever the size", customSize, "HEVC · variable bitrate about 3.6 Mb/s", false},
 		{"Custom without an average has no number", untyped, "HEVC · variable bitrate", true},
 		{"quality, no bitrate", videoSettings("hevc", 3), "HEVC · quality 3 · graphics card off", false},
 	}
