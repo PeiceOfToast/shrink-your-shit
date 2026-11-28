@@ -481,6 +481,19 @@ else
   fail "POST /setup answered $setup_code: $(head -c 300 "$WORK/setup.json" | tr '\n' ' ')"
   exit 1
 fi
+# syp picks helper or host mode once, at start, from the helper's socket: right after a fresh install it
+# must already be in helper mode, or the person can't add a share until syp restarts.
+mode=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/api/v2/shares" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("mode",""))' 2>/dev/null || true)
+if [ "$mode" = helper ]; then
+  pass "right after the install the app is in helper mode (GET /shares mode=helper)"
+else
+  fail "right after the install GET /shares says mode '$mode', not helper"
+fi
+boot_after=$(ct 'systemctl show -p After --value syp' 2>/dev/null || true)
+case " $boot_after " in
+  *' syp-mount.socket '*) pass "syp.service starts after syp-mount.socket (boot order)" ;;
+  *) fail "syp.service is not ordered after syp-mount.socket: '$boot_after'" ;;
+esac
 LIBID=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/api/v2/libraries" | LIBRARY="$LIBRARY" python3 -c '
 import json, os, sys
 try:
