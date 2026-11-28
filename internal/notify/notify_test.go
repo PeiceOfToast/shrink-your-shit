@@ -564,6 +564,26 @@ func (e *deliveryEnv) deliverer() *Deliverer {
 	}
 }
 
+// startDelivery runs d until the test ends, then stops it and waits for Run to return before the store's
+// temp folder is removed: a sender goroutine that outlived its test wrote into a folder being torn down.
+func startDelivery(t *testing.T, d *Deliverer, ctx context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		d.Run(ctx)
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("the deliverer did not stop before the test ended")
+		}
+	})
+}
+
 // runSubscribed starts d and waits until its reader has a subscription, so a test's burst cannot land
 // before anything is listening (which would test nothing and pass on a deliverer that cannot resubscribe).
 func runSubscribed(t *testing.T, d *Deliverer, ctx context.Context) {
@@ -575,7 +595,7 @@ func runSubscribed(t *testing.T, d *Deliverer, ctx context.Context) {
 		default:
 		}
 	}
-	go d.Run(ctx)
+	startDelivery(t, d, ctx)
 	select {
 	case <-subscribed:
 	case <-time.After(5 * time.Second):
@@ -609,7 +629,7 @@ func TestDeliveryGoesToTheTargetsThatListTheEvent(t *testing.T) {
 	off := false
 	disarmed := create(t, e.store, NewTarget{Kind: KindWebhook, URL: e.srv.URL + "/hook/off", Events: []string{"job.failed"}, Enabled: &off})
 
-	go e.deliverer().Run(ctx)
+	startDelivery(t, e.deliverer(), ctx)
 	ev := events.Event{Kind: events.KindFailed, JobID: 7, Level: events.LevelError, Message: "The job failed: no space for the preview.", TS: testNow}
 	eventually(t, "the failure to reach its target", func() bool {
 		_ = e.bus.Emit(ev)
@@ -654,10 +674,14 @@ func TestDeliveryIsOneEventPerSubscriptionAndAFailureIsRecorded(t *testing.T) {
 	}
 	e.store.Now = func() time.Time { return testNow }
 	target := create(t, e.store, NewTarget{Kind: KindWebhook, URL: e.srv.URL + "/hook/tok3n", Events: []string{"job.failed"}})
-	go e.deliverer().Run(ctx)
+	runSubscribed(t, e.deliverer(), ctx)
+	// One event, emitted once: a poll that re-emits would enqueue more sends, and three failed sends in a
+	// row set failingSince.
+	if err := e.bus.Emit(events.Event{Kind: events.KindFailed, JobID: 3, Level: events.LevelError, Message: "It failed.", TS: testNow}); err != nil {
+		t.Fatal(err)
+	}
 	var got Target
 	eventually(t, "the failure to be recorded", func() bool {
-		_ = e.bus.Emit(events.Event{Kind: events.KindFailed, JobID: 3, Level: events.LevelError, Message: "It failed.", TS: testNow})
 		var err error
 		got, err = e.store.Get(ctx, target.ID)
 		return err == nil && got.LastResult != nil
@@ -782,5 +806,61 @@ func TestDeliveryResubscribesWhenTheBusDropsIt(t *testing.T) {
 	})
 	if n := strings.Count(e.log.String(), "fell behind"); n != 1 {
 		t.Errorf("the log says %d times that the subscriber was dropped, want once: %q", n, e.log.String())
+	}
+}
+
+// TestDeliveryWritesNothingAfterTheRunIsCancelled: a send that finishes as the app stops writes nothing and
+// says nothing, so no goroutine touches the store after teardown, not even a line about a failed write.
+func TestDeliveryWritesNothingAfterTheRunIsCancelled(t *testing.T) {
+	e := newDeliveryEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	target := create(t, e.store, NewTarget{Kind: KindWebhook, URL: e.srv.URL + "/hook/stopping", Events: []string{"job.failed"}})
+	cancel()
+	r := &runner{d: e.deliverer(), queues: map[string]*targetQueue{}}
+	q := &targetQueue{ch: make(chan outbox, 1)}
+	r.sendOne(ctx, target.ID, q, outbox{kind: KindWebhook, address: e.srv.URL, msg: Message{Code: "job.failed", Name: "A job failed"}})
+	got, err := e.store.Get(context.Background(), target.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.LastResult != nil {
+		t.Errorf("a cancelled run recorded %+v", got.LastResult)
+	}
+	if said := e.log.String(); strings.Contains(said, "record the send") {
+		t.Errorf("a cancelled run tried to record: %q", said)
+	}
+}
+
+// TestDeliveryStopsWhenTheBusCloses: with the app's context still live, a bus that closes ends Run instead
+// of resubscribing to a dead bus for as long as the app runs.
+func TestDeliveryStopsWhenTheBusCloses(t *testing.T) {
+	e := newDeliveryEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	d := e.deliverer()
+	subscribed := make(chan struct{}, 1)
+	d.Subscribed = func() {
+		select {
+		case subscribed <- struct{}{}:
+		default:
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		d.Run(ctx)
+		close(done)
+	}()
+	select {
+	case <-subscribed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the deliverer never subscribed to the bus")
+	}
+	if err := e.bus.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after the bus closed")
 	}
 }

@@ -252,7 +252,7 @@ export const NOTIFY_EVENTS: NotifyEvent[] = [
 
 function checkEvents(events: string[] | undefined) {
   const code = events?.find((e) => !NOTIFY_EVENTS.some((n) => n.code === e));
-  if (code) throw new ApiError("invalid_event", "The app doesn't send that event.", "events");
+  if (code) throw new ApiError("invalid_event", "That event isn't one this app sends.", "events");
 }
 
 let notifications: Notifications = {
