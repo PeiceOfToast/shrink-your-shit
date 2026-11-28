@@ -45,10 +45,27 @@ type backupItem struct {
 	SizeBytes  int64  `json:"sizeBytes"`
 }
 
+// backupName is the name a backup shows: its time to the second (two backups in one minute stay apart), and for a copy the
+// app made, why it exists.
+func backupName(b store.Backup) string {
+	when := b.CreatedAt.Format("2 Jan 2006 15:04:05") + " UTC"
+	switch b.Reason {
+	case "before_update":
+		return "Before an update from " + when
+	case "before_migration":
+		return "Before a migration from " + when
+	case "before_restore":
+		return "Before a restore from " + when
+	case "before_import":
+		return "Before an import from " + when
+	}
+	return "Backup from " + when
+}
+
 func backupItemOf(b store.Backup) backupItem {
 	return backupItem{
 		ID:         b.ID,
-		Name:       "Backup from " + b.CreatedAt.Format("2 Jan 2006 15:04") + " UTC",
+		Name:       backupName(b),
 		CreatedAt:  b.CreatedAt.Format(time.RFC3339),
 		Reason:     b.Reason,
 		AppVersion: b.AppVersion,
