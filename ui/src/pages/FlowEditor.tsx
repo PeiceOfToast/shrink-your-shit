@@ -354,8 +354,9 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
   return (
     <div className="wf-col">
       <div className="wf-head">
-        <div>
+        <div className="wf-head-main">
           <button type="button" className="wf-back" onClick={() => navigate("/workflows")}>‹ Workflows</button>
+          <div className="wf-head-text">
           <div className="wf-head-meta">
             <h1>{flow.name || "Untitled"}</h1>
             {check ? (
@@ -375,6 +376,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           <span className="muted sm">
             Video{initial.usedBy.length > 0 ? ` · used by ${initial.usedBy.join(", ")}` : ""}
           </span>
+          </div>
         </div>
         <span className="sp" />
         <button type="button" className="btn" aria-expanded={tryOpen} onClick={() => setTryOpen((v) => !v)}>
