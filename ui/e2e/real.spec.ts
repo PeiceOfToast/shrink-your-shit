@@ -1,5 +1,5 @@
-// The real path on a real server (contract section 6). Test 1 is the first run: a password, a starter, and a folder
-// (E2E_LIBRARY) or a skip. Test 2 converts a clip and checks its Job log; it needs E2E_LIBRARY and E2E_CONVERT=1, so it
+// The real path on a real server (contract section 6). Test 1 is the first run: a password only, then the Dashboard; with
+// E2E_LIBRARY the library is added from Libraries > Add. Test 2 converts a clip and checks its Job log; it needs E2E_LIBRARY and E2E_CONVERT=1, so it
 // waits until the jobs routes are live (workshop R1-9). Each test runs on the real client (?api=real).
 import { expect, test } from "@playwright/test";
 
@@ -13,17 +13,19 @@ const CONVERT = env.E2E_CONVERT === "1";
 test.describe.configure({ mode: "serial" });
 test.setTimeout(11 * 60_000);
 
-test("first run: a password, a starter, then the Dashboard", async ({ page }) => {
+test("first run: a password, then the Dashboard; the library is added from Libraries", async ({ page }) => {
   await page.goto(`${BASE_URL}/start?api=real`);
   await page.locator("section[aria-labelledby='st-account']").getByLabel("Password", { exact: true }).fill(PASSWORD);
-  await page.locator("button.start-starter").first().click();
-  if (LIBRARY) {
-    await page.locator("section[aria-labelledby='st-lib']").getByLabel("Folder", { exact: true }).fill(LIBRARY);
-    await page.getByRole("button", { name: "Finish", exact: true }).click();
-  } else {
-    await page.getByRole("button", { name: "Skip the library for now", exact: true }).click();
-  }
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
   await page.waitForURL((u) => new URL(u).pathname === "/");
+  if (LIBRARY) {
+    await page.goto(`${BASE_URL}/libraries?add=1&api=real`);
+    const dialog = page.getByRole("dialog", { name: "Add library", exact: true });
+    await dialog.getByLabel("Folder", { exact: true }).fill(LIBRARY);
+    await dialog.getByLabel("Name", { exact: true }).fill("E2E library");
+    await dialog.getByRole("button", { name: "Add library", exact: true }).click();
+    await expect(dialog, "the library is added and the dialog closes").toHaveCount(0);
+  }
 });
 
 const convert = CONVERT && LIBRARY ? test : test.skip;
