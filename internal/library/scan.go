@@ -526,7 +526,7 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 			if err := s.saveFile(ctx, out, Skipped, reason, &tracks); err != nil {
 				return err
 			}
-		} else if err := s.Enqueue(ctx, lib, out); err != nil && !errors.Is(err, ErrAlreadyQueued) {
+		} else if err := s.Enqueue(ctx, s.current(ctx, lib), out); err != nil && !errors.Is(err, ErrAlreadyQueued) {
 			res.skip(skipEnqueue)
 			if err := s.saveFile(ctx, out, Skipped, skipEnqueue, &tracks); err != nil {
 				return err
@@ -552,6 +552,19 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 		}
 	}
 	return nil
+}
+
+// current is the library as the catalog has it now. A scan can run for a while (Add library starts one), and a
+// workflow saved meanwhile must reach the queue: Decide reads the catalog per file, so Enqueue gets the same library
+// rather than the copy the scan started with. If the catalog cannot answer, the scan's copy stands.
+func (s *Scanner) current(ctx context.Context, lib Library) Library {
+	if s.Catalog == nil {
+		return lib
+	}
+	if cur, err := s.Catalog.GetLibrary(ctx, lib.ID); err == nil {
+		return cur
+	}
+	return lib
 }
 
 // QueueFiles runs Decide over the library's counted files and enqueues the ones that should convert,
