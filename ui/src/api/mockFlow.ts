@@ -306,13 +306,21 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
   };
 }
 
-// The Recommended bitrate for a video step, in Mb/s. A set custom value wins only when the level is "custom".
-function bitrateFor(s: Record<string, unknown>): number {
-  const row = ({ "2160": "2160", "1440": "1440", "1080": "1080", "720": "720", "480": "sd" } as Record<string, string>)[String(s.size ?? "1080")] ?? "1080";
-  const format = String(s.format ?? "hevc") as "hevc" | "h264" | "av1";
-  const level = String(s.bitrateLevel ?? "medium");
-  if (level === "custom") return Number(s.avgMbps ?? 0);
-  return LADDER.formats[format][row][level as "low" | "medium" | "high"];
+// The bitrate the person typed on a video step, in Mb/s: Custom's average only. Every recommended level is the
+// ladder, whose number the plan takes from each file's own resolution (raised for HDR and 48 fps+), so it is not
+// one number the card can name (#947).
+function typedBitrate(s: Record<string, unknown>): number | undefined {
+  if (String(s.bitrateLevel ?? "medium") !== "custom" || s.avgMbps == null) return undefined;
+  return Number(s.avgMbps);
+}
+
+// The closed Video card's bitrate line, in the server's words (internal/flow/steps/video.go videoSummary): the
+// typed number when there is one, the rule for every recommended level (#947).
+function bitrateSummary(v: Record<string, unknown>): string {
+  const label = `${FORMAT_LABEL[String(v.format)]} · ${v.rateControl === "vbr" ? "variable" : "constant"} bitrate`;
+  const n = typedBitrate(v);
+  if (n != null) return `${label} about ${n} Mb/s`;
+  return String(v.bitrateLevel ?? "medium") === "custom" ? label : `${label}, set by each file's resolution`;
 }
 
 // The check (page 07 "Data and API"): the problems, the greyed fields and the closed cards' one-liners.
@@ -370,7 +378,7 @@ export function checkFlow(flow: Flow): FlowCheck {
   }
 
   const videoSummary = v.rateControl
-    ? `${FORMAT_LABEL[String(v.format)]} · ${v.rateControl === "vbr" ? "variable" : "constant"} bitrate about ${bitrateFor(v)} Mb/s`
+    ? bitrateSummary(v)
     : `${FORMAT_LABEL[String(v.format)]} · quality ${v.quality} · graphics card ${v.useGpu ? "automatic" : "off"}`;
   // Flag first, as the server's audio card: Keep every language wins over a list still picked.
   const langs = au.allLanguages !== false ? "every language" : Array.isArray(au.languages) && au.languages.length ? (au.languages as string[]).map(languageName).join(" and ") : "my languages";

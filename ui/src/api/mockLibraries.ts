@@ -1,8 +1,8 @@
 // Libraries, workflows and folders for the mock. Writes change an in-memory copy, so a session behaves like the app.
-import type { FolderCheck, FolderListing, Library, LibraryDetail, LibraryInput, LibraryPatch, Preview, Watch } from "./types.ts";
+import type { FolderCheck, FolderListing, Library, LibraryDetail, LibraryInput, LibraryPatch, Preview, Share, ShareTest, Watch } from "./types.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, noLibrariesYet, respond, setFreshInstall } from "./mockState.ts";
-import { FOLDERS, LIBRARIES, PREVIEW, SHARE_FOLDERS } from "./fixtures/libraries.ts";
+import { FOLDERS, LIBRARIES, PREVIEW } from "./fixtures/libraries.ts";
 import { WORKFLOW_ROWS } from "./fixtures/workflowRows.ts";
 import { nextScanFor } from "./schedule.ts";
 import { workersTaking } from "./mockWorkers.ts";
@@ -156,12 +156,16 @@ export function scanLibrary(id: string): Promise<Library> {
   });
 }
 
-export function reconnectShare(id: string): Promise<Library> {
+let nextShareId = 1;
+
+// POST /shares/{id}/reconnect: the share's library comes back to watching, and the share is answered as connected.
+export function reconnectShare(shareId: string): Promise<Share> {
   return respond(() => {
-    const cur = findRow(id);
+    const cur = currentLibraries().find((l) => l.shareId === shareId);
+    if (!cur) throw new ApiError("share_not_found", "That share doesn't exist.");
     const next: Library = { ...cur, status: "watching", shareDownAt: undefined };
-    rows = rows.map((r) => (r.id === id ? next : r));
-    return { ...next };
+    rows = rows.map((r) => (r.id === cur.id ? next : r));
+    return shareOf(shareId, `//nas/${cur.name.toLowerCase()}`, {});
   });
 }
 
@@ -169,7 +173,8 @@ export function reconnectShare(id: string): Promise<Library> {
 export function checkFolder(target: { path?: string; shareId?: string }): Promise<FolderCheck> {
   return respond(() => {
     if (!target.path && !target.shareId) throw new ApiError("path_required", "Pick the folder with the videos.", "path");
-    if (target.shareId) return { videos: 1108, sizeBytes: 2.4e12, problems: [] };
+    // The server's folder check takes a path only (a share id is not accepted yet): a share is checked by its own test.
+    if (target.shareId) throw new ApiError("path_required", "Pick the folder with the videos.", "path");
     const info = FOLDERS[norm(target.path!)];
     if (!info) throw new ApiError("folder_not_found", "That folder isn't on this server.", "path");
     const hit = conflict(target.path!);
@@ -194,15 +199,39 @@ export function getFolders(path: string): Promise<FolderListing> {
   });
 }
 
-export function testShare(input: { address: string; user?: string; password?: string }): Promise<{ ok: true; folders: string[] }> {
+// Test the connection (POST /shares/test): {ok:true}, or {ok:false, reason, message} for a share that does not answer.
+export function testShare(input: { address: string; username?: string; password?: string; guest?: boolean }): Promise<ShareTest> {
   return respond(() => {
     if (!input.address.trim()) throw new ApiError("address_required", "Type the share's address.", "address");
-    return { ok: true as const, folders: SHARE_FOLDERS };
+    // The server refuses a share with no user name or password unless it is a guest share.
+    if (!input.guest && (!input.username || !input.password)) throw new ApiError("credentials_required", "Type a user name and password, or check Guest.", "username");
+    if (input.address.includes("offline")) return { ok: false as const, reason: "unreachable", message: "The share did not answer." };
+    return { ok: true as const };
   });
 }
 
-export function createShare(input: { address: string; user?: string; password?: string }): Promise<{ id: string; address: string }> {
-  return respond(() => ({ id: `share-${input.address.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}`, address: input.address }));
+// Save the share (POST /shares): from now on it is known by this id.
+export function createShare(input: { address: string; username?: string; password?: string; guest?: boolean }): Promise<Share> {
+  return respond(() => {
+    if (!input.guest && (!input.username || !input.password)) throw new ApiError("credentials_required", "Type a user name and password, or check Guest.", "username");
+    return shareOf(String(nextShareId++), input.address, input);
+  });
+}
+
+// The mock's share is always SMB and mounted under /var/lib/syp/shares once connected.
+function shareOf(id: string, address: string, input: { username?: string; password?: string }): Share {
+  return {
+    id,
+    name: address.split("/").filter(Boolean).pop() ?? address,
+    type: "smb",
+    address,
+    username: input.username ?? "",
+    guest: !input.username,
+    hasPassword: !!input.password,
+    connected: true,
+    point: `/var/lib/syp/shares/${id}`,
+    since: new Date().toISOString(),
+  };
 }
 
 // The preview counts this library's own files: the workflow's share of them, so "of N" matches the library's videos.

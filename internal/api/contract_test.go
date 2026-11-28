@@ -195,6 +195,21 @@ func TestContractGoldens(t *testing.T) {
 	writeGolden(t, "workflow-validate", "FlowCheck", http.MethodPost, "/api/v2/workflows/1/validate",
 		e.do(http.MethodPost, "/api/v2/workflows/1/validate",
 			mustJSON(t, map[string]any{"flow": starter.Flow}), write(withSession(cookie)), false))
+	// The same check with Advanced's bitrate set: the closed Video card names the number, in the editor
+	// mock's words, instead of the quality.
+	bitrateFlow := starter.Flow
+	bitrateFlow.Steps = append([]flow.StepRef(nil), starter.Flow.Steps...)
+	var videoSet map[string]any
+	if err := json.Unmarshal(bitrateFlow.Steps[0].Settings, &videoSet); err != nil {
+		t.Fatalf("the starter's video settings: %v", err)
+	}
+	videoSet["rateControl"] = "vbr"
+	videoSet["bitrateLevel"] = "custom"
+	videoSet["avgMbps"] = 3.6
+	bitrateFlow.Steps[0].Settings = json.RawMessage(mustJSON(t, videoSet))
+	writeGolden(t, "workflow-validate-bitrate", "FlowCheck", http.MethodPost, "/api/v2/workflows/1/validate",
+		e.do(http.MethodPost, "/api/v2/workflows/1/validate",
+			mustJSON(t, map[string]any{"flow": bitrateFlow}), write(withSession(cookie)), false))
 
 	// Workflows (S2-3): the list, the editor's document, create, save, publish, the history, restore,
 	// duplicate, and delete refused while a library uses the workflow.

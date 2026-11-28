@@ -326,8 +326,10 @@ func (VideoStep) Validate(s flow.Settings, vc flow.ValidateContext) flow.Check {
 }
 
 // videoSummary is the closed card's line in page 07's words: the format, the quality and the
-// graphics card, or the bitrate when Advanced sets one (then it names the bitrate, not the
-// quality).
+// graphics card, or the bitrate when Advanced sets one (then it names the bitrate, not the quality). A
+// number appears only where the person typed one — Custom's average, variable or constant; a
+// recommended level states the rule instead, because the plan takes each file's number from its own
+// resolution, raised for HDR and 48 fps+, and never above the source (#947).
 func videoSummary(set VideoSettings) string {
 	name := codecName(encode.Codec(set.Format))
 	if set.RateControl == nil {
@@ -341,12 +343,20 @@ func videoSummary(set VideoSettings) string {
 	if *set.RateControl == "cbr" {
 		rate = "constant"
 	}
-	// A level's number depends on each file's size, so the line names the rate only; Custom's typed
-	// average is named now.
-	if set.BitrateLevel == "custom" && set.AvgMbps != nil {
-		return fmt.Sprintf("%s · %s bitrate about %s Mb/s", name, rate, strconv.FormatFloat(*set.AvgMbps, 'f', -1, 64))
+	level := set.BitrateLevel
+	if level == "" {
+		level = "medium"
 	}
-	return name + " · " + rate + " bitrate"
+	if level != "custom" {
+		// Low, Medium and High are the ladder: no one number is true for every file, not even with a
+		// picture size set, since an HDR or faster source is raised.
+		return fmt.Sprintf("%s · %s bitrate, set by each file's resolution", name, rate)
+	}
+	if set.AvgMbps == nil {
+		// Custom with no average typed yet: the check reports it missing rather than naming a number.
+		return name + " · " + rate + " bitrate"
+	}
+	return fmt.Sprintf("%s · %s bitrate about %s Mb/s", name, rate, strconv.FormatFloat(*set.AvgMbps, 'f', -1, 64))
 }
 
 // tagDisabled is the greying the settings mean on their own, whatever the server: a bitrate
