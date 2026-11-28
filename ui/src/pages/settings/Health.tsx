@@ -35,7 +35,8 @@ function Check({ c, onDoc }: { c: HealthCheck; onDoc: (d: Doctor) => void }) {
   );
 }
 
-export function Health() {
+// onDoctor gets the answer Health shows (its load or its last check), so the Settings dot follows it.
+export function Health({ onDoctor }: { onDoctor?: (d: Doctor) => void }) {
   const s = useApi(() => api.getDoctor(false), []);
   const [doc, setDoc] = useState<Doctor | null>(null);
   const [busy, setBusy] = useState(false);
@@ -43,6 +44,7 @@ export function Health() {
   const current = doc ?? s.data;
   // While the server is starting, ask again every 2 s; the page shows "Starting up…" meanwhile, not an error.
   useEffect(() => retryWhileStarting(s.code, s.reload), [s.code, s.reload]);
+  useEffect(() => { if (current) onDoctor?.(current); }, [current, onDoctor]);
   if (!current) {
     return (
       <>
