@@ -102,7 +102,6 @@ function Line({ e }: { e: LogEvent }) {
       <span className="src">{e.source}</span>
       <span className="msg">
         {e.message}
-        {e.nextAction && <span className="next"> {e.nextAction}</span>}
         {links.map((l, i) => (
           <span key={l.to}>
             {i === 0 ? " " : " · "}
