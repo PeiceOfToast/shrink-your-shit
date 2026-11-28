@@ -129,3 +129,15 @@ test("the editor's fixes from the audit: the fps wording, the fallback select, p
   assert.match(src, /<Icon name="settings" \/> Flow settings/);
 });
 
+test("a new workflow started from a starter takes the starter's name (the editor; the guided page is its own PR)", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  assert.match(src, /if \(detail && !row\) name = detail\.name;/);
+});
+
+test("after Publish the page says what happens next and does not jump to the list", () => {
+  const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
+  assert.match(src, /setPublished\(true\);/);
+  assert.match(src, /Published\. Files in \{initial\.usedBy\.length > 0 \? initial\.usedBy\.join\(", "\) : "your libraries"\} are looked at again at the next scan; Scan again on Libraries does it now\./);
+  assert.doesNotMatch(src, /navigate\("\/workflows"\);\s*\n\s*\} catch \(e\) \{\s*\n\s*setErr/);
+});
+
