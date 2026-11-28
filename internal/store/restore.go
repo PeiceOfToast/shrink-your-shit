@@ -188,6 +188,12 @@ func (db *DB) RestoreSetUp(ctx context.Context, src string, step func(table stri
 // check, so no job can start between the check and the restore.
 func (db *DB) RestoreSetUpChecked(ctx context.Context, src string, step func(table string) error, check func(tx *sql.Tx) error) (RestoreReport, error) {
 	var rep RestoreReport
+	// The restore writes into the live database, so its disk needs room for the backup's size before it starts.
+	if fi, err := os.Stat(src); err == nil {
+		if err := db.checkRoom(db.dir, fi.Size()); err != nil {
+			return rep, err
+		}
+	}
 	conn, err := db.write.Conn(ctx)
 	if err != nil {
 		return rep, err

@@ -168,3 +168,21 @@ func TestPruneNeverRemovesAManualBackup(t *testing.T) {
 		t.Errorf("app-made backups after keep 1 = %v; want only the newest, %s", kept, auto[2])
 	}
 }
+
+// A backup that cannot fit on its disk is refused before anything is copied: nothing is written, and the refusal says
+// how much was free and how much it needed.
+func TestBackupRefusedWhenTheDiskCannotHoldIt(t *testing.T) {
+	db := openBackupStore(t)
+	db.freeBytes = func(string) (uint64, error) { return 1, nil }
+	_, err := db.MakeBackup("manual", "1", time.Date(2026, 11, 28, 7, 0, 0, 0, time.UTC))
+	if !errors.Is(err, ErrNotEnoughSpace) {
+		t.Fatalf("make on a full disk = %v, want not enough space", err)
+	}
+	list, lerr := db.ListBackups()
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	if len(list) != 0 {
+		t.Errorf("a refused backup left %d files behind; want none", len(list))
+	}
+}

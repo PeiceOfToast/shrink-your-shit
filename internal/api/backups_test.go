@@ -186,3 +186,20 @@ func TestDownloadIsNotCached(t *testing.T) {
 		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 }
+
+// A backup on a disk without room answers 507 not_enough_space, says what was free and what it needed, and writes
+// nothing.
+func TestBackupOnAFullDiskIsNotEnoughSpace(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	e.db.SetFreeSpace(func(string) (uint64, error) { return 1, nil })
+	defer e.db.SetFreeSpace(nil)
+	rec := e.do(http.MethodPost, "/api/v2/backups", "", write(withSession(cookie)), false)
+	if rec.Code != http.StatusInsufficientStorage || !strings.Contains(rec.Body.String(), "not_enough_space") {
+		t.Fatalf("make on a full disk = %d %s, want 507 not_enough_space", rec.Code, rec.Body)
+	}
+	list := e.do(http.MethodGet, "/api/v2/backups", "", withSession(cookie), false)
+	if strings.Contains(list.Body.String(), `"reason":"manual"`) {
+		t.Errorf("a refused backup is listed: %s", list.Body)
+	}
+}

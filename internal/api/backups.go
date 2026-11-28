@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/fsx"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
@@ -103,6 +104,9 @@ func (s *Server) postBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, err := rs.DB.MakeBackup("manual", rs.AppVersion, time.Now())
+	if writeNoRoom(w, err) {
+		return
+	}
 	if err != nil {
 		internalError(w)
 		return
@@ -179,4 +183,21 @@ func (s *Server) downloadBackup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+r.PathValue("id")+`.db"`)
 	http.ServeContent(w, r, "", time.Time{}, f)
+}
+
+// writeNoRoom answers 507 not_enough_space when a backup or restore cannot fit on its disk, and says how much was free
+// and how much it needed. It reports whether it answered.
+func writeNoRoom(w http.ResponseWriter, err error) bool {
+	var room store.RoomError
+	isRoom := errors.As(err, &room)
+	if !isRoom && !errors.Is(err, store.ErrNotEnoughSpace) {
+		return false
+	}
+	msg := "There isn't room for the backup. Nothing was changed."
+	if isRoom {
+		msg = "There isn't room for the backup: " + fsx.GB(uint64(room.Free)) + " free, about " +
+			fsx.GB(uint64(room.Need)) + " needed. Nothing was changed."
+	}
+	writeError(w, http.StatusInsufficientStorage, "not_enough_space", msg, "", 0)
+	return true
 }

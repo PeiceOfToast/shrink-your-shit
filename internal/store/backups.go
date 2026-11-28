@@ -10,7 +10,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/fsx"
 )
 
 // Backups are copies of the whole database, kept in <data>/backups: <id>.db (the upgrade's own VACUUM INTO writer, see
@@ -41,6 +45,9 @@ func (db *DB) MakeBackup(reason, appVersion string, now time.Time) (Backup, erro
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Backup{}, fmt.Errorf("make the backups folder: %w", err)
 	}
+	if err := db.checkRoom(dir, db.liveSize()); err != nil {
+		return Backup{}, err
+	}
 	var schema int
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&schema); err != nil {
 		return Backup{}, fmt.Errorf("read the schema version: %w", err)
@@ -48,6 +55,9 @@ func (db *DB) MakeBackup(reason, appVersion string, now time.Time) (Backup, erro
 	id := strconv.FormatInt(now.UnixNano(), 10)
 	path := filepath.Join(dir, id+".db")
 	if err := db.backupTo(path); err != nil {
+		if isDiskFull(err) {
+			return Backup{}, RoomError{Need: db.liveSize()}
+		}
 		return Backup{}, fmt.Errorf("copy the database: %w", err)
 	}
 	fi, err := os.Stat(path)
@@ -183,4 +193,49 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	return nil
+}
+
+// ErrNotEnoughSpace is a backup or restore that cannot fit on its disk. Nothing was changed.
+var ErrNotEnoughSpace = errors.New("not enough space")
+
+// RoomError says how much a backup or restore needs and how much its disk has, for the person to read.
+type RoomError struct {
+	Free, Need int64
+}
+
+func (e RoomError) Error() string { return ErrNotEnoughSpace.Error() }
+func (e RoomError) Unwrap() error { return ErrNotEnoughSpace }
+
+// checkRoom refuses when the disk holding folder has less free than need bytes. A read that fails is not a refusal: the
+// copy itself will say whether it fits.
+func (db *DB) checkRoom(folder string, need int64) error {
+	free, err := db.freeSpace(folder)
+	if err != nil {
+		return nil
+	}
+	if int64(free) < need {
+		return RoomError{Free: int64(free), Need: need}
+	}
+	return nil
+}
+
+func (db *DB) freeSpace(path string) (uint64, error) {
+	if db.freeBytes != nil {
+		return db.freeBytes(path)
+	}
+	return fsx.FreeBytes(path)
+}
+
+// liveSize is the size of the live database file: the room a copy of it needs.
+func (db *DB) liveSize() int64 {
+	fi, err := os.Stat(filepath.Join(db.dir, "syp.db"))
+	if err != nil {
+		return 0
+	}
+	return fi.Size()
+}
+
+// isDiskFull says whether an error is the disk running out of room during a copy.
+func isDiskFull(err error) bool {
+	return err != nil && (errors.Is(err, syscall.ENOSPC) || strings.Contains(err.Error(), "database or disk is full"))
 }

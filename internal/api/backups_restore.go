@@ -301,6 +301,9 @@ func (s *Server) postBackupApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	safety, err := rs.DB.MakeBackup("before_restore", rs.AppVersion, now)
+	if writeNoRoom(w, err) {
+		return
+	}
 	if err != nil {
 		internalError(w)
 		return
@@ -309,6 +312,9 @@ func (s *Server) postBackupApply(w http.ResponseWriter, r *http.Request) {
 		s.beforeRestore()
 	}
 	report, err := rs.DB.RestoreSetUpChecked(ctx, p.path, s.restoreHook, runningJobsCheck(ctx))
+	if writeNoRoom(w, err) {
+		return
+	}
 	if errors.Is(err, errJobsRunning) {
 		writeError(w, http.StatusConflict, "jobs_running", "Wait for the running jobs to finish, then restore.", "", 0)
 		return
