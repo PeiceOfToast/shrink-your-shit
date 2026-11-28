@@ -437,6 +437,30 @@ func mustAddShare(t *testing.T, e *env, cookie *http.Cookie, address, username, 
 	return row.Point
 }
 
+// TestAddLibraryOnAShareStartsTheFirstScan: a library added on a share gets the same first scan as a
+// local one, even with no workflow yet: it counts the files the share holds.
+func TestAddLibraryOnAShareStartsTheFirstScan(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	point := mustAddShare(t, e, cookie, `\\nas\media`, "viewer", "pw-1234-5678")
+
+	rec := e.do(http.MethodPost, "/api/v2/libraries", `{"shareId":"1"}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("add library: %d %s", rec.Code, rec.Body)
+	}
+	var row struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &row); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := strconv.ParseInt(row.ID, 10, 64)
+	got := e.nextScan()
+	if got.ID != id || got.Path != point || got.ShareID == nil || *got.ShareID != 1 {
+		t.Fatalf("first scan = %+v, want library %d on share 1 at %s", got, id, point)
+	}
+}
+
 // TestAddLibraryOnAShareTakesTheSharesFolder: Add with a shareId mounts the share (the helper leaves
 // a mounted one alone), and the library is added on the point the helper chose, with the share's own
 // name when the form left it empty and the shareId on the row.
