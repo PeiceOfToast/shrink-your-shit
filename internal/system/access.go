@@ -65,8 +65,11 @@ var (
 	ErrSetupDone       = errors.New("setup is already done")
 	ErrNoAccount       = errors.New("setup has not been done")
 	ErrInvalidPassword = errors.New("the password must be 8 to 72 bytes")
-	ErrBadPassword     = errors.New("that password is not right")
-	ErrBadToken        = errors.New("that token is not right")
+	// The two ways a password is out of range. Both are ErrInvalidPassword too, so setup's checks still match.
+	ErrPasswordTooShort = fmt.Errorf("%w: too short", ErrInvalidPassword)
+	ErrPasswordTooLong  = fmt.Errorf("%w: too long", ErrInvalidPassword)
+	ErrBadPassword      = errors.New("that password is not right")
+	ErrBadToken         = errors.New("that token is not right")
 )
 
 // LockedError means sign-in is refused until the lock lifts. RetryAfter is the wait in seconds.
@@ -504,8 +507,11 @@ func (a *Access) ensureKeyLocked() error {
 
 // checkPasswordRules applies page 13's limits: at least 8 characters, at most 72 bytes.
 func checkPasswordRules(password string) error {
-	if utf8.RuneCountInString(password) < minPasswordChars || len(password) > maxPasswordBytes {
-		return ErrInvalidPassword
+	if utf8.RuneCountInString(password) < minPasswordChars {
+		return ErrPasswordTooShort
+	}
+	if len(password) > maxPasswordBytes {
+		return ErrPasswordTooLong
 	}
 	return nil
 }
@@ -559,6 +565,36 @@ func randomSecret() (string, error) {
 func digest(secret string) string {
 	sum := sha256.Sum256([]byte(secret))
 	return hex.EncodeToString(sum[:])
+}
+
+// Seal encrypts a secret under the data folder's key file, the same way the access token is
+// sealed. Shares use it for the password they keep (stage 3 item 7), so there is one key and one
+// mechanism; a caller never sees the key.
+func (a *Access) Seal(plain []byte) ([]byte, error) {
+	key, err := a.sealingKey()
+	if err != nil {
+		return nil, err
+	}
+	return seal(key, plain)
+}
+
+// Unseal opens a value Seal made. A value sealed under another key, or cut short, is an error.
+func (a *Access) Unseal(sealed []byte) ([]byte, error) {
+	key, err := a.sealingKey()
+	if err != nil {
+		return nil, err
+	}
+	return openSealed(key, sealed)
+}
+
+// sealingKey is the key file's contents, made on first use (setup makes it sooner).
+func (a *Access) sealingKey() ([]byte, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := a.ensureKeyLocked(); err != nil {
+		return nil, err
+	}
+	return a.key, nil
 }
 
 // seal encrypts with AES-256-GCM: a random nonce, then the ciphertext.
