@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
 import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
-import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, testShare, createShare, reconnectShare } from "./libraries.ts";
+import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, testShare, createShare, reconnectShare, getShares, deleteShare } from "./libraries.ts";
 import { getLog, getLogSources, getLogDownload, markLogSeen, subscribeAppEvents } from "./log.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -576,4 +576,30 @@ test("a fix the server refuses shows the server's message, and nothing else is r
 test("the checks answer 503 starting until the first run; that reads as the starting code", async () => {
   stub(503, JSON.stringify({ error: { code: "starting", message: "Starting up…" } }));
   await assert.rejects(getDoctor(), (e: unknown) => e instanceof ApiError && e.code === "starting" && e.message === "Starting up…");
+});
+
+// Settings > Network shares: the list is GET /shares (the golden's body), and a removal is DELETE /shares/{id} (204).
+test("the shares list is read from /shares, and has the golden's shape", async () => {
+  const golden = JSON.parse(readFileSync(new URL("../../../../internal/api/testdata/contract/shares.json", import.meta.url), "utf8")).body;
+  const calls = stub(200, JSON.stringify(golden));
+  const out = await getShares();
+  assert.equal(calls[0].url, "/api/v2/shares");
+  assert.equal(calls[0].init.method, "GET");
+  assert.deepEqual(out, golden);
+});
+
+test("removing a share sends DELETE to its id and answers nothing", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  assert.equal(await deleteShare("1"), null);
+  assert.equal(calls[0].url, "/api/v2/shares/1");
+  assert.equal(calls[0].init.method, "DELETE");
+});
+
+test("a share a library uses is refused with the server's sentence", async () => {
+  stub(409, JSON.stringify({ error: { code: "share_in_use", message: "A library uses this share. Remove the library first." } }));
+  await assert.rejects(deleteShare("1"), (e: unknown) => e instanceof ApiError && e.code === "share_in_use" && e.message === "A library uses this share. Remove the library first.");
 });
