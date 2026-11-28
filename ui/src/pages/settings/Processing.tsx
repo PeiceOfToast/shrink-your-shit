@@ -5,9 +5,9 @@ import { useSettingsForm } from "./useSettingsForm.ts";
 
 const dayLabel = (n: number) => (n === 0 ? "Forever" : `${n} days`);
 
-function DaySelect({ id, label, value, values, onChange }: { id: string; label: string; value: number; values: readonly number[]; onChange: (n: number) => void }) {
+function DaySelect({ id, label, value, values, onChange, "aria-describedby": describedBy }: { id: string; label: string; value: number; values: readonly number[]; onChange: (n: number) => void; "aria-describedby"?: string }) {
   return (
-    <select id={id} aria-label={label} className="sel" value={value} onChange={(e) => onChange(Number(e.target.value))}>
+    <select id={id} aria-label={label} aria-describedby={describedBy} className="sel" value={value} onChange={(e) => onChange(Number(e.target.value))}>
       {values.map((v) => (
         <option key={v} value={v}>
           {dayLabel(v)}

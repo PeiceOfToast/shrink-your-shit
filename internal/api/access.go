@@ -62,7 +62,8 @@ func (s *Server) getStarter(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getGuide(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, flow.Guide())
+	rs := s.ready.Load()
+	writeJSON(w, http.StatusOK, flow.GuideFor(s.anyGPUConverts(rs)))
 }
 
 // folderListing is page 09's FolderListing: the folder's path, its parent (null at the root) and the
@@ -217,4 +218,22 @@ func (s *Server) writeFolderCheck(w http.ResponseWriter, r *http.Request, path, 
 		out.Problems = append(out.Problems, folderProblem{Code: p.Code, Message: p.Message})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// anyGPUConverts says whether the detector's last pass found a card encoder that works. Before the first pass there is
+// no answer, so the chip stays available rather than being greyed on a guess.
+func (s *Server) anyGPUConverts(rs *Deps) bool {
+	if rs == nil || rs.Cards == nil {
+		return true
+	}
+	ans, ok := rs.Cards.Current()
+	if !ok {
+		return true
+	}
+	for _, v := range ans.Inventory.Verdicts {
+		if v.Available {
+			return true
+		}
+	}
+	return false
 }
