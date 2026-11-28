@@ -134,6 +134,47 @@ func TestShareGoneBeforeReplaceKeepsTheOriginal(t *testing.T) {
 	}
 }
 
+// TestShareGoneJustBeforeReplaceKeepsTheOriginal: the post-encode check answered while the share was
+// up, and the share went between it and the replace. The run asks again before the first destructive
+// move, so nothing is replaced, the original is the same bytes, and the job waits (risk 1, review #941).
+func TestShareGoneJustBeforeReplaceKeepsTheOriginal(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	before := sum(t, src)
+	out := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	rp := &fakeReplacer{}
+	env := newEnv(m, sf, &recorder{}, replaceFlow(t), nil)
+	env.Replacer = rp
+	var asked int
+	env.ShareDown = func(context.Context, string) bool {
+		asked++
+		return asked > 2 // up before the run and after the encode, gone before the replace
+	}
+
+	in := runInput(t, root, src)
+	in.OnShare, in.SharePoint = true, root
+	res := flow.Run(context.Background(), in, env)
+	if res.Outcome != flow.OutcomeRequeue || res.Reason != flow.ReasonShareDropped {
+		t.Fatalf("result = %+v, want requeue %s", res, flow.ReasonShareDropped)
+	}
+	if asked != 3 {
+		t.Fatalf("the share was asked %d times, want three: before the run, after the encode, and before the replace", asked)
+	}
+	if len(sf.staged) != 1 {
+		t.Fatalf("the run staged %d files; it should reach the size check before the share drops", len(sf.staged))
+	}
+	if rp.called {
+		t.Error("the original was swapped over a dropped share")
+	}
+	if _, err := os.Lstat(out); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a new file was placed at %s (%v); a dropped share must place nothing", out, err)
+	}
+	if got := sum(t, src); got != before {
+		t.Error("the original changed; the check must run before the first destructive move")
+	}
+}
+
 // TestShareGoneDuringTheEncodeWaitsNotFails: the staging folder sits beside its destination, so for
 // a share library the encoder writes onto the share. A share pulled while the encoder runs breaks
 // the steps after it (the result probe, the size stat), which would fail the file for the share's
