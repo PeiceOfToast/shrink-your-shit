@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -458,8 +459,38 @@ func TestSendWithNoAnswerSaysSo(t *testing.T) {
 	}
 }
 
-// TestEventCodeIsTheFourTheBusCarries: the page lists more events than the bus carries; only these
-// four send today.
+// TestEventsListOnlyWhatTheBusCarries: the page offers exactly the codes EventCode can produce, so
+// a subscription never points at something that cannot fire; and every listed code round-trips.
+func TestEventsListOnlyWhatTheBusCarries(t *testing.T) {
+	probes := map[string]events.Event{
+		"job.failed":    {Kind: events.KindFailed},
+		"job.done":      {Kind: events.KindDone},
+		"share.down":    {Kind: events.KindShareDown},
+		"health.failed": {Kind: events.KindWarning, Code: "health.failed"},
+	}
+	if len(Events) != len(probes) {
+		t.Fatalf("Events lists %d codes, the bus carries %d", len(Events), len(probes))
+	}
+	seen := map[string]bool{}
+	for _, e := range Events {
+		probe, hasSignal := probes[e.Code]
+		if !hasSignal {
+			t.Errorf("%s is offered but the bus has no signal for it", e.Code)
+			continue
+		}
+		if code, ok := EventCode(probe); !ok || code != e.Code {
+			t.Errorf("%s: EventCode says %q %v", e.Code, code, ok)
+		}
+		seen[e.Code] = true
+	}
+	for code := range probes {
+		if !seen[code] {
+			t.Errorf("%s has a signal but is not offered", code)
+		}
+	}
+}
+
+// TestEventCodeIsTheFourTheBusCarries: only these four bus events are notifiable today.
 func TestEventCodeIsTheFourTheBusCarries(t *testing.T) {
 	for _, c := range []struct {
 		ev   events.Event
@@ -482,27 +513,48 @@ func TestEventCodeIsTheFourTheBusCarries(t *testing.T) {
 
 // ---- delivery
 
+// safeLog is a log a test can read while the deliverer's goroutines still write it.
+type safeLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *safeLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *safeLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 // deliveryEnv is a store whose bus reaches one deliverer over fake targets.
 type deliveryEnv struct {
 	store  *Store
 	bus    *events.Bus
 	target *fakeTarget
 	srv    *httptest.Server
-	log    *strings.Builder
+	log    *safeLog
 }
 
-func newDeliveryEnv(t *testing.T) *deliveryEnv {
+func newDeliveryEnv(t *testing.T) *deliveryEnv { return newDeliveryEnvBuffer(t, 0) }
+
+// newDeliveryEnvBuffer is newDeliveryEnv with the bus's subscriber buffer set; zero is the bus default.
+func newDeliveryEnvBuffer(t *testing.T, subscriberBuffer int) *deliveryEnv {
 	t.Helper()
 	s, _ := newStore(t)
 	target := &fakeTarget{}
 	srv := httptest.NewServer(target)
 	t.Cleanup(srv.Close)
-	bus, err := events.New(events.Options{Clock: func() time.Time { return testNow }, Stderr: io.Discard})
+	bus, err := events.New(events.Options{Clock: func() time.Time { return testNow }, Stderr: io.Discard, SubscriberBuffer: subscriberBuffer})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { bus.Close(context.Background()) })
-	return &deliveryEnv{store: s, bus: bus, target: target, srv: srv, log: &strings.Builder{}}
+	return &deliveryEnv{store: s, bus: bus, target: target, srv: srv, log: &safeLog{}}
 }
 
 func (e *deliveryEnv) deliverer() *Deliverer {
@@ -573,26 +625,35 @@ func TestDeliveryGoesToTheTargetsThatListTheEvent(t *testing.T) {
 // failure recorded with the page's sentence, and the log line names the target, never the address.
 func TestDeliveryIsOneEventPerSubscriptionAndAFailureIsRecorded(t *testing.T) {
 	e := newDeliveryEnv(t)
-	ctx := context.Background()
-	// Every try fails: 500 is worth retrying, so a list of one would be a success on the second try.
-	e.target.statuses = []int{http.StatusInternalServerError, http.StatusInternalServerError, http.StatusInternalServerError}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	// Every try fails: 500 is worth retrying, so a short list would be a success on a later event.
+	e.target.statuses = []int{
+		http.StatusInternalServerError, http.StatusInternalServerError, http.StatusInternalServerError,
+		http.StatusInternalServerError, http.StatusInternalServerError, http.StatusInternalServerError,
+		http.StatusInternalServerError, http.StatusInternalServerError, http.StatusInternalServerError,
+	}
 	e.store.Now = func() time.Time { return testNow }
 	target := create(t, e.store, NewTarget{Kind: KindWebhook, URL: e.srv.URL + "/hook/tok3n", Events: []string{"job.failed"}})
-	e.deliverer().deliver(ctx, events.Event{Kind: events.KindFailed, JobID: 3, Level: events.LevelError, Message: "It failed.", TS: testNow})
-	got, err := e.store.Get(ctx, target.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.LastResult == nil || got.LastResult.OK || got.LastResult.Message != "The webhook answered 500." {
+	go e.deliverer().Run(ctx)
+	var got Target
+	eventually(t, "the failure to be recorded", func() bool {
+		_ = e.bus.Emit(events.Event{Kind: events.KindFailed, JobID: 3, Level: events.LevelError, Message: "It failed.", TS: testNow})
+		var err error
+		got, err = e.store.Get(ctx, target.ID)
+		return err == nil && got.LastResult != nil
+	})
+	if got.LastResult.OK || got.LastResult.Message != "The webhook answered 500." {
 		t.Fatalf("lastResult = %+v, want the 500 sentence", got.LastResult)
 	}
 	if got.FailingSince != nil {
 		t.Errorf("one failure set failingSince = %v", *got.FailingSince)
 	}
+	eventually(t, "the failure in the log", func() bool {
+		said := e.log.String()
+		return strings.Contains(said, target.ID) && strings.Contains(said, "job.failed")
+	})
 	said := e.log.String()
-	if !strings.Contains(said, target.ID) || !strings.Contains(said, "job.failed") {
-		t.Errorf("log = %q, want the event and the target's id", said)
-	}
 	if strings.Contains(said, "tok3n") || strings.Contains(said, e.srv.URL) {
 		t.Errorf("the log holds the address: %q", said)
 	}
@@ -604,11 +665,113 @@ func TestDeliveryOfAnEventTheAppDoesNotSendIsSilent(t *testing.T) {
 	e := newDeliveryEnv(t)
 	ctx := context.Background()
 	target := create(t, e.store, NewTarget{Kind: KindWebhook, URL: e.srv.URL + "/hook/x", Events: []string{"health.failed"}})
-	e.deliverer().deliver(ctx, events.Event{Kind: events.KindWarning, Code: "replace.attention", Message: "Originais need a look.", TS: testNow})
+	r := &runner{d: e.deliverer(), queues: map[string]*targetQueue{}}
+	r.deliver(ctx, events.Event{Kind: events.KindWarning, Code: "replace.attention", Message: "Originais need a look.", TS: testNow})
 	if got, _ := e.store.Get(ctx, target.ID); got.LastResult != nil {
 		t.Errorf("an unrelated warning reached the target: %+v", got.LastResult)
 	}
 	if n := len(e.target.requests()); n != 0 {
 		t.Errorf("%d requests, want none", n)
+	}
+}
+
+// TestDeliverySurvivesABurstWithAHungTarget: a target that never answers fills its own small queue and
+// drops its own waiting messages; the bus subscriber is replaced when the bus drops it, so the healthy
+// target still gets a later event and Run is still alive. With the send on the read path the burst
+// pushes the subscriber off the bus, Run returns, and every later notification is lost.
+func TestDeliverySurvivesABurstWithAHungTarget(t *testing.T) {
+	e := newDeliveryEnv(t)
+	hang := make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Never answers: the test ends by closing hang, ahead of the server closing.
+		select {
+		case <-hang:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(hung.Close)
+	t.Cleanup(func() { close(hang) })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	create(t, e.store, NewTarget{Kind: KindWebhook, URL: e.srv.URL + "/hook/ok", Events: []string{"job.failed"}})
+	stuck := create(t, e.store, NewTarget{Kind: KindWebhook, URL: hung.URL + "/hook/stuck", Events: []string{"job.failed"}})
+	go e.deliverer().Run(ctx)
+
+	// Larger than the bus's subscriber buffer (256), emitted without a pause: the bus drops a reader
+	// that falls behind, and only a fresh subscription keeps delivery going.
+	for i := 0; i < 600; i++ {
+		if err := e.bus.Emit(events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: fmt.Sprintf("burst %d", i), TS: testNow}); err != nil {
+			t.Fatalf("emit %d: %v", i, err)
+		}
+	}
+	// A trickle the reader can keep up with then fills the stuck target's own queue: it must drop its
+	// oldest waiting messages and say so, without holding the healthy target.
+	eventually(t, "the stuck target to say messages were dropped", func() bool {
+		_ = e.bus.Emit(events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: "more", TS: testNow})
+		time.Sleep(time.Millisecond)
+		got, err := e.store.Get(ctx, stuck.ID)
+		return err == nil && got.LastResult != nil && got.LastResult.Message == droppedSentence
+	})
+
+	after := events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: "after the burst", TS: testNow}
+	eventually(t, "the later event to reach the healthy target", func() bool {
+		_ = e.bus.Emit(after)
+		for _, r := range e.target.requests() {
+			if r.body.Message == "after the burst" {
+				return true
+			}
+		}
+		return false
+	})
+	// Run is still reading the bus: one more event reaches the healthy target too.
+	again := events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: "still alive", TS: testNow}
+	eventually(t, "a second later event to reach the healthy target", func() bool {
+		_ = e.bus.Emit(again)
+		for _, r := range e.target.requests() {
+			if r.body.Message == "still alive" {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+// TestDeliveryResubscribesWhenTheBusDropsIt: the bus closes a subscriber that falls behind. Run takes a
+// fresh subscription, says once that events were missed, and an event sent afterwards still reaches its
+// target. Without that, one flood ends delivery until a restart.
+func TestDeliveryResubscribesWhenTheBusDropsIt(t *testing.T) {
+	// A subscriber buffer of one guarantees the flood below is dropped.
+	e := newDeliveryEnvBuffer(t, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	create(t, e.store, NewTarget{Kind: KindWebhook, URL: e.srv.URL + "/hook/ok", Events: []string{"job.failed"}})
+	go e.deliverer().Run(ctx)
+	// Wait for Run's subscription before flooding: events sent before it are not the bus's drop.
+	first := events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: "first", TS: testNow}
+	eventually(t, "the target to be listening", func() bool {
+		_ = e.bus.Emit(first)
+		for _, r := range e.target.requests() {
+			if r.body.Message == "first" {
+				return true
+			}
+		}
+		return false
+	})
+	for i := 0; i < 500; i++ {
+		_ = e.bus.Emit(events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: fmt.Sprintf("flood %d", i), TS: testNow})
+	}
+	later := events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: "after the drop", TS: testNow}
+	eventually(t, "an event after the drop to reach the target", func() bool {
+		_ = e.bus.Emit(later)
+		for _, r := range e.target.requests() {
+			if r.body.Message == "after the drop" {
+				return true
+			}
+		}
+		return false
+	})
+	if n := strings.Count(e.log.String(), "fell behind"); n != 1 {
+		t.Errorf("the log says %d times that the subscriber was dropped, want once: %q", n, e.log.String())
 	}
 }

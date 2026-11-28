@@ -588,6 +588,7 @@ export interface IntegrationTest {
 
 export type NotifyMode = "off" | "drained" | "daily" | "weekly";
 
+// Every event listed can be sent: the app offers only the codes that fire today.
 export interface NotifyEvent {
   code: string;
   name: string;

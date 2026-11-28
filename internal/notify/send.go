@@ -11,17 +11,18 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 )
 
 // A message gets this many tries before the send is recorded as failed: the first, then two more
-// with a widening wait. boundedTimeout bounds one POST.
+// with a widening wait. attemptTimeout bounds one POST; sendTimeout bounds one message's whole send.
 const (
 	tries          = 3
 	attemptTimeout = 5 * time.Second
-	eventTimeout   = 30 * time.Second
+	sendTimeout    = 30 * time.Second
 )
 
 var retryWaits = []time.Duration{time.Second, 2 * time.Second}
@@ -235,56 +236,107 @@ func messageFor(code string, ev events.Event, linkBase *string) Message {
 	return msg
 }
 
-// Deliverer sends the bus's events to the targets that list them. Run is one goroutine: it reads the
-// bus and sends, so a slow target never holds a job or another page.
+// Deliverer sends the bus's events to the targets that list them. One goroutine reads the bus and hands
+// each event to a queue per target; each target's queue has its own sender goroutine. A target that
+// stops answering fills its own queue and drops its own oldest messages, so it never holds the bus, a
+// job or another target.
+//
+// The bus drops a subscriber that falls behind (it closes the channel), so Run takes a fresh
+// subscription when that happens and says once that some events were missed. Without that, one hung
+// target during a burst ends delivery for good: every later notification is lost until a restart.
 type Deliverer struct {
 	Store  *Store
 	Bus    *events.Bus
 	Sender *Sender
-	// Timeout bounds the sends one event causes. Zero means eventTimeout.
+	// Timeout bounds one message's send. Zero means sendTimeout.
 	Timeout time.Duration
-	// Stderr receives one line per failed send. A line names the event and the target's id, never the
-	// address.
+	// Stderr receives one line per failed send and per stall. A line names the event and the target's
+	// id, never the address.
 	Stderr io.Writer
 }
 
-// Run subscribes to the bus and sends until ctx is done.
+// queueDepth bounds what waits for one target. A burst may lose the oldest waiting messages of a target
+// that cannot keep up; it must not lose the bus, so this stays small.
+const queueDepth = 32
+
+// droppedSentence is what a person sees as the target's last result when it could not keep up.
+const droppedSentence = "Some notifications were dropped: the target could not keep up."
+
+// outbox is one message with the address it was opened from, ready for a target's sender.
+type outbox struct {
+	kind    string
+	address string
+	msg     Message
+}
+
+// targetQueue is one target's waiting messages, and what its sender goroutine knows about it.
+type targetQueue struct {
+	ch      chan outbox
+	mu      sync.Mutex
+	dropped int // since the target last answered; guarded by mu
+}
+
+// runner is one Run. It owns the queues of that run, so its target goroutines stop with it.
+type runner struct {
+	d        *Deliverer
+	mu       sync.Mutex
+	queues   map[string]*targetQueue
+	saidDrop bool
+}
+
+// Run subscribes to the bus and delivers until ctx is done or the bus closes. A subscriber the bus drops
+// for falling behind is replaced, so a burst never ends delivery for good.
 func (d *Deliverer) Run(ctx context.Context) {
-	ch, cancel := d.Bus.Subscribe(events.Filter{})
-	defer cancel()
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	r := &runner{d: d, queues: map[string]*targetQueue{}}
 	for {
-		select {
-		case <-ctx.Done():
+		ch, cancel := d.Bus.Subscribe(events.Filter{})
+		closed := r.read(runCtx, ch)
+		cancel()
+		if !closed || runCtx.Err() != nil || d.Bus.Closed() {
 			return
-		case ev, ok := <-ch:
-			if !ok {
-				return
-			}
-			d.deliver(ctx, ev)
+		}
+		// The bus dropped this subscriber for falling behind. It gives no count, so say once that some
+		// events were missed, then listen again for the ones still to come.
+		if !r.saidDrop {
+			r.saidDrop = true
+			d.note("fell behind the event bus; some notifications were missed, and later events still arrive")
 		}
 	}
 }
 
-// deliver sends one event to every enabled target that lists it and records each send.
-func (d *Deliverer) deliver(ctx context.Context, ev events.Event) {
+// read hands events to the targets' queues until ch is closed. It answers whether the close was the
+// bus's (true) or ctx's (false).
+func (r *runner) read(ctx context.Context, ch <-chan events.Event) bool {
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case ev, ok := <-ch:
+			if !ok {
+				return true
+			}
+			r.deliver(ctx, ev)
+		}
+	}
+}
+
+// deliver hands one event to every enabled target that lists it. It only reads and enqueues: the sends
+// happen on each target's own goroutine.
+func (r *runner) deliver(ctx context.Context, ev events.Event) {
 	code, ok := EventCode(ev)
 	if !ok {
 		return
 	}
-	timeout := d.Timeout
-	if timeout <= 0 {
-		timeout = eventTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	_, linkBase, err := d.Store.Settings(ctx)
+	_, linkBase, err := r.d.Store.Settings(ctx)
 	if err != nil {
-		d.note("read the notification settings: %v", err)
+		r.d.note("read the notification settings: %v", err)
 		return
 	}
-	targets, err := d.Store.List(ctx)
+	targets, err := r.d.Store.List(ctx)
 	if err != nil {
-		d.note("read the notification targets: %v", err)
+		r.d.note("read the notification targets: %v", err)
 		return
 	}
 	msg := messageFor(code, ev, linkBase)
@@ -293,25 +345,106 @@ func (d *Deliverer) deliver(ctx context.Context, ev events.Event) {
 			continue
 		}
 		// The opened target is what is sent: a change made since the list read must not be bypassed.
-		sv, err := d.Store.open(ctx, t.ID)
+		sv, err := r.d.Store.open(ctx, t.ID)
 		if err != nil {
-			d.note("open target %s: %v", t.ID, err)
+			r.d.note("open target %s: %v", t.ID, err)
 			continue
 		}
 		if !sv.Enabled || !lists(sv.Events, code) {
 			continue
 		}
-		sender := d.Sender
-		if sender == nil {
-			sender = &Sender{}
+		r.push(ctx, t.ID, outbox{kind: sv.Kind, address: sv.URL, msg: msg})
+	}
+}
+
+// push queues one message for one target. When that target's queue is full its oldest waiting message
+// is dropped, and the target is told once per stall that messages were dropped: the other targets keep
+// flowing.
+func (r *runner) push(ctx context.Context, id string, item outbox) {
+	q := r.queue(ctx, id)
+	select {
+	case q.ch <- item:
+		return
+	default:
+	}
+	// Full: make room by dropping the message that has waited longest.
+	select {
+	case <-q.ch:
+	default:
+	}
+	select {
+	case q.ch <- item:
+	default:
+	}
+	r.recordDrop(ctx, id, q)
+}
+
+// queue is a target's queue and sender, started on first use.
+func (r *runner) queue(ctx context.Context, id string) *targetQueue {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if q, ok := r.queues[id]; ok {
+		return q
+	}
+	q := &targetQueue{ch: make(chan outbox, queueDepth)}
+	r.queues[id] = q
+	go r.send(ctx, id, q)
+	return q
+}
+
+// recordDrop notes on the target that notifications were dropped. One record per stall: the count
+// clears when the target answers again, so a long stall is one failure, not hundreds of writes.
+func (r *runner) recordDrop(ctx context.Context, id string, q *targetQueue) {
+	q.mu.Lock()
+	q.dropped++
+	first := q.dropped == 1
+	q.mu.Unlock()
+	if !first || ctx.Err() != nil {
+		return
+	}
+	if err := r.d.Store.record(ctx, id, false, droppedSentence, r.d.Store.clock()); err != nil {
+		r.d.note("record the dropped notifications to %s: %v", id, err)
+	}
+}
+
+// send delivers one target's queue until ctx ends.
+func (r *runner) send(ctx context.Context, id string, q *targetQueue) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case item := <-q.ch:
+			r.sendOne(ctx, id, q, item)
 		}
-		ok, said := sender.Send(ctx, sv.Kind, sv.URL, msg)
-		if err := d.Store.record(ctx, t.ID, ok, said, d.Store.clock()); err != nil {
-			d.note("record the send to %s: %v", t.ID, err)
-		}
-		if !ok {
-			d.note("send %s to %s: %s", code, t.ID, said)
-		}
+	}
+}
+
+// sendOne sends one message and records what it did.
+func (r *runner) sendOne(ctx context.Context, id string, q *targetQueue, item outbox) {
+	timeout := r.d.Timeout
+	if timeout <= 0 {
+		timeout = sendTimeout
+	}
+	sctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	sender := r.d.Sender
+	if sender == nil {
+		sender = &Sender{}
+	}
+	ok, said := sender.Send(sctx, item.kind, item.address, item.msg)
+	if ctx.Err() != nil {
+		// The app is stopping: nothing is written that would outlive the store.
+		return
+	}
+	if err := r.d.Store.record(ctx, id, ok, said, r.d.Store.clock()); err != nil {
+		r.d.note("record the send to %s: %v", id, err)
+	}
+	// A fresh result replaces the drop note: the next stall says it was dropped again.
+	q.mu.Lock()
+	q.dropped = 0
+	q.mu.Unlock()
+	if !ok {
+		r.d.note("send %s to %s: %s", item.msg.Code, id, said)
 	}
 }
 
