@@ -15,7 +15,8 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
 
-// spaceStatTimeout bounds each free-space read: a share can hang, and a claim must not wait on it.
+// spaceStatTimeout bounds the gate's free-space reads as a whole: a share can hang, and a claim must not wait on it
+// once per library.
 const spaceStatTimeout = 5 * time.Second
 
 // Space is the low-space gate (page 11's processing.lowSpaceGB). Before a claim it reads the free space of the data
@@ -30,6 +31,8 @@ type Space struct {
 	WorkerID string
 	// Events receives the wait and back lines. nil records nothing.
 	Events Emitter
+	// Timeout bounds all of the gate's disk reads together. Zero is spaceStatTimeout.
+	Timeout time.Duration
 
 	mu      sync.Mutex
 	waiting map[string]bool
@@ -42,12 +45,20 @@ func (s *Space) Gate(ctx context.Context, db *store.DB) (libs []int64, stopAll b
 	if s.Free == nil {
 		return nil, false
 	}
+	// Every disk read shares one deadline, so with several libraries on a hung share the claim waits the bound once,
+	// not once per library. A disk not read in time is unknown, which lets its library take jobs, as a failed read does.
+	timeout := s.Timeout
+	if timeout <= 0 {
+		timeout = spaceStatTimeout
+	}
+	rctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	limit := fsx.LowSpaceDefault
 	if db != nil {
 		limit = settings.Get(ctx, db, "processing.lowSpaceGB", fsx.LowSpaceDefault)
 	}
 	if s.DataDir != "" {
-		if free, err := s.stat(ctx, s.DataDir); err == nil {
+		if free, err := s.stat(rctx, s.DataDir); err == nil {
 			low := fsx.Low(free, limit)
 			s.note(ctx, "data", low, "Waiting for space: "+fsx.WaitSentence(fsx.OnDataDisk, free, limit),
 				"Space is back on the data disk: jobs start again.")
@@ -72,7 +83,7 @@ func (s *Space) Gate(ctx context.Context, db *store.DB) (libs []int64, stopAll b
 			return nil, false
 		}
 		key := "lib:" + strconv.FormatInt(id, 10)
-		free, err := s.stat(ctx, path)
+		free, err := s.stat(rctx, path)
 		if err != nil {
 			libs = append(libs, id)
 			continue
@@ -117,7 +128,7 @@ func (s *Space) note(ctx context.Context, key string, low bool, waitMsg, backMsg
 	}
 }
 
-// stat reads free space with a bound. A stat that does not answer in time is an error, not a wait.
+// stat reads free space under the gate's deadline. A stat that does not answer by then is an error, not a wait.
 func (s *Space) stat(ctx context.Context, path string) (uint64, error) {
 	type reading struct {
 		n   uint64
@@ -128,14 +139,10 @@ func (s *Space) stat(ctx context.Context, path string) (uint64, error) {
 		n, err := s.Free(path)
 		ch <- reading{n, err}
 	}()
-	t := time.NewTimer(spaceStatTimeout)
-	defer t.Stop()
 	select {
 	case r := <-ch:
 		return r.n, r.err
-	case <-t.C:
-		return 0, fmt.Errorf("the free space of %s did not answer in %s", path, spaceStatTimeout)
 	case <-ctx.Done():
-		return 0, ctx.Err()
+		return 0, fmt.Errorf("the free space of %s did not answer: %w", path, ctx.Err())
 	}
 }
