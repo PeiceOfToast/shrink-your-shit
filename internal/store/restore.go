@@ -287,9 +287,23 @@ func keptRows(ctx context.Context, tx *sql.Tx, table, typ string) ([]Kept, error
 	if err != nil {
 		return nil, err
 	}
-	where := ""
+	// A soft-deleted row is not a kept row: the person deleted it, so it is not listed as something the restore kept.
+	mainCols, err := tableColumns(ctx, tx, "main", table)
+	if err != nil {
+		return nil, err
+	}
+	var conds []string
 	if len(srcCols) > 0 {
-		where = fmt.Sprintf(" WHERE id NOT IN (SELECT id FROM src.%s)", table)
+		conds = append(conds, fmt.Sprintf("id NOT IN (SELECT id FROM src.%s)", table))
+	}
+	for _, c := range mainCols {
+		if c.name == "deleted_at" {
+			conds = append(conds, "deleted_at IS NULL")
+		}
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
 	}
 	rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT id, name FROM main.%s%s ORDER BY id`, table, where))
 	if err != nil {
