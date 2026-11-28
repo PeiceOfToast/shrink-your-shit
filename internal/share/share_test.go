@@ -166,9 +166,12 @@ func TestServiceCreateTestReconnectDelete(t *testing.T) {
 	}
 
 	// A share whose first mount failed is kept, not connected.
-	sh, err := svc.Create(ctx, Input{Address: "//nas/media", Username: `WORKGROUP\viewer`, Password: "hunter2-hunter2"})
+	sh, created, err := svc.Create(ctx, Input{Address: "//nas/media", Username: `WORKGROUP\viewer`, Password: "hunter2-hunter2"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !created {
+		t.Error("the first save of a share did not create it")
 	}
 	if sh.Connected || sh.Reason != "The share did not answer." || sh.Name != "media" {
 		t.Errorf("failed create = %+v", sh)

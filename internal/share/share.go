@@ -119,6 +119,55 @@ func (s *Store) Insert(ctx context.Context, in NewShare) (Share, error) {
 	return s.Get(ctx, id)
 }
 
+// Find answers the share saved with exactly this normalized address and sign-in, if there is one:
+// saving the same share again updates that row instead of adding a second one (#922).
+func (s *Store) Find(ctx context.Context, addr Address, username, domain string) (Share, bool, error) {
+	sh, err := scanShare(s.db.Read().QueryRowContext(ctx,
+		`SELECT `+shareColumns+` FROM shares
+		 WHERE type = ? AND address = ? AND sub = ? AND username = ? AND domain = ?
+		 ORDER BY id LIMIT 1`,
+		string(addr.Type), addr.Source, addr.Sub, username, domain))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Share{}, false, nil
+	}
+	if err != nil {
+		return Share{}, false, fmt.Errorf("find the share: %w", err)
+	}
+	return sh, true, nil
+}
+
+// SetSignIn applies the form's sign-in to an existing share: the Guest tick and the password go
+// together, so a re-save follows the form in both directions (review2 of #952). A guest share keeps
+// no password, so ticking Guest clears the stored one; a non-guest save keeps the password it sent.
+func (s *Store) SetSignIn(ctx context.Context, id int64, guest bool, plain []byte) error {
+	var sealed []byte
+	if !guest && len(plain) > 0 {
+		var err error
+		sealed, err = s.sealer.Seal(plain)
+		if err != nil {
+			return fmt.Errorf("seal the share's password: %w", err)
+		}
+	}
+	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE shares SET guest = ?, password_sealed = ? WHERE id = ?`,
+			boolInt(guest), sealed, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if errors.Is(err, ErrNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("save the share's sign-in: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) Get(ctx context.Context, id int64) (Share, error) {
 	sh, err := scanShare(s.db.Read().QueryRowContext(ctx,
 		`SELECT `+shareColumns+` FROM shares WHERE id = ?`, id))
