@@ -119,6 +119,52 @@ func (s *Store) Insert(ctx context.Context, in NewShare) (Share, error) {
 	return s.Get(ctx, id)
 }
 
+// Find answers the share saved with exactly this normalized address and sign-in, if there is one:
+// saving the same share again updates that row instead of adding a second one (#922).
+func (s *Store) Find(ctx context.Context, addr Address, username, domain string) (Share, bool, error) {
+	sh, err := scanShare(s.db.Read().QueryRowContext(ctx,
+		`SELECT `+shareColumns+` FROM shares
+		 WHERE type = ? AND address = ? AND sub = ? AND username = ? AND domain = ?
+		 ORDER BY id LIMIT 1`,
+		string(addr.Type), addr.Source, addr.Sub, username, domain))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Share{}, false, nil
+	}
+	if err != nil {
+		return Share{}, false, fmt.Errorf("find the share: %w", err)
+	}
+	return sh, true, nil
+}
+
+// SetPassword replaces the sealed password an existing share keeps. It is only called when the form
+// sent one, so saving the same share again without typing a password leaves the old one alone.
+func (s *Store) SetPassword(ctx context.Context, id int64, plain []byte) error {
+	if len(plain) == 0 {
+		return errors.New("share: no password to set")
+	}
+	sealed, err := s.sealer.Seal(plain)
+	if err != nil {
+		return fmt.Errorf("seal the share's password: %w", err)
+	}
+	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE shares SET password_sealed = ? WHERE id = ?`, sealed, id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if errors.Is(err, ErrNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("save the share's password: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) Get(ctx context.Context, id int64) (Share, error) {
 	sh, err := scanShare(s.db.Read().QueryRowContext(ctx,
 		`SELECT `+shareColumns+` FROM shares WHERE id = ?`, id))

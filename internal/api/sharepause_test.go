@@ -20,7 +20,7 @@ import (
 func (e *env) addShareWithLibrary(t *testing.T, address string) (share.Share, library.Library) {
 	t.Helper()
 	ctx := context.Background()
-	sh, err := e.shares.Create(ctx, share.Input{Address: address, Username: "viewer", Password: "pw-1234-5678"})
+	sh, _, err := e.shares.Create(ctx, share.Input{Address: address, Username: "viewer", Password: "pw-1234-5678"})
 	if err != nil {
 		t.Fatalf("create the share %s: %v", address, err)
 	}
@@ -164,7 +164,7 @@ func TestResumeSharesLoopHoldsForARefusedFolder(t *testing.T) {
 	e.shareDown = func(context.Context, string) bool { return false }
 	e.ready()
 	ctx := context.Background()
-	sh, err := e.shares.Create(ctx, share.Input{Address: "//nas/media", Username: "viewer", Password: "pw-1234-5678"})
+	sh, _, err := e.shares.Create(ctx, share.Input{Address: "//nas/media", Username: "viewer", Password: "pw-1234-5678"})
 	if err != nil {
 		t.Fatal(err)
 	}

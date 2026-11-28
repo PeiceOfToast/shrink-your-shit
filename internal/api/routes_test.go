@@ -241,11 +241,13 @@ func TestCheckLibraryFolder(t *testing.T) {
 	if code, _, env := errorBody(t, rec); code != "invalid_request" || env["field"] != "path" {
 		t.Fatalf("empty path: %v", env)
 	}
+	// A shareId is a share's row: one that is not a number is a share that is not there, as Add
+	// answers it.
 	rec = e.do(http.MethodPost, "/api/v2/libraries/check", `{"shareId":"s1"}`, write(withSession(cookie)), false)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("share: %d, want 400", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("share: %d, want 404", rec.Code)
 	}
-	if code, _, env := errorBody(t, rec); code != "invalid_request" || env["field"] != "shareId" {
+	if code, _, env := errorBody(t, rec); code != "not_found" || env["field"] != "shareId" {
 		t.Fatalf("share: %v", env)
 	}
 }
