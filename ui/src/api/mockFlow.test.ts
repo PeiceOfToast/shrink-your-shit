@@ -229,10 +229,10 @@ test("the audio summary is flag-first: every language wins over a picked list", 
   assert.doesNotMatch(summary, /English/);
 });
 
-// The closed Video card names a number only where the run uses that one number for every file: Custom's typed
-// average, or a recommended level at a picture size that is set. With the size left alone the plan takes each
-// file's row from its own resolution, so the card says that rule (#947). The server says the same lines.
-test("the video summary names one number only where the run uses one", () => {
+// The closed Video card names a number only where the person typed one (Custom's average); every recommended
+// level states the rule, because the plan takes each file's number from its own resolution — even with a size
+// set, since an HDR or faster source is raised (#947). The server says the same lines.
+test("the video summary names only the typed bitrate", () => {
   const flow = withAnswers({});
   const line = (patch: Record<string, unknown>) => {
     const f = { ...flow, steps: [{ ...flow.steps[0], settings: { ...flow.steps[0].settings, ...patch } }, ...flow.steps.slice(1)] };
@@ -240,9 +240,10 @@ test("the video summary names one number only where the run uses one", () => {
   };
   assert.equal(line({ rateControl: "vbr", bitrateLevel: "medium" }), "HEVC · variable bitrate, set by each file's resolution");
   assert.equal(line({ rateControl: "cbr", bitrateLevel: "medium" }), "HEVC · constant bitrate, set by each file's resolution");
-  assert.equal(line({ rateControl: "vbr", bitrateLevel: "medium", size: "2160" }), "HEVC · variable bitrate about 12 Mb/s");
+  assert.equal(line({ rateControl: "vbr", bitrateLevel: "medium", size: "2160" }), "HEVC · variable bitrate, set by each file's resolution");
   assert.equal(line({ rateControl: "vbr", bitrateLevel: "custom", avgMbps: 3.6 }), "HEVC · variable bitrate about 3.6 Mb/s");
   assert.equal(line({ rateControl: "cbr", bitrateLevel: "custom", avgMbps: 3.6 }), "HEVC · constant bitrate about 3.6 Mb/s");
+  assert.equal(line({ rateControl: "vbr", bitrateLevel: "custom", avgMbps: 3.6, size: "2160" }), "HEVC · variable bitrate about 3.6 Mb/s");
   assert.equal(line({ rateControl: "vbr", bitrateLevel: "medium", size: "custom", width: 1920, height: 1080 }),
     "HEVC · variable bitrate, set by each file's resolution");
 });

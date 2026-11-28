@@ -306,28 +306,19 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
   };
 }
 
-// The ladder row a picture-size choice fixes. A size left alone, or a Custom box (which the source is fitted
-// into, so its height follows the file), has none: the plan takes each file's row from its own resolution.
-const ROW_FOR_SIZE: Record<string, string> = { "2160": "2160", "1440": "1440", "1080": "1080", "720": "720", "480": "sd" };
-
-// The one bitrate a video step fixes, in Mb/s, and whether it fixes one: Custom's typed average (the same for
-// every file), or a recommended level at a picture size that is set. Undefined when the plan takes each file's
-// number from its own resolution — the size is left alone or is a Custom box — or when Custom's average is not
-// typed yet.
-function bitrateFor(s: Record<string, unknown>): number | undefined {
-  const level = String(s.bitrateLevel ?? "medium");
-  if (level === "custom") return s.avgMbps == null ? undefined : Number(s.avgMbps);
-  const row = ROW_FOR_SIZE[String(s.size ?? "")];
-  if (row == null) return undefined;
-  const format = String(s.format ?? "hevc") as "hevc" | "h264" | "av1";
-  return LADDER.formats[format]?.[row]?.[level as "low" | "medium" | "high"];
+// The bitrate the person typed on a video step, in Mb/s: Custom's average only. Every recommended level is the
+// ladder, whose number the plan takes from each file's own resolution (raised for HDR and 48 fps+), so it is not
+// one number the card can name (#947).
+function typedBitrate(s: Record<string, unknown>): number | undefined {
+  if (String(s.bitrateLevel ?? "medium") !== "custom" || s.avgMbps == null) return undefined;
+  return Number(s.avgMbps);
 }
 
 // The closed Video card's bitrate line, in the server's words (internal/flow/steps/video.go videoSummary): the
-// number when the step fixes one, the rule when each file's resolution decides it (#947).
+// typed number when there is one, the rule for every recommended level (#947).
 function bitrateSummary(v: Record<string, unknown>): string {
   const label = `${FORMAT_LABEL[String(v.format)]} · ${v.rateControl === "vbr" ? "variable" : "constant"} bitrate`;
-  const n = bitrateFor(v);
+  const n = typedBitrate(v);
   if (n != null) return `${label} about ${n} Mb/s`;
   return String(v.bitrateLevel ?? "medium") === "custom" ? label : `${label}, set by each file's resolution`;
 }
