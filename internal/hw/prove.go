@@ -21,7 +21,8 @@ import (
 // TestTimeout bounds one test encode (L-HW-1). A variable so a test can shorten it.
 var TestTimeout = 15 * time.Second
 
-// Candidate is one encoder to prove: its ffmpeg name, its family, its codec, and for VAAPI the render node it uses.
+// Candidate is one encoder to prove: its ffmpeg name, its family, its codec, and the device the family needs — the
+// render node for VAAPI, the card device for NVENC. A family whose device is missing is answered without a test.
 type Candidate struct {
 	Encoder string
 	Family  encode.Family
@@ -52,9 +53,16 @@ func Prove(ctx context.Context, m media.Media, dir string, c Candidate) Verdict 
 // driver's "Conversion failed!" on AV1 apart from the rest: on a card that works for something else it means the card
 // has no AV1 encoder, and on a card that proved nothing it does not.
 func ProveOn(ctx context.Context, m media.Media, dir string, c Candidate, familyWorks bool) Verdict {
-	if c.Family == encode.FamilyVAAPI {
+	switch c.Family {
+	case encode.FamilyVAAPI:
 		if _, err := os.Stat(c.Device); err != nil {
 			return no(c, "no render node "+c.Device)
+		}
+	case encode.FamilyNVENC:
+		// A machine with no NVIDIA card (a basic display adapter, or the driver not loaded) cannot run NVENC at all:
+		// asked anyway, ffmpeg answers "driver refused ... exit 255", which says nothing a person can act on.
+		if _, err := os.Stat(c.Device); err != nil {
+			return no(c, "no NVIDIA card")
 		}
 	}
 	out := filepath.Join(dir, c.Encoder+".test.mkv")
