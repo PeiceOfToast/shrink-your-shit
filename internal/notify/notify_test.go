@@ -564,6 +564,25 @@ func (e *deliveryEnv) deliverer() *Deliverer {
 	}
 }
 
+// runSubscribed starts d and waits until its reader has a subscription, so a test's burst cannot land
+// before anything is listening (which would test nothing and pass on a deliverer that cannot resubscribe).
+func runSubscribed(t *testing.T, d *Deliverer, ctx context.Context) {
+	t.Helper()
+	subscribed := make(chan struct{}, 1)
+	d.Subscribed = func() {
+		select {
+		case subscribed <- struct{}{}:
+		default:
+		}
+	}
+	go d.Run(ctx)
+	select {
+	case <-subscribed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the deliverer never subscribed to the bus")
+	}
+}
+
 // eventually polls until cond holds, or fails the test after a few seconds.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -696,7 +715,7 @@ func TestDeliverySurvivesABurstWithAHungTarget(t *testing.T) {
 
 	create(t, e.store, NewTarget{Kind: KindWebhook, URL: e.srv.URL + "/hook/ok", Events: []string{"job.failed"}})
 	stuck := create(t, e.store, NewTarget{Kind: KindWebhook, URL: hung.URL + "/hook/stuck", Events: []string{"job.failed"}})
-	go e.deliverer().Run(ctx)
+	runSubscribed(t, e.deliverer(), ctx)
 
 	// Larger than the bus's subscriber buffer (256), emitted without a pause: the bus drops a reader
 	// that falls behind, and only a fresh subscription keeps delivery going.
@@ -746,18 +765,8 @@ func TestDeliveryResubscribesWhenTheBusDropsIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	create(t, e.store, NewTarget{Kind: KindWebhook, URL: e.srv.URL + "/hook/ok", Events: []string{"job.failed"}})
-	go e.deliverer().Run(ctx)
 	// Wait for Run's subscription before flooding: events sent before it are not the bus's drop.
-	first := events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: "first", TS: testNow}
-	eventually(t, "the target to be listening", func() bool {
-		_ = e.bus.Emit(first)
-		for _, r := range e.target.requests() {
-			if r.body.Message == "first" {
-				return true
-			}
-		}
-		return false
-	})
+	runSubscribed(t, e.deliverer(), ctx)
 	for i := 0; i < 500; i++ {
 		_ = e.bus.Emit(events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: fmt.Sprintf("flood %d", i), TS: testNow})
 	}
