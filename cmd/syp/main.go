@@ -199,8 +199,10 @@ func run(dataDir, listen string) error {
 		Slots: local.Slots, WorkerID: local.ID, DataDir: dataDir, Bus: bus,
 		MayClaim:   mayClaim(workerStore),
 		SharePause: catalog,
-		Source:     worker.Builtin{Queue: q, DB: db, Flows: flows},
-		Run:        flow.Run, Env: env,
+		Source: worker.Builtin{Queue: q, DB: db, Flows: flows, Space: &worker.Space{
+			Free: fsx.FreeBytes, DataDir: dataDir, WorkerID: local.ID, Events: bus,
+		}},
+		Run: flow.Run, Env: env,
 	})
 	wctx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
