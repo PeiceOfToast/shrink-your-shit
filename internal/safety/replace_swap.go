@@ -135,9 +135,12 @@ func Swap(ctx context.Context, j *Journal, p SwapPlan) (SwapResult, error) {
 	hookAfterOriginalMoved()
 	crashPoint(5)
 
-	// Step 6: the new file into the name, after its own check. A failure puts the original back.
-	if err := unchanged(p.Staged, newID); err != nil {
-		return SwapResult{}, restoreOriginal(ctx, j, id, row, false, err)
+	// Step 6: the new file into the name, after its own check. A failure puts the original back. The staged file is
+	// judged by its content, like the placed file below: it is our own new file, and on a share the client can read
+	// the same file's times back a little different once its cached attributes are revalidated — a stall while the
+	// original went to the trash is long enough for that.
+	if !sameContent(p.Staged, newID) {
+		return SwapResult{}, restoreOriginal(ctx, j, id, row, false, ErrSourceChanged)
 	}
 	if err := fsx.RenameNoReplace(p.Staged, p.Final); err != nil {
 		return SwapResult{}, restoreOriginal(ctx, j, id, row, false, fmt.Errorf("%w: %v", ErrSwapFailed, err))
