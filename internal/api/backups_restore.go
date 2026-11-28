@@ -3,7 +3,9 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
 
@@ -302,7 +305,14 @@ func (s *Server) postBackupApply(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	report, err := rs.DB.RestoreSetUp(ctx, p.path, s.restoreHook)
+	if s.beforeRestore != nil {
+		s.beforeRestore()
+	}
+	report, err := rs.DB.RestoreSetUpChecked(ctx, p.path, s.restoreHook, runningJobsCheck(ctx))
+	if errors.Is(err, errJobsRunning) {
+		writeError(w, http.StatusConflict, "jobs_running", "Wait for the running jobs to finish, then restore.", "", 0)
+		return
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			writeError(w, http.StatusConflict, "restore_conflict",
@@ -354,5 +364,22 @@ func removeFiles(paths []string) {
 func removeOwned(p restorePreview) {
 	if p.owned {
 		removeFile(p.path)
+	}
+}
+
+// errJobsRunning is the restore's refusal when a job is running at the moment it takes the write lock.
+var errJobsRunning = errors.New("jobs are running")
+
+// runningJobsCheck refuses a restore while any job is running. It runs inside the restore's transaction.
+func runningJobsCheck(ctx context.Context) func(tx *sql.Tx) error {
+	return func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE state = ?`, string(jobs.Running)).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return errJobsRunning
+		}
+		return nil
 	}
 }

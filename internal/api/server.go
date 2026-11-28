@@ -156,6 +156,9 @@ type Server struct {
 	restores  restoreBook
 	// restoreHook is called before each set-up table in an apply. nil in production; a test sets it to fail a restore.
 	restoreHook func(table string) error
+	// beforeRestore is called in an apply after the early running-jobs check and before the restore. nil in production;
+	// a test sets it to start a job in that gap.
+	beforeRestore func()
 }
 
 // New makes a server that answers 503 starting until Ready is called.
