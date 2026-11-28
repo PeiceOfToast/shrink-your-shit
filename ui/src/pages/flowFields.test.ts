@@ -168,7 +168,8 @@ test("the head: the back link sits beside the title (not above it), and the titl
 test("publishing re-reads the draft's revision, and moves the address bar to the published workflow (the two review blockers)", () => {
   const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
   assert.match(src, /const publishedId = await publishFlowOnce\(/);
-  assert.match(src, /const fresh = await api\.getFlow\(publishedId\);\s*\n\s*setRev\(fresh\.rev\);/);
+  assert.match(src, /api\s*\n?\s*\.getFlow\(publishedId\)\s*\n?\s*\.then\(\(fresh\) => setRev\(fresh\.rev\)\)/);
+  assert.doesNotMatch(src, /await\s+api\s*\n?\s*\.getFlow\(publishedId\)/);
   assert.match(src, /replaceUrl\(`\/workflows\/\$\{publishedId\}`\);/);
 });
 

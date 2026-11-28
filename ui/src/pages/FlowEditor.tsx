@@ -188,13 +188,16 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
         setDraftId(id);
         setRev(created);
       });
-      // Publish moves the draft's revision on: the page takes the current one, so a Save as a draft after it is not "saved somewhere else".
-      const fresh = await api.getFlow(publishedId);
-      setRev(fresh.rev);
       // A new workflow's address is its own from now on: a reload opens the published workflow, not a new editor.
       replaceUrl(`/workflows/${publishedId}`);
       setDirty(false);
       setPublished(true);
+      // Publish moves the draft's revision on: the page takes the current one, so a Save as a draft after it is not
+      // "saved somewhere else". The read does not hold the publish up; if it fails, the page says so.
+      api
+        .getFlow(publishedId)
+        .then((fresh) => setRev(fresh.rev))
+        .catch(() => setErr(toErr(new Error("Published, but this page could not read the latest version. Reload before you save."))));
     } catch (e) {
       setErr(toErr(e));
       // A refused publish of a draft made here: the address bar moves to that draft, so a reload opens it.
