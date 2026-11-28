@@ -31,7 +31,9 @@
 .wf-note { font-size: 13px; color: var(--text2); margin: 6px 0 0; }
 
 /* ---- guided (06) ---- */
-.wf-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.wf-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.wf-head-main { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.wf-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .wf-head h1 { margin: 0; font-size: 22px; }
 .wf-head .sp { flex: 1; }
 .wf-guided { display: grid; grid-template-columns: 200px minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
@@ -80,7 +82,8 @@
 .wf-num.done { border-color: var(--ok); color: var(--ok); }
 .wf-step-title { font-weight: 700; }
 .wf-step-sum { display: block; font-size: 13px; color: var(--text2); font-weight: 400; }
-.wf-step-body { padding: 4px 16px 16px; border-top: 1px solid var(--border); }
+.wf-step-body { padding: 4px 16px 16px; }
+.wf-step.open > .wf-step-head { border-bottom: 1px solid var(--border); }
 .wf-step-nav { display: flex; justify-content: space-between; gap: 8px; margin-top: 14px; flex-wrap: wrap; }
 .wf-step-of { font-size: 13px; color: var(--text2); }
 .wf-step-nav .btn.primary { margin-left: auto; }
@@ -135,3 +138,26 @@
 .wf-lang-list button { width: 100%; text-align: left; background: none; border: 0; color: var(--text); padding: 6px 8px; border-radius: var(--radius); font: inherit; cursor: pointer; }
 .wf-lang-list button:hover, .wf-lang-list button:focus-visible { background: var(--raised); }
 .wf-lang-list button i { font-style: normal; color: var(--text2); font-size: 12.5px; margin-left: 6px; }
+
+/* The three step cards (editor-final): a label above them, an accent edge and a filled number on the open card, a
+   connector between the cards, a chevron on each header, and the open card's settings in a narrower column. */
+.wf-steps-label { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text2); margin: 0 0 8px; }
+.wf-step { position: relative; }
+.wf-step:not(:last-child)::after { content: ""; position: absolute; left: 24px; top: 100%; width: 2px; height: 10px; background: var(--border); }
+.wf-step.open { box-shadow: inset 3px 0 0 var(--accent); }
+.wf-step.open .wf-num { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.wf-chev { display: inline-flex; color: var(--text2); transform: rotate(90deg); transition: transform 0.15s; }
+.wf-chev .ic { width: 16px; height: 16px; }
+.wf-step.open .wf-chev { transform: rotate(-90deg); }
+.wf-step-body { max-width: 640px; }
+
+.wf-settings > summary { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wf-fs-sub { flex-basis: 100%; font-size: 13px; color: var(--text2); font-weight: 400; }
+.wf-settings > summary .wf-chev { margin-left: auto; }
+.wf-settings[open] > summary .wf-chev { transform: rotate(-90deg); }
+
+/* 390: the back link takes its own line above the title, as the mobile head does. */
+@media (max-width: 600px) {
+  .wf-head-main { flex-wrap: wrap; }
+  .wf-head-text { flex: 1 0 100%; }
+}

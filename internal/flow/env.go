@@ -73,6 +73,11 @@ type Env struct {
 	// over the hardware detector's answer). nil means this worker has no card and every job runs on
 	// the processor.
 	Pick func(Want) (Attempt, error)
+	// ShareDown answers whether a share's point is no longer a live mount (the library package's
+	// bounded predicate, wired by the worker). A run of a share library asks it before it reads
+	// anything and again before a replace's first destructive move; nil skips the check, as a try
+	// and a test without shares want.
+	ShareDown func(ctx context.Context, point string) bool
 	// GPUSlots is the worker's graphics slots (the Workers page): how many jobs may encode on the card
 	// at once. nil means no limit is set; the card still counts the jobs that use it (L-HW-8).
 	GPUSlots func() int
