@@ -3,8 +3,7 @@
     "Scanner",
     "Web",
     "Updates",
-    "Notifications",
-    "Health check"
+    "Notifications"
   ],
   "method": "GET",
   "path": "/api/v2/log/sources",
