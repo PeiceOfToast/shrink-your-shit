@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,41 @@ import (
 	_ "github.com/PeiceOfToast/shrink-your-shit/internal/flow/steps"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 )
+
+// scrubDir replaces each normalize path in a marshalled JSON body with $DIR, in its raw and its
+// JSON-escaped form. JSON escapes a Windows path's backslashes, so the raw form does not appear in
+// the body; without the escaped form a Windows run cannot scrub the point and rewrites the goldens
+// with its local path.
+func scrubDir(raw []byte, normalize ...string) []byte {
+	for _, n := range normalize {
+		raw = bytes.ReplaceAll(raw, []byte(n), []byte("$DIR"))
+		esc, err := json.Marshal(n)
+		if err != nil {
+			continue
+		}
+		if e := string(esc[1 : len(esc)-1]); e != n {
+			raw = bytes.ReplaceAll(raw, []byte(e), []byte("$DIR"))
+		}
+	}
+	return raw
+}
+
+// TestScrubDirEscapedPath: a Windows point is JSON-escaped in the body, and the scrub still finds it.
+// On its own host the two forms are the same and the first replacement does the work.
+func TestScrubDirEscapedPath(t *testing.T) {
+	dir := `C:\Users\dev\AppData\Local\Temp\TestContract123\001`
+	body, err := json.Marshal(map[string]string{"point": dir, "output": dir + "/1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(scrubDir(body, dir))
+	if strings.Contains(got, "Users") {
+		t.Fatalf("the escaped path was not scrubbed: %s", got)
+	}
+	if !strings.Contains(got, `"point":"$DIR"`) {
+		t.Fatalf("body = %s, want the point as $DIR", got)
+	}
+}
 
 // writeGolden writes internal/api/testdata/contract/<slug>.json from a real response. The UI's `npm run contract`
 // checks each golden's body against the exported type named here, so a golden that drifts from types.ts fails CI.
@@ -34,10 +70,7 @@ func writeGolden(t *testing.T, slug, typeName, method, path string, rec *httptes
 			t.Fatal(err)
 		}
 		// Only the body is normalized: the request path is the same on every run.
-		for _, n := range normalize {
-			raw = bytes.ReplaceAll(raw, []byte(n), []byte("$DIR"))
-		}
-		body = raw
+		body = scrubDir(raw, normalize...)
 	} else {
 		body = json.RawMessage("null")
 	}

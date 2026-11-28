@@ -89,7 +89,14 @@ export interface WorkflowDraft {
   rev: number;
   fitsGuided: boolean;
   // The three lines (page 09), from the flow's own settings. Empty when the draft's settings do not read yet.
-  summary: { converts: string; leavesAlone: string; original: string };
+  summary: WorkflowLines;
+}
+
+// The three lines a library panel shows for its workflow (converts, leaves alone, original).
+export interface WorkflowLines {
+  converts: string;
+  leavesAlone: string;
+  original: string;
 }
 
 // GET /workflows/{id}/answers: the answers the guided page opens on, and whether the workflow is

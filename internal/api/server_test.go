@@ -86,6 +86,9 @@ type env struct {
 	mounter *fakeMounter
 	// cards answers the Workers page's card and encoders when a test sets it before ready().
 	cards CardAnswer
+	// shareDown answers the share predicate when a test sets it before ready(); a fake helper makes
+	// a folder rather than a mount, so the real predicate would call every share down.
+	shareDown func(ctx context.Context, point string) bool
 	// doctor is the health check GET /doctor serves, over the env's own clock and folders.
 	doctor *system.Doctor
 	scans  *scanRecorder
@@ -242,16 +245,17 @@ func (e *env) deps() Deps {
 	return Deps{
 		Access: e.access, Events: e.bus, DB: e.db,
 		Workflows: e.flows, Catalog: e.catalog, Jobs: e.queue, Scanner: e.scans,
-		Wake:     e.scans.wake,
-		StopJob:  e.stopJob,
-		Pauser:   e.pauser,
-		Try:      e.try,
-		Workers:  e.workers,
-		Shares:   e.shares,
-		Cards:    e.cards,
-		Now:      e.clock.Now,
-		DiskFree: func(string) (uint64, error) { return 123456789, nil },
-		Doctor:   e.doctor,
+		Wake:      e.scans.wake,
+		StopJob:   e.stopJob,
+		Pauser:    e.pauser,
+		Try:       e.try,
+		Workers:   e.workers,
+		Shares:    e.shares,
+		ShareDown: e.shareDown,
+		Cards:     e.cards,
+		Now:       e.clock.Now,
+		DiskFree:  func(string) (uint64, error) { return 123456789, nil },
+		Doctor:    e.doctor,
 	}
 }
 

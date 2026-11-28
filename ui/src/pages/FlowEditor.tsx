@@ -3,11 +3,12 @@ import { navigate, replaceUrl, useLocation } from "../router.tsx";
 import { api, type Flow, type FlowCheck, type FlowStep, type StepDefinition, type StepId } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { QUALITY_NAMES, Row, Seg, toErr, useBitrateLadder, useCardFamilies, type Err } from "./flowParts.tsx";
-import { DRAWN, NO_LONGER_OFFERED, choiceKey, greyedChoices, offeredChoices, valueGreys, type Choice } from "./flowFields.ts";
+import { DRAWN, NO_LONGER_OFFERED, choiceKey, greyedChoices, nextOpenStep, offeredChoices, valueGreys, type Choice } from "./flowFields.ts";
 import { qualityMeaning } from "../format/quality.ts";
 import { fileTypeHint } from "../format/fileType.ts";
 import { nameExample } from "../format/nameExample.ts";
 import { LanguageChips } from "./LanguageChips.tsx";
+import { Icon } from "../ui/Icon.tsx";
 import { publishFlowOnce } from "./flowPublish.ts";
 import { useTryFile } from "./useTryFile.ts";
 
@@ -70,12 +71,14 @@ export function FlowEditor({ id }: { id: string }) {
   const loaded = useApi<Loaded>(async () => {
     const [rows, defs] = await Promise.all([api.listWorkflows(), api.getStepDefinitions()]);
     const row = rows.find((r) => r.id === id);
-    const name = row?.name ?? "New workflow";
+    let name = row?.name ?? "New workflow";
     const usedBy = row?.usedBy.map((u) => u.name) ?? [];
     if (id === NEW) {
       const g = await api.getGuideAnswers(NEW);
-      const extra = starter ? (await api.getStarter(starter)).answers : {};
-      const p = await api.guidePreview({ ...g.answers, ...extra });
+      // A new workflow started from a starter takes the starter's name, not the default.
+      const detail = starter ? await api.getStarter(starter) : null;
+      if (detail && detail.guided && !row) name = detail.name;
+      const p = await api.guidePreview({ ...g.answers, ...(detail?.answers ?? {}) });
       return { flow: { ...p.flow, name }, rev: 0, name, usedBy, defs };
     }
     const f = await api.getFlow(id);
@@ -105,6 +108,8 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
   // The draft this page made, if it made one: a refused publish keeps the address bar on it.
   const madeRef = useRef<string | null>(null);
   const [tryOpen, setTryOpen] = useState(false);
+  // After Publish the page stays here and says what happens next; it does not jump to the list.
+  const [published, setPublished] = useState(false);
   const seq = useRef(0);
   const isNew = draftId === NEW;
 
@@ -155,8 +160,11 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
     try {
       if (isNew) {
         const created = await api.createDraft({ name: flow.name, description: flow.description, flow });
+        // Stay on this page with its own state (the typed name, the flow): a remount would show the starter's flow.
         setDraftId(created.id);
-        navigate(`/workflows/${created.id}`);
+        setRev(created.rev);
+        setDirty(false);
+        replaceUrl(`/workflows/${created.id}`);
         return;
       }
       const r = await api.putDraft(draftId, flow, rev);
@@ -175,12 +183,21 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
     madeRef.current = null;
     try {
       // A new workflow's draft is made once: a refused publish keeps it, so the retry publishes the same draft.
-      await publishFlowOnce(api, { isNew, draftId, flow, makeDraft: () => api.createDraft({ name: flow.name, description: flow.description, flow }) }, (id, created) => {
+      const publishedId = await publishFlowOnce(api, { isNew, draftId, flow, makeDraft: () => api.createDraft({ name: flow.name, description: flow.description, flow }) }, (id, created) => {
         madeRef.current = id;
         setDraftId(id);
         setRev(created);
       });
-      navigate("/workflows");
+      // A new workflow's address is its own from now on: a reload opens the published workflow, not a new editor.
+      replaceUrl(`/workflows/${publishedId}`);
+      setDirty(false);
+      setPublished(true);
+      // Publish moves the draft's revision on: the page takes the current one, so a Save as a draft after it is not
+      // "saved somewhere else". The read does not hold the publish up; if it fails, the page says so.
+      api
+        .getFlow(publishedId)
+        .then((fresh) => setRev(fresh.rev))
+        .catch(() => setErr(toErr(new Error("Published, but this page could not read the latest version. Reload before you save."))));
     } catch (e) {
       setErr(toErr(e));
       // A refused publish of a draft made here: the address bar moves to that draft, so a reload opens it.
@@ -245,6 +262,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           onChange={(v) => set("video", { useGpu: v === "true" })}
         />
         <Choose
+          widget="select"
           label="If the graphics card can't do it"
           choices={choicesOf(V, "ifGpuFails")}
           value={valueOf(V, video, "ifGpuFails")}
@@ -347,8 +365,9 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
   return (
     <div className="wf-col">
       <div className="wf-head">
-        <div>
+        <div className="wf-head-main">
           <button type="button" className="wf-back" onClick={() => navigate("/workflows")}>‹ Workflows</button>
+          <div className="wf-head-text">
           <div className="wf-head-meta">
             <h1>{flow.name || "Untitled"}</h1>
             {check ? (
@@ -367,12 +386,17 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           </div>
           <span className="muted sm">
             Video{initial.usedBy.length > 0 ? ` · used by ${initial.usedBy.join(", ")}` : ""}
-            {dirty ? <span className="wf-dirty" aria-label="Unsaved changes" /> : null}
           </span>
+          </div>
         </div>
         <span className="sp" />
-        <button type="button" className="btn" aria-expanded={tryOpen} onClick={() => setTryOpen((v) => !v)}>Try on one file</button>
-        <button type="button" className="btn" disabled={busy} onClick={save}>Save as a draft</button>
+        <button type="button" className="btn" aria-expanded={tryOpen} onClick={() => setTryOpen((v) => !v)}>
+          <Icon name="flask" /> Try on one file
+        </button>
+        <button type="button" className="btn" disabled={busy} onClick={save}>
+          Save as a draft
+          {dirty && <span className="wf-dirty" aria-label="Unsaved changes" role="img" />}
+        </button>
         <button type="button" className="btn primary" disabled={busy || problemCount > 0 || !check} onClick={publish}>Publish</button>
       </div>
 
@@ -412,8 +436,17 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
       )}
       {err && <p className="bad" role="alert">{err.message}</p>}
 
+      {published && (
+        <p className="hint" role="status">
+          Published. Files in {initial.usedBy.length > 0 ? initial.usedBy.join(", ") : "your libraries"} are looked at again at the next scan; Scan again on Libraries does it now.
+        </p>
+      )}
       <details className="wf-settings">
-        <summary>Flow settings</summary>
+        <summary>
+          <Icon name="settings" /> <span className="wf-fs-title">Flow settings</span>
+          <span className="wf-fs-sub">{flow.description ? `${flow.name} · ${flow.description}` : flow.name}</span>
+          <span className="wf-chev" aria-hidden="true"><Icon name="chev" /></span>
+        </summary>
         <Row label="Name">
           <input className="inp" aria-label="Name" value={flow.name} onChange={(e) => setMeta({ name: e.target.value })} />
         </Row>
@@ -422,6 +455,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
         </Row>
       </details>
 
+      <div className="wf-steps-label">Steps</div>
       <div className="wf-steps">
         {ORDER.map((stepId, i) => {
           const isOpen = open === stepId;
@@ -429,7 +463,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           const summary = check?.summaries[stepId] ?? "";
           return (
             <section key={stepId} className={`wf-step${isOpen ? " open" : ""}`} aria-label={STEP_NAME[stepId]}>
-              <button type="button" className="wf-step-head" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : stepId)}>
+              <button type="button" className="wf-step-head" aria-expanded={isOpen} onClick={() => setOpen(nextOpenStep(open, stepId))}>
                 <span className={`wf-num${ps.length === 0 && !isOpen ? " done" : ""}`}>{i + 1}</span>
                 <span>
                   <span className="wf-step-title">{STEP_NAME[stepId]}</span>
@@ -438,6 +472,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
                 <span className="wf-step-right">
                   {ps.length > 0 && <span className="pill bad">{ps.length === 1 ? "1 problem" : `${ps.length} problems`}</span>}
                   <span className="wf-step-of">Step {i + 1} of 3</span>
+                  <span className="wf-chev" aria-hidden="true"><Icon name="chev" /></span>
                 </span>
               </button>
               {isOpen && (
@@ -558,10 +593,21 @@ function VideoAdvanced({
 }) {
   const rate = (s.rateControl as string | null) ?? null;
   const level = String(valueOf(V, s, "bitrateLevel"));
+  // A picture-size change refills At most once the new size's line has loaded (for VBR with a preset).
+  const fillAfterSize = useRef(false);
   const size = valueOf(V, s, "size");
   const row = ROW_FOR_SIZE[String(s.size ?? "1080")] ?? "1080";
   const rec = useLadder(format, row);
   const recLine = rec?.line;
+  useEffect(() => {
+    if (!fillAfterSize.current || !recLine) return;
+    fillAfterSize.current = false;
+    if (rate === "vbr" && (level === "low" || level === "medium" || level === "high")) {
+      set({ maxMbps: Math.round(recLine[level] * 1.5 * 10) / 10 });
+    }
+    // The new size's line has loaded: At most follows it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recLine]);
   const avgShown = level === "custom" ? (s.avgMbps ?? "") : recLine ? recLine[level as "low" | "medium" | "high"] : "";
   // Variable bitrate doesn't work with AV1 yet: greyed here, whatever the definitions say.
   const rateOff: Off = { ...greyed("rateControl") };
@@ -569,7 +615,21 @@ function VideoAdvanced({
 
   return (
     <>
-      <Choose widget="select" label="Picture size" choices={choicesOf(V, "size")} value={size} off={greyed("size")} onChange={(v) => set({ size: v })} />
+      {rate != null && (
+        <p className="hint wf-hint">
+          Advanced is set: {rate === "vbr" ? "Variable bitrate" : "Constant bitrate"}, about {String(avgShown)} Mb/s. It replaces the quality slider.
+        </p>
+      )}
+      <Choose
+        label="Picture size"
+        choices={choicesOf(V, "size")}
+        value={size}
+        off={greyed("size")}
+        onChange={(v) => {
+          fillAfterSize.current = true;
+          set({ size: v });
+        }}
+      />
       {size === "custom" && (
         <Row label="Custom size">
           <span style={{ display: "flex", gap: 8, alignItems: "center" }}>
@@ -578,13 +638,33 @@ function VideoAdvanced({
           </span>
         </Row>
       )}
-      <Choose label="Bitrate" choices={choicesOf(V, "rateControl")} value={rate} off={rateOff} hint={disabledRate} onChange={(v) => set({ rateControl: v })} />
+      <Choose
+        label="Bitrate"
+        choices={choicesOf(V, "rateControl")}
+        value={rate}
+        off={rateOff}
+        hint={disabledRate}
+        onChange={(v) => {
+          // A preset already chosen fills At most (1.5 x the preset's average) when the mode becomes VBR.
+          const avg = v === "vbr" && recLine && (level === "low" || level === "medium" || level === "high") ? recLine[level] : null;
+          set({ rateControl: v, ...(avg != null ? { maxMbps: Math.round(avg * 1.5 * 10) / 10 } : {}) });
+        }}
+      />
       {rate != null && (
         <>
-          <Choose label="Bitrate level" choices={choicesOf(V, "bitrateLevel")} value={valueOf(V, s, "bitrateLevel")} off={greyed("bitrateLevel")} onChange={(v) => set({ bitrateLevel: v })}>
+          <Choose
+            label="Bitrate level"
+            choices={choicesOf(V, "bitrateLevel")}
+            value={valueOf(V, s, "bitrateLevel")}
+            off={greyed("bitrateLevel")}
+            onChange={(v) => {
+              const avg = recLine && v !== "custom" ? recLine[v as "low" | "medium" | "high"] : null;
+              set({ bitrateLevel: v, ...(rate === "vbr" && avg != null ? { maxMbps: Math.round(avg * 1.5 * 10) / 10 } : {}) });
+            }}
+          >
             {rec && recLine && (
               <p className="hint wf-hint">
-                Recommended for {rec.rowLabel} {FORMAT_NAME[format] ?? format}: {recLine.low}–{recLine.high} Mb/s (Medium {recLine.medium}). More for HDR (+25%) and 50–60 fps (+40%), never above the source.
+                Recommended for {rec.rowLabel} {FORMAT_NAME[format] ?? format}: {recLine.low}–{recLine.high} Mb/s (Medium {recLine.medium}). More for HDR (+25%) and 48 fps and above (+40%), never above the source.
               </p>
             )}
           </Choose>

@@ -517,9 +517,10 @@ func TestPatchLibraryUnsettingTheWorkflowKeepsWaitingJobs(t *testing.T) {
 	}
 }
 
-// TestPatchLibraryChangingTheWorkflowKeepsWaitingJobs: a new workflow applies to the files queued
-// from then on; a job already waiting keeps the workflow it was queued with (page 09).
-func TestPatchLibraryChangingTheWorkflowKeepsWaitingJobs(t *testing.T) {
+// TestPatchLibraryChangingTheWorkflowReDecidesAndKeepsWaitingJobs: a new workflow re-decides the
+// files the library already counted, so ones the old workflow skipped can be queued under the new
+// one (page 09 F1); a job already waiting keeps the workflow it was queued with.
+func TestPatchLibraryChangingTheWorkflowReDecidesAndKeepsWaitingJobs(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t, true)
 	cookie := e.setup()
@@ -539,9 +540,12 @@ func TestPatchLibraryChangingTheWorkflowKeepsWaitingJobs(t *testing.T) {
 	if row.Workflow == nil || row.Workflow.ID != strconv.FormatInt(other, 10) {
 		t.Fatalf("row = %+v; want the new workflow", row)
 	}
-	// Changing a working library's workflow is not setting a first one: no files are re-decided.
-	if asks := e.scans.queueRequests(); len(asks) != 0 {
-		t.Fatalf("changing the workflow queued files: %+v", asks)
+	// The counted files are re-decided under the new workflow; nothing is rescanned.
+	if asks := e.scans.queueRequests(); len(asks) != 1 {
+		t.Fatalf("queue requests = %+v, want one for the changed workflow", asks)
+	}
+	if scans := e.scans.scanned(); len(scans) != 0 {
+		t.Fatalf("scan started %v; changing a workflow is not a scan", scans)
 	}
 	job, err := e.queue.Get(ctx, waiting[0])
 	if err != nil {
@@ -549,6 +553,77 @@ func TestPatchLibraryChangingTheWorkflowKeepsWaitingJobs(t *testing.T) {
 	}
 	if job.WorkflowID != 1 {
 		t.Fatalf("waiting job workflow = %d, want the one it was queued with (1)", job.WorkflowID)
+	}
+	// The change says so on the log too, with the count the re-decision answered.
+	e.closeBus()
+	evs, _, err := e.bus.Query(ctx, events.Filter{Source: "library"}, events.Page{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, ev := range evs {
+		if ev.LibraryID == "1" && strings.HasPrefix(ev.Message, "Queued ") &&
+			strings.HasSuffix(ev.Message, " after the workflow changed") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no library line about the workflow change in %+v", evs)
+	}
+}
+
+// TestPatchLibrarySettingTheWorkflowLogsTheQueueCount: the queueing a Save starts is not silent on
+// the log — one line says how many files it queued (the user's box queued 93 and the log showed
+// nothing, which read as "nothing queued").
+func TestPatchLibrarySettingTheWorkflowLogsTheQueueCount(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	cookie := e.setup()
+	clips := t.TempDir()
+	added := mustAddLibrary(t, e, cookie, "Clips", clips, "")
+	libID, _ := strconv.ParseInt(added.ID, 10, 64)
+	for _, name := range []string{"a.mkv", "b.mkv"} {
+		if err := os.WriteFile(filepath.Join(clips, name), []byte("12345"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(filepath.Join(clips, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.catalog.SaveFile(ctx, library.File{
+			LibraryID: libID, RelPath: name, Size: info.Size(), MTime: info.ModTime(),
+		}, library.Skipped, "needs_workflow", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.scans.queue = func(ctx context.Context, lib library.Library) (int, error) {
+		return newTestQueueingScanner(e).QueueFiles(ctx, lib)
+	}
+
+	rec := patchLib(t, e, cookie, "1", map[string]any{"workflowId": "1"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set workflow: %d %s", rec.Code, rec.Body)
+	}
+	e.closeBus()
+	evs, _, err := e.bus.Query(ctx, events.Filter{Source: "library"}, events.Page{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	for _, ev := range evs {
+		if ev.LibraryID == "1" {
+			lines = append(lines, ev.Message)
+		}
+	}
+	want := "Queued 2 files after the workflow was set"
+	found := false
+	for _, m := range lines {
+		if m == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("library lines = %q; want %q", lines, want)
 	}
 }
 

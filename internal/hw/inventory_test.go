@@ -26,7 +26,7 @@ func TestHardwareInventoryOnTheMachine(t *testing.T) {
 	m := media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run}
 	dir := t.TempDir()
 	nodes := ReadRenderNodes("/sys/class/drm", "/dev/dri")
-	inv := Detect(context.Background(), m, dir, Candidates(nodes))
+	inv := Detect(context.Background(), m, dir, Candidates(nodes, ReadNVIDIA("/dev")))
 	fmt.Println("render nodes:", nodeList(nodes))
 	for _, v := range inv.Verdicts {
 		if v.Available {
