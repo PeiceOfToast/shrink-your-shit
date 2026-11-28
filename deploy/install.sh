@@ -370,8 +370,9 @@ mv -f "$BIN.new" "$BIN"
 cat > "$UNIT.new" <<EOF
 [Unit]
 Description=shrink-your-shit
-After=network-online.target
-Wants=network-online.target
+# The helper's socket before the app, at boot too: the app picks helper or host mode when it starts.
+After=network-online.target syp-mount.socket
+Wants=network-online.target syp-mount.socket
 
 [Service]
 User=syp
@@ -439,10 +440,9 @@ EOF
 mv -f "$MOUNT_SERVICE.new" "$MOUNT_SERVICE"
 
 systemctl daemon-reload
-systemctl enable syp >/dev/null
-systemctl restart syp
-# Restarting the socket also restarts a running helper (the service Requires it), so an update never
-# leaves an old helper answering on a replaced socket.
+# The socket first: syp decides helper or host mode once, when it starts, by whether the socket is
+# there. Restarting the socket also restarts a running helper (the service Requires it), so an update
+# never leaves an old helper answering on a replaced socket.
 systemctl enable syp-mount.socket >/dev/null
 systemctl restart syp-mount.socket
 # A socket unit that did not come up would otherwise install "successfully", and only the app's share
@@ -452,6 +452,8 @@ if ! systemctl is-active --quiet syp-mount.socket; then
   journalctl -u syp-mount.socket -n 30 --no-pager || true
   exit 1
 fi
+systemctl enable syp >/dev/null
+systemctl restart syp
 
 say "Waiting for syp to answer"
 ok=no

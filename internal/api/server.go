@@ -74,6 +74,8 @@ type Deps struct {
 	ShareDown func(ctx context.Context, point string) bool
 	// Now is the server's clock, which decides where "Done today" starts. nil means time.Now.
 	Now func() time.Time
+	// Doctor is the app's own health check (page 11): GET /doctor serves its last run or runs it again.
+	Doctor *system.Doctor
 }
 
 // shareDown asks whether a share's point is a live mount, bounded: a stat on a dead mount can hang
@@ -93,10 +95,15 @@ func (d *Deps) now() time.Time {
 	return time.Now()
 }
 
-// CardAnswer is the hardware detector as the Workers page reads it: the last finished pass.
-// *hw.Detector has this shape.
+// CardAnswer is the hardware detector as the Workers page reads it: the last finished pass, and the pass a person
+// asks for with Test the encoders. *hw.Detector has this shape.
 type CardAnswer interface {
 	Current() (hw.Answer, bool)
+	// TestRun starts a pass for the worker and returns its id at once; its results are probe events. "" means a pass
+	// was already going that has no id to hand out (the startup pass).
+	TestRun(workerID string) string
+	// Test is where the latest run the person asked for stands; ok is false before the first one.
+	Test() (hw.TestState, bool)
 }
 
 // Workflows is flow.Store as the api uses it.
@@ -166,6 +173,8 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/v2/workers", s.listWorkers)
 	s.mux.HandleFunc("GET /api/v2/workers/{id}", s.getWorker)
 	s.mux.HandleFunc("PATCH /api/v2/workers/{id}", s.patchWorker)
+	// Test the encoders (page 10): a fresh pass over this computer's encoders, reported as probe events.
+	s.mux.HandleFunc("POST /api/v2/workers/{id}/capabilities/test", s.testWorkerCapabilities)
 	s.mux.HandleFunc("GET /api/v2/events", s.stream)
 	// Access (R1-9a): the first-run page's calls, the languages and the guide.
 	s.mux.HandleFunc("GET /api/v2/languages", s.getLanguages)
@@ -196,6 +205,7 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/v2/libraries", s.getLibraries)
 	s.mux.HandleFunc("POST /api/v2/libraries", s.postLibrary)
 	s.mux.HandleFunc("GET /api/v2/libraries/{id}", s.getLibrary)
+	s.mux.HandleFunc("GET /api/v2/libraries/{id}/preview", s.getLibraryPreview)
 	// The library panel (page 09): Save is one PATCH of the changed fields, Remove is a DELETE.
 	s.mux.HandleFunc("PATCH /api/v2/libraries/{id}", s.patchLibrary)
 	s.mux.HandleFunc("DELETE /api/v2/libraries/{id}", s.deleteLibrary)
@@ -215,8 +225,18 @@ func New(version string) *Server {
 	// Summary and attention (R1-9a).
 	s.mux.HandleFunc("GET /api/v2/summary", s.getSummary)
 	s.mux.HandleFunc("GET /api/v2/attention", s.getAttention)
+	s.mux.HandleFunc("POST /api/v2/access/password", s.postAccessPassword)
+	s.mux.HandleFunc("GET /api/v2/access/token", s.getAccessToken)
+	s.mux.HandleFunc("POST /api/v2/access/token/rotate", s.postAccessTokenRotate)
+	s.mux.HandleFunc("GET /api/v2/log", s.getLog)
+	s.mux.HandleFunc("GET /api/v2/log/sources", s.getLogSources)
+	s.mux.HandleFunc("GET /api/v2/log/download", s.logDownload)
+	s.mux.HandleFunc("POST /api/v2/log/seen", s.postLogSeen)
 	s.mux.HandleFunc("GET /api/v2/trash", s.getTrash)
+	s.mux.HandleFunc("GET /api/v2/overview", s.getOverview)
 	s.mux.HandleFunc("GET /api/v2/settings", s.getSettings)
+	// The health check (S4): page 11's results, run again only when asked.
+	s.mux.HandleFunc("GET /api/v2/doctor", s.getDoctor)
 	s.mux.HandleFunc("PATCH /api/v2/settings", s.patchSettings)
 	s.mux.HandleFunc("POST /api/v2/trash/{id}/restore", s.restoreTrash)
 	s.mux.HandleFunc("/", s.static)
