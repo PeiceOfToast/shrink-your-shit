@@ -66,7 +66,8 @@ func (a *Access) Token(ctx context.Context) (string, error) {
 	return string(plain), nil
 }
 
-// openSealed reverses seal: the nonce comes first, then the ciphertext.
+// openSealed reverses seal: the nonce comes first, then the ciphertext. It is the one opener: the token, the
+// sessions' checks and a share's password all come through here or through Unseal.
 func openSealed(key, sealed []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {
