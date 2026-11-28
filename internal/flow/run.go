@@ -231,10 +231,25 @@ func (e *engine) run(ctx context.Context) (res Result) {
 			}
 		}
 	}
+	// A run removes its staging folder on the way out, and a share that had gone made that removal
+	// fail, so the folder is still on the share. The job's next pass removes it before it stages,
+	// and removes only this job's: the folder is named for it, so another job staging beside it is
+	// never touched. A try has no job and nothing to clear (S3-7 slice 5).
+	if e.in.JobID != 0 {
+		rep, err := safety.SweepJob(e.in.StageBase, plan.Output, e.in.JobID)
+		for _, p := range rep.Removed {
+			e.emit(events.Event{Kind: events.KindMove, Level: events.LevelInfo,
+				Message: "Removed the staging folder an earlier attempt left: " + filepath.Base(p),
+				Data:    map[string]any{"from": p}})
+		}
+		if err != nil {
+			e.warn("The staging folder an earlier attempt left could not be removed: " + err.Error())
+		}
+	}
 	// The output is staged beside its destination (a try stages in the app's temp folder instead).
 	// The encoder writes the staged file, not the destination, so nothing appears there until Place
 	// has checked the result; extracted subtitles are staged in the same private folder.
-	staged, err := e.env.Safety.Stage(e.in.StageBase, plan.Output)
+	staged, err := e.env.Safety.Stage(e.in.StageBase, plan.Output, e.in.JobID)
 	if err != nil {
 		return fatal("save.stage_failed", err.Error(), "save", NextDestination)
 	}

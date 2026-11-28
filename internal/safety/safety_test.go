@@ -63,7 +63,7 @@ var wantAll = Want{
 func stagedWith(t *testing.T, data string) (Staged, string) {
 	t.Helper()
 	dst := filepath.Join(t.TempDir(), "My Film. 2024.mkv")
-	st, err := Stage(dst)
+	st, err := Stage(dst, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func stagedWith(t *testing.T, data string) (Staged, string) {
 func TestStageIsPrivateAndInvisibleAtTheFinalName(t *testing.T) {
 	dir := t.TempDir()
 	dst := filepath.Join(dir, "a b.c.mkv")
-	st, err := Stage(dst)
+	st, err := Stage(dst, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestStageIsPrivateAndInvisibleAtTheFinalName(t *testing.T) {
 	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("nothing may appear at the final name before Place: %v", err)
 	}
-	st2, err := Stage(dst)
+	st2, err := Stage(dst, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestStageIsPrivateAndInvisibleAtTheFinalName(t *testing.T) {
 func TestStageInMakesTheFolderInTheBase(t *testing.T) {
 	base := t.TempDir()
 	dst := filepath.Join(t.TempDir(), "clip-shrunk.mkv")
-	st, err := StageIn(base, dst)
+	st, err := StageIn(base, dst, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

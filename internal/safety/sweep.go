@@ -74,6 +74,54 @@ func Sweep(ctx context.Context, folders []string) (SweepReport, error) {
 	return rep, errors.Join(errs...)
 }
 
+// SweepJob removes what one job's earlier attempt left in its staging folder: a dropped share stopped the run
+// clearing it, because the share holding it was gone. Only a direct child Stage named for this job can match, so
+// another job staging beside it is never touched. Like Sweep it never recurses and never follows a link (a link
+// named like ours is removed as a link), and a folder holding anything besides our temp names is left, and
+// reported. The folder is the one Stage would make for dst: in base, or beside dst when base is empty.
+func SweepJob(base, dst string, jobID int64) (SweepReport, error) {
+	var rep SweepReport
+	dir := base
+	if dir == "" {
+		dir = filepath.Dir(dst)
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Nothing is staged there, and nothing to clear: a run stages in this folder only after this.
+		return rep, nil
+	}
+	if err != nil {
+		return rep, fmt.Errorf("sweep %s: %w", dir, err)
+	}
+	for _, e := range entries {
+		if !jobStaging(e.Name(), jobID) {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		removed, err := sweepFolder(path)
+		if err != nil {
+			return rep, err
+		}
+		if removed {
+			rep.Removed = append(rep.Removed, path)
+		} else {
+			rep.Left = append(rep.Left, LeftBehind{Path: path, Reason: "holds something that is not ours"})
+		}
+	}
+	return rep, nil
+}
+
+// jobStaging reports whether name is a staging folder jobID's StageIn made: .<stem>.job<N>.<random>.syp-tmp.
+// The random part MkdirTemp adds has no dots and comes last, so the job's tag is the segment before it; a stem
+// that itself looks like a tag cannot be mistaken for one. A try's folder carries no tag and never matches.
+func jobStaging(name string, jobID int64) bool {
+	if !strings.HasSuffix(name, stagingSuffix) {
+		return false
+	}
+	parts := strings.Split(strings.TrimSuffix(name, stagingSuffix), ".")
+	return len(parts) >= 2 && parts[len(parts)-2] == fmt.Sprintf("job%d", jobID)
+}
+
 // sweepFolder removes one staging folder when every child is ours. It returns false, with no error, when it leaves
 // the folder alone.
 func sweepFolder(path string) (bool, error) {
