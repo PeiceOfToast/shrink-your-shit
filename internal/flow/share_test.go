@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media/fake"
@@ -166,6 +167,54 @@ func TestShareGoneDuringTheEncodeWaitsNotFails(t *testing.T) {
 	}
 	if got := sum(t, src); got != before {
 		t.Error("the original changed; a file whose share went must wait, not fail")
+	}
+}
+
+// TestTheNextAttemptRemovesTheStagingFolderADropLeft: a share that went while the file was being encoded leaves
+// the attempt's staging folder on the share, because the run's own cleanup could not reach it. The job's next
+// attempt clears it before it stages, and says so on the job log; another job staging the same film beside it
+// keeps its own folder (S3-7 slice 5).
+func TestTheNextAttemptRemovesTheStagingFolderADropLeft(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	left, err := safety.StageIn(root, want, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(left.Path, bytes.Repeat([]byte("half"), 100), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The same film staged for another job: its folder is not this job's to remove.
+	other, err := safety.StageIn(root, want, 43)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(other.Folder) })
+	if err := os.WriteFile(other.Path, []byte("still encoding"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	bus := &recorder{}
+	env := newEnv(m, &fakeSafety{verify: safety.Verdict{OK: true}}, bus, starterFlow(t), nil)
+	res := flow.Run(context.Background(), runInput(t, root, src), env)
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("result = %+v, want the file converted", res)
+	}
+	if _, err := os.Lstat(left.Folder); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the staging folder the dropped share left is still there: %v", err)
+	}
+	if _, err := os.Stat(other.Folder); err != nil {
+		t.Fatalf("another job's staging folder was removed: %v", err)
+	}
+	var said bool
+	for _, ev := range bus.all() {
+		if ev.Kind == events.KindMove && ev.Data["from"] == left.Folder {
+			said = true
+		}
+	}
+	if !said {
+		t.Errorf("the job log does not say the leftover was removed")
 	}
 }
 
