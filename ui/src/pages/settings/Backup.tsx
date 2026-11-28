@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { api, type BackupItem, type BackupPreview } from "../../api/index.ts";
+import { api, type BackupItem, type BackupPreview, type BackupRestored } from "../../api/index.ts";
 import { useApi } from "../../api/useApi.ts";
 import { LoadState, Row, SaveBar, errText, useDirty, useDraft } from "./parts.tsx";
 
@@ -23,7 +23,7 @@ export function Backup() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [preview, setPreview] = useState<BackupPreview | null>(null);
-  const [restored, setRestored] = useState(false);
+  const [restored, setRestored] = useState<BackupRestored | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const saveKeep = () => {
@@ -57,17 +57,31 @@ export function Backup() {
       (e: unknown) => setErr(errText(e)),
     );
   };
-  const pickBackup = (id: string) => run(api.previewBackup({ backupId: id }).then(setPreview));
+  // A new pick clears the last "Restored." line, so a refused pick does not leave it up (qa2-967 finding 2).
+  const pickBackup = (id: string) => {
+    setRestored(null);
+    run(api.previewBackup({ backupId: id }).then(setPreview));
+  };
   const pickFile = (f: File | undefined) => {
-    if (f) run(api.previewBackup({ file: f }).then(setPreview));
+    if (!f) return;
+    setRestored(null);
+    run(api.previewBackup({ file: f }).then(setPreview));
   };
   const apply = () => {
     if (!preview) return;
-    run(api.applyBackup(preview.previewId).then(() => {
-      setPreview(null);
-      setRestored(true);
-      s.reload();
-    }));
+    setRestored(null);
+    // A refused restore closes the dialog, so the server's sentence is readable on the page (the alert sat behind it).
+    run(api.applyBackup(preview.previewId).then(
+      (r) => {
+        setPreview(null);
+        setRestored(r);
+        s.reload();
+      },
+      (e: unknown) => {
+        setPreview(null);
+        throw e;
+      },
+    ));
   };
 
   if (!s.data) return <><h2 className="set-title">Backup</h2><LoadState s={s} /></>;
@@ -93,19 +107,24 @@ export function Backup() {
               <div>{b.name}</div>
               <div className="muted sm">{dayMonth(b.createdAt)} · {REASON[b.reason]} · {b.appVersion} · {size(b.sizeBytes)}</div>
             </div>
-            <button type="button" className="btn ghost sm" onClick={() => download(b.id, b.name)}>Download</button>
+            <button type="button" className="btn ghost sm" onClick={() => download(b.id, `${b.id}.db`)}>Download</button>
             <button type="button" className="btn ghost sm" onClick={() => pickBackup(b.id)} disabled={busy}>Restore</button>
             <button type="button" className="btn ghost sm" onClick={() => run(api.deleteBackup(b.id), s.reload)} disabled={busy}>Delete</button>
           </div>
         ))}
         <div className="row">
           <button type="button" className="btn ghost sm" onClick={() => fileRef.current?.click()} disabled={busy}>Restore from a file…</button>
-          <input ref={fileRef} type="file" accept=".zip,.json,application/zip" hidden onChange={(e) => pickFile(e.target.files?.[0])} aria-label="Backup file" />
+          <input ref={fileRef} type="file" accept=".db" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; pickFile(f); }} aria-label="Backup file" />
         </div>
       </section>
 
       {err && <p className="bad" role="alert">{err}</p>}
       {restored && <p className="muted sm" role="status">Restored. Settings and workflows are back to that backup.</p>}
+      {restored && restored.keptNotInBackup.length > 0 && (
+        <p className="muted sm">
+          Kept, not in this backup: {restored.keptNotInBackup.map((k) => `${k.type === "library" ? "Library" : "Workflow"} ${k.name}`).join(", ")}.
+        </p>
+      )}
 
       {preview && (
         <div className="scrim">

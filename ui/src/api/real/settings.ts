@@ -2,9 +2,25 @@
 // by group, saved all or nothing and answered with the whole document. Refusals: invalid_setting, unknown_setting and
 // read_only, each with its field.
 import type * as mock from "../mock.ts";
-import { request, type Out } from "../http.ts";
-import type { Doctor, Worker } from "../types.ts";
+import { request, requestBlob, requestForm, type Out } from "../http.ts";
+import type { BackupItem, BackupList, BackupPreview, BackupRestored, Doctor, Worker } from "../types.ts";
 import { testFinished, waitUntil } from "../../pages/encoderTest.ts";
+
+// Backups (page 11): the kept list, make one, delete one, download its file, preview it (a kept one, or a file the
+// person picked), and restore from a preview. The server's refusals reach the page as they are written.
+export const getBackups: typeof mock.getBackups = () => request<BackupList>("GET", "/backups");
+export const createBackup: typeof mock.createBackup = () => request<BackupItem>("POST", "/backups");
+export const deleteBackup: typeof mock.deleteBackup = (id) => request<void>("DELETE", `/backups/${encodeURIComponent(id)}`);
+export const downloadBackup: typeof mock.downloadBackup = (id) => requestBlob(`/backups/${encodeURIComponent(id)}/download`);
+export const previewBackup: typeof mock.previewBackup = (input) => {
+  if (input.file) {
+    const form = new FormData();
+    form.append("file", input.file);
+    return requestForm<BackupPreview>("POST", "/backups/preview", form);
+  }
+  return request<BackupPreview>("POST", "/backups/preview", { backupId: input.backupId });
+};
+export const applyBackup: typeof mock.applyBackup = (previewId) => request<BackupRestored>("POST", "/backups/apply", { previewId });
 
 export const getSettings: typeof mock.getSettings = () => request<Out<typeof mock.getSettings>>("GET", "/settings");
 export const patchSettings: typeof mock.patchSettings = (patch) =>
