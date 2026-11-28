@@ -27,6 +27,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
@@ -68,9 +69,11 @@ func (c *clock) Sleeps() []time.Duration {
 }
 
 type env struct {
-	t       *testing.T
-	srv     *Server
-	db      *store.DB
+	t   *testing.T
+	srv *Server
+	db  *store.DB
+	// pauser is the worker this env runs, for the pause routes; nil means none.
+	pauser  *worker.Worker
 	access  *system.Access
 	bus     *events.Bus
 	flows   *flow.Store
@@ -241,6 +244,7 @@ func (e *env) deps() Deps {
 		Workflows: e.flows, Catalog: e.catalog, Jobs: e.queue, Scanner: e.scans,
 		Wake:     e.scans.wake,
 		StopJob:  e.stopJob,
+		Pauser:   e.pauser,
 		Try:      e.try,
 		Workers:  e.workers,
 		Shares:   e.shares,
