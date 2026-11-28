@@ -55,12 +55,19 @@ test("the card phrase follows the GPU setting and the fail rule", () => {
   assert.match(linesFor(stops, 7).converts, /on the graphics card, and it stops if the card can't do the file\. /);
 });
 
-test("audio: a forced conversion (a layout) drops the 'except' clause; a plain one keeps it; copy keeps it as it is", () => {
-  const forced = linesFor(answersToFlow({ audio: "stereo_aac" } as never, meta), 7).converts;
-  assert.match(forced, / Converts audio to AAC\.$/);
+test("audio: a channel layout or a sample rate adds its clause; a plain one keeps the 'except' clause; copy keeps it as it is", () => {
+  const layout = linesFor(answersToFlow({ audio: "stereo_aac" } as never, meta), 7).converts;
+  assert.match(layout, / Converts audio to AAC, except tracks already in AAC and lossy tracks already at or below the target bitrate; a channel layout or sample rate that differs from a track converts that track\.$/);
   const plain = linesFor(answersToFlow({ audio: "eac3_surround" } as never, meta), 7).converts;
   assert.match(plain, / Converts audio to E-AC-3, except tracks already in E-AC-3 and lossy tracks already at or below the target bitrate\.$/);
   assert.match(linesFor(answersToFlow({ audio: "as_is" } as never, meta), 7).converts, / Keeps the audio as it is\.$/);
+});
+
+test("loudness evening converts every track: no 'except' clause, the server's plain sentence", () => {
+  const flow = answersToFlow({ audio: "stereo_aac" } as never, meta);
+  const audio = flow.steps.find((st) => st.type === "audio.tracks")!;
+  const loud: Flow = { ...flow, steps: flow.steps.map((st) => (st === audio ? { ...st, settings: { ...st.settings, loudnorm: true } } : st)) };
+  assert.match(linesFor(loud, 7).converts, / Converts audio to AAC\.$/);
 });
 
 test("leave alone names the video's format, and HDR when it is set to skip", () => {
@@ -68,7 +75,7 @@ test("leave alone names the video's format, and HDR when it is set to skip", () 
   assert.equal(linesFor(flow, 7).leavesAlone, "Leaves the video alone when it is already in HEVC.");
   const video = flow.steps[0];
   const skip: Flow = { ...flow, steps: [{ ...video, settings: { ...video.settings, hdr: "skip" } }, ...flow.steps.slice(1)] };
-  assert.equal(linesFor(skip, 7).leavesAlone, "Leaves the video alone when it is already in HEVC. Leaves HDR files alone.");
+  assert.equal(linesFor(skip, 7).leavesAlone, "Leaves the video alone when it is already in HEVC. Leaves the video in HDR files alone.");
 });
 
 test("the library panel asks the flow for its lines", () => {
