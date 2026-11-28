@@ -414,7 +414,8 @@ export function applyBackup(previewId: string): Promise<BackupRestored> {
     previews.delete(previewId);
     const safetyBackup: BackupItem = { id: `bk-safety-${Date.now().toString(36)}`, name: "Before restore, 26 Nov, 23:31", createdAt: "2026-11-26T23:31:00Z", reason: "before_restore", appVersion: "0.9.4", sizeBytes: 412_500 };
     backups = [safetyBackup, ...backups];
-    return { restored: p.contents, safetyBackup, keptNotInBackup: [], warnings: [] };
+    // A library the live set-up has and the backup does not: a restore keeps it and says so (as the server does).
+    return { restored: p.contents, safetyBackup, keptNotInBackup: [{ type: "library", id: "7", name: "Kept library" }], warnings: [] };
   });
 }
 

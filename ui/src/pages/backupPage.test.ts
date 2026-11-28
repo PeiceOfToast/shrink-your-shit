@@ -18,7 +18,19 @@ test("the Backup section has no sample banner", () => {
 
 test("every backup reason has its words, and manual is one of them", () => {
   const page = src("./settings/Backup.tsx");
-  for (const r of ["manual", "before_update", "before_migration", "before_import", "before_restore"]) assert.match(page, new RegExp(`${r}: "`));
+  for (const [r, words] of [["manual", "Made by hand"], ["before_update", "Before an update"], ["before_migration", "Before a migration"], ["before_import", "Before an import"], ["before_restore", "Before a restore"]]) {
+    assert.match(page, new RegExp(`${r}: "${words}"`));
+  }
+});
+
+// The kept line's own condition, pinned exactly: removing it leaves the line unseen (review-967 M1).
+test("the kept line is shown only when the restore kept something", () => {
+  assert.match(src("./settings/Backup.tsx"), /\{restored && restored\.keptNotInBackup\.length > 0 && \(/);
+});
+
+// The file picker clears its value after a pick, so the same file can be picked again after a refusal (review-967 gap 6).
+test("the file picker clears its value after a pick, so the same file can be picked again", () => {
+  assert.match(src("./settings/Backup.tsx"), /const f = e\.target\.files\?\.\[0\]; e\.target\.value = ""; pickFile\(f\);/);
 });
 
 // A downloaded backup is the server's file (<id>.db), and the picker takes that file back (it was .zip and .json).
