@@ -10,10 +10,11 @@ test("SampleBanner shows only when sampleOnly says so (not inverted)", () => {
   assert.match(src("../ui/SampleBanner.tsx"), /if \(!sampleOnly\(group\)\) return null;/);
 });
 
-test("Workers and a worker are the Not built yet placeholder while the workers group is off; System log while sample data is shown", () => {
+test("Workers and a worker are the Not built yet placeholder while the workers group is off; System log is always its own page", () => {
   const app = src("../app.tsx");
   assert.equal((app.match(/sampleOnly\("workers"\) \? <Placeholder title="Workers"/g) ?? []).length, 2);
-  assert.match(app, /sampleOnly\(\) \? <Placeholder title="System log"/);
+  assert.doesNotMatch(app, /sampleOnly\("log"\)/);
+  assert.match(app, /page = <SystemLog \/>;/);
 });
 
 test("Settings > Access says Not built yet while sample data is shown, with no token or password form", () => {
