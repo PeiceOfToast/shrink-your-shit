@@ -26,10 +26,16 @@ type Builtin struct {
 
 // Claim takes the next job, or returns nil when none is ready.
 func (b Builtin) Claim(ctx context.Context, workerID string) (*Work, error) {
-	// The claim order is the queueOrder setting (page 11); an unset or unknown value is newest.
+	// The claim order is the queueOrder setting (page 11); an unset value is newest, and so is one the
+	// settings page would never save (a hand-edited database), rather than every claim failing.
 	var opts jobs.ClaimOptions
 	if b.DB != nil {
-		opts.Order = jobs.Order(settings.Get(ctx, b.DB, "processing.queueOrder", "newest"))
+		opts.Order = jobs.Order(settings.Get(ctx, b.DB, "processing.queueOrder", string(jobs.OrderNewest)))
+		switch opts.Order {
+		case jobs.OrderNewest, jobs.OrderOldest, jobs.OrderLargest, jobs.OrderSmallest:
+		default:
+			opts.Order = jobs.OrderNewest
+		}
 	}
 	j, err := b.Queue.Claim(ctx, workerID, opts)
 	if err != nil || j == nil {
@@ -47,12 +53,14 @@ func (e *transientError) Error() string { return e.err.Error() }
 func (e *transientError) Unwrap() error { return e.err }
 
 func (b Builtin) input(ctx context.Context, j jobs.Job, workerID string) (flow.RunInput, error) {
-	var root, rel, fileID string
+	var root, rel, fileID, point string
 	var size, mtime int64
+	var shareID sql.NullInt64
 	err := b.DB.Read().QueryRowContext(ctx, `
-		SELECT l.path, f.rel_path, f.size, f.mtime, f.file_id
+		SELECT l.path, f.rel_path, f.size, f.mtime, f.file_id, l.share_id, COALESCE(s.point, '')
 		FROM files f JOIN libraries l ON l.id = f.library_id
-		WHERE f.id = ?`, j.FileID).Scan(&root, &rel, &size, &mtime, &fileID)
+		LEFT JOIN shares s ON s.id = l.share_id
+		WHERE f.id = ?`, j.FileID).Scan(&root, &rel, &size, &mtime, &fileID, &shareID, &point)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return flow.RunInput{}, errors.New("the file is no longer in its library")
@@ -79,6 +87,7 @@ func (b Builtin) input(ctx context.Context, j jobs.Job, workerID string) (flow.R
 		JobID: j.ID, Attempt: j.Attempt, LibraryID: strconv.FormatInt(j.LibraryID, 10), WorkerID: workerID,
 		WorkflowID: j.WorkflowID, Revision: rev,
 		LibraryRoot: root, Source: filepath.Join(root, rel),
+		OnShare: shareID.Valid, SharePoint: point,
 		Size: size, MTime: time.Unix(0, mtime).UTC(), FileID: fileID,
 	}, nil
 }

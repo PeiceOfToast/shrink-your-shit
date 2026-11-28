@@ -196,3 +196,9 @@ export function valueGreys(disabled: readonly { stepId: string; field: string; v
   for (const d of disabled) if (d.stepId === stepId && d.field === field && d.value !== undefined) out[d.value] = d.why;
   return out;
 }
+
+// One step card is open at a time: a click on the open card closes it, a click on another opens that one.
+export function nextOpenStep<S extends string>(current: S | null, clicked: S): S | null {
+  return current === clicked ? null : clicked;
+}
+
