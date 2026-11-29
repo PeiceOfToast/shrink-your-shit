@@ -38,7 +38,7 @@ function Body({ section, onDoctor }: { section: SettingsSection; onDoctor: (d: D
     // The settings group is real on the real build: these two have no route yet, so they say so. ?api=mock keeps the sample page.
     case "connections": return isReal("settings") ? <NotYet title="Connections" /> : <><SampleBanner /><Connections /></>;
     case "shares": return <><SampleBanner group="libraries" /><Shares /></>;
-    case "notifications": return isReal("settings") ? <NotYet title="Notifications" /> : <><SampleBanner /><Notifications /></>;
+    case "notifications": return isReal("settings") ? <Notifications /> : <><SampleBanner /><Notifications /></>;
     case "backup": return <Backup />;
     case "health": return <><SampleBanner group="settings" text="these checks are made up. The health check isn't connected yet." /><Health onDoctor={onDoctor} /></>;
     case "access": return <><SampleBanner group="access" /><Access /></>;
