@@ -168,6 +168,9 @@ func TestJobsListShowsCountsAndRows(t *testing.T) {
 		*failed.Result.FailedStep != "encode" || failed.Result.Reason == nil {
 		t.Errorf("failed row = %+v; want failed, failedStep encode, a reason", failed)
 	}
+	if failed.Result.Outcome == nil || *failed.Result.Outcome != "failed" {
+		t.Errorf("failed row outcome = %v; want failed so the page shows its reason", failed.Result.Outcome)
+	}
 	if page.Items[2].ID != fmt.Sprint(f.waiting) || page.Items[2].State != "waiting" {
 		t.Errorf("last row = %+v; want the waiting one.mkv", page.Items[2])
 	}
