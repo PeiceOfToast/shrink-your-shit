@@ -233,6 +233,9 @@ func contractKind(k events.Kind) (string, bool) {
 		// A worker's encoder test (page 10) reports as probe. A file probe is a job's own line, and the
 		// stream keeps it off the global log by its job id.
 		return string(k), true
+	case events.KindWorkerPathTest:
+		// A folder test ended on a paired machine: the worker's page refetches that library's test.
+		return string(k), true
 	}
 	return "", false
 }

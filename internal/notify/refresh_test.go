@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
 )
 
 // recordApp answers every call with the handler, and keeps each request's method, path, query and body.
@@ -259,7 +260,7 @@ func TestRunReturnsOnShutdown(t *testing.T) {
 
 // A Windows folder on the app's side: a file on our side maps to backslashes there.
 func TestFromOursWritesWindowsSeparatorsOnTheAppSide(t *testing.T) {
-	got, ok := fromOurs("/mnt/tv/Show/x.mkv", []PathMapping{{TheirPath: `D:\tv`, OurPath: "/mnt/tv"}})
+	got, ok := pathmap.FromOurs("/mnt/tv/Show/x.mkv", []PathMapping{{TheirPath: `D:\tv`, OurPath: "/mnt/tv"}})
 	if !ok || got != `D:\tv\Show\x.mkv` {
 		t.Errorf("fromOurs = %q, %v; want D:\\tv\\Show\\x.mkv", got, ok)
 	}
@@ -267,7 +268,7 @@ func TestFromOursWritesWindowsSeparatorsOnTheAppSide(t *testing.T) {
 
 // A mapping whose app folder is typed with a trailing backslash joins without a doubled separator.
 func TestFromOursTrimsATrailingSeparatorOnTheAppSide(t *testing.T) {
-	got, ok := fromOurs("/mnt/tv/Show/x.mkv", []PathMapping{{TheirPath: `D:\tv\`, OurPath: "/mnt/tv"}})
+	got, ok := pathmap.FromOurs("/mnt/tv/Show/x.mkv", []PathMapping{{TheirPath: `D:\tv\`, OurPath: "/mnt/tv"}})
 	if !ok || got != `D:\tv\Show\x.mkv` {
 		t.Errorf("fromOurs = %q, %v; want one separator between the folder and the rest", got, ok)
 	}
