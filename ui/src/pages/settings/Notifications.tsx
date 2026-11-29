@@ -137,20 +137,21 @@ export function Notifications() {
     for (const t of changedTargets) {
       jobs.push(api.patchTarget(t.id, { name: t.name, enabled: t.enabled, events: t.events }));
     }
-    Promise.all(jobs).then(
-      () => {
+    // Every save is tried. The document is read again only when one went through (its reload resets the draft, so a
+    // refused save with nothing saved keeps what the person typed). A field refusal shows under its field only.
+    Promise.allSettled(jobs).then((results) => {
+      const someSaved = results.some((r) => r.status === "fulfilled");
+      const refused = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (!refused) {
         setSaved(true);
         s.reload();
-      },
-      (e: unknown) => {
-        // A field refusal shows under its field only (asProblem gives no text for it), so the save bar does not repeat it.
-        const r = asProblem(e);
-        setProblem(r.problem);
-        setText(r.text);
-        // Some of the saves may have gone through: read the document again, the error stays shown.
-        s.reload();
-      },
-    ).finally(() => setBusy(false));
+        return;
+      }
+      const r = asProblem(refused.reason);
+      setProblem(r.problem);
+      setText(r.text);
+      if (someSaved) s.reload();
+    }).finally(() => setBusy(false));
   };
 
   return (
