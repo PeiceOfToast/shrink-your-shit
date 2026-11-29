@@ -17,7 +17,7 @@
       "name": "A health check failed"
     },
     {
-      "code": "batch.finished",
+      "code": "batch.done",
       "name": "A summary of finished jobs"
     }
   ],

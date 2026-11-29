@@ -191,7 +191,7 @@ func discordContent(msg Message) string {
 }
 
 // EventCode says which of the page's events a bus event is, or false when it is not one the bus carries.
-// batch.finished is not here: the summary sends it on its own, because no single bus event says when
+// batch.done is not here: the summary sends it on its own, because no single bus event says when
 // the work that finished is the whole of it.
 func EventCode(ev events.Event) (string, bool) {
 	switch {

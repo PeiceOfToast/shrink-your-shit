@@ -469,13 +469,13 @@ func TestEventsListOnlyWhatCanBeSent(t *testing.T) {
 		"share.down":    {Kind: events.KindShareDown},
 		"health.failed": {Kind: events.KindWarning, Code: "health.failed"},
 	}
-	// batch.finished is the one code with a sender of its own: the summary, not the bus.
+	// batch.done is the one code with a sender of its own: the summary, not the bus.
 	if want := len(probes) + 1; len(Events) != want {
 		t.Fatalf("Events lists %d codes, want %d (the four the bus carries and the summary)", len(Events), want)
 	}
 	seen := map[string]bool{}
 	for _, e := range Events {
-		if e.Code == "batch.finished" {
+		if e.Code == "batch.done" {
 			seen[e.Code] = true // the summary sends it, not the bus
 			continue
 		}

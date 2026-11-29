@@ -59,7 +59,7 @@ func TestSummaryDue(t *testing.T) {
 }
 
 // TestDigestSendsOneSummaryWhenTheQueueDrains: drained mode, a target subscribed to the summary, and a
-// job that finishes after the first tick: exactly one batch.finished, starting with the converted
+// job that finishes after the first tick: exactly one batch.done, starting with the converted
 // count and linked to the Jobs page, and a second tick sends nothing.
 func TestDigestSendsOneSummaryWhenTheQueueDrains(t *testing.T) {
 	s, db := newStore(t)
@@ -67,7 +67,7 @@ func TestDigestSendsOneSummaryWhenTheQueueDrains(t *testing.T) {
 	target := &fakeTarget{}
 	srv := httptest.NewServer(target)
 	defer srv.Close()
-	create(t, s, NewTarget{Kind: KindWebhook, URL: srv.URL + "/hook/tok3n", Events: []string{"batch.finished"}})
+	create(t, s, NewTarget{Kind: KindWebhook, URL: srv.URL + "/hook/tok3n", Events: []string{"batch.done"}})
 	link := "http://nas:8484"
 	if _, _, err := s.SaveSettings(ctx, &Summary{Mode: "drained", At: "09:00"}, &link, true); err != nil {
 		t.Fatalf("save the summary setting: %v", err)
@@ -93,8 +93,8 @@ func TestDigestSendsOneSummaryWhenTheQueueDrains(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("%d messages, want exactly one summary", len(got))
 	}
-	if got[0].body.Event != "batch.finished" {
-		t.Errorf("event = %q, want batch.finished", got[0].body.Event)
+	if got[0].body.Event != "batch.done" {
+		t.Errorf("event = %q, want batch.done", got[0].body.Event)
 	}
 	if !strings.HasPrefix(got[0].body.Message, "1 converted, ") {
 		t.Errorf("message = %q; want it to start %q", got[0].body.Message, "1 converted, ")
@@ -118,7 +118,7 @@ func TestDigestMovesAnEmptyDayOnWithoutAMessage(t *testing.T) {
 	target := &fakeTarget{}
 	srv := httptest.NewServer(target)
 	defer srv.Close()
-	create(t, s, NewTarget{Kind: KindWebhook, URL: srv.URL + "/hook/tok3n", Events: []string{"batch.finished"}})
+	create(t, s, NewTarget{Kind: KindWebhook, URL: srv.URL + "/hook/tok3n", Events: []string{"batch.done"}})
 	if _, _, err := s.SaveSettings(ctx, &Summary{Mode: "daily", At: "07:30"}, nil, false); err != nil {
 		t.Fatalf("save the summary setting: %v", err)
 	}
@@ -144,6 +144,52 @@ func TestDigestMovesAnEmptyDayOnWithoutAMessage(t *testing.T) {
 	}
 	if got := target.requests(); len(got) != 0 {
 		t.Errorf("the same day sent again: %d messages", len(got))
+	}
+}
+
+// TestDigestTurningItOnStartsAFreshWindow: a job that finishes while the summary is off is not news when
+// it is turned back on; only work finished after that goes in the next message.
+func TestDigestTurningItOnStartsAFreshWindow(t *testing.T) {
+	s, db := newStore(t)
+	ctx := context.Background()
+	target := &fakeTarget{}
+	srv := httptest.NewServer(target)
+	defer srv.Close()
+	create(t, s, NewTarget{Kind: KindWebhook, URL: srv.URL + "/hook/tok3n", Events: []string{"batch.done"}})
+	if _, _, err := s.SaveSettings(ctx, &Summary{Mode: "off", At: "09:00"}, nil, false); err != nil {
+		t.Fatalf("save the summary setting: %v", err)
+	}
+	clock := testNow
+	d := &Digest{Store: s, DB: db,
+		Sender: &Sender{Client: srv.Client(), Waits: []time.Duration{0, 0}},
+		Now:    func() time.Time { return clock }}
+	if err := d.Tick(ctx); err != nil {
+		t.Fatalf("first tick: %v", err)
+	}
+	// Work finished while it was off.
+	addFinishedJob(t, db, jobs.Done, clock.Add(time.Minute))
+	clock = clock.Add(2 * time.Minute)
+	if _, _, err := s.SaveSettings(ctx, &Summary{Mode: "drained", At: "09:00"}, nil, false); err != nil {
+		t.Fatalf("turn the summary on: %v", err)
+	}
+	if err := d.Tick(ctx); err != nil {
+		t.Fatalf("tick after turning it on: %v", err)
+	}
+	if got := target.requests(); len(got) != 0 {
+		t.Fatalf("turning it on summarized work from before it was on: %d messages", len(got))
+	}
+	// Work finished after it was on is the first message's news.
+	clock = clock.Add(time.Minute)
+	addFinishedJob(t, db, jobs.Done, clock)
+	if err := d.Tick(ctx); err != nil {
+		t.Fatalf("tick with finished work: %v", err)
+	}
+	got := target.requests()
+	if len(got) != 1 {
+		t.Fatalf("%d messages, want exactly one summary", len(got))
+	}
+	if !strings.HasPrefix(got[0].body.Message, "1 converted, ") {
+		t.Errorf("message = %q; want it to start %q", got[0].body.Message, "1 converted, ")
 	}
 }
 

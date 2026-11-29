@@ -358,7 +358,7 @@ func TestNotifyEventsIsThePageList(t *testing.T) {
 		{"job.done", "A job finished"},
 		{"share.down", "A share dropped"},
 		{"health.failed", "A health check failed"},
-		{"batch.finished", "A summary of finished jobs"},
+		{"batch.done", "A summary of finished jobs"},
 	}
 	if len(events) != len(want) {
 		t.Fatalf("%d events, want %d: %+v", len(events), len(want), events)
