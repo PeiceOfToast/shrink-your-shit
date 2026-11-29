@@ -190,9 +190,9 @@ func discordContent(msg Message) string {
 	return out
 }
 
-// EventCode says which of the page's events an event is, or false when it is not one the app sends.
-// The page lists more events than the bus carries today: those are listed so a person can subscribe
-// before the app can send them.
+// EventCode says which of the page's events a bus event is, or false when it is not one the bus carries.
+// batch.done is not here: the summary sends it on its own, because no single bus event says when
+// the work that finished is the whole of it.
 func EventCode(ev events.Event) (string, bool) {
 	switch {
 	case ev.Code == "health.failed":
