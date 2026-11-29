@@ -133,14 +133,30 @@ func writeWorkerToken(w http.ResponseWriter) {
 		"This worker was removed, or its token is no longer valid. Pair it again.", "", 0)
 }
 
-// workerTransport refuses plain HTTP from outside this network. TLS may come from anywhere: it is a
-// proxy's termination, not this server's listener (L-REM-2, backend-plan §8).
+// workerTransport refuses plain HTTP from outside this network, and plain HTTP through a proxy. A
+// forwarding header means the client this server sees is the proxy: from anywhere in the world a
+// same-host proxy makes every client look like loopback, so the real client is unknown. A worker
+// never needs one: the pairing command carries this machine's own LAN address. TLS may come from
+// anywhere: it is a proxy's termination, not this server's listener (L-REM-2, backend-plan §8).
 func workerTransport(w http.ResponseWriter, r *http.Request) bool {
-	if r.TLS != nil || remote.InLAN(remoteHost(r)) {
+	if r.TLS != nil {
+		return true
+	}
+	if !forwarded(r) && remote.InLAN(remoteHost(r)) {
 		return true
 	}
 	writeError(w, http.StatusForbidden, "https_required",
 		"This computer only takes workers from its own network over plain HTTP. Use an HTTPS address from anywhere else.", "", 0)
+	return false
+}
+
+// forwarded says the request came through a proxy, which every proxy names one way or another.
+func forwarded(r *http.Request) bool {
+	for _, name := range []string{"X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Proto"} {
+		if len(r.Header.Values(name)) != 0 {
+			return true
+		}
+	}
 	return false
 }
 

@@ -398,6 +398,30 @@ func TestWorkerWireTransport(t *testing.T) {
 		t.Fatalf("a refused transport waited %v; nothing was read", sleeps)
 	}
 
+	// A proxy on this machine makes every client look like loopback, so a forwarding header means the
+	// real client is unknown: plain HTTP is refused even from this machine, before any code is read.
+	for _, header := range []string{"X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Proto"} {
+		rec := doFrom(e, "127.0.0.1:5555", http.MethodPost, "/api/worker/v2/join", body,
+			map[string]string{header: "8.8.8.8"}, false)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("loopback join through a proxy (%s) = %d %s", header, rec.Code, rec.Body)
+		}
+		if code, _, _ := errorBody(t, rec); code != "https_required" {
+			t.Fatalf("loopback join through a proxy (%s) code = %q", header, code)
+		}
+	}
+	if sleeps := e.clock.Sleeps(); len(sleeps) != 0 {
+		t.Fatalf("a proxied transport waited %v; nothing was read", sleeps)
+	}
+	// Without the header, loopback is this network: the code is what answers, after its wait.
+	rec = doFrom(e, "127.0.0.1:5555", http.MethodPost, "/api/worker/v2/join", body, nil, false)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("loopback join = %d %s", rec.Code, rec.Body)
+	}
+	if code, _, _ := errorBody(t, rec); code != "join_refused" {
+		t.Fatalf("loopback join code = %q", code)
+	}
+
 	// TLS is a proxy's termination, so it may come from anywhere: the code is then what refuses it.
 	rec = doFrom(e, "203.0.113.5:4444", http.MethodPost, "/api/worker/v2/join", body, nil, true)
 	if rec.Code != http.StatusForbidden {
