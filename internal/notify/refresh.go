@@ -181,10 +181,7 @@ func (r *Refresher) emit(level events.Level, kind events.Kind, code string, it I
 // refreshOne calls one app about one file on its side. held false means the app has no series, movie, section or
 // library for it, so it is not told at all.
 func refreshOne(ctx context.Context, kind, base, key, theirs string) (msg string, good, held bool) {
-	dir := theirs
-	if i := strings.LastIndex(theirs, "/"); i > 0 {
-		dir = theirs[:i]
-	}
+	dir := parentOf(theirs)
 	label := KindLabel(kind)
 	switch kind {
 	case KindSonarr, KindRadarr:
@@ -301,4 +298,13 @@ func fromOurs(p string, mappings []PathMapping) (string, bool) {
 		}
 	}
 	return out, best >= 0
+}
+
+// parentOf is the folder a path sits in: the part before its last separator, a slash or a backslash, so a Windows file's
+// folder is found as well as a Unix one.
+func parentOf(p string) string {
+	if i := strings.LastIndexAny(p, `/\`); i > 0 {
+		return p[:i]
+	}
+	return p
 }
