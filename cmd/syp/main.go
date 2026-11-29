@@ -65,7 +65,7 @@ func main() {
 	listen := fs.String("listen", "127.0.0.1:8484", "the address to serve on")
 	ffmpegDir := fs.String("ffmpeg", "", "the folder with ffmpeg and ffprobe (default: $SYP_FFMPEG_DIR, then PATH)")
 	if err := fs.Parse(os.Args[1:]); err != nil || *dataDir == "" {
-		fmt.Fprintln(os.Stderr, "usage: syp version | syp helper [-socket <path>] | syp worker --join <address> <code> | syp -data <dir> [-listen <addr>] [-ffmpeg <dir>]")
+		fmt.Fprintln(os.Stderr, "usage: syp version | syp helper [-socket <path>] | syp worker --join <address> [--work <dir>] <code> | syp -data <dir> [-listen <addr>] [-ffmpeg <dir>]")
 		os.Exit(2)
 	}
 	dir := *ffmpegDir
@@ -83,13 +83,13 @@ func main() {
 // code, then say hello every 10 s and run the jobs the server claims to it until Ctrl-C. It keeps its
 // token only in this process, and it stages what it makes: the server commits the staged file.
 func runWorker(args []string) error {
-	address, code, err := remote.ParseJoinArgs(args)
+	address, code, work, err := remote.ParseJoinArgs(args)
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	c := &remote.Client{Address: address, Code: code, Version: version}
+	c := &remote.Client{Address: address, Code: code, Version: version, WorkDir: work}
 	if err := c.Run(ctx); err != nil {
 		if ctx.Err() != nil {
 			return nil // Ctrl-C while waiting is how a person stops it
