@@ -16,6 +16,39 @@ import (
 // #986 lands first the versions are contiguous; if this lands first, 18 is filled by that PR.
 func init() {
 	store.Register(store.Migration{Version: 19, Name: "worker-pairing", Up: createPairing})
+	store.Register(store.Migration{Version: 20, Name: "worker-libraries", Up: createWorkerLibraries})
+}
+
+// createWorkerLibraries is migration 20 (remote workers PR 2): the libraries a paired machine takes,
+// each with the folder test's state and the probe in flight, and the libraries its page has already
+// shown — so "New: …, not taken yet" is a library added since the worker's list was last saved.
+func createWorkerLibraries(tx *sql.Tx) error {
+	stmts := []string{
+		`CREATE TABLE worker_libraries (
+			worker_id    TEXT    NOT NULL,
+			library_id   INTEGER NOT NULL,
+			worker_path  TEXT    NOT NULL,
+			mode         TEXT    NOT NULL CHECK (mode IN ('read', 'read_write')),
+			test_state   TEXT    NOT NULL DEFAULT 'untested'
+				CHECK (test_state IN ('untested', 'pending', 'ok', 'failed')),
+			tested_at    INTEGER,
+			test_message TEXT    NOT NULL DEFAULT '',
+			probe_id     TEXT    NOT NULL DEFAULT '',
+			PRIMARY KEY (worker_id, library_id)
+		)`,
+		// A library the worker's page has shown by saving a list: a library not here is new to it.
+		`CREATE TABLE worker_library_seen (
+			worker_id  TEXT    NOT NULL,
+			library_id INTEGER NOT NULL,
+			PRIMARY KEY (worker_id, library_id)
+		)`,
+	}
+	for _, s := range stmts {
+		if _, err := tx.Exec(s); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func createPairing(tx *sql.Tx) error {
