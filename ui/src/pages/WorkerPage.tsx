@@ -52,6 +52,10 @@ export function WorkerPage({ id }: { id: string }) {
   const [err, setErr] = useState<string | null>(null);
   // A refusal of one of the worker's own settings shows under that field, as Settings does; anything else stays in err.
   const [fieldErr, setFieldErr] = useState<{ field: string; message: string } | null>(null);
+  // A refusal of the libraries save names its row (libraries[i].field, i the ticked row in list order); it shows under that row.
+  const [libProblem, setLibProblem] = useState<{ field: string; message: string } | null>(null);
+  // The list the last libraries save sent: a refusal's libraries[i] is row i of this list, whatever the form says now.
+  const [libSent, setLibSent] = useState<{ libraryId: string }[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   // Which Save was just done, so "Saved." shows beside that Save button.
   const [savedWhere, setSavedWhere] = useState<"settings" | "libs" | null>(null);
@@ -88,6 +92,7 @@ export function WorkerPage({ id }: { id: string }) {
     setBusy(true);
     setErr(null);
     setFieldErr(null);
+    setLibProblem(null);
     setMsg(null);
     setSavedWhere(null);
     try {
@@ -95,6 +100,7 @@ export function WorkerPage({ id }: { id: string }) {
       after?.();
     } catch (e) {
       if (e instanceof ApiError && e.field && SETTING_FIELDS.includes(e.field)) setFieldErr({ field: e.field, message: e.message });
+      else if (e instanceof ApiError && e.field?.startsWith("libraries[")) setLibProblem({ field: e.field, message: e.message });
       else setErr(errorText(e));
     } finally {
       setBusy(false);
@@ -129,20 +135,32 @@ export function WorkerPage({ id }: { id: string }) {
       .map(([libraryId, l]) => ({ libraryId, workerPath: l.workerPath.trim(), mode: l.mode }));
   const saveLibs = () => {
     const sent = libForm;
-    run(() => api.patchWorker(id, { libraries: tickedList() }), () => {
+    const list = tickedList();
+    setLibSent(list);
+    run(() => api.patchWorker(id, { libraries: list }), () => {
       setLibSaved(sent);
       setSavedWhere("libs");
       worker.reload();
     });
   };
 
+  // Each library's test has its own stop. Leaving the page stops every wait, so no answer lands on an unmounted page.
+  const stops = useRef<Record<string, AbortController>>({});
+  useEffect(() => () => Object.values(stops.current).forEach((c) => c.abort()), []);
   const testPath = (libraryId: string) => {
+    stops.current[libraryId]?.abort();
+    const stop = new AbortController();
+    stops.current[libraryId] = stop;
     setTests((t) => ({ ...t, [libraryId]: { state: "pending" } }));
     api
       .testWorkerPath(id, libraryId)
-      .then(() => api.waitForPathTest(id, libraryId))
-      .then((res) => setTests((t) => ({ ...t, [libraryId]: res })))
-      .catch((e: unknown) => setTests((t) => ({ ...t, [libraryId]: { state: "failed", message: errorText(e) } })));
+      .then(() => api.waitForPathTest(id, libraryId, stop.signal))
+      .then((res) => {
+        if (!stop.signal.aborted) setTests((t) => ({ ...t, [libraryId]: res }));
+      })
+      .catch((e: unknown) => {
+        if (!stop.signal.aborted) setTests((t) => ({ ...t, [libraryId]: { state: "failed", message: errorText(e) } }));
+      });
   };
 
   // The test answers a run id; the page reads the worker until that run has finished (its result is then on the worker).
@@ -191,6 +209,11 @@ export function WorkerPage({ id }: { id: string }) {
     ...w.encoders.filter((e) => e.testOk).map((e) => ({ value: e.name, label: e.label })),
     { value: "cpu", label: "Processor" },
   ];
+
+
+  // The row a libraries refusal belongs to: its libraries[i] is the i-th entry of the list that was sent.
+  const problemIdx = libProblem ? /^libraries\[(\d+)\]\./.exec(libProblem.field) : null;
+  const libProblemId = problemIdx ? libSent[Number(problemIdx[1])]?.libraryId : undefined;
 
   return (
     <>
@@ -340,6 +363,7 @@ export function WorkerPage({ id }: { id: string }) {
             const row = libForm[l.id];
             if (!row) return null;
             const t = tests[l.id] ?? { state: "untested" as const };
+
             // Test checks the saved path (page 10), so it waits until the field matches what is saved.
             const savedPath = w.libraries.find((x) => x.libraryId === l.id)?.workerPath ?? "";
             const unsaved = row.workerPath.trim() !== savedPath.trim();
@@ -351,7 +375,10 @@ export function WorkerPage({ id }: { id: string }) {
                   <input
                     type="checkbox"
                     checked={row.ticked}
-                    onChange={(e) => setLibForm({ ...libForm, [l.id]: { ...row, ticked: e.target.checked } })}
+                    onChange={(e) => {
+                      setLibForm({ ...libForm, [l.id]: { ...row, ticked: e.target.checked } });
+                      if (libProblemId === l.id) setLibProblem(null);
+                    }}
                   />{" "}
                   <b>{l.name}</b>
                   <span className="librow-path muted xs mono">{l.path}</span>
@@ -363,7 +390,11 @@ export function WorkerPage({ id }: { id: string }) {
                     placeholder="Path on this worker"
                     value={row.workerPath}
                     disabled={!row.ticked}
-                    onChange={(e) => setLibForm({ ...libForm, [l.id]: { ...row, workerPath: e.target.value } })}
+                    onChange={(e) => {
+                      setLibForm({ ...libForm, [l.id]: { ...row, workerPath: e.target.value } });
+                      // Editing the row answers its refusal: the sentence goes, so the person can save again.
+                      if (libProblemId === l.id) setLibProblem(null);
+                    }}
                   />
                 </div>
                 <div className="librow-act">
@@ -385,6 +416,11 @@ export function WorkerPage({ id }: { id: string }) {
                   <div className="librow-msg xs">
                     {failed && <span className="bad">{t.message}</span>}
                     {waitingForSave && <span className="muted">Save to test this path</span>}
+                  </div>
+                )}
+                {libProblem && libProblemId === l.id && (
+                  <div className="librow-msg xs">
+                    <span className="bad">{libProblem.message}</span>
                   </div>
                 )}
               </div>
