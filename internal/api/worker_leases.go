@@ -490,21 +490,52 @@ func leaseTarget(w http.ResponseWriter, rawID string, attempt int, leaseID strin
 	return id, attempt, true
 }
 
-// workerEvents writes what the worker reported into the job's log. Each line is a note in the worker's own words,
-// at the level it sent: the job page shows the run's own account beside the app's.
+// workerKinds are the kinds a worker's lines may carry: a run's own account, as it happened on that machine. The
+// job's history and its outcome are the server's to write, so a worker that sent done, queued or failed would be
+// editing the job's record; anything outside this set is stored as a note (review #1003, 2).
+var workerKinds = map[events.Kind]bool{
+	events.KindRunStart: true, events.KindRunEnd: true,
+	events.KindStepStart: true, events.KindStepEnd: true,
+	events.KindDecision: true, events.KindCommand: true, events.KindProbe: true,
+	events.KindProgress: true, events.KindSize: true, events.KindVariable: true,
+	events.KindMove: true, events.KindWarning: true, events.KindError: true, events.KindNote: true,
+}
+
+// workerTS is the time a worker's line is stored at: its own, when this server can believe it — within the last day,
+// and up to a minute ahead so two clocks that disagree by a little still line up — and this server's otherwise.
+func workerTS(now, ts time.Time) time.Time {
+	if ts.IsZero() || ts.Before(now.Add(-24*time.Hour)) || ts.After(now.Add(time.Minute)) {
+		return now
+	}
+	return ts
+}
+
+// workerEvents writes what the worker reported into the job's log: each line at its own kind and time, with the step
+// it belongs to, so a remote job's log and steps read like a run on this machine's own.
 func (s *Server) workerEvents(rs *Deps, id int64, attempt int, in []workerEventJSON) {
 	if rs.Events == nil {
 		return
 	}
+	now := rs.now()
 	for _, e := range in {
 		level := events.LevelInfo
 		switch events.Level(e.Level) {
 		case events.LevelDebug, events.LevelInfo, events.LevelWarn, events.LevelError:
 			level = events.Level(e.Level)
 		}
+		kind := events.Kind(e.Kind)
+		if !workerKinds[kind] {
+			kind = events.KindNote
+		}
+		dur := e.DurationMS
+		if dur < 0 {
+			dur = 0
+		}
 		_ = rs.Events.Emit(events.Event{
-			JobID: id, Attempt: attempt, Level: level, Kind: events.KindNote, Source: "worker",
+			JobID: id, Attempt: attempt, TS: workerTS(now, e.TS), Level: level, Kind: kind, Source: "worker",
 			Code: workerText(e.Code), Message: workerText(e.Message),
+			StepID: workerText(e.StepID), StepType: workerText(e.StepType), StepName: workerText(e.StepName),
+			StepIndex: e.StepIndex, DurationMS: dur,
 		})
 	}
 }

@@ -3,6 +3,8 @@
 package remote
 
 import (
+	"time"
+
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
@@ -108,9 +110,20 @@ type StagedPart struct {
 	Ident safety.Ident `json:"ident"`
 }
 
-// Event is one line a worker reports: its level, a stable code, and the sentence the job page shows.
+// Event is one line a worker reports: when it happened on that machine, what sort of line it is, its level and a
+// stable code, and the sentence the job page shows. The kind is what the job page lays the log out by — a step's
+// start and end, its decision, the command it ran — and the step fields are how the job's own steps are paired. The
+// server checks the kind against the kinds a run may send and stores the line at its own time when the worker's is
+// not usable (review #1003, 2).
 type Event struct {
-	Level   string `json:"level"`
-	Code    string `json:"code,omitempty"`
-	Message string `json:"message"`
+	TS         time.Time `json:"ts"`
+	Level      string    `json:"level"`
+	Kind       string    `json:"kind,omitempty"`
+	Code       string    `json:"code,omitempty"`
+	Message    string    `json:"message"`
+	StepID     string    `json:"stepId,omitempty"`
+	StepType   string    `json:"stepType,omitempty"`
+	StepName   string    `json:"stepName,omitempty"`
+	StepIndex  int       `json:"stepIndex,omitempty"`
+	DurationMS int64     `json:"durationMs,omitempty"`
 }

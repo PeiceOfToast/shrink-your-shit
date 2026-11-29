@@ -88,10 +88,15 @@ func emitter(emit func(Event)) flowEmitter { return flowEmitter(emit) }
 
 type flowEmitter func(Event)
 
-// flowEmitter is a flow.Emitter: every line a run writes becomes a wire event.
+// flowEmitter is a flow.Emitter: every line a run writes becomes a wire event, with the kind and step it carries
+// so the server can lay a remote job's log and steps out as a local run's (review #1003, 2).
 func (f flowEmitter) Emit(e events.Event) error {
 	if f != nil {
-		f(Event{Level: string(e.Level), Code: e.Code, Message: e.Message})
+		f(Event{
+			TS: e.TS, Level: string(e.Level), Kind: string(e.Kind), Code: e.Code, Message: e.Message,
+			StepID: e.StepID, StepType: e.StepType, StepName: e.StepName, StepIndex: e.StepIndex,
+			DurationMS: e.DurationMS,
+		})
 	}
 	return nil
 }
