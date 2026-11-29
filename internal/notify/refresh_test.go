@@ -237,3 +237,22 @@ type atomicBool struct {
 
 func (a *atomicBool) load() bool   { a.mu.Lock(); defer a.mu.Unlock(); return a.v }
 func (a *atomicBool) store(v bool) { a.mu.Lock(); a.v = v; a.mu.Unlock() }
+
+// Run returns only after its worker has stopped: cancelling the context ends it, and it does not hang.
+func TestRunReturnsOnShutdown(t *testing.T) {
+	s, _ := newStore(t)
+	r, _ := newRefresher(t, s)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		r.Run(ctx)
+		close(done)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Run did not return after shutdown")
+	}
+}
