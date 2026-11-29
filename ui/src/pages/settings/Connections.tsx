@@ -51,9 +51,15 @@ function ConnRow({ c, onChanged }: { c: Integration; onChanged: () => void }) {
     ).finally(() => setBusy(false));
   };
   const runTest = () => {
+    // Test what the card shows. A typed address or key is sent for this test only (the server takes the saved key
+    // when the key is blank); nothing is saved. An empty address would test the saved one, so it is refused here.
+    if (url.trim() === "") {
+      setTest({ ok: false, text: "Type an address to test." });
+      return;
+    }
     setBusy(true);
     setTest(null);
-    api.testIntegration({ id: c.id }).then(
+    api.testIntegration({ id: c.id, url, ...(apiKey ? { apiKey } : {}), pathMappings: maps }).then(
       (r) => setTest({ ok: r.ok, text: r.ok ? `Connected${r.version ? `, version ${r.version}` : ""}.` : r.message }),
       (e: unknown) => setTest({ ok: false, text: errText(e) }),
     ).finally(() => setBusy(false));
