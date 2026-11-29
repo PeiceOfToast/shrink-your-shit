@@ -1,0 +1,25 @@
+// Settings > Notifications edges (review-984): a save that partly fails reads the document again, a field refusal shows
+// once (under its field), and a failed events call shows its own retry. The page can't render in a node test: source pins.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
+
+test("a save that fails reads the document again, so the page is not left stale", () => {
+  assert.match(src("./settings/Notifications.tsx"), /setText\(r\.text\);\s*\n\s*\/\/ Some of the saves may have gone through: read the document again, the error stays shown\.\s*\n\s*s\.reload\(\);/);
+});
+
+test("a field refusal is not repeated in the save bar", () => {
+  const page = src("./settings/Notifications.tsx");
+  assert.match(page, /setText\(r\.text\);/);
+  assert.doesNotMatch(page, /setText\(r\.text \?\? errText\(e\)\)/);
+});
+
+test("when the events call fails the page shows its own error and retry, not the title alone", () => {
+  assert.match(src("./settings/Notifications.tsx"), /if \(!ev\.data\) return <><h2 className="set-title">Notifications<\/h2><LoadState s=\{ev\} \/><\/>;/);
+});
+
+test("the Settings comment says only Connections is not available yet", () => {
+  assert.match(src("./settings/SettingsPage.tsx"), /Connections has no route yet, so it says so; Notifications has its API\./);
+});
