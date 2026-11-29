@@ -30,8 +30,12 @@ type Client struct {
 	PollEvery      time.Duration
 	ClaimEvery     time.Duration
 	RenewEvery     time.Duration
-	// Runner runs a claimed job; nil uses RunJob, the flow engine.
+	// Runner runs a claimed job; nil uses the flow engine, which transfers a no-mount job's file over the wire.
 	Runner Runner
+	// WorkDir is where a no-mount job's files wait while it runs; empty uses DefaultWorkDir. FlowRun runs the
+	// stage-only flow behind a transfer; nil uses the engine.
+	WorkDir string
+	FlowRun FlowRunFunc
 
 	// token is the bearer token the server minted at Allow; every job call carries it.
 	token string
@@ -80,6 +84,14 @@ func (c *Client) Run(ctx context.Context) error {
 		}
 	}
 	out := c.out()
+	// The work folder holds a no-mount job's bytes while it runs. It is made now, and what an earlier process left
+	// in it goes: those runs are over, and their folders would only take up room.
+	work := c.workDir()
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		fmt.Fprintf(out, "join: the work folder %s could not be made (%v); a job that needs it will not run\n", work, err)
+	} else if err := SweepWork(work); err != nil {
+		fmt.Fprintf(out, "join: the work folder %s could not be cleaned (%v)\n", work, err)
+	}
 	fmt.Fprintf(out, "join: asking %s to join as %s\n", base, name)
 	answer, err := c.ask(ctx, base, name)
 	if err != nil {
