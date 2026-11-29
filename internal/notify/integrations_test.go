@@ -327,6 +327,16 @@ func TestWindowsPathsMapAcrossSeparatorsAndDriveLetters(t *testing.T) {
 	if !under(`C:\Movies\Film`, "c:/Movies") {
 		t.Errorf("a drive path under a lower-case drive folder did not match")
 	}
+	// A mapping whose own their-side folder ends in a separator (D:\tv\ or /data/) still maps what is under it.
+	for _, tc := range []struct{ their, p, want string }{
+		{`D:\tv\`, `D:\tv\Show\x.mkv`, "/mnt/tv/Show/x.mkv"},
+		{"/data/", "/data/tv/x.mkv", "/mnt/tv/tv/x.mkv"},
+	} {
+		got, ok := toOurs(tc.p, []PathMapping{{TheirPath: tc.their, OurPath: "/mnt/tv"}})
+		if !ok || got != tc.want {
+			t.Errorf("TheirPath %q: toOurs(%q) = %q, %v; want %q", tc.their, tc.p, got, ok, tc.want)
+		}
+	}
 	// A folder typed with a trailing backslash (review2 of 1831a58f): no "\/" in the result, and it is in the library.
 	trailing := []PathMapping{{TheirPath: "/data", OurPath: `C:\Media\`}}
 	got, ok := toOurs("/data/tv", trailing)
