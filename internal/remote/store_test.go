@@ -444,17 +444,22 @@ func TestJoinCommandIsWhatTheWorkerTakes(t *testing.T) {
 	if len(fields) != 5 || fields[0] != "syp" || fields[1] != "worker" {
 		t.Fatalf("command = %q", command)
 	}
-	address, code, err := ParseJoinArgs(fields[2:])
+	address, code, work, err := ParseJoinArgs(fields[2:])
 	if err != nil {
 		t.Fatal(err)
 	}
-	if address != "10.10.2.201:8484" || code != "4f2a-9c31" {
-		t.Fatalf("parsed %q, %q", address, code)
+	if address != "10.10.2.201:8484" || code != "4f2a-9c31" || work != "" {
+		t.Fatalf("parsed %q, %q, %q", address, code, work)
 	}
-	if _, _, err := ParseJoinArgs(nil); !errors.Is(err, ErrUsage) {
+	// The page's command names no work folder; one may be added to the tail a person runs.
+	withWork := []string{fields[2], fields[3], "--work", "/var/tmp/syp-work", fields[4]}
+	if _, _, work, err := ParseJoinArgs(withWork); err != nil || work != "/var/tmp/syp-work" {
+		t.Fatalf("the work folder = %q, %v; want it parsed", work, err)
+	}
+	if _, _, _, err := ParseJoinArgs(nil); !errors.Is(err, ErrUsage) {
 		t.Fatalf("no arguments = %v, want ErrUsage", err)
 	}
-	if _, _, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484"}); !errors.Is(err, ErrUsage) {
+	if _, _, _, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484"}); !errors.Is(err, ErrUsage) {
 		t.Fatalf("no code = %v, want ErrUsage", err)
 	}
 }
