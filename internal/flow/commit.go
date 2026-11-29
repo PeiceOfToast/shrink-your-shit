@@ -4,8 +4,10 @@ package flow
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
@@ -18,6 +20,11 @@ type CommitInput struct {
 	// revision, so a flow the worker sent can never decide how a file is replaced.
 	RunInput
 	Staged StagedRun
+	// NoMount says the staged file came over the wire, because the machine does not see the library's disk
+	// (proposal §3, "No mount"). There is no identity the machine could have read on this disk, so the commit
+	// re-runs the run's result check on the uploaded file against the server's own probe and plan before it
+	// places anything, then commits as a mounted report does.
+	NoMount bool
 }
 
 // StagedRun is what a stage-only run left on the folder both machines see, as the paired machine reported it. The
@@ -45,10 +52,11 @@ type StagedPart struct {
 func Commit(ctx context.Context, in CommitInput, env Env) Result {
 	in.RunInput.Flow = nil
 	e := &engine{in: in.RunInput, env: env}
-	return e.commit(ctx, in.Staged)
+	return e.commit(ctx, in)
 }
 
-func (e *engine) commit(ctx context.Context, w StagedRun) Result {
+func (e *engine) commit(ctx context.Context, in CommitInput) Result {
+	w := in.Staged
 	keep := false
 	// The staging folder is this process's to remove once nothing will commit from it; a file that was placed has
 	// already left it.
@@ -65,59 +73,151 @@ func (e *engine) commit(ctx context.Context, w StagedRun) Result {
 		return res
 	}
 
-	// The file the paired machine described, read again here. Its size, mtime and sample hash are the identity the
-	// live replace code uses; the file id is not compared, so a file moved on the shared folder still matches.
-	got, err := safety.Identify(w.Path)
-	if err != nil {
-		return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "staged.gone",
-			Message: "The new file is no longer there, so the original was kept."}
-	}
-	if !sameIdentity(got, w.Ident) {
-		return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "staged.changed",
-			Message: "The new file changed after it was made, so the original was kept."}
-	}
-	for k, part := range w.Sidecars {
-		id, err := safety.Identify(encode.StagedSidecar(w.Folder, k))
+	var got safety.Ident
+	var plan encode.Plan
+	var extracts []encode.StreamPlan
+	if in.NoMount {
+		var res Result
+		if plan, extracts, got, res = e.checkUploaded(ctx, w); res.Outcome != "" {
+			return res
+		}
+	} else {
+		// The file the paired machine described, read again here. Its size, mtime and sample hash are the identity
+		// the live replace code uses; the file id is not compared, so a file moved on the shared folder still
+		// matches.
+		var err error
+		got, err = safety.Identify(w.Path)
 		if err != nil {
-			return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "subtitle.not_saved",
-				Message: "A subtitle could not be saved as a separate file, so the original was kept."}
+			return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "staged.gone",
+				Message: "The new file is no longer there, so the original was kept."}
 		}
-		if !sameIdentity(id, part.Ident) {
+		if !sameIdentity(got, w.Ident) {
 			return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "staged.changed",
-				Message: "A subtitle file changed after it was made, so the original was kept."}
+				Message: "The new file changed after it was made, so the original was kept."}
+		}
+		for k, part := range w.Sidecars {
+			id, err := safety.Identify(encode.StagedSidecar(w.Folder, k))
+			if err != nil {
+				return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "subtitle.not_saved",
+					Message: "A subtitle could not be saved as a separate file, so the original was kept."}
+			}
+			if !sameIdentity(id, part.Ident) {
+				return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "staged.changed",
+					Message: "A subtitle file changed after it was made, so the original was kept."}
+			}
+		}
+
+		// The size rule is the server's: the machine measured the file, and this process measures it again.
+		if got.Size >= e.in.Size {
+			return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, SizeAfter: got.Size,
+				Reason: "size.not_smaller", Message: "The new file is not smaller, so the original was kept."}
+		}
+
+		// The revision the job ran, read here: it decides whether step 8 replaces the original or writes beside it.
+		rev, err := e.revision(ctx)
+		if err != nil {
+			if ctx.Err() != nil {
+				return cancelled()
+			}
+			return fatal("invalid_flow", err.Error(), "", NextOpenWorkflow)
+		}
+		e.replace = saveReplaces(rev.Flow)
+
+		// The staging folder sits beside the destination, so the file takes the name the machine chose in the same
+		// folder. The server checked that folder is inside the library before it got here.
+		plan = encode.Plan{Output: filepath.Join(filepath.Dir(w.Folder), w.Name), SidecarDir: w.Folder}
+		extracts = make([]encode.StreamPlan, len(w.Sidecars))
+		for k := range w.Sidecars {
+			extracts[k].Part = w.Sidecars[k].Part
 		}
 	}
-
-	// The size rule is the server's: the machine measured the file, and this process measures it again.
-	if got.Size >= e.in.Size {
-		return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, SizeAfter: got.Size,
-			Reason: "size.not_smaller", Message: "The new file is not smaller, so the original was kept."}
-	}
-
-	// The revision the job ran, read here: it decides whether step 8 replaces the original or writes beside it.
-	rev, err := e.revision(ctx)
-	if err != nil {
-		if ctx.Err() != nil {
-			return cancelled()
-		}
-		return fatal("invalid_flow", err.Error(), "", NextOpenWorkflow)
-	}
-	e.replace = saveReplaces(rev.Flow)
 
 	staged, err := safety.Adopt(w.Folder, w.Path)
 	if err != nil {
 		return fatal("save.read_failed", err.Error(), "save", NextDestination)
 	}
-	// The staging folder sits beside the destination, so the file takes the name the machine chose in the same
-	// folder. The server checked that folder is inside the library before it got here.
-	plan := encode.Plan{Output: filepath.Join(filepath.Dir(w.Folder), w.Name), SidecarDir: w.Folder}
-	extracts := make([]encode.StreamPlan, len(w.Sidecars))
-	for k := range w.Sidecars {
-		extracts[k].Part = w.Sidecars[k].Part
-	}
 	e.size(e.in.Size, got.Size)
 	res := e.putInPlace(ctx, plan, extracts, staged, got.Size, new(bool))
 	return res
+}
+
+// checkUploaded re-runs a run's result check on a file that came over the wire (proposal §3, "No mount"). This
+// process probes the original from its own disk and plans the stored revision against it, then verifies the
+// uploaded file with the same safety check a local run uses, expects the subtitle files the plan names, and applies
+// the size rule. The upload has no identity the machine could have read here, so this check stands in for it.
+func (e *engine) checkUploaded(ctx context.Context, w StagedRun) (encode.Plan, []encode.StreamPlan, safety.Ident, Result) {
+	fail := func(res Result) (encode.Plan, []encode.StreamPlan, safety.Ident, Result) {
+		return encode.Plan{}, nil, safety.Ident{}, res
+	}
+	info, res := e.probeSource(ctx)
+	if res.Outcome != "" {
+		return fail(res)
+	}
+	rev, err := e.revision(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return fail(cancelled())
+		}
+		return fail(fatal("invalid_flow", err.Error(), "", NextOpenWorkflow))
+	}
+	e.replace = saveReplaces(rev.Flow)
+	decisions, plan, err := PlanFile(rev, info, e.env)
+	if err != nil {
+		if ctx.Err() != nil {
+			return fail(cancelled())
+		}
+		return fail(fatal("invalid_flow", err.Error(), "", NextOpenWorkflow))
+	}
+	if !decisions.Work() {
+		labels := make([]string, 0, len(decisions.Steps))
+		for _, s := range decisions.Steps {
+			labels = append(labels, s.Decision.Label)
+		}
+		return fail(skip("flow.nothing", strings.Join(labels, "; ")))
+	}
+	want, err := e.verifyWant(plan, info)
+	if err != nil {
+		return fail(fatal("encode.plan_failed", err.Error(), "save", NextFixWorkflow))
+	}
+	verdict, err := e.env.Safety.Verify(ctx, e.env.Media, e.env.SafetyLog,
+		safety.Staged{Folder: w.Folder, Path: w.Path}, info, want, safety.DefaultVerifyTimeout)
+	if err != nil {
+		if ctx.Err() != nil {
+			return fail(cancelled())
+		}
+		// A check that could not run is not a no: the file may be fine (L-SAFE-1).
+		return fail(Result{Outcome: OutcomeMayPass, Reason: "check.unavailable",
+			Message: fmt.Sprintf("The new file could not be checked: %v", err), SizeBefore: e.in.Size,
+			NextAction: NextTriedAgain})
+	}
+	if !verdict.OK {
+		return fail(Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: verdict.Code,
+			Message: verdict.Message, NextAction: verdict.NextAction})
+	}
+	extracts, err := encode.Extracts(plan, info)
+	if err != nil {
+		return fail(fatal("encode.plan_failed", err.Error(), e.encodeOwner(decisions), NextFixWorkflow))
+	}
+	// Each subtitle the plan names as a file was uploaded, and is not empty.
+	for k := range extracts {
+		st, err := os.Lstat(encode.StagedSidecar(w.Folder, k))
+		if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+			return fail(Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "subtitle.not_saved",
+				Message: "A subtitle could not be saved as a separate file, so the original was kept."})
+		}
+	}
+	got, err := safety.Identify(w.Path)
+	if err != nil {
+		return fail(Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "staged.gone",
+			Message: "The new file is no longer there, so the original was kept."})
+	}
+	if got.Size >= e.in.Size {
+		return fail(Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, SizeAfter: got.Size,
+			Reason: "size.not_smaller", Message: "The new file is not smaller, so the original was kept."})
+	}
+	plan.Output = filepath.Join(filepath.Dir(w.Folder), w.Name)
+	plan.SidecarDir = w.Folder
+	return plan, extracts, got, Result{}
 }
 
 // sameIdentity says the file at hand is the one the paired machine read: the same size, mtime and sample hash.
