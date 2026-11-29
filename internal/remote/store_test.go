@@ -98,6 +98,47 @@ func TestPairingCodeLivesTenMinutes(t *testing.T) {
 	}
 }
 
+// TestPairingCodeIsSingleUse: the first join takes the code. A second join with the same code is a
+// wrong code in every way — the same sentence, the same wait — and files no second request.
+func TestPairingCodeIsSingleUse(t *testing.T) {
+	s, db, c := newTestStore(t)
+	ctx := context.Background()
+	p, err := s.CreatePairing(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.Join(ctx, p.Code, "Den PC", "10.0.0.2", "")
+	if err != nil {
+		t.Fatalf("the first join: %v", err)
+	}
+	if _, err := s.Join(ctx, p.Code, "Other PC", "10.0.0.3", ""); !errors.Is(err, ErrBadCode) {
+		t.Fatalf("a second join with the used code = %v, want ErrBadCode", err)
+	}
+	if got := c.Sleeps(); len(got) != 1 || got[0] != PairingFailDelay {
+		t.Fatalf("sleeps = %v, want one %s", got, PairingFailDelay)
+	}
+	// Only the first machine waits for the person, and the code itself is gone.
+	pending, err := s.Pending(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 1 || pending[0].ID != first.ID {
+		t.Fatalf("waiting requests = %+v, want only the first join's", pending)
+	}
+	var left int
+	if err := db.Read().QueryRow(`SELECT count(*) FROM worker_pairings`).Scan(&left); err != nil {
+		t.Fatal(err)
+	}
+	if left != 0 {
+		t.Fatalf("%d pairings left after the code was used, want 0", left)
+	}
+	// The page's wait on the used-up code still answers the request that used it.
+	waited, err := s.WaitJoinRequest(ctx, p.ID)
+	if err != nil || waited.ID != first.ID {
+		t.Fatalf("the page's wait on the used code = %+v, %v", waited, err)
+	}
+}
+
 func TestFailedJoinWaits(t *testing.T) {
 	s, _, c := newTestStore(t)
 	if _, err := s.Join(context.Background(), "not-a-code", "Den PC", "10.0.0.2", ""); !errors.Is(err, ErrBadCode) {
