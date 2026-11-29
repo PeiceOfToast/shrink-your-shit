@@ -141,3 +141,8 @@ test("jobResultTone: a job that failed by state is red, even with no outcome", (
   assert.equal(jobResultTone(job({ state: "done", result: result({ sizeAfter: null, outcome: null }) })), "");
 });
 
+// A running job shows its estimate, or a dash until it has one, never a reason (review #981).
+test("jobResultText: a running job with no estimate yet shows a dash, not its reason", () => {
+  assert.equal(jobResultText(job({ state: "running", result: result({ sizeAfter: null, outcome: null, reason: "try 1 of 3 failed" }) })), "—");
+});
+
