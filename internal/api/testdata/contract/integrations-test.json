@@ -1,0 +1,18 @@
+{
+  "body": {
+    "folders": [
+      {
+        "inLibrary": false,
+        "ourPath": null,
+        "theirPath": "/tv"
+      }
+    ],
+    "message": "Connected to Sonarr 4.0.1.",
+    "ok": true,
+    "version": "4.0.1"
+  },
+  "method": "POST",
+  "path": "/api/v2/integrations/test",
+  "status": 200,
+  "type": "IntegrationTest"
+}

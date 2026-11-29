@@ -309,6 +309,20 @@ func TestContractGoldens(t *testing.T) {
 	// Test the encoders (page 10): the run's id. Its results arrive as probe events on /api/v2/events.
 	writeGolden(t, "worker-capabilities-test", "WorkerTest", http.MethodPost, "/api/v2/workers/local/capabilities/test",
 		w.do(http.MethodPost, "/api/v2/workers/local/capabilities/test", "", write(withSession(wcookie)), false))
+	// Connections (page 11): one instance in the list, and a test by kind and URL against a fake Sonarr.
+	app := fakeSonarr(t)
+	made := w.do(http.MethodPost, "/api/v2/integrations",
+		`{"kind":"sonarr","url":"`+app.URL+`","apiKey":"good","pathMappings":[{"theirPath":"/tv","ourPath":"/mnt/tv"}]}`,
+		write(withSession(wcookie)), false)
+	var madeItem struct {
+		ID string `json:"id"`
+	}
+	decodeInto(t, made, &madeItem)
+	writeGolden(t, "integrations", "Integration[]", http.MethodGet, "/api/v2/integrations",
+		w.do(http.MethodGet, "/api/v2/integrations", "", withSession(wcookie), false), madeItem.ID, app.URL)
+	writeGolden(t, "integrations-test", "IntegrationTest", http.MethodPost, "/api/v2/integrations/test",
+		w.do(http.MethodPost, "/api/v2/integrations/test", `{"kind":"sonarr","url":"`+app.URL+`","apiKey":"good"}`,
+			write(withSession(wcookie)), false), app.URL)
 	// The pause routes (page 10): a Stop now, a resume, pause for all, and start for all. Each answers the worker's row.
 	writeGolden(t, "worker-pause", "Worker", http.MethodPost, "/api/v2/workers/local/pause",
 		w.do(http.MethodPost, "/api/v2/workers/local/pause", `{"finish":false}`, write(withSession(wcookie)), false))
