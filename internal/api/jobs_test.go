@@ -176,6 +176,50 @@ func TestJobsListShowsCountsAndRows(t *testing.T) {
 	}
 }
 
+// A skipped job says why in the list: the sentence flow wrote is result.reason, and result.outcome names
+// the ending so the page can pick the skip line (page 02's Result column).
+func TestJobsListShowsASkippedJobsReason(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.waiting {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	const sentence = "The file has more than one name, so it is left alone."
+	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{
+		Verdict: jobs.VerdictSkip, SkipReason: "file.shared", Reason: sentence,
+	}); err != nil {
+		t.Fatalf("finish skipped: %v", err)
+	}
+	var page struct {
+		Items []struct {
+			State  string
+			Result struct {
+				Outcome *string `json:"outcome"`
+				Reason  *string `json:"reason"`
+			} `json:"result"`
+		} `json:"items"`
+	}
+	rec := f.get("/api/v2/jobs?state=skipped")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body.String())
+	}
+	decodeInto(t, rec, &page)
+	if len(page.Items) != 1 {
+		t.Fatalf("skipped items = %d, want 1", len(page.Items))
+	}
+	got := page.Items[0]
+	if got.State != "skipped" {
+		t.Errorf("state = %q, want skipped", got.State)
+	}
+	if got.Result.Reason == nil || *got.Result.Reason != sentence {
+		t.Errorf("result.reason = %v; want the sentence %q", got.Result.Reason, sentence)
+	}
+	if got.Result.Outcome == nil || *got.Result.Outcome != "skipped" {
+		t.Errorf("result.outcome = %v; want %q so the page picks the skip line", got.Result.Outcome, "skipped")
+	}
+}
+
 func TestJobsListFiltersAndRefusesBadInput(t *testing.T) {
 	f := newJobsFixture(t)
 	rec := f.get("/api/v2/jobs?state=done")
