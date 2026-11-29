@@ -93,15 +93,18 @@ func jobState(s jobs.State) string {
 }
 
 // outcomeOf is what the Jobs page's Result column switches on, named after how the job ended. A done job
-// stores its conversion's result ("smaller" or "bigger_kept"); a skipped one stores none, so its state
-// names it and the page shows the reason sentence beside it (page 02's Result column). Reading the state
-// rather than writing a new outcome means rows skipped before this change show their reason too.
+// stores its conversion's result ("smaller" or "bigger_kept"); a skipped or failed one stores none, so
+// its state names it and the page shows the reason sentence beside it (page 02's Result column). Reading
+// the state rather than writing a new outcome means rows ended before this change show their reason too.
 func outcomeOf(j jobs.Job) string {
 	if j.Outcome != "" {
 		return j.Outcome
 	}
-	if j.State == jobs.Skipped {
+	switch j.State {
+	case jobs.Skipped:
 		return "skipped"
+	case jobs.Failed:
+		return "failed"
 	}
 	return ""
 }
