@@ -15,9 +15,8 @@ import (
 	"time"
 )
 
-// Client is the other machine's half of pairing: ask to join with the page's code, wait for Allow,
-// then say hello every HeartbeatEvery until the context ends or the server refuses the token. It does
-// no work yet and keeps its token only in this process.
+// Client is the other machine's half of pairing: ask to join with the page's code, wait for Allow, then say hello
+// every HeartbeatEvery and run the jobs the server gives it. Its token stays in this process.
 type Client struct {
 	Address string // the server, as the pairing command carried it
 	Code    string
@@ -26,9 +25,16 @@ type Client struct {
 	HTTP    *http.Client
 	Out     io.Writer
 
-	// HeartbeatEvery and PollEvery are the periods; zero takes the package constants.
+	// HeartbeatEvery, PollEvery, ClaimEvery and RenewEvery are the periods; zero takes the package constants.
 	HeartbeatEvery time.Duration
 	PollEvery      time.Duration
+	ClaimEvery     time.Duration
+	RenewEvery     time.Duration
+	// Runner runs a claimed job; nil uses RunJob, the flow engine.
+	Runner Runner
+
+	// token is the bearer token the server minted at Allow; every job call carries it.
+	token string
 }
 
 // ErrJoinRefused is a join the server would not take: a wrong or expired code, a refusal, or a
@@ -85,6 +91,10 @@ func (c *Client) Run(ctx context.Context) error {
 		return err
 	}
 	fmt.Fprintf(out, "join: allowed; this worker is %s\n", state.Name)
+	c.token = state.Token
+	// The jobs are claimed beside the heartbeat: a long encode must not stop this machine saying it is alive, and a
+	// job keeps its own lease alive while the heartbeat goes.
+	go c.workLoop(ctx)
 	return c.heartbeat(ctx, base, state.Token)
 }
 
@@ -198,10 +208,15 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 	}
 }
 
-// do sends req and decodes a JSON answer. A non-2xx answer becomes an ErrJoinRefused carrying the
-// server's sentence, or a plain error for a status that may pass (a 5xx, a dropped connection).
+// do sends req with the client's own timeout and decodes a JSON answer.
 func (c *Client) do(req *http.Request, v any) error {
-	res, err := c.http().Do(req)
+	return c.doWith(c.http(), req, v)
+}
+
+// doWith sends req with cl and decodes a JSON answer. A non-2xx answer becomes an ErrJoinRefused carrying the
+// server's sentence, or a plain error for a status that may pass (a 5xx, a dropped connection).
+func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
+	res, err := cl.Do(req)
 	if err != nil {
 		return err
 	}
@@ -211,6 +226,10 @@ func (c *Client) do(req *http.Request, v any) error {
 		return err
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
+		if res.StatusCode == http.StatusConflict {
+			// The job calls' one 409 is lease_gone: the run this machine holds is not its any more.
+			return ErrLeaseGone
+		}
 		var we wireError
 		if json.Unmarshal(body, &we) == nil && we.Error.Message != "" {
 			if res.StatusCode < 500 {
@@ -255,4 +274,16 @@ func (c *Client) http() *http.Client {
 		return c.HTTP
 	}
 	return &http.Client{Timeout: 15 * time.Second}
+}
+
+// httpFor is the client a call that waits past the default timeout uses: the one in hand, with its timeout raised
+// to wait when it is shorter. A call that must outlast the server's own bound uses it (review #1003 re-review).
+func (c *Client) httpFor(wait time.Duration) *http.Client {
+	base := c.http()
+	if base.Timeout <= 0 || base.Timeout >= wait {
+		return base
+	}
+	one := *base
+	one.Timeout = wait
+	return &one
 }

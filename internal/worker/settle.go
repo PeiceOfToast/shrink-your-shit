@@ -21,7 +21,7 @@ const (
 
 // settle maps a flow result to what the queue records. stopping is true when the worker is shutting down: a
 // cancelled run then goes back to waiting instead of being cancelled, because the person did not ask for it.
-func settle(res flow.Result, stopping bool) (jobs.Result, End) {
+func Settle(res flow.Result, stopping bool) (jobs.Result, End) {
 	switch res.Outcome {
 	case flow.OutcomeSmaller, flow.OutcomeBiggerKept:
 		return jobs.Result{

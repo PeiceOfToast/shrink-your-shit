@@ -13,15 +13,20 @@ import (
 )
 
 // Ident is what a file is, for a replace: its file identity, size, times, link count and a sample hash. Recovery
-// finds a file by these, never by its name (L-SAFE-9).
+// finds a file by these, never by its name (L-SAFE-9). It also travels the worker wire, so a paired machine and the
+// server can say they saw the same file.
 type Ident struct {
-	FileID string
-	Size   int64
-	MTime  int64 // unix nanoseconds
-	CTime  int64 // unix nanoseconds on Linux; 0 where the OS gives no change time here
-	Links  int
-	Hash   string
+	FileID string `json:"fileId"`
+	Size   int64  `json:"size"`
+	MTime  int64  `json:"mtime"` // unix nanoseconds
+	CTime  int64  `json:"ctime"` // unix nanoseconds on Linux; 0 where the OS gives no change time here
+	Links  int    `json:"links"`
+	Hash   string `json:"hash"`
 }
+
+// Identify reads a file's identity: its file id, size, times and sample hash. A paired machine sends it with the
+// staged file, and the server reads the file again and refuses anything that changed.
+func Identify(path string) (Ident, error) { return identify(path) }
 
 // sampleSize is the 1 MiB read from the start, the middle and the end (L-SAFE-9).
 const sampleSize = 1 << 20

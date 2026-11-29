@@ -97,12 +97,12 @@ func claimAs(t *testing.T, e *env, token string) *httptest.ResponseRecorder {
 }
 
 // claimed reads a claim's answer.
-func claimed(t *testing.T, rec *httptest.ResponseRecorder) claimWireJSON {
+func claimed(t *testing.T, rec *httptest.ResponseRecorder) remote.ClaimAnswer {
 	t.Helper()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("claim = %d %s", rec.Code, rec.Body)
 	}
-	var c claimWireJSON
+	var c remote.ClaimAnswer
 	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil {
 		t.Fatalf("claim answer isn't the shape: %v\n%s", err, rec.Body)
 	}
@@ -124,7 +124,7 @@ func finishAs(t *testing.T, e *env, token string, body any) *httptest.ResponseRe
 }
 
 // claimBody is one claim's job as a renew or finish names it.
-func (c claimWireJSON) body(t *testing.T) map[string]any {
+func claimBody(t *testing.T, c remote.ClaimAnswer) map[string]any {
 	t.Helper()
 	if c.Job == nil {
 		t.Fatal("the claim gave no job")
@@ -355,7 +355,7 @@ func TestLateRenewAndFinishGetLeaseGone(t *testing.T) {
 	c := claimed(t, claimAs(t, e, a.Token))
 
 	e.clock.Advance(remote.LeaseFor + time.Second)
-	body := c.body(t)
+	body := claimBody(t, c)
 	if rec := renewAs(t, e, a.Token, body); rec.Code != http.StatusConflict || !jsonHas(rec, `"code":"lease_gone"`) {
 		t.Fatalf("the late renew = %d %s; want 409 lease_gone", rec.Code, rec.Body)
 	}
@@ -379,7 +379,7 @@ func TestLateRenewAndFinishGetLeaseGone(t *testing.T) {
 	if rec := finishAs(t, e, a.Token, body); rec.Code != http.StatusConflict {
 		t.Fatalf("the old finish after the new claim = %d %s; want 409", rec.Code, rec.Body)
 	}
-	fresh := next.body(t)
+	fresh := claimBody(t, next)
 	fresh["result"] = map[string]any{"verdict": "done", "outcome": "smaller"}
 	if rec := finishAs(t, e, a.Token, fresh); rec.Code != http.StatusOK {
 		t.Fatalf("the new lease's finish = %d %s", rec.Code, rec.Body)
@@ -408,7 +408,7 @@ func TestRenewExtendsTheLeaseAndStoresEvents(t *testing.T) {
 	defer stop()
 
 	e.clock.Advance(30 * time.Second)
-	body := c.body(t)
+	body := claimBody(t, c)
 	body["events"] = []map[string]string{{"level": "warn", "code": "encode.slow", "message": "the encoder is slower than usual"}}
 	body["progress"] = map[string]any{"percent": 42, "step": "encode"}
 	rec := renewAs(t, e, a.Token, body)
@@ -454,7 +454,7 @@ func TestFinishWritesTheResult(t *testing.T) {
 		t.Fatalf("the claim = %+v; want job %d", c.Job, jobID)
 	}
 
-	body := c.body(t)
+	body := claimBody(t, c)
 	body["result"] = map[string]any{"verdict": "done", "outcome": "smaller", "sizeBefore": 1000, "sizeAfter": 400,
 		"outputPath": filepath.Join(lib.Path, "one-shrunk.mkv")}
 	body["events"] = []map[string]string{{"level": "info", "message": "converted and checked"}}
@@ -481,7 +481,7 @@ func TestFinishWritesTheResult(t *testing.T) {
 	if next.Job == nil || next.Job.ID != strconv.FormatInt(secondID, 10) {
 		t.Fatalf("the claim for the second job = %+v", next.Job)
 	}
-	body = next.body(t)
+	body = claimBody(t, next)
 	body["result"] = map[string]any{"verdict": "done"}
 	if rec := finishAs(t, e, a.Token, body); rec.Code != http.StatusBadRequest || !jsonHas(rec, `"code":"invalid_request"`) {
 		t.Fatalf("an invalid result = %d %s; want 400 invalid_request", rec.Code, rec.Body)
