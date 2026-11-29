@@ -38,3 +38,8 @@ test("on the real build there is no summary control, the line says it comes late
 test("a refusal not on a field stays visible when the form is clean after a reload", () => {
   assert.match(src("./settings/Notifications.tsx"), /\{!d\.dirty && text && <p className="bad sm" role="alert">\{text\}<\/p>\}/);
 });
+
+// Undo clears the refusal it answers, as well as the edits (review2 #984).
+test("Undo clears the refusal along with the edits", () => {
+  assert.match(src("./settings/Notifications.tsx"), /onUndo=\{\(\) => \{\s*\n\s*d\.undo\(\);\s*\n\s*\/\/ Undo puts the server's copy back, so the refusal it answered goes too\.\s*\n\s*setText\(null\);\s*\n\s*setProblem\(null\);/);
+});
