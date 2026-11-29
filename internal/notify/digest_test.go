@@ -193,6 +193,30 @@ func TestDigestTurningItOnStartsAFreshWindow(t *testing.T) {
 	}
 }
 
+// TestDigestRunStopsWhenCancelled: main waits for Run to return before the store closes, so a stop must
+// end it at once rather than on its next tick.
+func TestDigestRunStopsWhenCancelled(t *testing.T) {
+	s, db := newStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d := &Digest{Store: s, DB: db, Interval: time.Hour}
+	done := make(chan struct{})
+	go func() {
+		d.Run(ctx)
+		close(done)
+	}()
+	// Run ticks once before it waits, and only the first tick writes the window.
+	eventually(t, "the first tick", func() bool {
+		return !settings.Get(ctx, db, summarySentKey, digestState{}).WindowStart.IsZero()
+	})
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after the context was cancelled")
+	}
+}
+
 // addFinishedJob puts one job that ended at finished into the database, which is all the summary reads.
 func addFinishedJob(t *testing.T, db *store.DB, state jobs.State, finished time.Time) {
 	t.Helper()
