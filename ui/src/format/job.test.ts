@@ -117,3 +117,32 @@ test("jobActionText: success text when nothing was refused, the server's sentenc
   const message = "The original is in the trash. Put it back before running this file again.";
   assert.equal(jobActionText({ done: [], refused: [{ id: "1", code: "not_retryable", message }] }, "Queued to try again."), message);
 });
+
+// Skipped, failed and waiting jobs have no outcome but a reason: the list shows the reason, not a dash (job list brief).
+test("jobResultText: a job with no outcome shows the server's reason, and a dash without one", () => {
+  const waiting = "Waiting: only 4 GB free on the library's disk.";
+  assert.equal(jobResultText(job({ state: "waiting", result: result({ sizeAfter: null, outcome: null, reason: waiting }) })), waiting);
+  const retry = "try 1 of 3 failed; again after 5m0s";
+  assert.equal(jobResultText(job({ state: "failed", result: result({ sizeAfter: null, outcome: null, reason: retry }) })), retry);
+  assert.equal(jobResultText(job({ state: "done", result: result({ sizeAfter: null, outcome: null }) })), "—");
+});
+
+test("jobResultText: a skipped job shows its reason, or Skipped without one", () => {
+  assert.equal(jobResultText(job({ state: "skipped", result: result({ sizeAfter: null, outcome: "skipped", reason: "Already in HEVC." }) })), "Already in HEVC.");
+  assert.equal(jobResultText(job({ state: "skipped", result: result({ sizeAfter: null, outcome: "skipped" }) })), "Skipped");
+});
+
+test("jobResultText: a running job's estimate is unchanged, even with a reason", () => {
+  assert.equal(jobResultText(job({ state: "running", result: result({ sizeBefore: 10 * GB, sizeAfter: 4 * GB, outcome: null, reason: "x" }) })), "about 6.0 GB saving");
+});
+
+test("jobResultTone: a job that failed by state is red, even with no outcome", () => {
+  assert.equal(jobResultTone(job({ state: "failed", result: result({ sizeAfter: null, outcome: null }) })), "bad");
+  assert.equal(jobResultTone(job({ state: "done", result: result({ sizeAfter: null, outcome: null }) })), "");
+});
+
+// A running job shows its estimate, or a dash until it has one, never a reason (review #981).
+test("jobResultText: a running job with no estimate yet shows a dash, not its reason", () => {
+  assert.equal(jobResultText(job({ state: "running", result: result({ sizeAfter: null, outcome: null, reason: "try 1 of 3 failed" }) })), "—");
+});
+
