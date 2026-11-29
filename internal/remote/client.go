@@ -160,18 +160,22 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 	saidUp, saidDown := false, false
 	for {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/hello", nil)
+		var answer struct {
+			WorkerID  string         `json:"workerId"`
+			Name      string         `json:"name"`
+			PathTests []pathTestWire `json:"pathTests"`
+		}
 		if err == nil {
 			req.Header.Set("Authorization", "Bearer "+token)
 			req.Header.Set("X-SYP-Worker", c.protocol())
-			var answer struct {
-				WorkerID string `json:"workerId"`
-				Name     string `json:"name"`
-			}
 			err = c.do(req, &answer)
 		}
 		switch {
 		case err == nil:
 			saidDown = false
+			for _, p := range answer.PathTests {
+				c.runPathTest(ctx, base, token, p)
+			}
 			if !saidUp {
 				fmt.Fprintf(c.out(), "join: online; this worker says hello every %s. Press Ctrl-C to stop.\n", every)
 				saidUp = true

@@ -5,6 +5,8 @@ package api
 import (
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -35,10 +37,30 @@ type joinStateWireJSON struct {
 }
 
 type helloWireJSON struct {
-	WorkerID            string `json:"workerId"`
-	Name                string `json:"name"`
-	HeartbeatSeconds    int    `json:"heartbeatSeconds"`
-	OfflineAfterSeconds int    `json:"offlineAfterSeconds"`
+	WorkerID            string             `json:"workerId"`
+	Name                string             `json:"name"`
+	HeartbeatSeconds    int                `json:"heartbeatSeconds"`
+	OfflineAfterSeconds int                `json:"offlineAfterSeconds"`
+	PathTests           []pathTestWireJSON `json:"pathTests,omitempty"`
+}
+
+// pathTestWireJSON is one folder test the worker is asked to check: where the folder is on that
+// machine, where it is on this one (for a failure's sentence), and whether read_write means the
+// worker must leave a file of its own too. This machine's marker is at
+// <path>/.syp-pathtest-<id> on the worker's side.
+type pathTestWireJSON struct {
+	ID         string `json:"id"`
+	Path       string `json:"path"`
+	ServerPath string `json:"serverPath"`
+	Write      bool   `json:"write"`
+}
+
+// pathTestReportJSON is the worker's answer to a folder test: whether it saw this machine's marker
+// in the folder, and its own sentence when it didn't.
+type pathTestReportJSON struct {
+	ID      string `json:"id"`
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
 }
 
 // workerJoin is POST /api/worker/v2/join: the code and this machine's name. A wrong code answers
@@ -120,11 +142,106 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, helloWireJSON{
+	// A hello is also where the worker hears about folder tests: this machine writes its marker in the
+	// folder, and the worker looks for it there. A marker this machine cannot write ends the test at
+	// once, in this machine's own words, rather than asking the worker to look for nothing.
+	s.sweepPathTests(r.Context(), rs, wk.ID, true)
+	pending, err := s.remoteStore(rs).PendingTests(r.Context(), wk.ID)
+	if err != nil {
+		internalError(w)
+		return
+	}
+	answer := helloWireJSON{
 		WorkerID: wk.ID, Name: wk.Name,
 		HeartbeatSeconds:    int(remote.HeartbeatEvery.Seconds()),
 		OfflineAfterSeconds: int(remote.OfflineAfter.Seconds()),
-	})
+	}
+	for _, p := range pending {
+		if err := os.WriteFile(filepath.Join(p.ServerPath, remote.ProbeName(p.ID)), []byte(remote.ProbeContent), 0o644); err != nil {
+			message := "This computer can't write " + p.ServerPath + "."
+			if ended, err := s.remoteStore(rs).EndTest(r.Context(), wk.ID, p.ID, remote.TestFailed, message, rs.now()); err == nil && ended {
+				s.pathTestEvent(rs, wk.ID, p.LibraryID, message)
+			}
+			continue
+		}
+		answer.PathTests = append(answer.PathTests, pathTestWireJSON{
+			ID: p.ID, Path: p.WorkerPath, ServerPath: p.ServerPath, Write: p.Write,
+		})
+	}
+	writeJSON(w, http.StatusOK, answer)
+}
+
+// workerPathTest is the worker's answer to a folder test. For read_write this machine also checks for
+// the file the worker left beside its marker, in this machine's own view: only a mapping that points
+// at the same folder has both. The first answer ends the test; a test that already ended is ignored,
+// and the probe files go in either case. A removed worker's token is refused as on every wire call.
+func (s *Server) workerPathTest(w http.ResponseWriter, r *http.Request) {
+	rs := s.ready.Load()
+	if !workerTransport(w, r) {
+		return
+	}
+	token, ok := bearerToken(r)
+	if !ok {
+		writeWorkerToken(w)
+		return
+	}
+	wk, err := s.remoteStore(rs).Hello(r.Context(), token, workerProtocol(r))
+	if errors.Is(err, remote.ErrBadToken) {
+		writeWorkerToken(w)
+		return
+	}
+	if err != nil {
+		internalError(w)
+		return
+	}
+	var in pathTestReportJSON
+	if !decode(w, r, &in) {
+		return
+	}
+	p, found, err := s.remoteStore(rs).ProbeByID(r.Context(), wk.ID, in.ID)
+	if err != nil {
+		internalError(w)
+		return
+	}
+	if found {
+		state, message := remote.TestOK, ""
+		switch {
+		case !in.OK:
+			state, message = remote.TestFailed, workerSentence(in.Message)
+		case p.Write:
+			if _, err := os.Stat(filepath.Join(p.ServerPath, remote.ProbeWriteName(p.ID))); err != nil {
+				state = remote.TestFailed
+				message = "The worker's test file didn't appear in " + p.ServerPath + ". The mapping doesn't point to the same folder."
+			}
+		}
+		if ended, err := s.remoteStore(rs).EndTest(r.Context(), wk.ID, p.ID, state, message, rs.now()); err == nil && ended {
+			s.pathTestEvent(rs, wk.ID, p.LibraryID, message)
+		}
+		removeProbeFiles(p)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		OK bool `json:"ok"`
+	}{true})
+}
+
+// workerSentence is the worker's own failure sentence, ready for the page: control characters gone,
+// whitespace trimmed, and a length a person can read. A machine that says nothing gets a sentence
+// that still explains it.
+func workerSentence(s string) string {
+	s = strings.Map(func(c rune) rune {
+		if c < 0x20 || c == 0x7f {
+			return -1
+		}
+		return c
+	}, s)
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "The worker couldn't check the folder."
+	}
+	if r := []rune(s); len(r) > 300 {
+		s = string(r[:300])
+	}
+	return s
 }
 
 // writeWorkerToken is the one sentence a removed worker's token gets: pair it again.

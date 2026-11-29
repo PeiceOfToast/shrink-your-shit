@@ -98,6 +98,9 @@ const (
 func ProbeName(id string) string      { return ProbePrefix + id }
 func ProbeWriteName(id string) string { return ProbePrefix + id + WriteSuffix }
 
+// ProbeContent is what a marker file says. Only its presence matters; it is never read.
+const ProbeContent = "shrink-your-shit path test\n"
+
 // Libraries is what a worker takes, oldest library first.
 func (s *Store) Libraries(ctx context.Context, workerID string) ([]WorkerLibrary, error) {
 	rows, err := s.db.Read().QueryContext(ctx, `SELECT wl.library_id, l.name, l.path, wl.worker_path,
@@ -312,13 +315,15 @@ func (s *Store) EndTest(ctx context.Context, workerID, probeID, state, message s
 }
 
 // ExpireTests ends every test that started at or before before as failed, with message. It answers the
-// tests it ended so the caller can tell the page. A worker's heartbeat and the worker page both call
-// it, so nothing waits forever, and a server that restarted ends them the same way.
+// tests it ended, with the folder they compared, so the caller can remove their probe files and tell
+// the page. A worker's heartbeat and the worker page both call it, so nothing waits forever, and a
+// server that restarted ends them the same way.
 func (s *Store) ExpireTests(ctx context.Context, workerID string, before, now time.Time, message string) ([]Probe, error) {
 	var ended []Probe
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT probe_id, library_id FROM worker_libraries
-			WHERE worker_id = ? AND test_state = 'pending' AND tested_at <= ? AND probe_id <> ''`,
+		rows, err := tx.QueryContext(ctx, `SELECT wl.probe_id, wl.library_id, l.path
+			FROM worker_libraries wl JOIN libraries l ON l.id = wl.library_id
+			WHERE wl.worker_id = ? AND wl.test_state = 'pending' AND wl.tested_at <= ? AND wl.probe_id <> ''`,
 			workerID, before.Unix())
 		if err != nil {
 			return err
@@ -326,7 +331,7 @@ func (s *Store) ExpireTests(ctx context.Context, workerID string, before, now ti
 		defer rows.Close()
 		for rows.Next() {
 			p := Probe{WorkerID: workerID}
-			if err := rows.Scan(&p.ID, &p.LibraryID); err != nil {
+			if err := rows.Scan(&p.ID, &p.LibraryID, &p.ServerPath); err != nil {
 				return err
 			}
 			ended = append(ended, p)

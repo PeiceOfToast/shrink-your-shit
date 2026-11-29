@@ -216,8 +216,11 @@ func New(version string) *Server {
 	s.mux.HandleFunc("POST /api/worker/v2/join", s.workerJoin)
 	s.mux.HandleFunc("GET /api/worker/v2/join/{id}", s.workerJoinState)
 	s.mux.HandleFunc("POST /api/worker/v2/hello", s.workerHello)
+	s.mux.HandleFunc("POST /api/worker/v2/path-test", s.workerPathTest)
 	// Test the encoders (page 10): a fresh pass over this computer's encoders, reported as probe events.
 	s.mux.HandleFunc("POST /api/v2/workers/{id}/capabilities/test", s.testWorkerCapabilities)
+	// Test one library's folder on a paired machine (page 10): the worker answers on its next hello.
+	s.mux.HandleFunc("POST /api/v2/workers/{id}/paths/test", s.testWorkerPath)
 	s.mux.HandleFunc("GET /api/v2/events", s.stream)
 	// Access (R1-9a): the first-run page's calls, the languages and the guide.
 	s.mux.HandleFunc("GET /api/v2/languages", s.getLanguages)
