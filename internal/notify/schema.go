@@ -16,6 +16,27 @@ import (
 // send did. Migrations 16 and below shipped; this one is the first after them.
 func init() {
 	store.Register(store.Migration{Version: 17, Name: "notify-targets", Up: createTargets})
+	store.Register(store.Migration{Version: 18, Name: "integrations", Up: createIntegrations})
+}
+
+// createIntegrations is the connections to media apps (page 11, Connections): one row per instance, its key sealed
+// under secret.key the same way a target's address is, its path mappings as JSON, and what its last test or tell found.
+func createIntegrations(tx *sql.Tx) error {
+	_, err := tx.Exec(`CREATE TABLE integrations (
+		id             TEXT PRIMARY KEY,
+		kind           TEXT    NOT NULL CHECK (kind IN ('sonarr', 'radarr', 'plex', 'jellyfin')),
+		name           TEXT    NOT NULL,
+		url            TEXT    NOT NULL,
+		key_sealed     BLOB    NOT NULL,
+		mappings       TEXT    NOT NULL DEFAULT '[]',
+		enabled        INTEGER NOT NULL DEFAULT 1,
+		last_ok        INTEGER,
+		last_message   TEXT    NOT NULL DEFAULT '',
+		last_at        INTEGER,
+		failing_since  INTEGER,
+		created        INTEGER NOT NULL
+	)`)
+	return err
 }
 
 func createTargets(tx *sql.Tx) error {

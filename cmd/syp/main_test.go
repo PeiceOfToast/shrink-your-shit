@@ -118,7 +118,7 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 		t.Fatalf("queue the old job: %v", err)
 	}
 
-	// Take the schema back to 6: remove what migrations 7 through 17 add, and say the database is
+	// Take the schema back to 6: remove what migrations 7 through 18 add, and say the database is
 	// at 6. All the data above stays, as it would on a real stage 1 install.
 	if err := db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, s := range []string{
@@ -132,6 +132,7 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 			`DROP TABLE IF EXISTS workers`,
 			`DROP TABLE IF EXISTS shares`,
 			`DROP TABLE IF EXISTS notify_targets`,
+			`DROP TABLE IF EXISTS integrations`,
 			`DROP TABLE IF EXISTS worker_pairings`,
 			`DROP TABLE IF EXISTS worker_join_requests`,
 			`DROP TABLE IF EXISTS worker_tokens`,
@@ -167,10 +168,9 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	// The newest migration is 19 (worker pairing, remote workers PR 1); 17 is notifications, 16 the shares'
-	// (S3-7), 15 and 14 the journal's, 13 the workers (S3-4), 12 the app settings (S2-10c), 11 the failure
-	// code (S3-6a), 10 the replace journal, 9 the subtitles change (#854). 18 is the Connections store in
-	// the then-unmerged PR #986.
+	// The newest migration is 19 (worker pairing, remote workers PR 1); 18 is the Connections store (#986),
+	// 17 notifications, 16 the shares' (S3-7), 15 and 14 the journal's, 13 the workers (S3-4), 12 the app
+	// settings (S2-10c), 11 the failure code (S3-6a), 10 the replace journal, 9 the subtitles change (#854).
 	if version != 19 {
 		t.Errorf("schema version after the upgrade = %d, want 19", version)
 	}
@@ -315,7 +315,7 @@ func TestAnInstallAtSchemaNineUpgradesToThirteen(t *testing.T) {
 		t.Fatalf("add the library: %v", err)
 	}
 
-	// Take the schema back to 9: remove what migrations 10 through 17 add and say the database is at 9.
+	// Take the schema back to 9: remove what migrations 10 through 18 add and say the database is at 9.
 	if err := db.Tx(ctx, func(tx *sql.Tx) error {
 		for _, s := range []string{
 			`DROP TABLE IF EXISTS replace_journal`,
@@ -324,6 +324,7 @@ func TestAnInstallAtSchemaNineUpgradesToThirteen(t *testing.T) {
 			`DROP TABLE IF EXISTS workers`,
 			`DROP TABLE IF EXISTS shares`,
 			`DROP TABLE IF EXISTS notify_targets`,
+			`DROP TABLE IF EXISTS integrations`,
 			`DROP TABLE IF EXISTS worker_pairings`,
 			`DROP TABLE IF EXISTS worker_join_requests`,
 			`DROP TABLE IF EXISTS worker_tokens`,
@@ -415,6 +416,7 @@ func TestAnInstallAtSchemaTwelveUpgradesToThirteen(t *testing.T) {
 			`ALTER TABLE replace_journal DROP COLUMN left_at`,
 			`DROP TABLE IF EXISTS shares`,
 			`DROP TABLE IF EXISTS notify_targets`,
+			`DROP TABLE IF EXISTS integrations`,
 			`DROP TABLE IF EXISTS worker_pairings`,
 			`DROP TABLE IF EXISTS worker_join_requests`,
 			`DROP TABLE IF EXISTS worker_tokens`,
@@ -500,6 +502,7 @@ func TestAnInstallAtSchemaThirteenUpgradesThroughFourteen(t *testing.T) {
 			`ALTER TABLE replace_journal DROP COLUMN left_at`,
 			`DROP TABLE IF EXISTS shares`,
 			`DROP TABLE IF EXISTS notify_targets`,
+			`DROP TABLE IF EXISTS integrations`,
 			`DROP TABLE IF EXISTS worker_pairings`,
 			`DROP TABLE IF EXISTS worker_join_requests`,
 			`DROP TABLE IF EXISTS worker_tokens`,
