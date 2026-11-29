@@ -500,3 +500,18 @@ func TestVideoDolbyVisionNeedsHEVC(t *testing.T) {
 		t.Errorf("disabled = %+v, want the Dolby Vision greyed on H.264", check.Disabled)
 	}
 }
+
+// A workflow that allows the graphics card still names only the codec on its plan line: which encoder runs is decided
+// when the encode starts, and the job log says it then, so the plan never claims a card the file will not use.
+func TestVideoLabelNeverClaimsTheCard(t *testing.T) {
+	var p encode.Plan
+	s := videoSettings("hevc", 3)
+	s.UseGpu = true
+	d, err := VideoStep{}.Plan(s, flow.PlanInput{Info: probeInfo("h264", 1920, 1080)}, &p)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if d.Label != "Converting to HEVC" {
+		t.Errorf("label = %q, want the codec only: the card is not decided yet", d.Label)
+	}
+}

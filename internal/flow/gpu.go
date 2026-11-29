@@ -144,6 +144,10 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		}
 		rungs = append(rungs, cpu)
 	}
+	// A processor-only run says so once, when its ladder is settled.
+	if note := encodingNote(rungs); note != "" {
+		e.note(note)
+	}
 
 	var run media.Result
 	for i, rung := range rungs {
@@ -301,6 +305,15 @@ func wantFor(plan encode.Plan, info media.Info) Want {
 }
 
 // note writes a plain line to the job log.
+// encodingNote names the processor when the attempt starts on it: a run whose ladder leads with a card already has the
+// picker's line ("Encoding on <card>; ..."), so only a processor-only run needs one.
+func encodingNote(rungs []encode.Rung) string {
+	if len(rungs) == 0 || rungs[0].Family != encode.FamilyCPU {
+		return ""
+	}
+	return "Encoding on the processor (" + rungs[0].Encoder + ")."
+}
+
 func (e *engine) note(message string) {
 	e.emit(events.Event{Kind: events.KindNote, Level: events.LevelInfo, Message: message})
 }
