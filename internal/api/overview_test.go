@@ -216,6 +216,7 @@ func TestOverviewSecPerGBIsPerDecimalGB(t *testing.T) {
 // #894 review: avgShrink.pct reads the last seven local days, like secPerGB. An old saving of half does not count.
 func TestOverviewShrinkPctIsTheSevenDayWindow(t *testing.T) {
 	e := newEnv(t, true)
+	useWallClock(e) // the jobs are placed by the wall clock, so the server reads the same days
 	cookie := e.setup().String()
 	old := time.Now().Add(-30 * 24 * time.Hour).UnixMilli()
 	insertJob(t, e, "done", "smaller", old-20_000, old-10_000, 1000, 500, 1)
@@ -229,6 +230,7 @@ func TestOverviewShrinkPctIsTheSevenDayWindow(t *testing.T) {
 // #894 review: after the first finished job, a day with nothing is 0 in every figure; only days before it are null.
 func TestOverviewSeriesZeroAfterTheFirstJob(t *testing.T) {
 	e := newEnv(t, true)
+	useWallClock(e) // the jobs are placed by the wall clock, so the server reads the same days
 	cookie := e.setup().String()
 	twoDaysAgo := time.Now().Add(-48 * time.Hour).UnixMilli()
 	insertJob(t, e, "done", "smaller", twoDaysAgo-20_000, twoDaysAgo-10_000, 1000, 600, 1)
