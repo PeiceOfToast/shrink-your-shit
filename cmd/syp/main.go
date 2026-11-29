@@ -28,6 +28,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/notify"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
@@ -51,12 +52,20 @@ func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "helper" {
 		os.Exit(helper.Main(os.Args[2:]))
 	}
+	// A second machine joins with the command page 10 shows, then heartbeats (page 10's Add worker).
+	if len(os.Args) >= 2 && os.Args[1] == "worker" {
+		if err := runWorker(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "syp:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	fs := flag.NewFlagSet("syp", flag.ContinueOnError)
 	dataDir := fs.String("data", "", "the data folder (required)")
 	listen := fs.String("listen", "127.0.0.1:8484", "the address to serve on")
 	ffmpegDir := fs.String("ffmpeg", "", "the folder with ffmpeg and ffprobe (default: $SYP_FFMPEG_DIR, then PATH)")
 	if err := fs.Parse(os.Args[1:]); err != nil || *dataDir == "" {
-		fmt.Fprintln(os.Stderr, "usage: syp version | syp helper [-socket <path>] | syp -data <dir> [-listen <addr>] [-ffmpeg <dir>]")
+		fmt.Fprintln(os.Stderr, "usage: syp version | syp helper [-socket <path>] | syp worker --join <address> <code> | syp -data <dir> [-listen <addr>] [-ffmpeg <dir>]")
 		os.Exit(2)
 	}
 	dir := *ffmpegDir
@@ -68,6 +77,26 @@ func main() {
 		fmt.Fprintln(os.Stderr, "syp:", err)
 		os.Exit(1)
 	}
+}
+
+// runWorker is `syp worker --join <address> <code>`: pair this machine with the server that made the
+// code, then say hello every 10 s until Ctrl-C. It does no work yet and keeps its token only in this
+// process; a later PR gives it a job loop and a saved token.
+func runWorker(args []string) error {
+	address, code, err := remote.ParseJoinArgs(args)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	c := &remote.Client{Address: address, Code: code, Version: version}
+	if err := c.Run(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil // Ctrl-C while waiting is how a person stops it
+		}
+		return err
+	}
+	return nil
 }
 
 // run serves the api while the store opens, so a request during startup gets 503 starting. Once the store is
@@ -307,6 +336,10 @@ func run(dataDir, listen string) error {
 		Doctor:   doctor,
 		Pauser:   wk,
 		Notify:   notifyStore,
+		// Paired machines (page 10's Add worker): the code the page shows carries this machine's
+		// reachable address, not the browser's host, which may be localhost.
+		Remote:   remote.Open(db),
+		JoinBase: remote.JoinAddress(listen),
 		// Try on one file (S2-5): the same engine as a job, with its own events that answer the
 		// page rather than going to the log.
 		// Shares (stage 3 item 7): the root helper's socket decides whether this computer mounts
