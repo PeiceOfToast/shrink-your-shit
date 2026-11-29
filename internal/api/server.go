@@ -228,6 +228,11 @@ func New(version string) *Server {
 	s.mux.HandleFunc("POST /api/worker/v2/claim", s.workerClaim)
 	s.mux.HandleFunc("POST /api/worker/v2/renew", s.workerRenew)
 	s.mux.HandleFunc("POST /api/worker/v2/finish", s.workerFinish)
+	// The transfer wire: a no-mount job's original (Range resumes it) and the result's parts (HEAD for the offset,
+	// PUT to append at it).
+	s.mux.HandleFunc("GET /api/worker/v2/file/{id}/{attempt}/{lease}", s.workerFile)
+	s.mux.HandleFunc("HEAD /api/worker/v2/upload/{id}/{attempt}/{lease}", s.workerUpload)
+	s.mux.HandleFunc("PUT /api/worker/v2/upload/{id}/{attempt}/{lease}", s.workerUpload)
 	// Test the encoders (page 10): a fresh pass over this computer's encoders, reported as probe events.
 	s.mux.HandleFunc("POST /api/v2/workers/{id}/capabilities/test", s.testWorkerCapabilities)
 	// Test one library's folder on a paired machine (page 10): the worker answers on its next hello.
