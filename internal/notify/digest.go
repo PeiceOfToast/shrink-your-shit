@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
@@ -94,7 +95,7 @@ func (d *Digest) Tick(ctx context.Context) error {
 			return err
 		}
 	}
-	done, skipped, failed, err := d.finishedSince(ctx, state.LastSent)
+	c, err := d.finishedSince(ctx, state.LastSent)
 	if err != nil {
 		return err
 	}
@@ -102,7 +103,9 @@ func (d *Digest) Tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	finished := done + skipped + failed
+	// The batch is what the summary can report: converted and failed. A skipped job is not in the line, so a
+	// window with only skips has nothing to say and moves on like an empty one.
+	finished := c.converted + c.failed
 	if !summaryDue(sum, now, state.LastSent, empty, finished) {
 		return nil
 	}
@@ -116,7 +119,7 @@ func (d *Digest) Tick(ctx context.Context) error {
 	if finished == 0 {
 		return nil
 	}
-	d.send(ctx, summaryMessage(done, skipped, failed, now, linkBase))
+	d.send(ctx, summaryMessage(c, now, linkBase))
 	return nil
 }
 
@@ -151,36 +154,72 @@ func atOn(now time.Time, at string) time.Time {
 	return time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), 0, 0, now.Location())
 }
 
-// finishedSince counts the jobs that ended after since, by how they ended. A cancelled job is left out:
-// the person ended it, so it is not work a summary reports.
-func (d *Digest) finishedSince(ctx context.Context, since time.Time) (done, skipped, failed int, err error) {
+// digestCounts is the batch a summary reports: the jobs that ended since the last summary, and what
+// they meant for the library's size and its trash.
+type digestCounts struct {
+	// converted are the done jobs, as the Dashboard's Converted number counts them.
+	converted int
+	// saved is the bytes those jobs shrank the library by: size before minus size after, summed over the
+	// done jobs that came out smaller, each never below zero (as the Dashboard's Freed counts it).
+	saved int64
+	// waiting are the done jobs whose original is still in the trash, the copies the Dashboard's In the
+	// trash figure is made of.
+	waiting int
+	failed  int
+}
+
+// finishedSince reads the jobs that ended after since. A cancelled job is left out: the person ended it,
+// so it is not work a summary reports. The trash is read through the safety journal's own list, the one
+// the Dashboard reads, so a copy that has gone missing is not counted as waiting.
+func (d *Digest) finishedSince(ctx context.Context, since time.Time) (digestCounts, error) {
+	var c digestCounts
 	rows, err := d.DB.Read().QueryContext(ctx,
-		`SELECT state, COUNT(*) FROM jobs WHERE finished_at > ? AND state IN (?, ?, ?)
-			GROUP BY state`,
-		since.UnixMilli(), string(jobs.Done), string(jobs.Skipped), string(jobs.Failed))
+		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after FROM jobs
+			WHERE finished_at > ? AND state IN (?, ?)`,
+		since.UnixMilli(), string(jobs.Done), string(jobs.Failed))
 	if err != nil {
-		return 0, 0, 0, fmt.Errorf("count the finished jobs: %w", err)
+		return c, fmt.Errorf("read the finished jobs: %w", err)
 	}
 	defer rows.Close()
+	done := map[int64]bool{}
 	for rows.Next() {
-		var state string
-		var n int
-		if err := rows.Scan(&state, &n); err != nil {
-			return 0, 0, 0, fmt.Errorf("count the finished jobs: %w", err)
+		var id int64
+		var state, outcome string
+		var before, after sql.NullInt64
+		if err := rows.Scan(&id, &state, &outcome, &before, &after); err != nil {
+			return c, fmt.Errorf("read the finished jobs: %w", err)
 		}
 		switch jobs.State(state) {
 		case jobs.Done:
-			done = n
-		case jobs.Skipped:
-			skipped = n
+			c.converted++
+			done[id] = true
+			if outcome == "smaller" && before.Valid && after.Valid {
+				if s := before.Int64 - after.Int64; s > 0 {
+					c.saved += s
+				}
+			}
 		case jobs.Failed:
-			failed = n
+			c.failed++
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return 0, 0, 0, fmt.Errorf("count the finished jobs: %w", err)
+		return c, fmt.Errorf("read the finished jobs: %w", err)
 	}
-	return done, skipped, failed, nil
+	if len(done) == 0 {
+		return c, nil
+	}
+	entries, err := safety.NewJournal(d.DB).Trash(ctx)
+	if err != nil {
+		return c, fmt.Errorf("read the trash: %w", err)
+	}
+	seen := map[int64]bool{}
+	for _, e := range entries {
+		if done[e.JobID] && !seen[e.JobID] {
+			seen[e.JobID] = true
+			c.waiting++
+		}
+	}
+	return c, nil
 }
 
 // queueEmpty says whether nothing is waiting, retrying or running. The drained summary speaks once the
@@ -196,14 +235,19 @@ func (d *Digest) queueEmpty(ctx context.Context) (bool, error) {
 	return n == 0, nil
 }
 
-// summaryMessage is what a summary sends: how the jobs ended since the last one, first the converted,
-// and the Jobs page's link.
-func summaryMessage(done, skipped, failed int, at time.Time, linkBase *string) Message {
+// summaryMessage is what a summary sends (L-NOT-49): the batch line, first the converted, and the Jobs
+// page's link. GB is 1e9 bytes, one decimal; a batch that grew says 0.0 GB smaller.
+func summaryMessage(c digestCounts, at time.Time, linkBase *string) Message {
+	saved := c.saved
+	if saved < 0 {
+		saved = 0
+	}
 	msg := Message{
 		Code: "batch.done",
 		Name: eventName("batch.done"),
-		Text: fmt.Sprintf("%d converted, %d skipped, %d failed since the last summary.", done, skipped, failed),
-		At:   at,
+		Text: fmt.Sprintf("%d converted, %.1f GB smaller, %d waiting to be freed, %d failed.",
+			c.converted, float64(saved)/1e9, c.waiting, c.failed),
+		At: at,
 	}
 	if linkBase != nil {
 		msg.Link = strings.TrimRight(*linkBase, "/") + "/jobs"
