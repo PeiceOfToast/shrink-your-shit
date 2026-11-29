@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
@@ -170,6 +171,49 @@ func TestStagedFinishIsCommittedByTheServer(t *testing.T) {
 	}
 	if len(kinds) == 0 || kinds[len(kinds)-1] != string(events.KindDone) {
 		t.Errorf("the log's lines = %v; want the done line last", kinds)
+	}
+}
+
+// TestACommitThatOutlastsTheLeaseStillEndsDone: a commit on a slow share runs past the 60 s the finish used to hold,
+// while the lease sweep ticks. The lease is held for the whole commit, so the sweep cannot put the job back and the
+// finish writes the commit's result: one run, one result, and the original's replacement recorded (review #1003, 1).
+func TestACommitThatOutlastsTheLeaseStillEndsDone(t *testing.T) {
+	e, _, a, jobID, _, folder, ident := stagedSetup(t)
+	stagedPath := filepath.Join(folder, "out.mkv")
+	e.commit = func(_ context.Context, in flow.CommitInput) flow.Result {
+		// The commit's own time: longer than the lease, and the sweep that runs every 10 s fires while it holds.
+		e.clock.Advance(remote.LeaseFor + time.Second)
+		e.srv.sweepLeases(context.Background())
+		return flow.Result{Outcome: flow.OutcomeSmaller, SizeBefore: in.Size, SizeAfter: ident.Size,
+			OutputPath: in.Source, Message: "Saved one.mkv"}
+	}
+	e.ready()
+	c := claimed(t, claimAs(t, e, a.Token))
+	rec := finishAs(t, e, a.Token, remote.FinishCall{
+		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+		Result: remote.Result{Verdict: "done", Outcome: "smaller", SizeBefore: 1000, SizeAfter: ident.Size,
+			Staged: &remote.StagedRun{Folder: folder, Path: stagedPath, Name: "one.mkv", Ident: ident,
+				SizeBefore: 1000, SizeAfter: ident.Size}},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("finish = %d %s; want the commit's result written after it ran past the lease", rec.Code, rec.Body)
+	}
+	state, at, leaseID, tries := jobLease(t, e, jobID)
+	if state != "done" || at != nil || leaseID != "" || tries != 0 {
+		t.Errorf("the job = %s, lease %q until %v, %d tries; want done with no lease", state, leaseID, at, tries)
+	}
+	// A later sweep must not put a done job back: the commit ran once and its result stands.
+	e.clock.Advance(remote.LeaseFor + time.Second)
+	e.srv.sweepLeases(context.Background())
+	if state, _, _, tries := jobLease(t, e, jobID); state != "done" || tries != 0 {
+		t.Errorf("after another sweep the job = %s, %d tries; want done once", state, tries)
+	}
+	var attempts int
+	if err := e.db.Read().QueryRow(`SELECT COUNT(*) FROM job_attempts WHERE job_id = ?`, jobID).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 {
+		t.Errorf("the job has %d attempts; a commit that outlasts its lease still ran once", attempts)
 	}
 }
 
