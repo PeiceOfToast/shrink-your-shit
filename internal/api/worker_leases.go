@@ -5,13 +5,22 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/fsx"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
 )
@@ -21,73 +30,17 @@ import (
 // exactly once, and a call on a lease taken back is refused, so a vanished worker's file is never lost and a late
 // report is never believed (L-REM-3). Only the wire's own token reaches these calls; the browser's never does.
 
-// claimWireJSON is the claim's answer: the job the worker may run, or null when there is none for it. A gate the
-// worker cannot see (a pause, its hours, its libraries) is an empty answer rather than an error: the same call
-// asks again on its next tick.
-type claimWireJSON struct {
-	Job *claimedJobWireJSON `json:"job"`
-}
-
-// claimedJobWireJSON is one job as the worker gets it: what it runs, the lease it must renew, and the library's
-// two folders so its own path mapping can turn the server path into its own. Size, mtime and the workflow follow
-// with the remote run (PR 3b).
-type claimedJobWireJSON struct {
-	ID         string             `json:"id"`
-	Attempt    int                `json:"attempt"`
-	LeaseID    string             `json:"leaseId"`
-	LeaseUntil string             `json:"leaseUntil"`
-	Path       string             `json:"path"`
-	Library    claimedLibraryJSON `json:"library"`
-}
-
-// claimedLibraryJSON is the library a claimed job is in: its name, and the folder on each side of the mapping.
-type claimedLibraryJSON struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	ServerPath string `json:"serverPath"`
-	WorkerPath string `json:"workerPath"`
-	Mode       string `json:"mode"`
-}
-
-// renewWireJSON is a renew: which job and lease, what the worker has to say, and how far the run has got. The
-// events go in the job's log. Progress is accepted and not read yet: the stall watch that needs it is PR 5.
-type renewWireJSON struct {
-	ID       string            `json:"id"`
-	Attempt  int               `json:"attempt"`
-	LeaseID  string            `json:"leaseId"`
-	Events   []workerEventJSON `json:"events,omitempty"`
-	Progress any               `json:"progress,omitempty"`
-}
-
-// workerEventJSON is one line a worker reports: its level, a stable code, and the sentence the job page shows.
-type workerEventJSON struct {
-	Level   string `json:"level"`
-	Code    string `json:"code,omitempty"`
-	Message string `json:"message"`
-}
-
-// finishWireJSON is the result of an attempt and the lines that ended with it.
-type finishWireJSON struct {
-	ID      string            `json:"id"`
-	Attempt int               `json:"attempt"`
-	LeaseID string            `json:"leaseId"`
-	Result  workerResultJSON  `json:"result"`
-	Events  []workerEventJSON `json:"events,omitempty"`
-}
-
-// workerResultJSON is jobs.Result as the worker sends it.
-type workerResultJSON struct {
-	Verdict    string `json:"verdict"`
-	Outcome    string `json:"outcome,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-	Code       string `json:"code,omitempty"`
-	FailedStep string `json:"failedStep,omitempty"`
-	NextAction string `json:"nextAction,omitempty"`
-	SkipReason string `json:"skipReason,omitempty"`
-	SizeBefore int64  `json:"sizeBefore,omitempty"`
-	SizeAfter  int64  `json:"sizeAfter,omitempty"`
-	OutputPath string `json:"outputPath,omitempty"`
-}
+// The wire shapes live in internal/remote: the paired machine reads the claim with the same types this server
+// writes, so the two ends cannot drift apart.
+type (
+	claimWireJSON      = remote.ClaimAnswer
+	claimedJobWireJSON = remote.ClaimedJob
+	claimedLibraryJSON = remote.ClaimedLibrary
+	renewWireJSON      = remote.RenewCall
+	finishWireJSON     = remote.FinishCall
+	workerResultJSON   = remote.Result
+	workerEventJSON    = remote.Event
+)
 
 // workerClaim is POST /api/worker/v2/claim: the next job this machine may run, under a new lease. The worker's
 // own pause, its hours and the libraries it takes are read here, on the server, as the person set them; a paused
@@ -156,15 +109,105 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	l := taken[job.LibraryID]
+	run, err := s.claimRun(ctx, rs, job, l)
+	if err != nil {
+		if errors.Is(err, errClaimCannotRun) {
+			// The machine can never run this one (its folder no longer matches the mapping, or the workflow is
+			// gone), so it fails like the local worker's build failure rather than going round and round.
+			s.failClaim(ctx, rs, job, opts.LeaseID, err)
+			writeJSON(w, http.StatusOK, claimWireJSON{})
+			return
+		}
+		internalError(w)
+		return
+	}
 	writeJSON(w, http.StatusOK, claimWireJSON{Job: &claimedJobWireJSON{
 		ID: strconv.FormatInt(job.ID, 10), Attempt: job.Attempt,
 		LeaseID: opts.LeaseID, LeaseUntil: opts.LeaseUntil.UTC().Format(time.RFC3339),
-		Path: job.Path,
+		Path: run.path,
 		Library: claimedLibraryJSON{
 			ID: strconv.FormatInt(l.LibraryID, 10), Name: l.Name,
 			ServerPath: l.ServerPath, WorkerPath: l.WorkerPath, Mode: l.Mode,
 		},
+		Size: run.size, MTime: run.mtime, FileID: run.fileID,
+		Workflow: remote.ClaimedWorkflow{ID: job.WorkflowID, Revision: run.rev, Flow: run.flow},
 	}})
+}
+
+// claimRun is what the machine has no database for: the source in its own folders, the scan's record of the file,
+// and the published revision's flow. A job the machine could never run answers errClaimCannotRun, which says in one
+// sentence why.
+type claimRun struct {
+	path   string
+	size   int64
+	mtime  int64
+	fileID string
+	rev    int
+	flow   flow.Flow
+}
+
+var errClaimCannotRun = errors.New("this job cannot run on a paired machine")
+
+func (s *Server) claimRun(ctx context.Context, rs *Deps, job *jobs.Job, l remote.WorkerLibrary) (claimRun, error) {
+	lib, err := rs.Catalog.GetLibrary(ctx, job.LibraryID)
+	if errors.Is(err, library.ErrNotFound) {
+		return claimRun{}, fmt.Errorf("%w: the library is no longer there", errClaimCannotRun)
+	}
+	if err != nil {
+		return claimRun{}, err
+	}
+	f, err := rs.Catalog.File(ctx, job.FileID)
+	if errors.Is(err, library.ErrNotFound) {
+		return claimRun{}, fmt.Errorf("%w: the file is no longer in its library", errClaimCannotRun)
+	}
+	if err != nil {
+		return claimRun{}, err
+	}
+	source := filepath.Join(lib.Path, filepath.FromSlash(f.RelPath))
+
+	path, ok := pathmap.FromOurs(source, []pathmap.Mapping{{TheirPath: l.WorkerPath, OurPath: l.ServerPath}})
+	if !ok {
+		return claimRun{}, fmt.Errorf("%w: the library's folder is not the one this machine maps", errClaimCannotRun)
+	}
+	wf, err := rs.Workflows.Get(ctx, job.WorkflowID)
+	if errors.Is(err, flow.ErrNotFound) {
+		return claimRun{}, fmt.Errorf("%w: the workflow is no longer there", errClaimCannotRun)
+	}
+	if err != nil {
+		return claimRun{}, err
+	}
+	// The revision the job was queued with, so a publish after it was queued does not change what it runs. A job
+	// queued before the revision was recorded falls back to the current one, as the local worker does.
+	rev := job.WorkflowRev
+	if rev == 0 {
+		rev = wf.CurrentRev
+	}
+	if rev == 0 {
+		return claimRun{}, fmt.Errorf("%w: the workflow has no published revision", errClaimCannotRun)
+	}
+	r, err := rs.Workflows.Revision(ctx, job.WorkflowID, rev)
+	if errors.Is(err, flow.ErrNotFound) {
+		return claimRun{}, fmt.Errorf("%w: the revision it was queued with is no longer there", errClaimCannotRun)
+	}
+	if err != nil {
+		return claimRun{}, err
+	}
+	// The same "my languages" rule a local run resolves before it plans (page 06).
+	fl := flow.ResolveMyLanguages(r.Flow, settings.Languages(ctx, rs.DB))
+	return claimRun{
+		path: path, size: f.Size, mtime: f.MTime.UnixNano(), fileID: f.FileID, rev: rev, flow: fl,
+	}, nil
+}
+
+// failClaim ends a job the machine can never run, with the local worker's build-failure words. A write that fails
+// leaves the job to the lease sweep: the machine still gets no job.
+func (s *Server) failClaim(ctx context.Context, rs *Deps, job *jobs.Job, leaseID string, why error) {
+	reason := strings.TrimPrefix(why.Error(), errClaimCannotRun.Error()+": ")
+	res := jobs.Result{
+		Verdict: jobs.VerdictFail, Reason: "could not build the run: " + reason,
+		Code: "worker.build_failed", FailedStep: "worker", NextAction: flow.NextWorker,
+	}
+	_ = rs.Jobs.FinishLeased(ctx, job.ID, job.Attempt, leaseID, res)
 }
 
 // workerMayClaim is the person's gates, read as they are stored: every worker's pause, then this worker's own,
@@ -228,8 +271,41 @@ func (s *Server) workerRenew(w http.ResponseWriter, r *http.Request) {
 	}{until.UTC().Format(time.RFC3339)})
 }
 
+// commitTimeout bounds a staged file's commit. The wire's own bound, shared with the worker, whose finish call waits
+// longer than it (review #1003 re-review).
+const commitTimeout = remote.CommitTimeout
+
+// recordWait bounds writing a commit's result after the commit returns. It is created then, on its own, so a commit
+// that used its whole bound still gets to record what it did: one bound for both left that result unrecorded and the
+// job running under a lease it had already spent (review rw3b).
+const recordWait = 10 * time.Second
+
+// commitBound is the bound a finish's commit runs under.
+func (s *Server) commitBound() time.Duration {
+	if s.commitTimeout > 0 {
+		return s.commitTimeout
+	}
+	return commitTimeout
+}
+
+// recordBound is the bound the result's own write runs under.
+func (s *Server) recordBound() time.Duration {
+	if s.recordWait > 0 {
+		return s.recordWait
+	}
+	return recordWait
+}
+
+// recordCtx is the context a commit's result is written on: the server's own, for the caller may have hung up, and
+// bounded on its own so the commit's bound does not come out of the write's.
+func (s *Server) recordCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), s.recordBound())
+}
+
 // workerFinish is POST /api/worker/v2/finish: the attempt's result, fenced on the lease. A job the sweep took back
-// answers 409 lease_gone and stays waiting for a claim, so a late result is never written over the next run.
+// answers 409 lease_gone and stays waiting for a claim, so a late result is never written over the next run. A
+// stage-only run's result carries the file it left; the server commits that file here, under its own safety, before
+// the result is written, so the log's lines and its done line read in the order the run went (L-REM-3).
 func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	ctx := r.Context()
@@ -241,7 +317,8 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		writeWorkerToken(w)
 		return
 	}
-	if _, err := s.remoteStore(rs).Hello(ctx, token, workerProtocol(r)); err != nil {
+	wk, err := s.remoteStore(rs).Hello(ctx, token, workerProtocol(r))
+	if err != nil {
 		if errors.Is(err, remote.ErrBadToken) {
 			writeWorkerToken(w)
 			return
@@ -258,13 +335,90 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.sweepLeases(ctx)
+	// A staged report is checked before the fence and the log: a report that does not describe a staging folder in
+	// the job's library gains no lines and does not hold the job any longer, and it is answered as a bad request.
+	var ci flow.CommitInput
+	staged := in.Result.Staged != nil
+	if staged {
+		if in.Result.Verdict != string(jobs.VerdictDone) || in.Result.Outcome != string(flow.OutcomeSmaller) {
+			writeError(w, http.StatusBadRequest, "invalid_request",
+				"A staged file comes with a run that made nothing smaller, so it cannot be committed.", "staged", 0)
+			return
+		}
+		if rs.Commit == nil {
+			internalError(w)
+			return
+		}
+		job, err := rs.Jobs.Get(ctx, jobID)
+		if err != nil {
+			internalError(w)
+			return
+		}
+		if ci, err = s.commitInput(ctx, rs, wk.ID, job, *in.Result.Staged); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error(), "staged", 0)
+			return
+		}
+	}
+	// The fence is taken here, before anything is written: a lease the sweep has taken back answers 409 and gains
+	// no lines. A commit runs under this lease and may take its whole bound, and its result is written afterwards on
+	// a bound of its own, so the lease is renewed to outlast both: a lease that ran out mid-commit would let the
+	// sweep put the job back while the commit was placing its file, and the finish would then be refused
+	// (lease_gone) after the original had already been replaced.
+	hold := remote.LeaseFor + s.recordBound()
+	if staged {
+		hold += s.commitBound()
+	}
+	until := rs.now().Add(hold)
+	if err := rs.Jobs.RenewLease(ctx, jobID, attempt, in.LeaseID, until); err != nil {
+		if errors.Is(err, jobs.ErrLeaseGone) {
+			writeLeaseGone(w)
+			return
+		}
+		internalError(w)
+		return
+	}
+	s.workerEvents(rs, jobID, attempt, in.Events)
 	res := jobs.Result{
 		Verdict: jobs.Verdict(in.Result.Verdict), Outcome: in.Result.Outcome,
 		SkipReason: in.Result.SkipReason, Reason: in.Result.Reason, Code: in.Result.Code,
 		FailedStep: in.Result.FailedStep, NextAction: in.Result.NextAction,
 		SizeBefore: in.Result.SizeBefore, SizeAfter: in.Result.SizeAfter, OutputPath: in.Result.OutputPath,
 	}
-	err := rs.Jobs.FinishLeased(ctx, jobID, attempt, in.LeaseID, res)
+	if staged {
+		// The commit moves files under a journal: a dropped connection must not abandon it halfway, so it runs on
+		// the server's own context to its own end, on its own bound. The bound keeps a share that stopped answering
+		// from holding the finish for ever.
+		commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(ctx), s.commitBound())
+		committed := rs.Commit(commitCtx, ci)
+		cancelCommit()
+		jr, end := worker.Settle(committed, false)
+		if end == worker.EndRequeue {
+			// The file waits (its share went): the job goes back without a try, as a local run would leave it. The
+			// record has its own bound, created now, so a commit that used its whole one has not spent it.
+			rec, cancelRec := s.recordCtx(ctx)
+			err := rs.Jobs.Requeue(rec, jobID, committed.Reason)
+			cancelRec()
+			if err != nil {
+				internalError(w)
+				return
+			}
+			writeJSON(w, http.StatusOK, struct {
+				OK bool `json:"ok"`
+			}{true})
+			return
+		}
+		if end != worker.EndFinish {
+			// The commit did not settle the job (its context ended): the lease lapses and the sweep puts it back once.
+			internalError(w)
+			return
+		}
+		res = jr
+	}
+	// The result is written on the server's own context, for the caller may have hung up, and on a bound created
+	// now, so the commit's own bound does not come out of it.
+	rec, cancelRec := s.recordCtx(ctx)
+	defer cancelRec()
+	err = rs.Jobs.FinishLeased(rec, jobID, attempt, in.LeaseID, res)
 	switch {
 	case errors.Is(err, jobs.ErrLeaseGone):
 		writeLeaseGone(w)
@@ -276,10 +430,98 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	s.workerEvents(rs, jobID, attempt, in.Events)
 	writeJSON(w, http.StatusOK, struct {
 		OK bool `json:"ok"`
 	}{true})
+}
+
+// commitInput maps a stage-only run's report back into this server's own folders and checks it describes a staging
+// folder in the job's library, and nothing else. The machine's report decides what is committed only as far as
+// these checks allow; the file itself is read again by Commit (proposal §3, mounted).
+func (s *Server) commitInput(ctx context.Context, rs *Deps, workerID string, job jobs.Job, w remote.StagedRun) (flow.CommitInput, error) {
+	lib, err := rs.Catalog.GetLibrary(ctx, job.LibraryID)
+	if err != nil {
+		return flow.CommitInput{}, errors.New("The job's library is no longer there, so nothing was committed.")
+	}
+	libs, err := s.remoteStore(rs).Libraries(ctx, workerID)
+	if err != nil {
+		return flow.CommitInput{}, errors.New("This machine's library folders could not be read, so nothing was committed.")
+	}
+	var mapping pathmap.Mapping
+	found := false
+	for _, l := range libs {
+		if l.LibraryID == job.LibraryID {
+			mapping = pathmap.Mapping{TheirPath: l.WorkerPath, OurPath: l.ServerPath}
+			found = true
+			break
+		}
+	}
+	if !found {
+		return flow.CommitInput{}, errors.New("This machine no longer maps the job's library, so nothing was committed.")
+	}
+	if w.Name == "" || w.Name != filepath.Base(w.Name) || strings.ContainsAny(w.Name, `/\`) {
+		return flow.CommitInput{}, errors.New("The staged file's name is not a file name, so nothing was committed.")
+	}
+	folder, ok := pathmap.ToOurs(w.Folder, []pathmap.Mapping{mapping})
+	if !ok || !fsx.Inside(folder, lib.Path) || !safety.JobStaging(filepath.Base(folder), job.ID) {
+		return flow.CommitInput{}, errors.New("The staged file is not in this job's staging folder in its library, so nothing was committed.")
+	}
+	stagedPath := filepath.Join(folder, "out"+filepath.Ext(w.Name))
+	if w.Path != "" {
+		p, ok := pathmap.ToOurs(w.Path, []pathmap.Mapping{mapping})
+		if !ok || p != stagedPath {
+			return flow.CommitInput{}, errors.New("The staged file is not where the run puts one, so nothing was committed.")
+		}
+	}
+	// The commit renames this file into place: a link would be the link that was placed, pointing wherever the
+	// machine chose, so only the run's own regular file is taken. A file that is not there is left to Commit, which
+	// re-identifies it and answers in its own words.
+	if info, err := os.Lstat(stagedPath); err == nil && !info.Mode().IsRegular() {
+		return flow.CommitInput{}, errors.New("The staged file is a link, not the run's own file, so nothing was committed.")
+	}
+	if !fsx.Inside(filepath.Join(filepath.Dir(folder), w.Name), lib.Path) {
+		return flow.CommitInput{}, errors.New("The new file would go outside the job's library, so nothing was committed.")
+	}
+	for _, part := range w.Sidecars {
+		if strings.ContainsAny(part.Part, `/\`) || part.Part == ".." {
+			return flow.CommitInput{}, errors.New("A subtitle name is not a name, so nothing was committed.")
+		}
+	}
+	f, err := rs.Catalog.File(ctx, job.FileID)
+	if err != nil {
+		return flow.CommitInput{}, errors.New("The job's file is no longer in its library, so nothing was committed.")
+	}
+	rev := job.WorkflowRev
+	if rev == 0 {
+		if wf, err := rs.Workflows.Get(ctx, job.WorkflowID); err == nil {
+			rev = wf.CurrentRev
+		}
+	}
+	return flow.CommitInput{
+		RunInput: flow.RunInput{
+			JobID: job.ID, Attempt: job.Attempt, LibraryID: strconv.FormatInt(job.LibraryID, 10), WorkerID: workerID,
+			WorkflowID: job.WorkflowID, Revision: rev,
+			LibraryRoot: lib.Path, Source: filepath.Join(lib.Path, filepath.FromSlash(f.RelPath)),
+			OnShare: lib.ShareID != nil, SharePoint: lib.SharePoint,
+			Size: f.Size, MTime: f.MTime, FileID: f.FileID,
+		},
+		Staged: flow.StagedRun{
+			Folder: folder, Path: stagedPath, Name: w.Name,
+			Ident: w.Ident, Sidecars: stagedParts(w.Sidecars), SizeBefore: w.SizeBefore, SizeAfter: w.SizeAfter,
+		},
+	}, nil
+}
+
+// stagedParts is the report's subtitles as the commit takes them.
+func stagedParts(in []remote.StagedPart) []flow.StagedPart {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]flow.StagedPart, len(in))
+	for i, p := range in {
+		out[i] = flow.StagedPart{Part: p.Part, Ident: p.Ident}
+	}
+	return out
 }
 
 // leaseTarget reads the job a wire call is about: a job id, the attempt and the lease the claim gave it. A call
@@ -293,21 +535,52 @@ func leaseTarget(w http.ResponseWriter, rawID string, attempt int, leaseID strin
 	return id, attempt, true
 }
 
-// workerEvents writes what the worker reported into the job's log. Each line is a note in the worker's own words,
-// at the level it sent: the job page shows the run's own account beside the app's.
+// workerKinds are the kinds a worker's lines may carry: a run's own account, as it happened on that machine. The
+// job's history and its outcome are the server's to write, so a worker that sent done, queued or failed would be
+// editing the job's record; anything outside this set is stored as a note (review #1003, 2).
+var workerKinds = map[events.Kind]bool{
+	events.KindRunStart: true, events.KindRunEnd: true,
+	events.KindStepStart: true, events.KindStepEnd: true,
+	events.KindDecision: true, events.KindCommand: true, events.KindProbe: true,
+	events.KindProgress: true, events.KindSize: true, events.KindVariable: true,
+	events.KindMove: true, events.KindWarning: true, events.KindError: true, events.KindNote: true,
+}
+
+// workerTS is the time a worker's line is stored at: its own, when this server can believe it — within the last day,
+// and up to a minute ahead so two clocks that disagree by a little still line up — and this server's otherwise.
+func workerTS(now, ts time.Time) time.Time {
+	if ts.IsZero() || ts.Before(now.Add(-24*time.Hour)) || ts.After(now.Add(time.Minute)) {
+		return now
+	}
+	return ts
+}
+
+// workerEvents writes what the worker reported into the job's log: each line at its own kind and time, with the step
+// it belongs to, so a remote job's log and steps read like a run on this machine's own.
 func (s *Server) workerEvents(rs *Deps, id int64, attempt int, in []workerEventJSON) {
 	if rs.Events == nil {
 		return
 	}
+	now := rs.now()
 	for _, e := range in {
 		level := events.LevelInfo
 		switch events.Level(e.Level) {
 		case events.LevelDebug, events.LevelInfo, events.LevelWarn, events.LevelError:
 			level = events.Level(e.Level)
 		}
+		kind := events.Kind(e.Kind)
+		if !workerKinds[kind] {
+			kind = events.KindNote
+		}
+		dur := e.DurationMS
+		if dur < 0 {
+			dur = 0
+		}
 		_ = rs.Events.Emit(events.Event{
-			JobID: id, Attempt: attempt, Level: level, Kind: events.KindNote, Source: "worker",
+			JobID: id, Attempt: attempt, TS: workerTS(now, e.TS), Level: level, Kind: kind, Source: "worker",
 			Code: workerText(e.Code), Message: workerText(e.Message),
+			StepID: workerText(e.StepID), StepType: workerText(e.StepType), StepName: workerText(e.StepName),
+			StepIndex: e.StepIndex, DurationMS: dur,
 		})
 	}
 }

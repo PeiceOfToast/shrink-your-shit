@@ -24,8 +24,8 @@ func TestStageNamesTheFolderForItsJob(t *testing.T) {
 	if !strings.HasPrefix(name, ".a b.c.job42.") || !strings.HasSuffix(name, ".syp-tmp") {
 		t.Fatalf("folder name %q is not .<stem>.job42.<random>.syp-tmp", name)
 	}
-	if !jobStaging(name, 42) || jobStaging(name, 7) {
-		t.Errorf("jobStaging(%q) answers for the wrong job", name)
+	if !JobStaging(name, 42) || JobStaging(name, 7) {
+		t.Errorf("JobStaging(%q) answers for the wrong job", name)
 	}
 
 	tricky, err := StageIn(base, filepath.Join(base, "a.job42.c.mkv"), 7)
@@ -33,7 +33,7 @@ func TestStageNamesTheFolderForItsJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(tricky.Folder)
-	if got := filepath.Base(tricky.Folder); !jobStaging(got, 7) || jobStaging(got, 42) {
+	if got := filepath.Base(tricky.Folder); !JobStaging(got, 7) || JobStaging(got, 42) {
 		t.Errorf("a stem that looks like a tag was read as the tag: %q", got)
 	}
 }

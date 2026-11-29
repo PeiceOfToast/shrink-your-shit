@@ -238,6 +238,67 @@ func TestRecoverLeavesALeasedJobRunning(t *testing.T) {
 	}
 }
 
+// TestAStaleSweepCannotRequeueTheJobThatMovedOn pins the fence's other half: a sweep that read the queue, then
+// lost the race, must not move the job again. One sweep reads lease-1 expired at T+61; another sweep requeues it
+// and a new claim takes it under lease-2; then the first sweep's move lands. The fence names the lease that lapsed
+// at the read time, so the move changes no row: it is ErrChangedSince and lease-2's run stays. Without the fence the
+// move lands on a job already running under another lease and requeues it — the same file run twice.
+func TestAStaleSweepCannotRequeueTheJobThatMovedOn(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	first, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-1", LeaseUntil: env.clk.now().Add(time.Minute)})
+	if err != nil || first == nil || first.ID != id {
+		t.Fatalf("the first claim = %+v, %v", first, err)
+	}
+	requeued, stop := env.bus.Subscribe(events.Filter{Kind: events.KindRequeued})
+	defer stop()
+
+	// The first sweep reads the queue here, when lease-1 has run out: its ids are read once, and its fence keeps
+	// this moment.
+	env.clk.advance(time.Minute + time.Second)
+	readAt := env.clk.now()
+
+	// The second sweep gets there first. It puts the job back and the next claim takes it under lease-2.
+	if moved, err := env.q.ExpireLeases(ctx, readAt, "its worker stopped answering"); err != nil || moved != 1 {
+		t.Fatalf("the second sweep moved %d, %v; want 1", moved, err)
+	}
+	nextEvent(t, requeued, events.KindRequeued) // the one lawful requeue line
+	second, err := env.q.Claim(ctx, "w2", ClaimOptions{LeaseID: "lease-2", LeaseUntil: env.clk.now().Add(time.Minute)})
+	if err != nil || second == nil || second.ID != id || second.Attempt != 2 {
+		t.Fatalf("the next claim = %+v, %v; want job %d attempt 2", second, err, id)
+	}
+
+	// Now the first sweep's move lands, with the fence it built from its read.
+	err = env.q.requeue(ctx, id, "its worker stopped answering", &leaseFence{until: readAt})
+	var changed *ErrChangedSince
+	if !errors.As(err, &changed) {
+		t.Fatalf("the stale sweep's move = %v; want ErrChangedSince: lease-2's run was requeued", err)
+	}
+	if changed.State != Running || changed.Verb != string(verbRequeue) {
+		t.Errorf("ErrChangedSince = %+v; want a refused requeue of a running job", changed)
+	}
+
+	// The job still belongs to lease-2's run: running, held by w2, attempt 2 open and nothing closed as requeued.
+	var state, worker string
+	var attempt int
+	if err := env.db.Read().QueryRow(`SELECT state, COALESCE(worker_id, ''), attempt FROM jobs WHERE id = ?`, id).
+		Scan(&state, &worker, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	if state != string(Running) || worker != "w2" || attempt != 2 {
+		t.Errorf("after the stale move: %s by %q attempt %d; want running by w2 attempt 2", state, worker, attempt)
+	}
+	if leaseID, at := env.leaseOf(t, id); leaseID != "lease-2" || at == nil || !at.After(readAt) {
+		t.Errorf("after the stale move: lease %q until %v; want lease-2 still in the future", leaseID, at)
+	}
+	if outcome, closed, _ := env.attemptOutcomeOf(t, id, 2); outcome != "" || closed {
+		t.Errorf("the second attempt = %q closed %v; want it left open", outcome, closed)
+	}
+	noEvent(t, requeued) // the stale move wrote no requeue line
+}
+
 // TestClaimWritesNoLeaseForTheLocalWorker pins the other half: this process's claim carries no lease, which is
 // what tells Recover it may take the job back.
 func TestClaimWritesNoLeaseForTheLocalWorker(t *testing.T) {
