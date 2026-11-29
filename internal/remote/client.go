@@ -1,0 +1,254 @@
+// Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.
+
+package remote
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+// Client is the other machine's half of pairing: ask to join with the page's code, wait for Allow,
+// then say hello every HeartbeatEvery until the context ends or the server refuses the token. It does
+// no work yet and keeps its token only in this process.
+type Client struct {
+	Address string // the server, as the pairing command carried it
+	Code    string
+	Name    string // this machine's name; empty uses the host name
+	Version string // the binary's version, sent in X-SYP-Worker
+	HTTP    *http.Client
+	Out     io.Writer
+
+	// HeartbeatEvery and PollEvery are the periods; zero takes the package constants.
+	HeartbeatEvery time.Duration
+	PollEvery      time.Duration
+}
+
+// ErrJoinRefused is a join the server would not take: a wrong or expired code, a refusal, or a
+// token it no longer knows. The message is the server's own sentence, ready for the person.
+type ErrJoinRefused struct{ Message string }
+
+func (e *ErrJoinRefused) Error() string { return e.Message }
+
+type wireError struct {
+	Error struct {
+		Code       string `json:"code"`
+		Message    string `json:"message"`
+		RetryAfter int    `json:"retryAfter"`
+	} `json:"error"`
+}
+
+type joinAnswer struct {
+	ID        string `json:"id"`
+	Secret    string `json:"secret"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+type stateAnswer struct {
+	State    string `json:"state"`
+	WorkerID string `json:"workerId"`
+	Name     string `json:"name"`
+	Token    string `json:"token"`
+}
+
+// Run joins this machine and heartbeats until ctx ends. An error is something the person must fix
+// (a wrong code, a denial, a removed token); a network hiccup is retried.
+func (c *Client) Run(ctx context.Context) error {
+	base, err := baseURL(c.Address)
+	if err != nil {
+		return err
+	}
+	name := c.Name
+	if strings.TrimSpace(name) == "" {
+		if host, err := os.Hostname(); err == nil {
+			name = host
+		} else {
+			name = "this computer"
+		}
+	}
+	out := c.out()
+	fmt.Fprintf(out, "join: asking %s to join as %s\n", base, name)
+	answer, err := c.ask(ctx, base, name)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "join: waiting for this computer to allow it")
+	state, err := c.wait(ctx, base, answer)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "join: allowed; this worker is %s\n", state.Name)
+	return c.heartbeat(ctx, base, state.Token)
+}
+
+// ask posts the code and this machine's name.
+func (c *Client) ask(ctx context.Context, base, name string) (joinAnswer, error) {
+	body, err := json.Marshal(map[string]string{"code": c.Code, "name": name})
+	if err != nil {
+		return joinAnswer{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/join", bytes.NewReader(body))
+	if err != nil {
+		return joinAnswer{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-SYP-Worker", c.protocol())
+	var answer joinAnswer
+	if err := c.do(req, &answer); err != nil {
+		return joinAnswer{}, err
+	}
+	if answer.ID == "" || answer.Secret == "" {
+		return joinAnswer{}, errors.New("the server answered a join without a request")
+	}
+	return answer, nil
+}
+
+// wait polls until the person allows or denies the request, the request runs out, or ctx ends. A
+// server that does not answer is tried again; a refusal is returned for good.
+func (c *Client) wait(ctx context.Context, base string, answer joinAnswer) (stateAnswer, error) {
+	poll := c.PollEvery
+	if poll <= 0 {
+		poll = JoinPollEvery
+	}
+	saidTrouble := false
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/worker/v2/join/"+answer.ID, nil)
+		if err != nil {
+			return stateAnswer{}, err
+		}
+		req.Header.Set("X-SYP-Join", answer.Secret)
+		req.Header.Set("X-SYP-Worker", c.protocol())
+		var state stateAnswer
+		err = c.do(req, &state)
+		switch {
+		case err == nil && state.State == "allowed":
+			return state, nil
+		case err == nil:
+			saidTrouble = false
+		case ctx.Err() != nil:
+			return stateAnswer{}, ctx.Err()
+		case isRefusal(err):
+			return stateAnswer{}, err
+		default:
+			if !saidTrouble {
+				fmt.Fprintf(c.out(), "join: the server didn't answer (%v); trying again\n", err)
+				saidTrouble = true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return stateAnswer{}, ctx.Err()
+		case <-time.After(poll):
+		}
+	}
+}
+
+// heartbeat says hello now and every HeartbeatEvery. A refused token ends it for good; anything else
+// is tried again on the next beat.
+func (c *Client) heartbeat(ctx context.Context, base, token string) error {
+	every := c.HeartbeatEvery
+	if every <= 0 {
+		every = HeartbeatEvery
+	}
+	saidUp, saidDown := false, false
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/hello", nil)
+		if err == nil {
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("X-SYP-Worker", c.protocol())
+			var answer struct {
+				WorkerID string `json:"workerId"`
+				Name     string `json:"name"`
+			}
+			err = c.do(req, &answer)
+		}
+		switch {
+		case err == nil:
+			saidDown = false
+			if !saidUp {
+				fmt.Fprintf(c.out(), "join: online; this worker says hello every %s. Press Ctrl-C to stop.\n", every)
+				saidUp = true
+			}
+		case ctx.Err() != nil:
+			return nil
+		case isRefusal(err):
+			return err
+		default:
+			if !saidDown {
+				fmt.Fprintf(c.out(), "join: the server didn't answer the heartbeat (%v); trying again\n", err)
+				saidDown = true
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(every):
+		}
+	}
+}
+
+// do sends req and decodes a JSON answer. A non-2xx answer becomes an ErrJoinRefused carrying the
+// server's sentence, or a plain error for a status that may pass (a 5xx, a dropped connection).
+func (c *Client) do(req *http.Request, v any) error {
+	res, err := c.http().Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	if err != nil {
+		return err
+	}
+	if res.StatusCode < 200 || res.StatusCode > 299 {
+		var we wireError
+		if json.Unmarshal(body, &we) == nil && we.Error.Message != "" {
+			if res.StatusCode < 500 {
+				return &ErrJoinRefused{Message: we.Error.Message}
+			}
+			return errors.New(we.Error.Message)
+		}
+		return fmt.Errorf("the server answered %d", res.StatusCode)
+	}
+	if v == nil {
+		return nil
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		return fmt.Errorf("the server's answer is not JSON: %w", err)
+	}
+	return nil
+}
+
+// isRefusal says whether err is the server saying stop.
+func isRefusal(err error) bool {
+	var refused *ErrJoinRefused
+	return errors.As(err, &refused)
+}
+
+func (c *Client) protocol() string {
+	v := c.Version
+	if v == "" {
+		v = "dev"
+	}
+	return fmt.Sprintf("%s; api=%d", v, Protocol)
+}
+
+func (c *Client) out() io.Writer {
+	if c.Out != nil {
+		return c.Out
+	}
+	return os.Stderr
+}
+
+func (c *Client) http() *http.Client {
+	if c.HTTP != nil {
+		return c.HTTP
+	}
+	return &http.Client{Timeout: 15 * time.Second}
+}

@@ -198,6 +198,13 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 			Step:  latestStepOf(ctx, rs.Events, rs.Workflows, *running),
 		}
 	}
+	// A paired machine with no hello for a minute is offline, with the time it was last heard from
+	// (page 10). This computer is never offline.
+	if offline, since := s.workerPresence(ctx, rs, wk); offline {
+		row.State = "offline"
+		row.Now = nil
+		row.Since = since
+	}
 	done, err := rs.Jobs.DoneSince(ctx, wk.ID, startOfDay(rs.now()))
 	if err != nil {
 		return workerJSON{}, err

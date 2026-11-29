@@ -1,0 +1,13 @@
+{
+  "body": [
+    {
+      "address": "10.0.0.1",
+      "id": "$DIR",
+      "name": "Den PC"
+    }
+  ],
+  "method": "GET",
+  "path": "/api/v2/workers/join-requests",
+  "status": 200,
+  "type": "JoinRequest[]"
+}
