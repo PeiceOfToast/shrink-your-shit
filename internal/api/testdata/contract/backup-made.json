@@ -5,7 +5,7 @@
     "id": "$DIR",
     "name": "$DIR",
     "reason": "manual",
-    "sizeBytes": 192512
+    "sizeBytes": 0
   },
   "method": "POST",
   "path": "/api/v2/backups",
