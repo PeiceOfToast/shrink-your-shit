@@ -279,7 +279,8 @@ let notifications: Notifications = {
       failingSince: hoursAgo(9),
     },
   ],
-  summary: { mode: "daily", at: "08:00" },
+  // The server's default (notify.go DefaultSummary): sent once the queue drains, so no time.
+  summary: { mode: "drained", at: "09:00" },
   linkBase: "http://10.10.2.201:8484",
 };
 
@@ -290,7 +291,8 @@ export function getNotifications(): Promise<Notifications> {
 export function patchNotifications(patch: { summary?: Partial<Notifications["summary"]>; linkBase?: string | null }): Promise<Notifications> {
   return respond(() => {
     const summary = { ...notifications.summary, ...patch.summary };
-    if (summary.mode !== "off" && !/^([01]\d|2[0-3]):[0-5]\d$/.test(summary.at)) {
+    // Only a daily or weekly summary has a time, as the server checks it (checkSummary).
+    if ((summary.mode === "daily" || summary.mode === "weekly") && !/^([01]\d|2[0-3]):[0-5]\d$/.test(summary.at)) {
       throw new ApiError("invalid_setting", "Use a time like 08:00.", "summary.at");
     }
     notifications = { ...notifications, summary, linkBase: patch.linkBase !== undefined ? patch.linkBase : notifications.linkBase };

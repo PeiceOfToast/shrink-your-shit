@@ -28,12 +28,6 @@ test("the Settings comment says only Connections is not available yet", () => {
   assert.match(src("./settings/SettingsPage.tsx"), /Connections has no route yet, so it says so; Notifications has its API\./);
 });
 
-// The real build has no summary control: the line says it comes later, and Save sends no summary (the server has no sender).
-test("on the real build there is no summary control, the line says it comes later, and Save sends no summary", () => {
-  const page = src("./settings/Notifications.tsx");
-  assert.match(page, /<Row id="n-sum" label="Send a summary"/);
-});
-
 // A non-field refusal stays visible after the reload, when the form is clean (review2 F2).
 test("a refusal not on a field stays visible when the form is clean after a reload", () => {
   assert.match(src("./settings/Notifications.tsx"), /\{!d\.dirty && text && <p className="bad sm" role="alert">\{text\}<\/p>\}/);
@@ -61,6 +55,13 @@ test("a renamed target keeps its new name when the page reads it again", async (
 // A blank target name is refused on the page: the server would keep the old name and answer saved (QA #987).
 test("a blank target name is refused on the page before anything is sent", () => {
   assert.match(src("./settings/Notifications.tsx"), /if \(draft\.targets\.some\(\(t\) => t\.name\.trim\(\) === ""\)\) \{\s*\n\s*setText\("Each target needs a name\. Type one, then save\."\);\s*\n\s*return;/);
+});
+
+// Save sends the summary only when it changed (review M1/M4: forcing it true or false must fail here).
+test("Save sends the summary only when it changed", () => {
+  const page = src("./settings/Notifications.tsx");
+  assert.match(page, /const summaryChanged = JSON\.stringify\(draft\.summary\) !== JSON\.stringify\(server\.summary\);/);
+  assert.match(page, /\.\.\.\(summaryChanged \? \{ summary: draft\.summary \} : \{\}\)/);
 });
 
 // The summary control is on for the real build too (workshop #985 sender merged): the page does not hide it by build.
