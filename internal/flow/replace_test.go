@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"os"
 	"path/filepath"
 	"strings"
@@ -543,5 +544,41 @@ func TestRunSubtitleNameTakenDuringPlacementSaysWhereTheEarlierOneIs(t *testing.
 	}
 	if b, _ := os.ReadFile(earlier); string(b) != "TAKEN" {
 		t.Errorf("clip.eng.srt = %q, want the stranger's file kept", b)
+	}
+}
+
+// A replace emits its move (from the staged file to the final name), so the apps that watch a library are told the file
+// changed. On the settled swap and on the record that did not settle, the new file is in place and the move is said.
+func TestRunReplaceSaysTheMoveSoTheAppsAreTold(t *testing.T) {
+	// Both endings put the new file at its name: a settled swap, and one whose record could not be saved (#991 review).
+	for _, tc := range []struct {
+		name string
+		err  error
+		want flow.Outcome
+	}{
+		{"settled", nil, flow.OutcomeSmaller},
+		{"record not settled", safety.ErrRecordNotSettled, flow.OutcomeFatal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, src, info := libraryFile(t, "clip.mkv", "h264")
+			m := &fake.Media{Probes: map[string]media.Info{src: info}}
+			sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+			rec := &recorder{}
+			env := newEnv(m, sf, rec, replaceFlow(t), nil)
+			env.Replacer = &fakeReplacer{err: tc.err}
+			res := flow.Run(context.Background(), runInput(t, root, src), env)
+			if res.Outcome != tc.want {
+				t.Fatalf("result = %+v, want %s", res, tc.want)
+			}
+			var said bool
+			for _, ev := range rec.all() {
+				if ev.Kind == events.KindMove && ev.Data["to"] == src {
+					said = true
+				}
+			}
+			if !said {
+				t.Errorf("no move event to %s: the apps would not be told the replaced file changed", src)
+			}
+		})
 	}
 }

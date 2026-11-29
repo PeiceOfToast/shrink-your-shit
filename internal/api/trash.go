@@ -99,7 +99,8 @@ func (s *Server) restoreTrash(w http.ResponseWriter, r *http.Request) {
 		// The job's History shows the restore (page 03).
 		if rs.Events != nil {
 			_ = rs.Events.Emit(events.Event{JobID: row.JobID, Level: events.LevelInfo, Kind: events.KindRestored,
-				Source: "safety", Code: "replace.restored", Message: safety.RestoredSentence})
+				Source: "safety", Code: "replace.restored", Message: safety.RestoredSentence,
+				Data: map[string]any{"to": row.Original}})
 		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
