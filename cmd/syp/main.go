@@ -115,17 +115,34 @@ func run(dataDir, listen string) error {
 	}
 	// Notification targets (page 11): their addresses are sealed under secret.key like a share's
 	// password, and one goroutine sends the bus's events to the targets that list them. It reads the
-	// bus, so a target that does not answer never holds a job.
+	// bus, so a target that does not answer never holds a job. A send records its result in the
+	// database, so a stop cancels it and waits for it to return before the store closes.
 	notifyStore := notify.Open(db, access)
-	go (&notify.Deliverer{Store: notifyStore, Bus: bus}).Run(ctx)
+	notifyCtx, stopNotify := context.WithCancel(ctx)
+	notifyDone := make(chan struct{})
+	go func() {
+		(&notify.Deliverer{Store: notifyStore, Bus: bus}).Run(notifyCtx)
+		close(notifyDone)
+	}()
+	// A start-up failure returns before the shutdown block below; the deliverer must still be gone
+	// before the deferred store close. The shutdown block stops it earlier, and this wait then finds
+	// it done.
+	defer func() {
+		stopNotify()
+		<-notifyDone
+	}()
 	// The apps are told about a file a job replaced; best effort, beside the job, never in it.
 	// The refresher has its own cancel: shutdown can stop it even when the server failed and ctx is still live.
 	refreshCtx, stopRefresher := context.WithCancel(ctx)
-	defer stopRefresher() // an early return still stops it; cancelling twice is harmless
 	refresherDone := make(chan struct{})
 	go func() {
 		notify.NewRefresher(notifyStore, bus).Run(refreshCtx)
 		close(refresherDone)
+	}()
+	// As for the deliverer: a start-up failure still stops it and waits before the deferred store close.
+	defer func() {
+		stopRefresher()
+		<-refresherDone
 	}()
 	flows := flow.Open(db)
 	// A replace that a crash left unsettled is settled from the files' identity before any job runs (L-SAFE-9).
@@ -356,6 +373,10 @@ func run(dataDir, listen string) error {
 	// The refresher's calls use the store and the apps, so it stops and finishes before the store closes (deferred above).
 	stopRefresher()
 	<-refresherDone
+	// A delivery that started before the stop ends with the cancellation, and is recorded or dropped
+	// before the store closes.
+	stopNotify()
+	<-notifyDone
 	srv.CloseStreams() // event streams never end on their own
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
