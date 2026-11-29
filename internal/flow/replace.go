@@ -68,12 +68,14 @@ func (e *engine) replaceOriginal(ctx context.Context, staged safety.Staged, fina
 	// and are kept, the same as a settled swap (review #865, B3).
 	if errors.Is(err, safety.ErrRecordNotSettled) {
 		*placed = true
+		e.move(staged.Path, final) // the new file is in place: the apps are told, as for a settled swap
 		e.finishSidecars()
 		return fatal("replace.record_unsettled", "The new file is in place and the original is in the library's trash folder, but the replace record could not be saved. The next start settles the record; check the file names.", "save", "The next start settles the record; check the file names.")
 	}
 	if err == nil {
 		*placed = true
 		e.trashed = nil
+		e.move(staged.Path, final) // the new file is at its name: the apps that watch the library are told it changed
 		e.finishSidecars()
 		_ = os.Remove(staged.Folder) // the staged file has left it; the folder goes too
 		e.probeSide(ctx, "after", final)
