@@ -209,6 +209,59 @@ func TestFolderTestRoundTrip(t *testing.T) {
 	}
 }
 
+// A report belongs to the worker it is about: another worker naming a test that is not its own is an
+// unknown test, so the first worker's test stays pending and its markers stay in the folder.
+func TestPathTestReportIsScopedToItsWorker(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	b := pairWorker(t, e, cookie, "Laptop")
+	sayHello(t, e, a.Token)
+	sayHello(t, e, b.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(id, movies.Path, "read_write"),
+	}})); rec.Code != http.StatusOK {
+		t.Fatalf("save the first worker's library = %d %s", rec.Code, rec.Body)
+	}
+	ended, stop := e.bus.Subscribe(events.Filter{Kind: events.KindWorkerPathTest})
+	defer stop()
+
+	if rec := startPathTest(e, cookie, a.WorkerID, movies.ID); rec.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	hello := sayHello(t, e, a.Token)
+	if len(hello.PathTests) != 1 {
+		t.Fatalf("the first worker's folder tests = %+v; want one", hello.PathTests)
+	}
+	probeID := hello.PathTests[0].ID
+	marker := filepath.Join(movies.Path, remote.ProbeName(probeID))
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("this machine's marker = %v", err)
+	}
+
+	// The second worker reports on the first worker's test id. The test is not its own, so the
+	// answer is the same as any unknown id and nothing moves.
+	if rec := reportPathTest(e, b.Token, probeID, true, ""); rec.Code != http.StatusOK {
+		t.Fatalf("another worker's report = %d %s", rec.Code, rec.Body)
+	}
+	if got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID); got.State != "pending" {
+		t.Errorf("the first worker's test after another worker's report = %+v; want pending", got)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("the first worker's marker was removed by another worker's report: %v", err)
+	}
+	if files := probeFiles(t, movies.Path); len(files) != 1 {
+		t.Errorf("markers after another worker's report = %v; want the first worker's one", files)
+	}
+	select {
+	case ev := <-ended:
+		t.Errorf("another worker's report ended a test: %+v", ev)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 // A test of a folder this machine cannot write in ends at the worker's hello, without asking the
 // worker to look for a marker that isn't there.
 func TestFolderTestSaysWhenThisComputerCannotWrite(t *testing.T) {
