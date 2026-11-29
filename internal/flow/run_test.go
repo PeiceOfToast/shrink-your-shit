@@ -247,10 +247,20 @@ func TestRunGoodRunEventFrame(t *testing.T) {
 		"step_start:video", "decision:video", "step_end:video",
 		"step_start:audio", "decision:audio", "step_end:audio",
 		"step_start:save", "decision:save", "step_end:save",
-		"command", "size", "move", "probe", "run_end",
+		"note", "command", "size", "move", "probe", "run_end",
 	}
 	if got := frameKinds(bus.all()); strings.Join(got, ",") != strings.Join(expected, ",") {
 		t.Errorf("event frame =\n%v\nwant\n%v", got, expected)
+	}
+	// The processor-only run says what encodes: one line, once, before the command.
+	var said []string
+	for _, e := range bus.all() {
+		if e.Kind == events.KindNote {
+			said = append(said, e.Message)
+		}
+	}
+	if len(said) != 1 || !strings.HasPrefix(said[0], "Encoding on the processor (") {
+		t.Errorf("encoder lines = %q, want one 'Encoding on the processor (...)' line", said)
 	}
 	// Every event the log shows has a sentence: the step, probe, command and size lines are never empty.
 	for _, e := range bus.all() {
