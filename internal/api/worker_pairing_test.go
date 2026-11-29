@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -162,7 +164,7 @@ func TestPairingEndToEnd(t *testing.T) {
 	if len(words) != 5 || words[0] != "syp" || words[1] != "worker" {
 		t.Fatalf("command = %q", p.Command)
 	}
-	if address, code, err := remote.ParseJoinArgs(words[2:]); err != nil || address != "10.10.2.201:8484" || code != p.Code {
+	if address, code, _, err := remote.ParseJoinArgs(words[2:]); err != nil || address != "10.10.2.201:8484" || code != p.Code {
 		t.Fatalf("the page's command parses as %q, %q, %v", address, code, err)
 	}
 	writeGolden(t, "worker-pairing", "Pairing", http.MethodPost, "/api/v2/workers/pairings", rec, p.ID, p.Code)
@@ -499,16 +501,23 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 
 	p := createPairing(t, e, cookie)
 	words := strings.Fields(p.Command)
-	address, code, err := remote.ParseJoinArgs(words[2:])
+	address, code, _, err := remote.ParseJoinArgs(words[2:])
 	if err != nil || code != p.Code || address != "10.10.2.201:8484" {
 		t.Fatalf("the page's command = %q (%q, %q, %v)", p.Command, address, code, err)
 	}
 	// The command's address is the LAN one the page shows; the server under test is on loopback, so
 	// the client uses the test's host with the page's code.
 	out := &syncBuffer{}
+	// The work folder is this test's own, and it starts with a lease folder an earlier run left: the client cleans
+	// it at start.
+	work := t.TempDir()
+	stale := filepath.Join(work, remote.NewLeaseID())
+	if err := os.MkdirAll(stale, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	c := &remote.Client{
 		Address: strings.TrimPrefix(ts.URL, "http://"), Code: code, Name: "Den PC", Version: "test",
-		Out: out, HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond,
+		Out: out, WorkDir: work, HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -554,5 +563,8 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "join: asking") || !strings.Contains(out.String(), "join: allowed") {
 		t.Fatalf("the client's report = %s", out)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("the work folder still holds a lease folder an earlier run left (%v)", err)
 	}
 }
