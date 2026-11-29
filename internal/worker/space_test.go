@@ -202,3 +202,26 @@ func countCode(rec *recorder, code string) int {
 	}
 	return n
 }
+
+// TestWaitingReasonForgetsAStaleReading: the Jobs list uses the gate's answer only while it is fresh. A reading older
+// than spaceFresh may name a disk that holds nothing any more (no slot has asked since), so it says nothing rather
+// than something stale (#983 review).
+func TestWaitingReasonForgetsAStaleReading(t *testing.T) {
+	s := &Space{}
+	s.last = map[string]spaceReading{
+		"data":  {low: true, free: 6 << 30, at: time.Now()},
+		"lib:7": {low: true, free: 8 << 30, at: time.Now()},
+	}
+	if got := s.WaitingReason(7); got == "" {
+		t.Fatal("a fresh short data disk gave no reason")
+	}
+	old := time.Now().Add(-spaceFresh - time.Second)
+	s.last["data"] = spaceReading{low: true, free: 6 << 30, at: old}
+	if got, want := s.WaitingReason(7), fsx.WaitReason(fsx.OnLibraryDisk, 8<<30); got != want {
+		t.Fatalf("with a stale data reading, reason = %q; want the fresh library one %q", got, want)
+	}
+	s.last["lib:7"] = spaceReading{low: true, free: 8 << 30, at: old}
+	if got := s.WaitingReason(7); got != "" {
+		t.Fatalf("with only stale readings, reason = %q; want none", got)
+	}
+}
