@@ -31,8 +31,7 @@ test("the Settings comment says only Connections is not available yet", () => {
 // The real build has no summary control: the line says it comes later, and Save sends no summary (the server has no sender).
 test("on the real build there is no summary control, the line says it comes later, and Save sends no summary", () => {
   const page = src("./settings/Notifications.tsx");
-  assert.match(page, /\{isReal\("settings"\) \? \(\s*\n\s*<p className="muted sm">Summary messages come in a later update\.<\/p>/);
-  assert.match(page, /const summaryChanged = !isReal\("settings"\) && JSON\.stringify/);
+  assert.match(page, /<Row id="n-sum" label="Send a summary"/);
 });
 
 // A non-field refusal stays visible after the reload, when the form is clean (review2 F2).
@@ -62,4 +61,17 @@ test("a renamed target keeps its new name when the page reads it again", async (
 // A blank target name is refused on the page: the server would keep the old name and answer saved (QA #987).
 test("a blank target name is refused on the page before anything is sent", () => {
   assert.match(src("./settings/Notifications.tsx"), /if \(draft\.targets\.some\(\(t\) => t\.name\.trim\(\) === ""\)\) \{\s*\n\s*setText\("Each target needs a name\. Type one, then save\."\);\s*\n\s*return;/);
+});
+
+// The summary control is on for the real build too (workshop #985 sender merged): the page does not hide it by build.
+test("the summary control is shown on the real build, with its time", () => {
+  const page = src("./settings/Notifications.tsx");
+  assert.doesNotMatch(page, /isReal\(/);
+  assert.match(page, /<Row id="n-at" label="Summary time"/);
+});
+
+// The weekly summary says it goes on Mondays, and the mock lists the same five events as the server (workshop #985).
+test("the weekly summary says Mondays, and the mock lists the batch summary event", () => {
+  assert.match(src("./settings/Notifications.tsx"), /\{ value: "weekly", label: "Weekly \(Mondays\)" \}/);
+  assert.match(src("../api/mockSettings.ts"), /\{ code: "batch\.done", name: "A summary of finished jobs" \}/);
 });
