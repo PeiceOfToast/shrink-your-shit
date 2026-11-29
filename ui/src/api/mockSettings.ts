@@ -304,7 +304,7 @@ export function getNotifyEvents(): Promise<NotifyEvent[]> {
 export function createTarget(input: { name?: string; kind: "webhook" | "discord"; url: string; enabled?: boolean; events?: string[] }): Promise<NotifyTarget> {
   return respond(() => {
     if (input.kind !== "webhook" && input.kind !== "discord") throw new ApiError("invalid_kind", "Pick a webhook or Discord.", "kind");
-    if (!URL_RE.test(input.url)) throw new ApiError("invalid_url", "Use an address that starts with http:// or https:// and names a host.", "url");
+    if (!URL_RE.test(input.url)) throw new ApiError("invalid_url", "Start the address with http:// or https://.", "url");
     checkEvents(input.events);
     const t: NotifyTarget = {
       id: `t-${notifications.targets.length + 1}-${Date.now().toString(36)}`,
@@ -346,7 +346,7 @@ export function testTarget(input: { id?: string; kind?: string; url?: string }):
     if (saved) {
       return saved.failingSince ? { ok: false, message: "Didn't answer. Check the address." } : { ok: true, message: "Message delivered." };
     }
-    if (input.url !== undefined && !URL_RE.test(input.url)) throw new ApiError("invalid_url", "Use an address that starts with http:// or https:// and names a host.", "url");
+    if (input.url !== undefined && !URL_RE.test(input.url)) throw new ApiError("invalid_url", "Start the address with http:// or https://.", "url");
     return input.url?.includes("down") ? { ok: false, message: "Didn't answer. Check the address." } : { ok: true, message: "Message delivered." };
   });
 }
