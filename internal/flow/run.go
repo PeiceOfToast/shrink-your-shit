@@ -330,7 +330,7 @@ func (e *engine) run(ctx context.Context) (res Result) {
 		kept = true
 		return Result{
 			Outcome: OutcomeSmaller, SizeBefore: e.in.Size, SizeAfter: report.SizeAfter, Staged: report,
-			Message: "The new file passed the checks; this computer's server puts it in place.",
+			Message: "The new file passed the checks; the server puts it in place.",
 		}
 	}
 
