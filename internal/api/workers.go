@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	encode "github.com/PeiceOfToast/shrink-your-shit/internal/encode"
@@ -514,7 +515,10 @@ func (s *Server) wantedLibraries(w http.ResponseWriter, ctx context.Context, rs 
 			}
 			return nil, false
 		}
-		if !pathmap.Absolute(l.WorkerPath) {
+		workerPath := strings.TrimSpace(l.WorkerPath)
+		// No folder is the no-mount library: this machine does not see the library's disk, so the source and the
+		// result travel over the wire (proposal §3, "No mount"). Any other answer must be a full path.
+		if workerPath != "" && !pathmap.Absolute(workerPath) {
 			writeError(w, http.StatusBadRequest, "invalid_setting", "Enter the folder's full path on that machine.", field("workerPath"), 0)
 			return nil, false
 		}
@@ -522,7 +526,7 @@ func (s *Server) wantedLibraries(w http.ResponseWriter, ctx context.Context, rs 
 			writeError(w, http.StatusBadRequest, "invalid_setting", "Pick read or read_write.", field("mode"), 0)
 			return nil, false
 		}
-		out = append(out, remote.WantedLibrary{LibraryID: id, WorkerPath: l.WorkerPath, Mode: l.Mode})
+		out = append(out, remote.WantedLibrary{LibraryID: id, WorkerPath: workerPath, Mode: l.Mode})
 	}
 	return out, true
 }
