@@ -473,13 +473,68 @@ test("a worker setting the server refuses shows the server's sentence on its fie
     e instanceof ApiError && e.code === "invalid_setting" && e.field === "slots" && e.message === "Files at once is at least 1.");
 });
 
+// A 204 has no body (Response refuses one), so its stub is separate.
+function noContent(): Call[] {
+  const calls: Call[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  return calls;
+}
+
+// Add worker and Remove (page 10, #992): each call's method, path and body, the goldens' shapes back, and the server's
+// sentences where it refuses.
+const workerGolden = (name: string) => JSON.parse(readFileSync(new URL(`../../../../internal/api/testdata/contract/${name}`, import.meta.url), "utf8")).body;
+
+test("Add worker posts for a code and returns the golden pairing", async () => {
+  const golden = workerGolden("worker-pairing.json");
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await createPairing(), golden);
+  assert.equal(calls[0].url, "/api/v2/workers/pairings");
+  assert.equal(calls[0].init.method, "POST");
+});
+
+test("the wait for a join request is a GET on the pairing, and answers the request", async () => {
+  const calls = stub(200, JSON.stringify({ id: "j1", name: "Den PC", address: "10.0.0.1" }));
+  assert.deepEqual(await waitForJoinRequest("p1"), { id: "j1", name: "Den PC", address: "10.0.0.1" });
+  assert.equal(calls[0].url, "/api/v2/workers/pairings/p1/join-request");
+  assert.equal(calls[0].init.method, "GET");
+});
+
+test("an expired code (410) reaches the page with the server's sentence", async () => {
+  stub(410, JSON.stringify({ error: { code: "pairing_expired", message: "The code has expired. Make a new one." } }));
+  await assert.rejects(waitForJoinRequest("p1"), (e: unknown) =>
+    e instanceof ApiError && e.code === "pairing_expired" && e.message === "The code has expired. Make a new one.");
+});
+
+test("Allow posts to the join request and answers the worker's row; Deny posts and expects a 204", async () => {
+  const golden = workerGolden("worker-allow.json");
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await allowJoinRequest("j1"), golden);
+  assert.equal(calls[0].url, "/api/v2/workers/join-requests/j1/allow");
+  assert.equal(calls[0].init.method, "POST");
+  const deny = noContent();
+  assert.equal(await denyJoinRequest("j1"), null);
+  assert.equal(deny[0].url, "/api/v2/workers/join-requests/j1/deny");
+  assert.equal(deny[0].init.method, "POST");
+});
+
+test("Remove deletes the worker and expects a 204; the server's sentence reaches the dialog", async () => {
+  const calls = noContent();
+  assert.equal(await removeWorker("w1"), null);
+  assert.equal(calls[0].url, "/api/v2/workers/w1");
+  assert.equal(calls[0].init.method, "DELETE");
+  stub(409, JSON.stringify({ error: { code: "online", message: "Stop the worker before you remove it." } }));
+  await assert.rejects(removeWorker("w1"), (e: unknown) =>
+    e instanceof ApiError && e.code === "online" && e.message === "Stop the worker before you remove it.");
+  stub(409, JSON.stringify({ error: { code: "local_worker", message: "This computer can't be removed." } }));
+  await assert.rejects(removeWorker("local"), (e: unknown) =>
+    e instanceof ApiError && e.code === "local_worker" && e.message === "This computer can't be removed.");
+});
+
 test("worker actions the server has no route for say so, and send nothing", async () => {
   const cases: [string, () => Promise<unknown>, string][] = [
-    ["remove", () => removeWorker("local"), "Removing a worker isn't connected yet."],
-    ["pairing", () => createPairing(), "Adding a worker isn't connected yet."],
-    ["join wait", () => waitForJoinRequest("p1"), "Adding a worker isn't connected yet."],
-    ["join allow", () => allowJoinRequest("r1"), "Adding a worker isn't connected yet."],
-    ["join deny", () => denyJoinRequest("r1"), "Adding a worker isn't connected yet."],
     ["folder test", () => testWorkerPath("local", "1"), "Testing a worker's folder isn't connected yet."],
     ["folder test wait", () => waitForPathTest("local", "1"), "Testing a worker's folder isn't connected yet."],
     ["encoder test", () => testEncoders("local"), "Testing the encoders isn't connected yet."],
