@@ -131,6 +131,19 @@ func run(dataDir, listen string) error {
 		stopNotify()
 		<-notifyDone
 	}()
+	// The apps are told about a file a job replaced; best effort, beside the job, never in it.
+	// The refresher has its own cancel: shutdown can stop it even when the server failed and ctx is still live.
+	refreshCtx, stopRefresher := context.WithCancel(ctx)
+	refresherDone := make(chan struct{})
+	go func() {
+		notify.NewRefresher(notifyStore, bus).Run(refreshCtx)
+		close(refresherDone)
+	}()
+	// As for the deliverer: a start-up failure still stops it and waits before the deferred store close.
+	defer func() {
+		stopRefresher()
+		<-refresherDone
+	}()
 	flows := flow.Open(db)
 	// A replace that a crash left unsettled is settled from the files' identity before any job runs (L-SAFE-9).
 	journal := safety.NewJournal(db)
@@ -357,6 +370,9 @@ func run(dataDir, listen string) error {
 	// A summary tick that started before the stop finishes now, before the store closes.
 	stopDigest()
 	<-digestDone
+	// The refresher's calls use the store and the apps, so it stops and finishes before the store closes (deferred above).
+	stopRefresher()
+	<-refresherDone
 	// A delivery that started before the stop ends with the cancellation, and is recorded or dropped
 	// before the store closes.
 	stopNotify()
