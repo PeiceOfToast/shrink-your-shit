@@ -1,0 +1,23 @@
+{
+  "body": {
+    "address": "10.0.0.1",
+    "doneToday": 0,
+    "finishing": 0,
+    "gpu": null,
+    "gpuSlots": 0,
+    "id": "$DIR",
+    "local": false,
+    "name": "Den PC",
+    "now": null,
+    "paused": false,
+    "pausedGlobally": false,
+    "since": null,
+    "slots": 1,
+    "state": "offline",
+    "test": null
+  },
+  "method": "POST",
+  "path": "/api/v2/workers/join-requests/{id}/allow",
+  "status": 200,
+  "type": "Worker"
+}

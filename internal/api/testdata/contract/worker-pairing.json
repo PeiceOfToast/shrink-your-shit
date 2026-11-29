@@ -1,0 +1,13 @@
+{
+  "body": {
+    "code": "$DIR",
+    "command": "syp worker --join 10.10.2.201:8484 $DIR",
+    "expiresAt": "2026-11-27T04:10:00Z",
+    "id": "$DIR",
+    "plainHTTP": true
+  },
+  "method": "POST",
+  "path": "/api/v2/workers/pairings",
+  "status": 200,
+  "type": "Pairing"
+}

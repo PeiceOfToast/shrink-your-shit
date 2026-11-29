@@ -26,6 +26,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/notify"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
@@ -36,7 +37,8 @@ import (
 const (
 	testPassword = "correct horse battery"
 	testOrigin   = "http://example.com" // httptest requests use example.com as their host
-	remote       = "10.0.0.1:5555"
+	// lanAddr is the LAN address tests' requests come from unless they say otherwise.
+	lanAddr = "10.0.0.1:5555"
 )
 
 // clock is moved by hand; sleeps are recorded, never waited for.
@@ -99,7 +101,9 @@ type env struct {
 	// notifySender answers a Test without the network. A test that checks the POST itself swaps in a
 	// sender whose client reaches its own server before ready().
 	notifySender *notify.Sender
-	scans        *scanRecorder
+	// remoteStore is the paired machines on the env's own store, with the env's clock and sleeps.
+	remoteStore *remote.Store
+	scans       *scanRecorder
 	// try answers the try route when a test sets it; the real flow.Try is not run here.
 	try func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error)
 	// stopJob records the worker stop a running job's Cancel asks for (S3-6a); a test sets it, then ready().
@@ -211,6 +215,9 @@ func newEnv(t *testing.T, ready bool) *env {
 		return fmt.Sprintf("target-%d", nextTarget)
 	}
 	e.notifySender = &notify.Sender{Client: &http.Client{Transport: stubTransport(http.StatusNoContent)}}
+	e.remoteStore = remote.Open(db)
+	e.remoteStore.Now = e.clock.Now
+	e.remoteStore.Sleep = e.clock.Sleep
 	e.doctor = system.NewDoctor(system.Sources{
 		Now:      e.clock.Now,
 		DataDir:  dir,
@@ -274,6 +281,8 @@ func (e *env) deps() Deps {
 		Doctor:       e.doctor,
 		Notify:       e.notifyStore,
 		NotifySender: e.notifySender,
+		Remote:       e.remoteStore,
+		JoinBase:     "10.10.2.201:8484",
 	}
 }
 
@@ -295,7 +304,7 @@ func (e *env) nextScan() library.Library {
 func (e *env) do(method, path, body string, headers map[string]string, secure bool) *httptest.ResponseRecorder {
 	e.t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.RemoteAddr = remote
+	req.RemoteAddr = lanAddr
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}

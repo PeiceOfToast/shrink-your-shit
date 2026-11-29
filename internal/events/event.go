@@ -72,6 +72,8 @@ const (
 	KindFailed  Kind = "failed"
 	// KindRestored is a replaced original put back from the trash (S2-10c); History shows it as "Original restored".
 	KindRestored Kind = "restored"
+	// KindWorkerJoined is a paired machine the person allowed (page 10): the Workers list refetches.
+	KindWorkerJoined Kind = "worker.joined"
 )
 
 var knownKinds = map[Kind]bool{
@@ -84,6 +86,7 @@ var knownKinds = map[Kind]bool{
 	KindShareDown: true, KindShareUp: true,
 	KindQueued: true, KindPicked: true, KindRetry: true, KindRequeued: true, KindCancelled: true,
 	KindDone: true, KindSkipped: true, KindFailed: true,
+	KindWorkerJoined: true,
 }
 
 // jobKinds are kept in the job's own record (keep "job") rather than only in the log.
