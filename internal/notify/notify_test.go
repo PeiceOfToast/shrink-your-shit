@@ -459,20 +459,26 @@ func TestSendWithNoAnswerSaysSo(t *testing.T) {
 	}
 }
 
-// TestEventsListOnlyWhatTheBusCarries: the page offers exactly the codes EventCode can produce, so
-// a subscription never points at something that cannot fire; and every listed code round-trips.
-func TestEventsListOnlyWhatTheBusCarries(t *testing.T) {
+// TestEventsListOnlyWhatCanBeSent: the page offers exactly the codes EventCode can produce plus the
+// summary's own, so a subscription never points at something that cannot fire; and every bus code
+// round-trips.
+func TestEventsListOnlyWhatCanBeSent(t *testing.T) {
 	probes := map[string]events.Event{
 		"job.failed":    {Kind: events.KindFailed},
 		"job.done":      {Kind: events.KindDone},
 		"share.down":    {Kind: events.KindShareDown},
 		"health.failed": {Kind: events.KindWarning, Code: "health.failed"},
 	}
-	if len(Events) != len(probes) {
-		t.Fatalf("Events lists %d codes, the bus carries %d", len(Events), len(probes))
+	// batch.finished is the one code with a sender of its own: the summary, not the bus.
+	if want := len(probes) + 1; len(Events) != want {
+		t.Fatalf("Events lists %d codes, want %d (the four the bus carries and the summary)", len(Events), want)
 	}
 	seen := map[string]bool{}
 	for _, e := range Events {
+		if e.Code == "batch.finished" {
+			seen[e.Code] = true // the summary sends it, not the bus
+			continue
+		}
 		probe, hasSignal := probes[e.Code]
 		if !hasSignal {
 			t.Errorf("%s is offered but the bus has no signal for it", e.Code)

@@ -1,0 +1,269 @@
+// Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.
+
+package notify
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
+)
+
+// digestTick is how often the summary checks the clock and the queue. A drained summary goes out within
+// this long of the queue emptying; the daily and weekly ones only need to arrive at their minute.
+const digestTick = 30 * time.Second
+
+// summarySentKey is where the summary keeps the two times its windows are counted from.
+const summarySentKey = "notifications.summary.sent"
+
+// digestState is the summary's window: when it started, and when it last sent. The first is the first
+// tick after this row appeared, so a fresh install never summarizes work that happened before it.
+type digestState struct {
+	WindowStart time.Time `json:"windowStart"`
+	LastSent    time.Time `json:"lastSent"`
+}
+
+// Digest sends the summary of finished work (page 11's Summary). Off sends nothing. Drained sends once
+// the queue is empty and something finished since the last summary, and waits while the queue is busy.
+// Daily sends at or after its time, once a day; weekly sends on a Monday at its time. A day or a week
+// with nothing finished moves the window on without a message.
+type Digest struct {
+	Store  *Store
+	DB     *store.DB
+	Sender *Sender
+	// Interval is how often Run ticks. Zero means digestTick.
+	Interval time.Duration
+	// Now is the clock a summary's time comes from, and the local time its day and its time "at" are
+	// read in. nil means time.Now.
+	Now func() time.Time
+	// Stderr receives one line per failed check or send. A line names the event and the target's id,
+	// never the address.
+	Stderr io.Writer
+}
+
+// Run ticks until ctx is done. A check that fails says so, and the next tick tries again.
+func (d *Digest) Run(ctx context.Context) {
+	interval := d.Interval
+	if interval <= 0 {
+		interval = digestTick
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if err := d.Tick(ctx); err != nil && ctx.Err() == nil {
+			d.note("check the summary: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Tick checks once whether the summary is due and sends it when it is. Run calls it on every tick; a
+// test calls it directly, so no test waits on a timer.
+func (d *Digest) Tick(ctx context.Context) error {
+	sum, linkBase, err := d.Store.Settings(ctx)
+	if err != nil {
+		return fmt.Errorf("read the summary setting: %w", err)
+	}
+	state := settings.Get(ctx, d.DB, summarySentKey, digestState{})
+	now := d.now()
+	if state.WindowStart.IsZero() {
+		// The first tick starts the window: work finished before the summary was ever checked is not news.
+		return d.save(ctx, digestState{WindowStart: now, LastSent: now})
+	}
+	done, skipped, failed, err := d.finishedSince(ctx, state.LastSent)
+	if err != nil {
+		return err
+	}
+	empty, err := d.queueEmpty(ctx)
+	if err != nil {
+		return err
+	}
+	finished := done + skipped + failed
+	if !summaryDue(sum, now, state.LastSent, empty, finished) {
+		return nil
+	}
+	// The window moves on whether or not there is something to say, and before the send: an empty day
+	// sends no message, a target that did not answer is not asked again every tick, and the next summary
+	// counts from now.
+	state.LastSent = now
+	if err := d.save(ctx, state); err != nil {
+		return err
+	}
+	if finished == 0 {
+		return nil
+	}
+	d.send(ctx, summaryMessage(done, skipped, failed, now, linkBase))
+	return nil
+}
+
+// summaryDue says whether the summary's moment has arrived. For daily and weekly that is the clock:
+// finished says nothing about it, because the window must move on even when there is nothing to say.
+// For drained the queue must be empty and something must have finished.
+func summaryDue(sum Summary, now, lastSent time.Time, queueEmpty bool, finished int) bool {
+	switch sum.Mode {
+	case "drained":
+		return queueEmpty && finished > 0
+	case "daily":
+		at := atOn(now, sum.At)
+		return !now.Before(at) && lastSent.Before(at)
+	case "weekly":
+		if now.Weekday() != time.Monday {
+			return false
+		}
+		at := atOn(now, sum.At)
+		return !now.Before(at) && lastSent.Before(at)
+	}
+	return false
+}
+
+// atOn is the summary's time on now's own day, in now's location. checkSummary has already made it HH:MM.
+func atOn(now time.Time, at string) time.Time {
+	t, err := time.ParseInLocation("15:04", at, now.Location())
+	if err != nil {
+		// checkSummary refuses a time this cannot read, so this is not a saved value's shape. A time it
+		// cannot read is never due, rather than due every tick.
+		return now.Add(24 * time.Hour)
+	}
+	return time.Date(now.Year(), now.Month(), now.Day(), t.Hour(), t.Minute(), 0, 0, now.Location())
+}
+
+// finishedSince counts the jobs that ended after since, by how they ended. A cancelled job is left out:
+// the person ended it, so it is not work a summary reports.
+func (d *Digest) finishedSince(ctx context.Context, since time.Time) (done, skipped, failed int, err error) {
+	rows, err := d.DB.Read().QueryContext(ctx,
+		`SELECT state, COUNT(*) FROM jobs WHERE finished_at > ? AND state IN (?, ?, ?)
+			GROUP BY state`,
+		since.UnixMilli(), string(jobs.Done), string(jobs.Skipped), string(jobs.Failed))
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("count the finished jobs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		var n int
+		if err := rows.Scan(&state, &n); err != nil {
+			return 0, 0, 0, fmt.Errorf("count the finished jobs: %w", err)
+		}
+		switch jobs.State(state) {
+		case jobs.Done:
+			done = n
+		case jobs.Skipped:
+			skipped = n
+		case jobs.Failed:
+			failed = n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, 0, fmt.Errorf("count the finished jobs: %w", err)
+	}
+	return done, skipped, failed, nil
+}
+
+// queueEmpty says whether nothing is waiting, retrying or running. The drained summary speaks once the
+// work has drained, so an idle queue is its moment.
+func (d *Digest) queueEmpty(ctx context.Context) (bool, error) {
+	var n int
+	err := d.DB.Read().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM jobs WHERE state IN (?, ?, ?)`,
+		string(jobs.Waiting), string(jobs.RetryWait), string(jobs.Running)).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("read the queue: %w", err)
+	}
+	return n == 0, nil
+}
+
+// summaryMessage is what a summary sends: how the jobs ended since the last one, first the converted,
+// and the Jobs page's link.
+func summaryMessage(done, skipped, failed int, at time.Time, linkBase *string) Message {
+	msg := Message{
+		Code: "batch.finished",
+		Name: eventName("batch.finished"),
+		Text: fmt.Sprintf("%d converted, %d skipped, %d failed since the last summary.", done, skipped, failed),
+		At:   at,
+	}
+	if linkBase != nil {
+		msg.Link = strings.TrimRight(*linkBase, "/") + "/jobs"
+	}
+	return msg
+}
+
+// send posts msg to every enabled target subscribed to it, one after another, and records each answer
+// on the target as a delivery does. A summary goes to a handful of targets at most, so its own tick is
+// enough: it does not need the bus's per-target queues.
+func (d *Digest) send(ctx context.Context, msg Message) {
+	targets, err := d.Store.List(ctx)
+	if err != nil {
+		d.note("read the notification targets: %v", err)
+		return
+	}
+	sender := d.Sender
+	if sender == nil {
+		sender = &Sender{}
+	}
+	for _, t := range targets {
+		if ctx.Err() != nil {
+			return
+		}
+		if !t.Enabled || !lists(t.Events, msg.Code) {
+			continue
+		}
+		// The opened target is what is sent: a change made since the list read must not be bypassed.
+		sv, err := d.Store.open(ctx, t.ID)
+		if err != nil {
+			d.note("open target %s: %v", t.ID, err)
+			continue
+		}
+		if !sv.Enabled || !lists(sv.Events, msg.Code) {
+			continue
+		}
+		sctx, cancel := context.WithTimeout(ctx, sendTimeout)
+		ok, said := sender.Send(sctx, sv.Kind, sv.URL, msg)
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if err := d.Store.record(ctx, t.ID, ok, said, d.now()); err != nil {
+			d.note("record the send to %s: %v", t.ID, err)
+		}
+		if !ok {
+			d.note("send %s to %s: %s", msg.Code, t.ID, said)
+		}
+	}
+}
+
+func (d *Digest) now() time.Time {
+	if d.Now != nil {
+		return d.Now()
+	}
+	return time.Now()
+}
+
+// save writes the window. The tick is the only writer, so there is no read-modify-write to lose.
+func (d *Digest) save(ctx context.Context, st digestState) error {
+	err := d.DB.Tx(ctx, func(tx *sql.Tx) error { return putJSON(ctx, tx, summarySentKey, st) })
+	if err != nil {
+		return fmt.Errorf("save the summary's window: %w", err)
+	}
+	return nil
+}
+
+// note writes one line about a summary. Callers pass only ids and fixed sentences: an address never
+// reaches a log.
+func (d *Digest) note(format string, args ...any) {
+	out := d.Stderr
+	if out == nil {
+		out = os.Stderr
+	}
+	fmt.Fprintf(out, "notify: "+format+"\n", args...)
+}

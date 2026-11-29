@@ -118,6 +118,9 @@ func run(dataDir, listen string) error {
 	// bus, so a target that does not answer never holds a job.
 	notifyStore := notify.Open(db, access)
 	go (&notify.Deliverer{Store: notifyStore, Bus: bus}).Run(ctx)
+	// The summary (page 11's Summary) reads the clock and the queue on its own tick: it reports the quiet
+	// after the work, which no single bus event says.
+	go (&notify.Digest{Store: notifyStore, DB: db}).Run(ctx)
 	flows := flow.Open(db)
 	// A replace that a crash left unsettled is settled from the files' identity before any job runs (L-SAFE-9).
 	journal := safety.NewJournal(db)
