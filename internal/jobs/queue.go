@@ -167,8 +167,11 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 		err = q.db.Tx(ctx, func(tx *sql.Tx) error {
 			if err := move(tx, id, verbClaim, Running, change{
 				// top is used up by the claim: it puts this job first once, and a retry of it later
-				// starts in its turn again.
-				set:  ", started_at = ?, worker_id = ?, attempt = attempt + 1, top = 0",
+				// starts in its turn again. The previous attempt's ending goes with it, as Retry and
+				// Run again clear it: a running retry must not show the last try's reason, or have its
+				// steps marked failed by the step that failed last time.
+				set: `, started_at = ?, worker_id = ?, attempt = attempt + 1, top = 0,
+					reason = NULL, failure_code = NULL, failed_step = NULL, next_action = NULL`,
 				args: []any{ms(now), workerID},
 				// The library is asked again in the guarded move: a share that dropped between the
 				// pick and the claim leaves its job waiting (S3-7).

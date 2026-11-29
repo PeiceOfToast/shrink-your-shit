@@ -168,11 +168,98 @@ func TestJobsListShowsCountsAndRows(t *testing.T) {
 		*failed.Result.FailedStep != "encode" || failed.Result.Reason == nil {
 		t.Errorf("failed row = %+v; want failed, failedStep encode, a reason", failed)
 	}
+	if failed.Result.Outcome == nil || *failed.Result.Outcome != "failed" {
+		t.Errorf("failed row outcome = %v; want failed so the page shows its reason", failed.Result.Outcome)
+	}
 	if page.Items[2].ID != fmt.Sprint(f.waiting) || page.Items[2].State != "waiting" {
 		t.Errorf("last row = %+v; want the waiting one.mkv", page.Items[2])
 	}
 	if page.Next != nil {
 		t.Errorf("next = %q on a short page; want null", *page.Next)
+	}
+}
+
+// A skipped job says why in the list: the sentence flow wrote is result.reason, and result.outcome names
+// the ending so the page can pick the skip line (page 02's Result column).
+func TestJobsListShowsASkippedJobsReason(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.waiting {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	const sentence = "The file has more than one name, so it is left alone."
+	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{
+		Verdict: jobs.VerdictSkip, SkipReason: "file.shared", Reason: sentence,
+	}); err != nil {
+		t.Fatalf("finish skipped: %v", err)
+	}
+	var page struct {
+		Items []struct {
+			State  string
+			Result struct {
+				Outcome *string `json:"outcome"`
+				Reason  *string `json:"reason"`
+			} `json:"result"`
+		} `json:"items"`
+	}
+	rec := f.get("/api/v2/jobs?state=skipped")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body.String())
+	}
+	decodeInto(t, rec, &page)
+	if len(page.Items) != 1 {
+		t.Fatalf("skipped items = %d, want 1", len(page.Items))
+	}
+	got := page.Items[0]
+	if got.State != "skipped" {
+		t.Errorf("state = %q, want skipped", got.State)
+	}
+	if got.Result.Reason == nil || *got.Result.Reason != sentence {
+		t.Errorf("result.reason = %v; want the sentence %q", got.Result.Reason, sentence)
+	}
+	if got.Result.Outcome == nil || *got.Result.Outcome != "skipped" {
+		t.Errorf("result.outcome = %v; want %q so the page picks the skip line", got.Result.Outcome, "skipped")
+	}
+}
+
+// A claimed retry starts clean: the last attempt's reason and failed step go with the claim, so the running item
+// shows neither. job_attempts keeps that attempt's own failure; the row is the new attempt's.
+func TestJobsListShowsNoReasonWhileARetryRuns(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.waiting {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{
+		Verdict: jobs.VerdictRetry, Reason: "the encoder stopped", Code: "encoder_failed", FailedStep: "encode",
+	}); err != nil {
+		t.Fatalf("finish the may-pass: %v", err)
+	}
+	f.e.clock.Advance(time.Hour) // past the retry wait
+	j, err = f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.waiting {
+		t.Fatalf("claim the retry: %+v, %v", j, err)
+	}
+	var page struct {
+		Items []struct {
+			State  string
+			Result struct {
+				Reason     *string `json:"reason"`
+				FailedStep *string `json:"failedStep"`
+			} `json:"result"`
+		} `json:"items"`
+	}
+	decodeInto(t, f.get("/api/v2/jobs?state=running"), &page)
+	if len(page.Items) != 1 || page.Items[0].State != "running" {
+		t.Fatalf("running items = %+v; want the claimed retry", page.Items)
+	}
+	if got := page.Items[0].Result.Reason; got != nil {
+		t.Errorf("reason while the retry runs = %q; want none", *got)
+	}
+	if got := page.Items[0].Result.FailedStep; got != nil {
+		t.Errorf("failedStep while the retry runs = %q; want none", *got)
 	}
 }
 
