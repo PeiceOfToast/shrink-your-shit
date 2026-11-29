@@ -47,6 +47,10 @@ function TargetCard({
         <span className="sp" />
         <Switch label={`On: ${t.name}`} on={t.enabled} onChange={(enabled) => onChange({ ...t, enabled })} />
       </div>
+      <div className="set-row">
+        <div className="set-lab"><label htmlFor={`n-name-${t.id}`}>Name</label><div className="hint">Shown on the page and in messages, so two targets can be told apart.</div></div>
+        <div className="set-ctl"><input id={`n-name-${t.id}`} className="inp" value={t.name} onChange={(e) => onChange({ ...t, name: e.target.value })} /></div>
+      </div>
       <div className="set-row full">
         <div className="set-lab"><label>Send these</label><div className="hint">Which events go to this target.</div></div>
         <div className="ticks">

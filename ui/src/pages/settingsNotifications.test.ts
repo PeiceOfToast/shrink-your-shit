@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { getNotifications, patchTarget } from "../api/mockSettings.ts";
 
 const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
 
@@ -43,3 +44,17 @@ test("a refusal not on a field stays visible when the form is clean after a relo
 test("Undo clears the refusal along with the edits", () => {
   assert.match(src("./settings/Notifications.tsx"), /onUndo=\{\(\) => \{\s*\n\s*d\.undo\(\);\s*\n\s*\/\/ Undo puts the server's copy back, so the refusal it answered goes too\.\s*\n\s*setText\(null\);\s*\n\s*setProblem\(null\);/);
 });
+
+// A target can be renamed on its card (the server takes name in PATCH /notifications/targets/{id}; QA #984).
+test("each target card has an editable name, so two webhooks can be told apart", () => {
+  assert.match(src("./settings/Notifications.tsx"), /<input id=\{`n-name-\$\{t\.id\}`\} className="inp" value=\{t\.name\} onChange=\{\(e\) => onChange\(\{ \.\.\.t, name: e\.target\.value \}\)\} \/>/);
+});
+
+test("a renamed target keeps its new name when the page reads it again", async () => {
+  const first = (await getNotifications()).targets[0];
+  assert.ok(first, "the mock has a target to rename");
+  const renamed = await patchTarget(first.id, { name: "Hall speaker" });
+  assert.equal(renamed.name, "Hall speaker");
+  assert.equal((await getNotifications()).targets.find((t) => t.id === first.id)?.name, "Hall speaker");
+});
+
