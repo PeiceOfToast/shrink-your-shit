@@ -35,3 +35,9 @@ const (
 func WaitSentence(where string, free uint64, limitGB int) string {
 	return "Only " + GB(free) + " free " + where + "; new jobs wait until there is " + strconv.Itoa(limitGB) + " GB."
 }
+
+// WaitReason is the short line the Jobs list puts on a waiting job: "Waiting: only 8 GB free on the library's
+// disk." It names the disk with the same words as WaitSentence; the limit and the advice stay on the Health page.
+func WaitReason(where string, free uint64) string {
+	return "Waiting: only " + GB(free) + " free " + where + "."
+}
