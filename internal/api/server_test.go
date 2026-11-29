@@ -106,6 +106,9 @@ type env struct {
 	scans       *scanRecorder
 	// try answers the try route when a test sets it; the real flow.Try is not run here.
 	try func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error)
+	// commit answers a paired machine's staged finish when a test sets it; the real flow.Commit would
+	// move files, and the lease tests only need to see what it was handed.
+	commit func(ctx context.Context, in flow.CommitInput) flow.Result
 	// stopJob records the worker stop a running job's Cancel asks for (S3-6a); a test sets it, then ready().
 	stopJob   func(int64)
 	closeOnce sync.Once
@@ -272,6 +275,7 @@ func (e *env) deps() Deps {
 		StopJob:      e.stopJob,
 		Pauser:       e.pauser,
 		Try:          e.try,
+		Commit:       e.commit,
 		Workers:      e.workers,
 		Shares:       e.shares,
 		ShareDown:    e.shareDown,

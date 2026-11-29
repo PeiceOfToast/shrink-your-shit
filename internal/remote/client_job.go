@@ -1,0 +1,250 @@
+// Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.
+
+package remote
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"sync"
+	"time"
+)
+
+// The job half of a paired machine: ask for a job, keep its lease alive while the run goes, and report the result.
+// The run itself is the flow engine here; what it leaves is a staged file the server commits, so this machine never
+// renames an original (L-REM-3).
+
+// ErrLeaseGone is the server saying the job is not this machine's any more: its lease ran out and the job went back
+// to the queue. The run stops, nothing is reported, and the staging it made is removed.
+var ErrLeaseGone = errors.New("this job isn't yours any more")
+
+// ClaimEvery is how often an idle paired machine asks for a job.
+const ClaimEvery = 5 * time.Second
+
+// Runner runs one claimed job on this machine and answers its result; emit sends a line to the job's log as the run
+// goes. A result with no verdict is one the machine does not report at all (a requeue or a stop): the job goes back
+// to the queue when its lease runs out, and no try is counted. nil uses RunJob, the flow engine.
+type Runner func(ctx context.Context, job ClaimedJob, emit func(Event)) Result
+
+// Claim asks the server for the next job this machine may run. A nil job means there is none for it now.
+func (c *Client) Claim(ctx context.Context) (*ClaimedJob, error) {
+	base, err := baseURL(c.Address)
+	if err != nil {
+		return nil, err
+	}
+	req, err := c.call(ctx, http.MethodPost, base+"/api/worker/v2/claim", nil)
+	if err != nil {
+		return nil, err
+	}
+	var answer ClaimAnswer
+	if err := c.do(req, &answer); err != nil {
+		return nil, err
+	}
+	return answer.Job, nil
+}
+
+// Renew extends the lease and carries what the run has said since the last call. ErrLeaseGone means the job went
+// back to the queue: the run must stop.
+func (c *Client) Renew(ctx context.Context, job ClaimedJob, events []Event) error {
+	base, err := baseURL(c.Address)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(RenewCall{ID: job.ID, Attempt: job.Attempt, LeaseID: job.LeaseID, Events: events})
+	if err != nil {
+		return err
+	}
+	req, err := c.call(ctx, http.MethodPost, base+"/api/worker/v2/renew", body)
+	if err != nil {
+		return err
+	}
+	var answer RenewAnswer
+	return c.do(req, &answer)
+}
+
+// Finish reports the attempt's result and the lines that ended with it. ErrLeaseGone means the job is another
+// worker's now; nothing the machine says is written.
+func (c *Client) Finish(ctx context.Context, job ClaimedJob, res Result, events []Event) error {
+	base, err := baseURL(c.Address)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(FinishCall{ID: job.ID, Attempt: job.Attempt, LeaseID: job.LeaseID, Result: res, Events: events})
+	if err != nil {
+		return err
+	}
+	req, err := c.call(ctx, http.MethodPost, base+"/api/worker/v2/finish", body)
+	if err != nil {
+		return err
+	}
+	return c.do(req, nil)
+}
+
+// call makes one wire request: this machine's token, the version header, and a JSON body when there is one.
+func (c *Client) call(ctx context.Context, method, url string, body []byte) (*http.Request, error) {
+	var rdr *bytes.Reader
+	if body != nil {
+		rdr = bytes.NewReader(body)
+	}
+	var req *http.Request
+	var err error
+	if rdr != nil {
+		req, err = http.NewRequestWithContext(ctx, method, url, rdr)
+		req.Header.Set("Content-Type", "application/json")
+	} else {
+		req, err = http.NewRequestWithContext(ctx, method, url, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("X-SYP-Worker", c.protocol())
+	return req, nil
+}
+
+// workLoop asks for jobs until ctx ends, running them one at a time. A server that refuses this machine's token
+// ends it for good; a network hiccup is said once and tried again.
+func (c *Client) workLoop(ctx context.Context) {
+	saidDown := false
+	for {
+		job, err := c.Claim(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			if isRefusal(err) || errors.Is(err, ErrLeaseGone) {
+				return
+			}
+			if !saidDown {
+				fmt.Fprintf(c.out(), "work: the server didn't answer the claim (%v); trying again\n", err)
+				saidDown = true
+			}
+		case job != nil:
+			saidDown = false
+			c.runOne(ctx, *job)
+			continue // ask again at once: a queue is often not empty
+		default:
+			saidDown = false
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(c.claimEvery()):
+		}
+	}
+}
+
+// runOne runs one job and reports it, renewing the lease meanwhile. A job whose lease was taken back stops: the run
+// is cancelled, the staging it made is removed, and nothing is reported (L-REM-3).
+func (c *Client) runOne(ctx context.Context, job ClaimedJob) {
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	log := &eventLog{}
+	done := make(chan Result, 1)
+	go func() {
+		defer func() {
+			if p := recover(); p != nil {
+				done <- Result{Verdict: "fail", Reason: fmt.Sprintf("the run stopped on an internal error: %v", p),
+					Code: "internal_error", FailedStep: "worker"}
+			}
+		}()
+		done <- c.runner()(runCtx, job, log.add)
+	}()
+	renew := time.NewTicker(c.renewEvery())
+	defer renew.Stop()
+	report := func() {
+		// A stop or a lost lease leaves only the staging to remove; the sweep puts the job back.
+		cancel()
+		if r := <-done; r.Staged != nil {
+			os.RemoveAll(r.Staged.Folder)
+		}
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			report()
+			return
+		case <-renew.C:
+			events := log.take()
+			if err := c.Renew(runCtx, job, events); err != nil {
+				if ctx.Err() != nil || errors.Is(err, ErrLeaseGone) || isRefusal(err) {
+					report()
+					return
+				}
+				log.keep(events)
+			}
+		case r := <-done:
+			if r.Verdict == "" {
+				// A requeue or a stop: nothing is reported. The lease runs out and the job goes back once.
+				return
+			}
+			if err := c.Finish(ctx, job, r, log.take()); err != nil {
+				if errors.Is(err, ErrLeaseGone) {
+					// The server will not commit what was left: remove it, as a lost lease always does.
+					if r.Staged != nil {
+						os.RemoveAll(r.Staged.Folder)
+					}
+					return
+				}
+				// Not retried: a finish that reached the server may have committed the file already, and a second
+				// report would place nothing and could undo the job's own record. The lease sweep puts the job back.
+				fmt.Fprintf(c.out(), "work: the result of %s could not be reported (%v)\n", job.Path, err)
+			}
+			return
+		}
+	}
+}
+
+// runner is the job runner in use: the client's own, or the flow engine.
+func (c *Client) runner() Runner {
+	if c.Runner != nil {
+		return c.Runner
+	}
+	return RunJob
+}
+
+func (c *Client) claimEvery() time.Duration {
+	if c.ClaimEvery > 0 {
+		return c.ClaimEvery
+	}
+	return ClaimEvery
+}
+
+func (c *Client) renewEvery() time.Duration {
+	if c.RenewEvery > 0 {
+		return c.RenewEvery
+	}
+	return RenewEvery
+}
+
+// eventLog holds the run's lines between renews: the tick sends what has been said, and a result carries the rest.
+type eventLog struct {
+	mu  sync.Mutex
+	got []Event
+}
+
+func (l *eventLog) add(e Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.got = append(l.got, e)
+}
+
+// take hands over the lines said so far.
+func (l *eventLog) take() []Event {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := l.got
+	l.got = nil
+	return out
+}
+
+// keep puts back lines a failed renew did not deliver.
+func (l *eventLog) keep(events []Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.got = append(events, l.got...)
+}

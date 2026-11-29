@@ -55,6 +55,9 @@ type Result struct {
 	// KeyLines is ffmpeg's tail when it failed, so the job's failure card can show the lines that
 	// matter without reading the raw file.
 	KeyLines []string
+	// Staged is the file a StageOnly run left for the server to commit, with its identity. It is
+	// set only on a finished stage-only run; every other result leaves it nil.
+	Staged *StagedRun
 }
 
 // RunInput is everything the engine knows before it touches the file: the job it runs for, the
@@ -86,6 +89,10 @@ type RunInput struct {
 	// run.
 	Try  bool
 	Flow *Flow
+	// StageOnly is a paired machine's run: it stops after the result check like a try, but keeps the
+	// staging and returns the staged file and its identity in Result.Staged. The server commits it
+	// under its own safety, so no worker ever renames an original (L-REM-3).
+	StageOnly bool
 	// StageBase is where the private staging folder is made; empty means beside the destination,
 	// which is what a job wants. A try sets it to the app's temp folder, so a killed process
 	// leaves nothing in the original's folder.
@@ -254,8 +261,10 @@ func (e *engine) run(ctx context.Context) (res Result) {
 		return fatal("save.stage_failed", err.Error(), "save", NextDestination)
 	}
 	placed := false
+	// A stage-only run hands its folder to the server, which removes it after the commit.
+	kept := false
 	defer func() {
-		if !placed {
+		if !placed && !kept {
 			os.RemoveAll(staged.Folder)
 		}
 	}()
@@ -310,6 +319,21 @@ func (e *engine) run(ctx context.Context) (res Result) {
 		}
 	}
 
+	// A stage-only run stops here: its result has been checked, and the file it made is still in
+	// its staging folder. The server commits it with its own safety, so this run places nothing and
+	// leaves the folder for it (L-REM-3).
+	if e.in.StageOnly {
+		report, res := e.stagedReport(staged, plan, extracts)
+		if res.Outcome != "" {
+			return res
+		}
+		kept = true
+		return Result{
+			Outcome: OutcomeSmaller, SizeBefore: e.in.Size, SizeAfter: report.SizeAfter, Staged: report,
+			Message: "The new file passed the checks; this computer's server puts it in place.",
+		}
+	}
+
 	// 7. The size rule: a result that is not smaller is not worth keeping.
 	st, err := os.Stat(staged.Path)
 	if err != nil {
@@ -329,20 +353,27 @@ func (e *engine) run(ctx context.Context) (res Result) {
 		}
 	}
 
-	// 8. Put it in place, never overwriting anything. The .srt files go beside it first, each
-	// recorded before it is placed, so a name taken mid-run leaves nothing behind and a crash never
-	// leaves one of ours unaccounted for (L-AUD-25).
-	if res = ctxStop(ctx); res.Outcome != "" {
+	// 8. Put it in place, never overwriting anything (L-SAFE-10).
+	return e.putInPlace(ctx, plan, extracts, staged, after, &placed)
+}
+
+// putInPlace is a run's step 8: the checked, measured file goes in place without overwriting anything. The .srt
+// files go beside it first, each recorded before it is placed, so a name taken mid-run leaves nothing behind and a
+// crash never leaves one of ours unaccounted for (L-AUD-25). placed says the new file is in place, which keeps the
+// staging folder on the way out. A paired machine's server commits a stage-only run through this method too, so the
+// one place that may replace an original is this safety code (L-REM-3).
+func (e *engine) putInPlace(ctx context.Context, plan encode.Plan, extracts []encode.StreamPlan, staged safety.Staged, after int64, placed *bool) Result {
+	if res := ctxStop(ctx); res.Outcome != "" {
 		return res
 	}
 	// The share is asked again before the first destructive move: a share that went while the file
 	// was being encoded leaves the original where it is and the job waiting (risk 1). Only the
 	// staging in the data folder is removed, by the cleanup above.
-	if res = e.shareDropped(ctx); res.Outcome != "" {
+	if res := e.shareDropped(ctx); res.Outcome != "" {
 		return res
 	}
 	if e.replace {
-		if res = e.trashOwnSubtitles(plan, extracts); res.Outcome != "" {
+		if res := e.trashOwnSubtitles(plan, extracts); res.Outcome != "" {
 			return res
 		}
 		// A stop after the earlier subtitles moved to the trash and before anything is placed puts them back (review #869).
@@ -361,7 +392,7 @@ func (e *engine) run(ctx context.Context) (res Result) {
 		return res
 	}
 	if e.replace {
-		return e.replaceOriginal(ctx, staged, plan.Output, after, &placed, sidecars)
+		return e.replaceOriginal(ctx, staged, plan.Output, after, placed, sidecars)
 	}
 	final, err := e.env.Safety.Place(ctx, staged, plan.Output)
 	if err != nil {
@@ -374,7 +405,7 @@ func (e *engine) run(ctx context.Context) (res Result) {
 			// The new file is in place, so its subtitle files belong beside it and the job keeps
 			// their names.
 			e.move(staged.Path, final)
-			placed = true
+			*placed = true
 			e.finishSidecars()
 			return Result{
 				Outcome: OutcomeSmaller, SizeBefore: e.in.Size, SizeAfter: after, OutputPath: final,
@@ -385,7 +416,7 @@ func (e *engine) run(ctx context.Context) (res Result) {
 		e.removeSidecars(sidecars) // the new file was not placed: our .srt files go again
 		return fatal("save.failed", err.Error(), "save", NextDestination)
 	}
-	placed = true
+	*placed = true
 	e.move(staged.Path, final)
 	e.finishSidecars()
 	if final != plan.Output {

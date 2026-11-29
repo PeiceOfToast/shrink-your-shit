@@ -63,6 +63,9 @@ type Deps struct {
 	// Try is flow.Try with the real media and safety behind it (S2-5): the flow run on one file,
 	// bounded, with nothing kept. A test swaps in a double.
 	Try func(ctx context.Context, f flow.Flow, file string) (flow.TryResult, error)
+	// Commit is flow.Commit: a paired machine's staged file is placed here, by this server, under its
+	// own safety (L-REM-3). nil refuses a staged result, which is a server without the commit path.
+	Commit func(ctx context.Context, in flow.CommitInput) flow.Result
 	// Workers is the built-in worker's stored settings (page 10). nil uses a store over DB.
 	Workers *workers.Store
 	// Cards is the hardware detector's last finished pass, for the Workers page's card and encoders.
