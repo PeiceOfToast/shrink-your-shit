@@ -6,8 +6,11 @@ import { readFileSync } from "node:fs";
 
 const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
 
-test("a save that fails reads the document again, so the page is not left stale", () => {
-  assert.match(src("./settings/Notifications.tsx"), /setText\(r\.text\);\s*\n\s*\/\/ Some of the saves may have gone through: read the document again, the error stays shown\.\s*\n\s*s\.reload\(\);/);
+test("a refused save reads the document again only when some save went through, so a refusal keeps what was typed", () => {
+  const page = src("./settings/Notifications.tsx");
+  assert.match(page, /Promise\.allSettled\(jobs\)/);
+  assert.match(page, /if \(someSaved\) s\.reload\(\);/);
+  assert.doesNotMatch(page, /setText\(r\.text\);\s*\n\s*\/\/ Some of the saves may have gone through: read the document again, the error stays shown\.\s*\n\s*s\.reload\(\);/);
 });
 
 test("a field refusal is not repeated in the save bar", () => {
