@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
@@ -61,8 +62,16 @@ func (r *Refresher) Offer(path string) bool {
 
 // Run listens on the bus for a replaced or restored file and works the queue until ctx is done. A subscriber the bus
 // drops for falling behind is replaced, so a burst never ends refreshes for good.
+//
+// Run returns only after its worker has stopped, so once Run is done nothing touches the store or the apps.
 func (r *Refresher) Run(ctx context.Context) {
-	go r.work(ctx)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		r.work(ctx)
+	}()
+	defer wg.Wait()
 	for {
 		ch, cancel := r.Bus.Subscribe(events.Filter{})
 		closed := r.listen(ctx, ch)
