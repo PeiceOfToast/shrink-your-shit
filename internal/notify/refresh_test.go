@@ -256,3 +256,11 @@ func TestRunReturnsOnShutdown(t *testing.T) {
 		t.Fatal("Run did not return after shutdown")
 	}
 }
+
+// A Windows folder on the app's side: a file on our side maps to backslashes there.
+func TestFromOursWritesWindowsSeparatorsOnTheAppSide(t *testing.T) {
+	got, ok := fromOurs("/mnt/tv/Show/x.mkv", []PathMapping{{TheirPath: `D:\tv`, OurPath: "/mnt/tv"}})
+	if !ok || got != `D:\tv\Show\x.mkv` {
+		t.Errorf("fromOurs = %q, %v; want D:\\tv\\Show\\x.mkv", got, ok)
+	}
+}
