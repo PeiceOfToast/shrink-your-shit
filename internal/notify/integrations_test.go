@@ -308,3 +308,29 @@ func TestCreateTrimsThePastedKey(t *testing.T) {
 		t.Fatalf("test by id after creating with \"good\\n\" = %+v, %v; want ok (the key saved as \"good\")", res, err)
 	}
 }
+
+// Windows paths compare as the same folder however their separators are written and whatever the drive letter's case.
+func TestWindowsPathsMapAcrossSeparatorsAndDriveLetters(t *testing.T) {
+	win := []PathMapping{{TheirPath: `D:\tv`, OurPath: "/mnt/tv"}}
+	for _, p := range []string{"d:/tv/Show/x.mkv", `D:\tv\Show\x.mkv`, `d:\tv\Show\x.mkv`} {
+		if got, ok := toOurs(p, win); !ok || got != "/mnt/tv/Show/x.mkv" {
+			t.Errorf("toOurs(%q) = %q, %v; want /mnt/tv/Show/x.mkv", p, got, ok)
+		}
+	}
+	if _, ok := toOurs(`D:\tv2\x.mkv`, win); ok {
+		t.Errorf(`D:\tv2 is outside D:\tv but was mapped`)
+	}
+	ours := []PathMapping{{TheirPath: "/tv", OurPath: `E:\Media\TV`}}
+	if got, ok := toOurs("/tv/Show/x.mkv", ours); !ok || got != `E:\Media\TV\Show\x.mkv` {
+		t.Errorf("into a Windows folder = %q, %v; want backslashes", got, ok)
+	}
+	if !under(`C:\Movies\Film`, "c:/Movies") {
+		t.Errorf("a drive path under a lower-case drive folder did not match")
+	}
+	// A folder typed with a trailing backslash (review2 of 1831a58f): no "\/" in the result, and it is in the library.
+	trailing := []PathMapping{{TheirPath: "/data", OurPath: `C:\Media\`}}
+	got, ok := toOurs("/data/tv", trailing)
+	if !ok || got != `C:\Media\tv` || !under(got, `C:\Media`) {
+		t.Errorf("into C:\\Media\\ = %q, %v (under C:\\Media: %v); want C:\\Media\\tv inside it", got, ok, under(got, `C:\Media`))
+	}
+}
