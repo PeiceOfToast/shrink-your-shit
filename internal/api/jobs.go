@@ -109,6 +109,23 @@ func jobState(s jobs.State) string {
 	return string(s)
 }
 
+// outcomeOf is what the Jobs page's Result column switches on, named after how the job ended. A done job
+// stores its conversion's result ("smaller" or "bigger_kept"); a skipped or failed one stores none, so
+// its state names it and the page shows the reason sentence beside it (page 02's Result column). Reading
+// the state rather than writing a new outcome means rows ended before this change show their reason too.
+func outcomeOf(j jobs.Job) string {
+	if j.Outcome != "" {
+		return j.Outcome
+	}
+	switch j.State {
+	case jobs.Skipped:
+		return "skipped"
+	case jobs.Failed:
+		return "failed"
+	}
+	return ""
+}
+
 // view builds one job as the page shows it. The library and workflow names, the latest step, and the warning count
 // come from their own packages; a name that can't be read is left empty rather than failing the page.
 func (s *Server) view(ctx context.Context, d *jobDeps, j jobs.Job) jobJSON {
@@ -131,7 +148,7 @@ func (s *Server) view(ctx context.Context, d *jobDeps, j jobs.Job) jobJSON {
 	}
 	v.Result.SizeBefore = derefInt(j.SizeBefore)
 	v.Result.SizeAfter = j.SizeAfter
-	v.Result.Outcome = nonEmpty(j.Outcome)
+	v.Result.Outcome = nonEmpty(outcomeOf(j))
 	v.Result.FailedStep = nonEmpty(j.FailedStep)
 	v.Result.Reason = nonEmpty(j.Reason)
 	// A waiting job's own sentence (a retry's "try 1 of 3 failed") gives way while a disk is short: the space
