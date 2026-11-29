@@ -288,13 +288,15 @@ func callJSON(ctx context.Context, method, base, path string, headers map[string
 func fromOurs(p string, mappings []PathMapping) (string, bool) {
 	best := -1
 	var out string
+	np := norm(p)
 	for _, m := range mappings {
 		if !under(p, m.OurPath) {
 			continue
 		}
-		if len(m.OurPath) > best {
-			best = len(m.OurPath)
-			out = m.TheirPath + strings.TrimPrefix(p, strings.TrimRight(m.OurPath, "/"))
+		pre := norm(m.OurPath)
+		if len(pre) > best {
+			best = len(pre)
+			out = m.TheirPath + withSeparators(m.TheirPath, restOf(np, pre))
 		}
 	}
 	return out, best >= 0
