@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
 )
 
 // refreshQueue is how many paths wait for their refresh. A full queue drops the path with a line in the log: a
@@ -121,7 +122,7 @@ func (r *Refresher) RefreshFile(ctx context.Context, ours string) {
 		return
 	}
 	for _, row := range rows {
-		theirs, ok := fromOurs(ours, row.PathMappings)
+		theirs, ok := pathmap.FromOurs(ours, row.PathMappings)
 		if !ok {
 			continue
 		}
@@ -199,7 +200,7 @@ func refreshOne(ctx context.Context, kind, base, key, theirs string) (msg string
 		}
 		for _, it := range items {
 			p, _ := it["path"].(string)
-			if p == "" || !under(dir, p) {
+			if p == "" || !pathmap.Under(dir, p) {
 				continue
 			}
 			id, ok := it[idField].(float64)
@@ -234,7 +235,7 @@ func refreshOne(ctx context.Context, kind, base, key, theirs string) (msg string
 		}
 		for _, d := range sections.Directories {
 			for _, l := range d.Locations {
-				if !under(dir, l.Path) {
+				if !pathmap.Under(dir, l.Path) {
 					continue
 				}
 				q := url.Values{"path": {dir}}
@@ -279,25 +280,6 @@ func callJSON(ctx context.Context, method, base, path string, headers map[string
 	defer resp.Body.Close()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	return out, resp.StatusCode, err
-}
-
-// fromOurs maps a file on our side to the app's side by the longest mapping whose folder on our side holds it.
-func fromOurs(p string, mappings []PathMapping) (string, bool) {
-	best := -1
-	var out string
-	np := norm(p)
-	for _, m := range mappings {
-		if !under(p, m.OurPath) {
-			continue
-		}
-		pre := norm(m.OurPath)
-		if len(pre) > best {
-			best = len(pre)
-			// A folder typed with a trailing separator (D:\tv\) joins without doubling it.
-			out = strings.TrimRight(m.TheirPath, `/\`) + withSeparators(m.TheirPath, restOf(np, pre))
-		}
-	}
-	return out, best >= 0
 }
 
 // parentOf is the folder a path sits in: the part before its last separator, a slash or a backslash, so a Windows file's
