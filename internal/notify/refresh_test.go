@@ -272,3 +272,27 @@ func TestFromOursTrimsATrailingSeparatorOnTheAppSide(t *testing.T) {
 		t.Errorf("fromOurs = %q, %v; want one separator between the folder and the rest", got, ok)
 	}
 }
+
+// Plex is asked to refresh the file's folder, also when the paths are Windows paths: the folder is the part before the
+// last separator, a slash or a backslash.
+func TestPlexRefreshesTheFolderOfAWindowsFile(t *testing.T) {
+	s, _ := newStore(t)
+	var refreshPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/library/sections":
+			_, _ = w.Write([]byte(`<MediaContainer><Directory key="2" title="Shows"><Location path="D:\tv\Show"/></Directory></MediaContainer>`))
+		case strings.HasPrefix(r.URL.Path, "/library/sections/2/refresh"):
+			refreshPath = r.URL.Query().Get("path")
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	newIntegration(t, s, NewIntegration{Kind: KindPlex, URL: srv.URL, APIKey: "tok",
+		PathMappings: []PathMapping{{TheirPath: `D:\tv`, OurPath: "/mnt/tv"}}})
+	r, _ := newRefresher(t, s)
+	r.RefreshFile(context.Background(), "/mnt/tv/Show/x.mkv")
+	if refreshPath != `D:\tv\Show` {
+		t.Errorf("Plex was asked to refresh %q, want the folder D:\\tv\\Show", refreshPath)
+	}
+}
