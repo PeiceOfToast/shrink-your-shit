@@ -245,14 +245,15 @@ export function testIntegration(input: { id?: string; kind?: string; url?: strin
 
 export const NOTIFY_EVENTS: NotifyEvent[] = [
   { code: "job.failed", name: "A job failed" },
-  { code: "job.warnings", name: "A job finished with warnings" },
   { code: "job.done", name: "A job finished" },
-  { code: "batch.done", name: "A batch finished" },
-  { code: "worker.offline", name: "A worker went offline" },
-  { code: "encoder.fell_back", name: "A file fell back to the processor" },
   { code: "share.down", name: "A share dropped" },
   { code: "health.failed", name: "A health check failed" },
 ];
+
+function checkEvents(events: string[] | undefined) {
+  const code = events?.find((e) => !NOTIFY_EVENTS.some((n) => n.code === e));
+  if (code) throw new ApiError("invalid_event", "That event isn't one this app sends.", "events");
+}
 
 let notifications: Notifications = {
   targets: [
@@ -262,7 +263,7 @@ let notifications: Notifications = {
       kind: "discord",
       urlShown: "https://discord.com/api/webhooks/…4f2a",
       enabled: true,
-      events: ["job.failed", "job.warnings", "health.failed"],
+      events: ["job.failed", "health.failed"],
       lastResult: { ok: true, message: "Message delivered.", at: hoursAgo(2) },
       failingSince: null,
     },
@@ -272,7 +273,7 @@ let notifications: Notifications = {
       kind: "webhook",
       urlShown: "http://10.10.2.9:8123/hook/…",
       enabled: true,
-      events: ["worker.offline", "share.down"],
+      events: ["share.down"],
       lastResult: { ok: false, message: "Didn't answer. Check the address.", at: hoursAgo(9) },
       failingSince: hoursAgo(9),
     },
@@ -304,6 +305,7 @@ export function createTarget(input: { name?: string; kind: "webhook" | "discord"
   return respond(() => {
     if (input.kind !== "webhook" && input.kind !== "discord") throw new ApiError("invalid_kind", "Pick a webhook or Discord.", "kind");
     if (!URL_RE.test(input.url)) throw new ApiError("invalid_url", "Start the address with http:// or https://.", "url");
+    checkEvents(input.events);
     const t: NotifyTarget = {
       id: `t-${notifications.targets.length + 1}-${Date.now().toString(36)}`,
       name: input.name?.trim() || (input.kind === "discord" ? "Discord" : "Webhook"),
@@ -323,6 +325,7 @@ export function patchTarget(id: string, patch: { name?: string; enabled?: boolea
   return respond(() => {
     const cur = notifications.targets.find((t) => t.id === id);
     if (!cur) throw new ApiError("not_found", "That target doesn't exist any more.");
+    checkEvents(patch.events);
     const next = { ...cur, ...patch };
     notifications = { ...notifications, targets: notifications.targets.map((t) => (t.id === id ? next : t)) };
     return clone(next);

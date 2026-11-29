@@ -1,3 +1,4 @@
+import { paceLabel, paceWords } from "../format/pace.ts";
 import { jobHint, sizeText } from "../format/job.ts";
 import { clock, dayClock, dayOf } from "../format/time.ts";
 import { Fragment, useState, type MouseEvent } from "react";
@@ -11,12 +12,6 @@ import { libraryStatus } from "../ui/libraryStatus.ts";
 import { Link, navigate } from "../router.tsx";
 
 // Built exactly as draft-b/dashboard.html (see that file for the markup this mirrors). Batch 1, 11-26.
-
-function paceLabel(secPerGB: number): string {
-  const m = Math.floor(secPerGB / 60);
-  const s = Math.round(secPerGB % 60);
-  return `${m}:${String(s).padStart(2, "0")}`;
-}
 
 // The charts draw GB and job counts; the day records are bytes and counts.
 const savedBars = (days: DaySeries[]): Series[] => [
@@ -212,12 +207,21 @@ export function Dashboard() {
             <div className="kpi">
               <span className="l">Failed 24 h</span>
               <span className={o.failed24h.count > 0 ? "v bad" : "v "}>{o.failed24h.count}</span>
-              <span className="d">{o.failed24h.pct} %</span>
+              {o.last24h.done + o.last24h.skipped + o.last24h.failed > 0 && <span className="d">{o.failed24h.pct} %</span>}
             </div>
             <div className="kpi">
               <span className="l">Avg shrink</span>
-              <span className="v ">{o.avgShrink.pct} %</span>
-              <span className="d">{paceLabel(o.avgShrink.secPerGB)} / GB</span>
+              {o.avgShrink.secPerGB === 0 ? (
+                <>
+                  <span className="v ">—</span>
+                  <span className="d">No conversions this week</span>
+                </>
+              ) : (
+                <>
+                  <span className="v ">{o.avgShrink.pct} %</span>
+                  <span className="d">{paceLabel(o.avgShrink.secPerGB)} / GB</span>
+                </>
+              )}
             </div>
           </div>
 
@@ -298,9 +302,11 @@ export function Dashboard() {
                   <b>{o.converted.perDay} per day</b> lately · last 24 h: {o.last24h.done} done, {o.last24h.skipped} skipped,{" "}
                   <Link to="/jobs?state=failed">{o.last24h.failed} failed</Link>
                 </span>
-                <span>
-                  About <b>2 min 10 s</b> of converting per GB on this computer
-                </span>
+                {o.avgShrink.secPerGB > 0 && (
+                  <span>
+                    About <b>{paceWords(o.avgShrink.secPerGB)}</b> of converting per GB on this computer
+                  </span>
+                )}
               </div>
               <ul className="legend">
                 <li>
