@@ -255,22 +255,6 @@ func TestJellyfinTestSendsTheMediaBrowserHeader(t *testing.T) {
 	}
 }
 
-// A mapping applies to its folder and what is inside it, never to a folder that only shares a name prefix; the
-// longest mapping wins.
-func TestPathMappingRespectsTheBoundary(t *testing.T) {
-	m := []PathMapping{{TheirPath: "/tv", OurPath: "/mnt/media/tv"}}
-	if got, ok := toOurs("/tv/X.mkv", m); !ok || got != "/mnt/media/tv/X.mkv" {
-		t.Errorf("/tv/X.mkv = %q, %v", got, ok)
-	}
-	if _, ok := toOurs("/tv2/X.mkv", m); ok {
-		t.Errorf("/tv2 is outside /tv but was mapped")
-	}
-	two := []PathMapping{{TheirPath: "/data", OurPath: "/mnt/data"}, {TheirPath: "/data/tv", OurPath: "/mnt/tv"}}
-	if got, _ := toOurs("/data/tv/X.mkv", two); got != "/mnt/tv/X.mkv" {
-		t.Errorf("the longest mapping must win: got %q", got)
-	}
-}
-
 // Delete removes once; a second delete and an update after it are not found.
 func TestDeleteAndNotFound(t *testing.T) {
 	s, _ := newStore(t)
@@ -306,41 +290,5 @@ func TestCreateTrimsThePastedKey(t *testing.T) {
 	res, err := s.TestIntegration(context.Background(), TestRequest{ID: it.ID}, nil)
 	if err != nil || !res.OK {
 		t.Fatalf("test by id after creating with \"good\\n\" = %+v, %v; want ok (the key saved as \"good\")", res, err)
-	}
-}
-
-// Windows paths compare as the same folder however their separators are written and whatever the drive letter's case.
-func TestWindowsPathsMapAcrossSeparatorsAndDriveLetters(t *testing.T) {
-	win := []PathMapping{{TheirPath: `D:\tv`, OurPath: "/mnt/tv"}}
-	for _, p := range []string{"d:/tv/Show/x.mkv", `D:\tv\Show\x.mkv`, `d:\tv\Show\x.mkv`} {
-		if got, ok := toOurs(p, win); !ok || got != "/mnt/tv/Show/x.mkv" {
-			t.Errorf("toOurs(%q) = %q, %v; want /mnt/tv/Show/x.mkv", p, got, ok)
-		}
-	}
-	if _, ok := toOurs(`D:\tv2\x.mkv`, win); ok {
-		t.Errorf(`D:\tv2 is outside D:\tv but was mapped`)
-	}
-	ours := []PathMapping{{TheirPath: "/tv", OurPath: `E:\Media\TV`}}
-	if got, ok := toOurs("/tv/Show/x.mkv", ours); !ok || got != `E:\Media\TV\Show\x.mkv` {
-		t.Errorf("into a Windows folder = %q, %v; want backslashes", got, ok)
-	}
-	if !under(`C:\Movies\Film`, "c:/Movies") {
-		t.Errorf("a drive path under a lower-case drive folder did not match")
-	}
-	// A mapping whose own their-side folder ends in a separator (D:\tv\ or /data/) still maps what is under it.
-	for _, tc := range []struct{ their, p, want string }{
-		{`D:\tv\`, `D:\tv\Show\x.mkv`, "/mnt/tv/Show/x.mkv"},
-		{"/data/", "/data/tv/x.mkv", "/mnt/tv/tv/x.mkv"},
-	} {
-		got, ok := toOurs(tc.p, []PathMapping{{TheirPath: tc.their, OurPath: "/mnt/tv"}})
-		if !ok || got != tc.want {
-			t.Errorf("TheirPath %q: toOurs(%q) = %q, %v; want %q", tc.their, tc.p, got, ok, tc.want)
-		}
-	}
-	// A folder typed with a trailing backslash (review2 of 1831a58f): no "\/" in the result, and it is in the library.
-	trailing := []PathMapping{{TheirPath: "/data", OurPath: `C:\Media\`}}
-	got, ok := toOurs("/data/tv", trailing)
-	if !ok || got != `C:\Media\tv` || !under(got, `C:\Media`) {
-		t.Errorf("into C:\\Media\\ = %q, %v (under C:\\Media: %v); want C:\\Media\\tv inside it", got, ok, under(got, `C:\Media`))
 	}
 }

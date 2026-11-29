@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
 )
 
 // probeTimeout is how long an app has to answer a test or a tell. A variable so a test can shorten it.
@@ -90,10 +92,10 @@ func (s *Store) TestIntegration(ctx context.Context, req TestRequest, libraryPat
 	folders := make([]TestFolder, 0, len(theirs))
 	for _, p := range theirs {
 		f := TestFolder{TheirPath: p}
-		if ours, found := toOurs(p, mappings); found {
+		if ours, found := pathmap.ToOurs(p, mappings); found {
 			f.OurPath = &ours
 			for _, lib := range libraryPaths {
-				if under(ours, lib) {
+				if pathmap.Under(ours, lib) {
 					f.InLibrary = true
 					break
 				}
@@ -251,70 +253,4 @@ func failure(label, keyword string, status int, err error, base string) (string,
 		return label + " answered with a redirect to another address; check the address.", true
 	}
 	return label + " answered " + fmt.Sprint(status) + ".", true
-}
-
-// toOurs maps a folder on the app's side to ours by the longest mapping whose folder it sits under.
-func toOurs(p string, mappings []PathMapping) (string, bool) {
-	best := -1
-	var out string
-	np := norm(p)
-	for _, m := range mappings {
-		if !under(p, m.TheirPath) {
-			continue
-		}
-		pre := norm(m.TheirPath)
-		if len(pre) > best {
-			best = len(pre)
-			// A folder typed with a trailing separator (C:\Media\) joins without doubling it.
-			out = strings.TrimRight(m.OurPath, `/\`) + withSeparators(m.OurPath, restOf(np, pre))
-		}
-	}
-	return out, best >= 0
-}
-
-// under says whether p is the folder prefix or sits inside it. A folder that only shares a name prefix is not inside.
-// Windows paths compare as the same folder however their separators are written, and a drive letter ignores case.
-func under(p, prefix string) bool {
-	np, pre := norm(p), norm(prefix)
-	if pre == "" || pre == "/" {
-		return strings.HasPrefix(np, "/") || isDrive(np)
-	}
-	return np == pre || strings.HasPrefix(np, pre+"/")
-}
-
-// norm makes a path comparable: a backslash is a slash, a drive letter is lower case, and a trailing slash goes.
-func norm(p string) string {
-	p = strings.ReplaceAll(p, "\\", "/")
-	if isDrive(p) {
-		p = strings.ToLower(p[:1]) + p[1:]
-	}
-	if len(p) > 1 {
-		p = strings.TrimRight(p, "/")
-	}
-	return p
-}
-
-// isDrive says whether p starts with a Windows drive letter ("C:").
-func isDrive(p string) bool {
-	return len(p) >= 2 && p[1] == ':' && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z'))
-}
-
-// restOf is the part of np that follows its folder pre, with a leading slash.
-func restOf(np, pre string) string {
-	rest := np[len(pre):]
-	if pre == "/" {
-		rest = np[1:]
-	}
-	if rest != "" && !strings.HasPrefix(rest, "/") {
-		rest = "/" + rest
-	}
-	return rest
-}
-
-// withSeparators gives rest the separators its base folder uses: a Windows folder gets backslashes.
-func withSeparators(base, rest string) string {
-	if strings.Contains(base, "\\") && !strings.Contains(base, "/") {
-		return strings.ReplaceAll(rest, "/", "\\")
-	}
-	return rest
 }

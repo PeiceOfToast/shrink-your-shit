@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
 )
 
 // Kinds an integration can be. The page names them in this order.
@@ -50,11 +52,9 @@ type InvalidIntegration struct {
 
 func (e InvalidIntegration) Error() string { return e.Code + ": " + e.Field + ": " + e.Message }
 
-// PathMapping says that a folder on the app's machine is the same folder as ours. Both sides are absolute.
-type PathMapping struct {
-	TheirPath string `json:"theirPath"`
-	OurPath   string `json:"ourPath"`
-}
+// PathMapping says that a folder on the app's machine is the same folder as ours, in the shape pathmap keeps. Both
+// sides are absolute.
+type PathMapping = pathmap.Mapping
 
 // Integration is one connection as the page shows it. The key is never in it: only whether one is saved.
 type Integration struct {
@@ -113,20 +113,12 @@ func checkURL(raw string) error {
 
 func checkMappings(ms []PathMapping) error {
 	for _, m := range ms {
-		if !absolutePath(m.TheirPath) || !absolutePath(m.OurPath) {
+		if !pathmap.Absolute(m.TheirPath) || !pathmap.Absolute(m.OurPath) {
 			return InvalidIntegration{Code: "invalid_mapping", Field: "pathMappings",
 				Message: "Each mapping needs an absolute folder on both sides."}
 		}
 	}
 	return nil
-}
-
-// absolutePath is a rooted path, or a Windows drive path.
-func absolutePath(p string) bool {
-	if strings.HasPrefix(p, "/") {
-		return true
-	}
-	return len(p) >= 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
 }
 
 func newIntegrationID() string {
