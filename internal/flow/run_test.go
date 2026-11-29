@@ -71,6 +71,10 @@ type fakeSafety struct {
 	placedTo    string
 	sourceCalls int
 	gotSource   media.Info
+	// The result check's call: which file it read, and the original's probe it checked it against.
+	verifyCalls int
+	gotVerify   safety.Staged
+	gotVerifyAt media.Info
 }
 
 func (f *fakeSafety) Stage(base, dst string, _ int64) (safety.Staged, error) {
@@ -98,6 +102,9 @@ func (f *fakeSafety) Stage(base, dst string, _ int64) (safety.Staged, error) {
 func (f *fakeSafety) Verify(ctx context.Context, c safety.Checker, rec safety.Recorder, st safety.Staged, src media.Info, want safety.Want, timeout time.Duration) (safety.Verdict, error) {
 	f.gotRecorder = rec
 	f.gotWant = want
+	f.verifyCalls++
+	f.gotVerify = st
+	f.gotVerifyAt = src
 	return f.verify, f.verifyE
 }
 
