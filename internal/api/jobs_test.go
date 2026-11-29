@@ -17,6 +17,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
 )
 
 // jobsFixture is a signed-in server with three jobs in the store: the oldest done (smaller), the next failed, and
@@ -63,7 +64,7 @@ func newJobsFixture(t *testing.T) *jobsFixture {
 		t.Fatalf("save workflow: %v", err)
 	}
 	q := jobs.New(jobs.Options{DB: e.db, Bus: e.bus, Clock: e.clock.Now})
-	e.srv.Jobs(q, library.NewCatalog(e.db), flows, e.bus)
+	e.srv.Jobs(q, library.NewCatalog(e.db), flows, e.bus, nil)
 
 	f := &jobsFixture{e: e, cookie: cookie, videos: videos, q: q}
 	var ids []int64
@@ -173,6 +174,78 @@ func TestJobsListShowsCountsAndRows(t *testing.T) {
 	}
 	if page.Next != nil {
 		t.Errorf("next = %q on a short page; want null", *page.Next)
+	}
+}
+
+// A waiting job says why it has not started: the gate's fresh answer names the short disk, and with space back the
+// row says nothing. The gate is the worker's own, driven here against the fixture's library.
+func TestJobsListShowsWhyAWaitingJobWaitsForSpace(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	dataFree := uint64(40 << 30)
+	libFree := uint64(40 << 30)
+	sp := &worker.Space{
+		DataDir: t.TempDir(),
+		Free: func(path string) (uint64, error) {
+			if path == f.videos {
+				return libFree, nil
+			}
+			return dataFree, nil
+		},
+	}
+	f.e.srv.Jobs(f.q, library.NewCatalog(f.e.db), flow.Open(f.e.db), f.e.bus, sp)
+	waitingReason := func() *string {
+		t.Helper()
+		var page struct {
+			Items []struct {
+				State  string
+				Result struct {
+					Reason *string `json:"reason"`
+				} `json:"result"`
+			} `json:"items"`
+		}
+		decodeInto(t, f.get("/api/v2/jobs?state=waiting"), &page)
+		if len(page.Items) != 1 {
+			t.Fatalf("waiting items = %d, want 1", len(page.Items))
+		}
+		return page.Items[0].Result.Reason
+	}
+	if _, stopAll := sp.Gate(ctx, f.e.db); stopAll {
+		t.Fatalf("the gate stopped every job with 40 GB free")
+	}
+	if got := waitingReason(); got != nil {
+		t.Fatalf("reason with enough space = %q; want none", *got)
+	}
+	libFree = 8 << 30
+	if libs, stopAll := sp.Gate(ctx, f.e.db); stopAll || len(libs) != 0 {
+		t.Fatalf("gate with 8 GB free = libs %v, stopAll %v; want the library held", libs, stopAll)
+	}
+	const sentence = "Waiting: only 8 GB free on the library's disk."
+	if got := waitingReason(); got == nil || *got != sentence {
+		t.Fatalf("reason = %v; want %q", got, sentence)
+	}
+	libFree = 40 << 30
+	if libs, _ := sp.Gate(ctx, f.e.db); len(libs) != 1 {
+		t.Fatalf("gate with space back = libs %v; want the library to take jobs", libs)
+	}
+	if got := waitingReason(); got != nil {
+		t.Fatalf("reason with space back = %q; want none", *got)
+	}
+	// A short data disk holds every job, whatever library it is in, so its sentence wins over the library's.
+	dataFree = 6 << 30
+	if libs, stopAll := sp.Gate(ctx, f.e.db); !stopAll || len(libs) != 0 {
+		t.Fatalf("gate with a short data disk = libs %v, stopAll %v; want every job stopped", libs, stopAll)
+	}
+	const dataSentence = "Waiting: only 6 GB free on the data disk."
+	if got := waitingReason(); got == nil || *got != dataSentence {
+		t.Fatalf("reason on a short data disk = %v; want %q", got, dataSentence)
+	}
+	dataFree = 40 << 30
+	if _, stopAll := sp.Gate(ctx, f.e.db); stopAll {
+		t.Fatalf("gate still stops every job with the data disk free again")
+	}
+	if got := waitingReason(); got != nil {
+		t.Fatalf("reason after the data disk recovered = %q; want none", *got)
 	}
 }
 

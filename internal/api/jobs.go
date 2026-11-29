@@ -16,18 +16,35 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 )
 
-// jobDeps is what the job routes read: the queue, the lookups that name a job's library and workflow, and the
-// event store for a job's step and warnings. Set with Jobs before the server takes requests.
+// jobDeps is what the job routes read: the queue, the lookups that name a job's library and workflow, the event
+// store for a job's step and warnings, and the low-space gate for why a waiting job has not started. Set with Jobs
+// before the server takes requests.
 type jobDeps struct {
 	queue     *jobs.Queue
 	libraries *library.Catalog
 	flows     *flow.Store
 	bus       *events.Bus
+	space     SpaceAnswer
 }
 
-// Jobs gives the job routes what they read. Call it before Ready.
-func (s *Server) Jobs(q *jobs.Queue, libs *library.Catalog, flows *flow.Store, bus *events.Bus) {
-	s.jobs.Store(&jobDeps{queue: q, libraries: libs, flows: flows, bus: bus})
+// SpaceAnswer is the low-space gate as the Jobs list reads it: the sentence for a waiting job whose disk is too
+// short, or "" when nothing holds it. *worker.Space has this shape.
+type SpaceAnswer interface {
+	WaitingReason(libraryID int64) string
+}
+
+// Jobs gives the job routes what they read. space may be nil, which gives the list no low-space reason. Call it
+// before Ready.
+func (s *Server) Jobs(q *jobs.Queue, libs *library.Catalog, flows *flow.Store, bus *events.Bus, space SpaceAnswer) {
+	s.jobs.Store(&jobDeps{queue: q, libraries: libs, flows: flows, bus: bus, space: space})
+}
+
+// waitingReason asks the low-space gate, if this server has one, what is holding a waiting job's library.
+func (d *jobDeps) waitingReason(libraryID int64) string {
+	if d.space == nil {
+		return ""
+	}
+	return d.space.WaitingReason(libraryID)
 }
 
 // The five list states the page shows, mapped to the queue's shown filter ("" is every job).
@@ -117,6 +134,13 @@ func (s *Server) view(ctx context.Context, d *jobDeps, j jobs.Job) jobJSON {
 	v.Result.Outcome = nonEmpty(j.Outcome)
 	v.Result.FailedStep = nonEmpty(j.FailedStep)
 	v.Result.Reason = nonEmpty(j.Reason)
+	// A waiting job's own sentence (a retry's "try 1 of 3 failed") gives way while a disk is short: the space
+	// is what holds it now. With space back, the row's own sentence returns on the next list.
+	if j.State == jobs.Waiting || j.State == jobs.RetryWait {
+		if why := d.waitingReason(j.LibraryID); why != "" {
+			v.Result.Reason = &why
+		}
+	}
 	v.Result.Warnings = s.countWarnings(ctx, d, j.ID)
 	if j.State == jobs.Running {
 		v.Step = s.latestStep(ctx, d, j)
