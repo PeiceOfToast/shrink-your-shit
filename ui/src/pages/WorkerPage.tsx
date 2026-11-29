@@ -54,6 +54,8 @@ export function WorkerPage({ id }: { id: string }) {
   const [fieldErr, setFieldErr] = useState<{ field: string; message: string } | null>(null);
   // A refusal of the libraries save names its row (libraries[i].field, i the ticked row in list order); it shows under that row.
   const [libProblem, setLibProblem] = useState<{ field: string; message: string } | null>(null);
+  // The list the last libraries save sent: a refusal's libraries[i] is row i of this list, whatever the form says now.
+  const [libSent, setLibSent] = useState<{ libraryId: string }[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
   // Which Save was just done, so "Saved." shows beside that Save button.
   const [savedWhere, setSavedWhere] = useState<"settings" | "libs" | null>(null);
@@ -127,14 +129,15 @@ export function WorkerPage({ id }: { id: string }) {
     });
   };
 
-  const tickedIds = (libs.data ?? []).filter((x) => libForm[x.id]?.ticked).map((x) => x.id);
   const tickedList = () =>
     Object.entries(libForm)
       .filter(([, l]) => l.ticked)
       .map(([libraryId, l]) => ({ libraryId, workerPath: l.workerPath.trim(), mode: l.mode }));
   const saveLibs = () => {
     const sent = libForm;
-    run(() => api.patchWorker(id, { libraries: tickedList() }), () => {
+    const list = tickedList();
+    setLibSent(list);
+    run(() => api.patchWorker(id, { libraries: list }), () => {
       setLibSaved(sent);
       setSavedWhere("libs");
       worker.reload();
@@ -206,6 +209,11 @@ export function WorkerPage({ id }: { id: string }) {
     ...w.encoders.filter((e) => e.testOk).map((e) => ({ value: e.name, label: e.label })),
     { value: "cpu", label: "Processor" },
   ];
+
+
+  // The row a libraries refusal belongs to: its libraries[i] is the i-th entry of the list that was sent.
+  const problemIdx = libProblem ? /^libraries\[(\d+)\]\./.exec(libProblem.field) : null;
+  const libProblemId = problemIdx ? libSent[Number(problemIdx[1])]?.libraryId : undefined;
 
   return (
     <>
@@ -355,7 +363,7 @@ export function WorkerPage({ id }: { id: string }) {
             const row = libForm[l.id];
             if (!row) return null;
             const t = tests[l.id] ?? { state: "untested" as const };
-            const pos = tickedIds.indexOf(l.id);
+
             // Test checks the saved path (page 10), so it waits until the field matches what is saved.
             const savedPath = w.libraries.find((x) => x.libraryId === l.id)?.workerPath ?? "";
             const unsaved = row.workerPath.trim() !== savedPath.trim();
@@ -403,7 +411,7 @@ export function WorkerPage({ id }: { id: string }) {
                     {waitingForSave && <span className="muted">Save to test this path</span>}
                   </div>
                 )}
-                {libProblem && pos >= 0 && libProblem.field.startsWith(`libraries[${pos}].`) && (
+                {libProblem && libProblemId === l.id && (
                   <div className="librow-msg xs">
                     <span className="bad">{libProblem.message}</span>
                   </div>
