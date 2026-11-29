@@ -33,13 +33,13 @@ type Event struct {
 // Events is the whole list, in the page's order: the events the app can send today. A code the app
 // has no signal for is not offered, so the page cannot promise a subscription that never fires.
 // Adding one here is the second half of giving it a signal; the first half is EventCode for a bus
-// event, or the summary's own sender for batch.finished.
+// event, or the summary's own sender for batch.done.
 var Events = []Event{
 	{Code: "job.failed", Name: "A job failed"},
 	{Code: "job.done", Name: "A job finished"},
 	{Code: "share.down", Name: "A share dropped"},
 	{Code: "health.failed", Name: "A health check failed"},
-	{Code: "batch.finished", Name: "A summary of finished jobs"},
+	{Code: "batch.done", Name: "A summary of finished jobs"},
 }
 
 // knownEvent says whether code is one the page offers.

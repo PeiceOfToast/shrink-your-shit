@@ -24,10 +24,12 @@ const digestTick = 30 * time.Second
 const summarySentKey = "notifications.summary.sent"
 
 // digestState is the summary's window: when it started, and when it last sent. The first is the first
-// tick after this row appeared, so a fresh install never summarizes work that happened before it.
+// tick after this row appeared, so a fresh install never summarizes work that happened before it. Mode
+// is the setting the window was last read under, so turning the summary back on can start a fresh one.
 type digestState struct {
 	WindowStart time.Time `json:"windowStart"`
 	LastSent    time.Time `json:"lastSent"`
+	Mode        string    `json:"mode"`
 }
 
 // Digest sends the summary of finished work (page 11's Summary). Off sends nothing. Drained sends once
@@ -79,7 +81,18 @@ func (d *Digest) Tick(ctx context.Context) error {
 	now := d.now()
 	if state.WindowStart.IsZero() {
 		// The first tick starts the window: work finished before the summary was ever checked is not news.
-		return d.save(ctx, digestState{WindowStart: now, LastSent: now})
+		return d.save(ctx, digestState{WindowStart: now, LastSent: now, Mode: sum.Mode})
+	}
+	if state.Mode != sum.Mode {
+		// Turning the summary back on starts a fresh window, so the first message never reports work from
+		// before it was turned on. Any other change keeps the window: it was never off.
+		if state.Mode == "off" {
+			state.LastSent = now
+		}
+		state.Mode = sum.Mode
+		if err := d.save(ctx, state); err != nil {
+			return err
+		}
 	}
 	done, skipped, failed, err := d.finishedSince(ctx, state.LastSent)
 	if err != nil {
@@ -187,8 +200,8 @@ func (d *Digest) queueEmpty(ctx context.Context) (bool, error) {
 // and the Jobs page's link.
 func summaryMessage(done, skipped, failed int, at time.Time, linkBase *string) Message {
 	msg := Message{
-		Code: "batch.finished",
-		Name: eventName("batch.finished"),
+		Code: "batch.done",
+		Name: eventName("batch.done"),
 		Text: fmt.Sprintf("%d converted, %d skipped, %d failed since the last summary.", done, skipped, failed),
 		At:   at,
 	}
