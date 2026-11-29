@@ -25,6 +25,11 @@ function ConnRow({ c, onChanged }: { c: Integration; onChanged: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [problem, setProblem] = useState<FieldProblem | null>(null);
+  // Editing a field clears its own refusal; the general line stays until the next save.
+  const touchMaps = (next: PathMapping[]) => {
+    setProblem(null);
+    setMaps(next);
+  };
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const dirty = name !== c.name || url !== c.url || apiKey !== "" || JSON.stringify(maps) !== JSON.stringify(c.pathMappings);
 
@@ -70,20 +75,20 @@ function ConnRow({ c, onChanged }: { c: Integration; onChanged: () => void }) {
         <div className="set-ctl"><input id={`c-name-${c.id}`} className="inp" value={name} onChange={(e) => setName(e.target.value)} /></div>
       </div>
       <Row id={`c-url-${c.id}`} label="Address" hint="Where this app reaches it." field="url" problem={problem}>
-        <input id={`c-url-${c.id}`} className="inp" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <input id={`c-url-${c.id}`} className="inp" value={url} onChange={(e) => { setUrl(e.target.value); setProblem(null); }} />
       </Row>
       <Row id={`c-key-${c.id}`} label="API key" hint={c.hasKey ? "A key is saved. Type one to replace it." : "No key saved."} field="apiKey" problem={problem}>
-        <input id={`c-key-${c.id}`} className="inp" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+        <input id={`c-key-${c.id}`} className="inp" type="password" autoComplete="off" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setProblem(null); }} />
       </Row>
       <Row label="Path mappings" hint="Their path on the left, ours on the right." field="pathMappings" problem={problem}>
         {maps.map((m, i) => (
           <div className="row" key={i}>
-            <input aria-label={`Their path ${i + 1}`} placeholder="Their path" className="inp" value={m.theirPath} onChange={(e) => setMaps(maps.map((x, j) => (j === i ? { ...x, theirPath: e.target.value } : x)))} />
-            <input aria-label={`Our path ${i + 1}`} placeholder="Our path" className="inp" value={m.ourPath} onChange={(e) => setMaps(maps.map((x, j) => (j === i ? { ...x, ourPath: e.target.value } : x)))} />
-            <button type="button" className="btn ghost sm" onClick={() => setMaps(maps.filter((_, j) => j !== i))}>Remove</button>
+            <input aria-label={`Their path ${i + 1}`} placeholder="Their path" className="inp" value={m.theirPath} onChange={(e) => touchMaps(maps.map((x, j) => (j === i ? { ...x, theirPath: e.target.value } : x)))} />
+            <input aria-label={`Our path ${i + 1}`} placeholder="Our path" className="inp" value={m.ourPath} onChange={(e) => touchMaps(maps.map((x, j) => (j === i ? { ...x, ourPath: e.target.value } : x)))} />
+            <button type="button" className="btn ghost sm" onClick={() => touchMaps(maps.filter((_, j) => j !== i))}>Remove</button>
           </div>
         ))}
-        <button type="button" className="btn ghost sm" onClick={() => setMaps([...maps, { theirPath: "", ourPath: "" }])}>Add mapping</button>
+        <button type="button" className="btn ghost sm" onClick={() => touchMaps([...maps, { theirPath: "", ourPath: "" }])}>Add mapping</button>
       </Row>
       {err && <p className="bad" role="alert">{err}</p>}
       <div className="row">
@@ -125,15 +130,15 @@ function AddConn({ onAdded }: { onAdded: () => void }) {
     <section className="set-group">
       <div className="set-grouphead"><b>Add a connection</b></div>
       <Row id="c-new-kind" label="Kind" field="kind" problem={problem}>
-        <select id="c-new-kind" className="sel" value={kind} onChange={(e) => setKind(e.target.value as IntegrationKind)}>
+        <select id="c-new-kind" className="sel" value={kind} onChange={(e) => { setKind(e.target.value as IntegrationKind); setProblem(null); }}>
           {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
         </select>
       </Row>
       <Row id="c-new-url" label="Address" field="url" problem={problem}>
-        <input id="c-new-url" className="inp" value={url} onChange={(e) => setUrl(e.target.value)} />
+        <input id="c-new-url" className="inp" value={url} onChange={(e) => { setUrl(e.target.value); setProblem(null); }} />
       </Row>
       <Row id="c-new-key" label="API key" field="apiKey" problem={problem}>
-        <input id="c-new-key" className="inp" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+        <input id="c-new-key" className="inp" type="password" autoComplete="off" value={key} onChange={(e) => { setKey(e.target.value); setProblem(null); }} />
       </Row>
       {err && <p className="bad" role="alert">{err}</p>}
       <div className="row"><button type="button" className="btn primary sm" onClick={add} disabled={busy || url === ""}>Add connection</button></div>
