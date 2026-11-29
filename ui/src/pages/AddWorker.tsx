@@ -28,9 +28,9 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
     navigator.clipboard.writeText(command).then(() => setCopied(true), cantCopy);
   };
 
-  // The wait is one long request that answers when the other machine asks, or 410 when the code ran out. A failure
-  // that is not that (a dropped connection) is waited on again, so the person still gets the request; an expired code
-  // shows the server's sentence and a button for a new code.
+  // The wait is one long request that answers when the other machine asks, or 410 when the code ran out. An expired
+  // code shows the server's sentence and a button for a new code. A server answer that is not an expiry stops the wait
+  // and shows its sentence. Only a dropped connection (unreachable) is waited on again, after 3 s.
   useEffect(() => {
     if (!pairId) return;
     let alive = true;
@@ -42,6 +42,10 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
           if (!alive) return;
           if (e instanceof ApiError && e.code === "pairing_expired") {
             setExpired(e.message);
+            return;
+          }
+          if (!(e instanceof ApiError && e.code === "unreachable")) {
+            setErr(errorText(e));
             return;
           }
           again = setTimeout(wait, 3000);

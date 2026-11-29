@@ -7,9 +7,15 @@ import { readFileSync } from "node:fs";
 
 const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
 
-test("the join-request wait is tried again after a failure that is not an expired code", () => {
+test("the join-request wait is tried again only when the server cannot be reached, after 3 s", () => {
   const page = src("./AddWorker.tsx");
-  assert.match(page, /if \(e instanceof ApiError && e\.code === "pairing_expired"\) \{\s*setExpired\(e\.message\);\s*return;\s*\}\s*again = setTimeout\(wait, 3000\);/);
+  assert.match(page, /if \(!\(e instanceof ApiError && e\.code === "unreachable"\)\) \{\s*setErr\(errorText\(e\)\);\s*return;\s*\}\s*again = setTimeout\(wait, 3000\);/);
+});
+
+test("a server answer on the wait that is not an expiry stops the wait and shows its sentence", () => {
+  const page = src("./AddWorker.tsx");
+  // The order matters: the expiry branch, then the stop for any other server answer, then the retry for unreachable.
+  assert.match(page, /if \(e instanceof ApiError && e\.code === "pairing_expired"\) \{[\s\S]*?\}\s*if \(!\(e instanceof ApiError && e\.code === "unreachable"\)\) \{\s*setErr\(errorText\(e\)\);\s*return;/);
 });
 
 test("an expired code shows the server's sentence and a button that makes a new code", () => {
