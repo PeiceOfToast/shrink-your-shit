@@ -162,15 +162,17 @@ type digestCounts struct {
 	// saved is the bytes those jobs shrank the library by: size before minus size after, summed over the
 	// done jobs that came out smaller, each never below zero (as the Dashboard's Freed counts it).
 	saved int64
-	// waiting are the done jobs whose original is still in the trash, the copies the Dashboard's In the
-	// trash figure is made of.
+	// waiting are the done jobs in this window whose original is still in the trash: the line is one
+	// batch, so a copy a job trashed before the window is not in it. (The Dashboard's In the trash figure
+	// is the all-time one, a different number on purpose.)
 	waiting int
 	failed  int
 }
 
 // finishedSince reads the jobs that ended after since. A cancelled job is left out: the person ended it,
-// so it is not work a summary reports. The trash is read through the safety journal's own list, the one
-// the Dashboard reads, so a copy that has gone missing is not counted as waiting.
+// so it is not work a summary reports. Waiting is this window's done jobs whose original the safety
+// journal still lists in the trash — the journal's own membership, so a copy that has gone missing is
+// not waiting, but only this batch's copies, since the line reports one batch.
 func (d *Digest) finishedSince(ctx context.Context, since time.Time) (digestCounts, error) {
 	var c digestCounts
 	rows, err := d.DB.Read().QueryContext(ctx,
