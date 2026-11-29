@@ -208,10 +208,15 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 	}
 }
 
-// do sends req and decodes a JSON answer. A non-2xx answer becomes an ErrJoinRefused carrying the
-// server's sentence, or a plain error for a status that may pass (a 5xx, a dropped connection).
+// do sends req with the client's own timeout and decodes a JSON answer.
 func (c *Client) do(req *http.Request, v any) error {
-	res, err := c.http().Do(req)
+	return c.doWith(c.http(), req, v)
+}
+
+// doWith sends req with cl and decodes a JSON answer. A non-2xx answer becomes an ErrJoinRefused carrying the
+// server's sentence, or a plain error for a status that may pass (a 5xx, a dropped connection).
+func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
+	res, err := cl.Do(req)
 	if err != nil {
 		return err
 	}
@@ -269,4 +274,16 @@ func (c *Client) http() *http.Client {
 		return c.HTTP
 	}
 	return &http.Client{Timeout: 15 * time.Second}
+}
+
+// httpFor is the client a call that waits past the default timeout uses: the one in hand, with its timeout raised
+// to wait when it is shorter. A call that must outlast the server's own bound uses it (review #1003 re-review).
+func (c *Client) httpFor(wait time.Duration) *http.Client {
+	base := c.http()
+	if base.Timeout <= 0 || base.Timeout >= wait {
+		return base
+	}
+	one := *base
+	one.Timeout = wait
+	return &one
 }

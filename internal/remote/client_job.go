@@ -67,7 +67,9 @@ func (c *Client) Renew(ctx context.Context, job ClaimedJob, events []Event) erro
 }
 
 // Finish reports the attempt's result and the lines that ended with it. ErrLeaseGone means the job is another
-// worker's now; nothing the machine says is written.
+// worker's now; nothing the machine says is written. The call waits longer than every other: the server commits the
+// staged file under its own bound before it records the result, and a worker that hung up first would leave a placed
+// file with the job back in the queue (review #1003 re-review).
 func (c *Client) Finish(ctx context.Context, job ClaimedJob, res Result, events []Event) error {
 	base, err := baseURL(c.Address)
 	if err != nil {
@@ -81,7 +83,7 @@ func (c *Client) Finish(ctx context.Context, job ClaimedJob, res Result, events 
 	if err != nil {
 		return err
 	}
-	return c.do(req, nil)
+	return c.doWith(c.httpFor(finishWait), req, nil)
 }
 
 // call makes one wire request: this machine's token, the version header, and a JSON body when there is one.
@@ -191,7 +193,9 @@ func (c *Client) runOne(ctx context.Context, job ClaimedJob) {
 					return
 				}
 				// Not retried: a finish that reached the server may have committed the file already, and a second
-				// report would place nothing and could undo the job's own record. The lease sweep puts the job back.
+				// report would place nothing and could undo the job's own record. When the server recorded the
+				// result it will not put the job back; only a finish that never reached it leaves the job to the
+				// lease sweep.
 				fmt.Fprintf(c.out(), "work: the result of %s could not be reported (%v)\n", job.Path, err)
 			}
 			return

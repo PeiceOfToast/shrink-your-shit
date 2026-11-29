@@ -271,9 +271,9 @@ func (s *Server) workerRenew(w http.ResponseWriter, r *http.Request) {
 	}{until.UTC().Format(time.RFC3339)})
 }
 
-// commitTimeout bounds a staged file's commit: it moves files under a journal, so it must finish or fail as a whole,
-// and a share that stopped answering must not hold the finish call for ever.
-const commitTimeout = 2 * time.Minute
+// commitTimeout bounds a staged file's commit. The wire's own bound, shared with the worker, whose finish call waits
+// longer than it (review #1003 re-review).
+const commitTimeout = remote.CommitTimeout
 
 // workerFinish is POST /api/worker/v2/finish: the attempt's result, fenced on the lease. A job the sweep took back
 // answers 409 lease_gone and stays waiting for a claim, so a late result is never written over the next run. A
@@ -349,6 +349,12 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// Everything after the fence runs on the server's own context, bounded to the commit's own bound: the worker's
+	// client gives up after a few seconds, and a commit the server has already placed must still be recorded when
+	// the caller has hung up (review #1003 re-review). The bound keeps a share that stopped answering from holding
+	// the finish for ever.
+	tail, cancelTail := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
+	defer cancelTail()
 	s.workerEvents(rs, jobID, attempt, in.Events)
 	res := jobs.Result{
 		Verdict: jobs.Verdict(in.Result.Verdict), Outcome: in.Result.Outcome,
@@ -358,14 +364,12 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	if staged {
 		// The commit moves files under a journal: a dropped connection must not abandon it halfway, so it runs on
-		// its own context to its own end, bounded.
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
-		committed := rs.Commit(cctx, ci)
-		cancel()
+		// the server's own context to its own end, bounded.
+		committed := rs.Commit(tail, ci)
 		jr, end := worker.Settle(committed, false)
 		if end == worker.EndRequeue {
 			// The file waits (its share went): the job goes back without a try, as a local run would leave it.
-			if err := rs.Jobs.Requeue(ctx, jobID, committed.Reason); err != nil {
+			if err := rs.Jobs.Requeue(tail, jobID, committed.Reason); err != nil {
 				internalError(w)
 				return
 			}
@@ -381,7 +385,7 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		}
 		res = jr
 	}
-	err = rs.Jobs.FinishLeased(ctx, jobID, attempt, in.LeaseID, res)
+	err = rs.Jobs.FinishLeased(tail, jobID, attempt, in.LeaseID, res)
 	switch {
 	case errors.Is(err, jobs.ErrLeaseGone):
 		writeLeaseGone(w)
