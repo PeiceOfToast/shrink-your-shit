@@ -179,6 +179,10 @@ type Server struct {
 	beforeRestore func()
 	// keepCountErr, when set, is what the keep count read answers in a test; nil in production.
 	keepCountErr error
+	// commitTimeout and recordWait shorten the bounds a finish's commit and the recording of its result get. Zero
+	// takes the package constants; a test sets them short to run a commit to its own bound.
+	commitTimeout time.Duration
+	recordWait    time.Duration
 }
 
 // New makes a server that answers 503 starting until Ready is called.

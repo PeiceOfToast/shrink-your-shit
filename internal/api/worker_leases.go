@@ -275,6 +275,33 @@ func (s *Server) workerRenew(w http.ResponseWriter, r *http.Request) {
 // longer than it (review #1003 re-review).
 const commitTimeout = remote.CommitTimeout
 
+// recordWait bounds writing a commit's result after the commit returns. It is created then, on its own, so a commit
+// that used its whole bound still gets to record what it did: one bound for both left that result unrecorded and the
+// job running under a lease it had already spent (review rw3b).
+const recordWait = 10 * time.Second
+
+// commitBound is the bound a finish's commit runs under.
+func (s *Server) commitBound() time.Duration {
+	if s.commitTimeout > 0 {
+		return s.commitTimeout
+	}
+	return commitTimeout
+}
+
+// recordBound is the bound the result's own write runs under.
+func (s *Server) recordBound() time.Duration {
+	if s.recordWait > 0 {
+		return s.recordWait
+	}
+	return recordWait
+}
+
+// recordCtx is the context a commit's result is written on: the server's own, for the caller may have hung up, and
+// bounded on its own so the commit's bound does not come out of the write's.
+func (s *Server) recordCtx(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), s.recordBound())
+}
+
 // workerFinish is POST /api/worker/v2/finish: the attempt's result, fenced on the lease. A job the sweep took back
 // answers 409 lease_gone and stays waiting for a claim, so a late result is never written over the next run. A
 // stage-only run's result carries the file it left; the server commits that file here, under its own safety, before
@@ -333,12 +360,13 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The fence is taken here, before anything is written: a lease the sweep has taken back answers 409 and gains
-	// no lines. A commit runs under this lease and may take its whole bound, so the lease is renewed to outlast it:
-	// a lease that ran out mid-commit would let the sweep put the job back while the commit was placing its file,
-	// and the finish would then be refused (lease_gone) after the original had already been replaced.
-	hold := remote.LeaseFor
+	// no lines. A commit runs under this lease and may take its whole bound, and its result is written afterwards on
+	// a bound of its own, so the lease is renewed to outlast both: a lease that ran out mid-commit would let the
+	// sweep put the job back while the commit was placing its file, and the finish would then be refused
+	// (lease_gone) after the original had already been replaced.
+	hold := remote.LeaseFor + s.recordBound()
 	if staged {
-		hold += commitTimeout
+		hold += s.commitBound()
 	}
 	until := rs.now().Add(hold)
 	if err := rs.Jobs.RenewLease(ctx, jobID, attempt, in.LeaseID, until); err != nil {
@@ -349,12 +377,6 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	// Everything after the fence runs on the server's own context, bounded to the commit's own bound: the worker's
-	// client gives up after a few seconds, and a commit the server has already placed must still be recorded when
-	// the caller has hung up (review #1003 re-review). The bound keeps a share that stopped answering from holding
-	// the finish for ever.
-	tail, cancelTail := context.WithTimeout(context.WithoutCancel(ctx), commitTimeout)
-	defer cancelTail()
 	s.workerEvents(rs, jobID, attempt, in.Events)
 	res := jobs.Result{
 		Verdict: jobs.Verdict(in.Result.Verdict), Outcome: in.Result.Outcome,
@@ -364,12 +386,19 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	if staged {
 		// The commit moves files under a journal: a dropped connection must not abandon it halfway, so it runs on
-		// the server's own context to its own end, bounded.
-		committed := rs.Commit(tail, ci)
+		// the server's own context to its own end, on its own bound. The bound keeps a share that stopped answering
+		// from holding the finish for ever.
+		commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(ctx), s.commitBound())
+		committed := rs.Commit(commitCtx, ci)
+		cancelCommit()
 		jr, end := worker.Settle(committed, false)
 		if end == worker.EndRequeue {
-			// The file waits (its share went): the job goes back without a try, as a local run would leave it.
-			if err := rs.Jobs.Requeue(tail, jobID, committed.Reason); err != nil {
+			// The file waits (its share went): the job goes back without a try, as a local run would leave it. The
+			// record has its own bound, created now, so a commit that used its whole one has not spent it.
+			rec, cancelRec := s.recordCtx(ctx)
+			err := rs.Jobs.Requeue(rec, jobID, committed.Reason)
+			cancelRec()
+			if err != nil {
 				internalError(w)
 				return
 			}
@@ -385,7 +414,11 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		}
 		res = jr
 	}
-	err = rs.Jobs.FinishLeased(tail, jobID, attempt, in.LeaseID, res)
+	// The result is written on the server's own context, for the caller may have hung up, and on a bound created
+	// now, so the commit's own bound does not come out of it.
+	rec, cancelRec := s.recordCtx(ctx)
+	defer cancelRec()
+	err = rs.Jobs.FinishLeased(rec, jobID, attempt, in.LeaseID, res)
 	switch {
 	case errors.Is(err, jobs.ErrLeaseGone):
 		writeLeaseGone(w)

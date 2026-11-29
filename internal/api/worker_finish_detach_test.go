@@ -24,10 +24,17 @@ import (
 func TestAFinishOutlastingTheWorkersCallStillEndsDone(t *testing.T) {
 	e, _, a, jobID, libPath, folder, ident := stagedSetup(t)
 	stagedPath := filepath.Join(folder, "out.mkv")
-	release := make(chan struct{})
+	requestDone := make(chan struct{})
 	committed := make(chan struct{})
 	e.commit = func(ctx context.Context, in flow.CommitInput) flow.Result {
-		<-release // the worker's client has gone by the time the commit ends
+		// The server must have seen the client's hang-up before the commit does anything. Without this wait the
+		// commit sometimes ran before the cancel reached the server, so a finish on the caller's own context
+		// passed now and then.
+		select {
+		case <-requestDone:
+		case <-time.After(10 * time.Second):
+			t.Errorf("the worker's hang-up never reached the server")
+		}
 		if err := ctx.Err(); err != nil {
 			t.Errorf("the commit ran on the worker's context, which went with its call: %v", err)
 		}
@@ -37,7 +44,13 @@ func TestAFinishOutlastingTheWorkersCallStillEndsDone(t *testing.T) {
 	}
 	e.ready()
 	c := claimed(t, claimAs(t, e, a.Token))
-	ts := httptest.NewServer(e.srv)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		go func(done <-chan struct{}) {
+			<-done
+			close(requestDone)
+		}(r.Context().Done())
+		e.srv.ServeHTTP(w, r)
+	}))
 	defer ts.Close()
 
 	body := mustJSON(t, remote.FinishCall{
@@ -57,7 +70,6 @@ func TestAFinishOutlastingTheWorkersCallStillEndsDone(t *testing.T) {
 	if _, err := client.Do(req); err == nil {
 		t.Fatal("a finish answered while its commit was still running")
 	}
-	close(release)
 	<-committed
 
 	// The server records the result after its caller has gone.
