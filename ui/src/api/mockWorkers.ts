@@ -204,7 +204,7 @@ export function createPairing(): Promise<Pairing> {
     id: "pair-1",
     code: "4821-067",
     expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
-    command: "syp worker join 10.10.2.201 --code 4821-067",
+    command: "syp worker --join 10.10.2.201:8484 4821-067",
     plainHTTP: true,
   }));
 }
@@ -229,7 +229,9 @@ export function denyJoinRequest(_requestId: string): Promise<void> {
 
 export function removeWorker(id: string): Promise<void> {
   return respond(() => {
+    // The server's sentences for Remove (internal/api/worker_pairing.go).
     const w = find(id);
+    if (w.local) throw new ApiError("local_worker", "This computer can't be removed.");
     if (w.state !== "offline") throw new ApiError("online", "Stop the worker before you remove it.");
     rows = rows.filter((r) => r.id !== id);
   });
