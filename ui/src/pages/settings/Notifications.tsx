@@ -127,6 +127,11 @@ export function Notifications() {
   const save = () => {
     const server = s.data;
     if (!server) return;
+    // The server keeps a target's old name when the new one is blank, and answers saved: refuse it here, say why, and send nothing.
+    if (draft.targets.some((t) => t.name.trim() === "")) {
+      setText("Each target needs a name. Type one, then save.");
+      return;
+    }
     setBusy(true);
     setProblem(null);
     setText(null);

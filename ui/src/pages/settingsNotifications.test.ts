@@ -58,3 +58,8 @@ test("a renamed target keeps its new name when the page reads it again", async (
   assert.equal((await getNotifications()).targets.find((t) => t.id === first.id)?.name, "Hall speaker");
 });
 
+
+// A blank target name is refused on the page: the server would keep the old name and answer saved (QA #987).
+test("a blank target name is refused on the page before anything is sent", () => {
+  assert.match(src("./settings/Notifications.tsx"), /if \(draft\.targets\.some\(\(t\) => t\.name\.trim\(\) === ""\)\) \{\s*\n\s*setText\("Each target needs a name\. Type one, then save\."\);\s*\n\s*return;/);
+});
