@@ -203,6 +203,59 @@ func TestStagedFinishOutsideAStagingFolderIsRefused(t *testing.T) {
 	}
 }
 
+// TestStagedFinishWithANameOutsideTheLibraryIsRefused: the report's name decides where the new file goes, so a name
+// that leaves the library — a traversal, or one carrying a separator — is refused before the commit runs. The
+// original is left in place and nothing is written outside the library (review #1003, M3).
+func TestStagedFinishWithANameOutsideTheLibraryIsRefused(t *testing.T) {
+	for _, name := range []string{"../x.mkv", "a/b.mkv", `a\b.mkv`} {
+		t.Run(name, func(t *testing.T) {
+			e, _, a, jobID, libPath, folder, ident := stagedSetup(t)
+			original := filepath.Join(libPath, "one.mkv")
+			if err := os.WriteFile(original, []byte("original"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			committed := false
+			e.commit = func(context.Context, flow.CommitInput) flow.Result {
+				committed = true
+				return flow.Result{Outcome: flow.OutcomeSmaller, Message: "Saved"}
+			}
+			e.ready()
+			c := claimed(t, claimAs(t, e, a.Token))
+			rec := finishAs(t, e, a.Token, remote.FinishCall{
+				ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+				Result: remote.Result{Verdict: "done", Outcome: "smaller", SizeBefore: 1000, SizeAfter: ident.Size,
+					Staged: &remote.StagedRun{Folder: folder, Path: filepath.Join(folder, "out.mkv"), Name: name,
+						Ident: ident, SizeBefore: 1000, SizeAfter: ident.Size}},
+			})
+			if rec.Code != http.StatusBadRequest || !jsonHas(rec, `"staged"`) {
+				t.Errorf("finish with name %q = %d %s; want 400 naming the staged report", name, rec.Code, rec.Body)
+			}
+			if committed {
+				t.Error("the server committed a name that tries to leave the library")
+			}
+			if got, err := os.ReadFile(original); err != nil || string(got) != "original" {
+				t.Errorf("the original = %q, %v; want it untouched", got, err)
+			}
+			// Nothing outside the library, and no file inside it under the name the report tried to write.
+			for _, p := range []string{
+				filepath.Join(filepath.Dir(libPath), "x.mkv"),
+				filepath.Join(libPath, "x.mkv"),
+				filepath.Join(libPath, "a"),
+			} {
+				if _, err := os.Lstat(p); err == nil {
+					t.Errorf("%q was written; a refused report writes nothing", p)
+				}
+			}
+			state, at, leaseID, tries := jobLease(t, e, jobID)
+			if state != "running" || leaseID != c.Job.LeaseID || tries != 0 || at == nil ||
+				!at.Equal(e.clock.Now().Add(remote.LeaseFor)) {
+				t.Errorf("the job after a refused name = %s, lease %q until %v, %d tries; want it untouched",
+					state, leaseID, at, tries)
+			}
+		})
+	}
+}
+
 // indexOf is the position of s in list, or -1.
 func indexOf(list []string, s string) int {
 	for i, v := range list {
