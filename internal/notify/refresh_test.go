@@ -264,3 +264,11 @@ func TestFromOursWritesWindowsSeparatorsOnTheAppSide(t *testing.T) {
 		t.Errorf("fromOurs = %q, %v; want D:\\tv\\Show\\x.mkv", got, ok)
 	}
 }
+
+// A mapping whose app folder is typed with a trailing backslash joins without a doubled separator.
+func TestFromOursTrimsATrailingSeparatorOnTheAppSide(t *testing.T) {
+	got, ok := fromOurs("/mnt/tv/Show/x.mkv", []PathMapping{{TheirPath: `D:\tv\`, OurPath: "/mnt/tv"}})
+	if !ok || got != `D:\tv\Show\x.mkv` {
+		t.Errorf("fromOurs = %q, %v; want one separator between the folder and the rest", got, ok)
+	}
+}

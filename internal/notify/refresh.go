@@ -296,7 +296,8 @@ func fromOurs(p string, mappings []PathMapping) (string, bool) {
 		pre := norm(m.OurPath)
 		if len(pre) > best {
 			best = len(pre)
-			out = m.TheirPath + withSeparators(m.TheirPath, restOf(np, pre))
+			// A folder typed with a trailing separator (D:\tv\) joins without doubling it.
+			out = strings.TrimRight(m.TheirPath, `/\`) + withSeparators(m.TheirPath, restOf(np, pre))
 		}
 	}
 	return out, best >= 0
