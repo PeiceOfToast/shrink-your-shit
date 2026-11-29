@@ -119,9 +119,12 @@ func run(dataDir, listen string) error {
 	notifyStore := notify.Open(db, access)
 	go (&notify.Deliverer{Store: notifyStore, Bus: bus}).Run(ctx)
 	// The apps are told about a file a job replaced; best effort, beside the job, never in it.
+	// The refresher has its own cancel: shutdown can stop it even when the server failed and ctx is still live.
+	refreshCtx, stopRefresher := context.WithCancel(ctx)
+	defer stopRefresher() // an early return still stops it; cancelling twice is harmless
 	refresherDone := make(chan struct{})
 	go func() {
-		notify.NewRefresher(notifyStore, bus).Run(ctx)
+		notify.NewRefresher(notifyStore, bus).Run(refreshCtx)
 		close(refresherDone)
 	}()
 	flows := flow.Open(db)
@@ -350,7 +353,8 @@ func run(dataDir, listen string) error {
 	// A summary tick that started before the stop finishes now, before the store closes.
 	stopDigest()
 	<-digestDone
-	// The refresher's calls use the store and the apps, so it finishes before the store closes (deferred above).
+	// The refresher's calls use the store and the apps, so it stops and finishes before the store closes (deferred above).
+	stopRefresher()
 	<-refresherDone
 	srv.CloseStreams() // event streams never end on their own
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
