@@ -19,6 +19,17 @@ type Staged struct {
 	id     string
 }
 
+// Adopt is a staged file this process did not make: a paired machine wrote it in a staging folder beside the
+// destination on a shared folder, and the server commits it. Folder and path are this process's own view of the
+// file; its identity is read now, and Place checks it again before the move (L-REM-3).
+func Adopt(folder, path string) (Staged, error) {
+	id, err := fsx.FileID(path)
+	if err != nil {
+		return Staged{}, fmt.Errorf("adopt %s: %w", path, err)
+	}
+	return Staged{Folder: folder, Path: path, id: id}, nil
+}
+
 // Stage makes a private folder next to dst and creates the output file in it, exclusively, mode 0600. Nothing
 // appears at dst until Place. The folder name is unpredictable (MkdirTemp), so another program cannot guess it;
 // jobID goes into it the way StageIn describes.

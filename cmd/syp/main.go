@@ -80,8 +80,8 @@ func main() {
 }
 
 // runWorker is `syp worker --join <address> <code>`: pair this machine with the server that made the
-// code, then say hello every 10 s until Ctrl-C. It does no work yet and keeps its token only in this
-// process; a later PR gives it a job loop and a saved token.
+// code, then say hello every 10 s and run the jobs the server claims to it until Ctrl-C. It keeps its
+// token only in this process, and it stages what it makes: the server commits the staged file.
 func runWorker(args []string) error {
 	address, code, err := remote.ParseJoinArgs(args)
 	if err != nil {
@@ -382,6 +382,12 @@ func run(dataDir, listen string) error {
 				return flow.TryResult{}, fmt.Errorf("make the try folder: %w", err)
 			}
 			return flow.Try(ctx, f, file, engineEnv(pick), scratch)
+		},
+		// A paired machine's staged file is committed here, with the safety and the journal a local run
+		// places with (L-REM-3). The machine checked the file's quality on its side; the server re-reads
+		// its identity and applies the size rule itself, so no worker ever renames an original.
+		Commit: func(ctx context.Context, in flow.CommitInput) flow.Result {
+			return flow.Commit(ctx, in, workerEnv(flows, bus, db, pick))
 		},
 	})
 	// A share that comes back is noticed without the person pressing anything (S3-7 §5): the loop

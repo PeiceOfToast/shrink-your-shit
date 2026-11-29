@@ -456,6 +456,18 @@ func (c *Catalog) DueLibraries(ctx context.Context, now time.Time) ([]Library, e
 }
 
 // Files is a library's catalog rows, by relative path.
+// File reads the row of one file. A claimed remote job asks for the scan's record of its file this way.
+func (c *Catalog) File(ctx context.Context, id int64) (File, error) {
+	f, err := scanFileRow(c.db.Read().QueryRowContext(ctx, fileSelect+` WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return File{}, ErrNotFound
+	}
+	if err != nil {
+		return File{}, fmt.Errorf("read file %d: %w", id, err)
+	}
+	return f, nil
+}
+
 func (c *Catalog) Files(ctx context.Context, libraryID int64) ([]File, error) {
 	rows, err := c.db.Read().QueryContext(ctx, fileSelect+` WHERE library_id = ? ORDER BY rel_path`, libraryID)
 	if err != nil {

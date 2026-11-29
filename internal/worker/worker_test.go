@@ -169,7 +169,7 @@ func TestSettleMapsEveryOutcome(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got, end := settle(c.res, c.stopping)
+			got, end := Settle(c.res, c.stopping)
 			if end != c.end {
 				t.Fatalf("end = %v, want %v", end, c.end)
 			}

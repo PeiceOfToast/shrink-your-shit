@@ -291,7 +291,7 @@ func (w *Worker) execute(ctx context.Context, work Work) {
 
 	stopping := ctx.Err() != nil
 	pausedStop := w.takePauseStop(j.ID)
-	r, end := settle(res, stopping)
+	r, end := Settle(res, stopping)
 	if pausedStop && end == EndCancel {
 		// A Stop now was not the person's cancel: the job goes back to waiting, and the attempt is not a try.
 		end = EndRequeue
