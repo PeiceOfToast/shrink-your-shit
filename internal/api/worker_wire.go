@@ -224,10 +224,9 @@ func (s *Server) workerPathTest(w http.ResponseWriter, r *http.Request) {
 	}{true})
 }
 
-// workerSentence is the worker's own failure sentence, ready for the page: control characters gone,
-// whitespace trimmed, and a length a person can read. A machine that says nothing gets a sentence
-// that still explains it.
-func workerSentence(s string) string {
+// workerText is the worker's own words, ready for the page: control characters gone, whitespace
+// trimmed, and a length a person can read.
+func workerText(s string) string {
 	s = strings.Map(func(c rune) rune {
 		if c < 0x20 || c == 0x7f {
 			return -1
@@ -235,11 +234,17 @@ func workerSentence(s string) string {
 		return c
 	}, s)
 	s = strings.TrimSpace(s)
-	if s == "" {
-		return "The worker couldn't check the folder."
-	}
 	if r := []rune(s); len(r) > 300 {
 		s = string(r[:300])
+	}
+	return s
+}
+
+// workerSentence is the worker's own failure sentence. A machine that says nothing gets a sentence
+// that still explains what it was asked.
+func workerSentence(s string) string {
+	if s = workerText(s); s == "" {
+		return "The worker couldn't check the folder."
 	}
 	return s
 }

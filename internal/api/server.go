@@ -217,6 +217,10 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/worker/v2/join/{id}", s.workerJoinState)
 	s.mux.HandleFunc("POST /api/worker/v2/hello", s.workerHello)
 	s.mux.HandleFunc("POST /api/worker/v2/path-test", s.workerPathTest)
+	// The lease wire: a paired machine claims a job, renews its lease while it runs, and reports the result.
+	s.mux.HandleFunc("POST /api/worker/v2/claim", s.workerClaim)
+	s.mux.HandleFunc("POST /api/worker/v2/renew", s.workerRenew)
+	s.mux.HandleFunc("POST /api/worker/v2/finish", s.workerFinish)
 	// Test the encoders (page 10): a fresh pass over this computer's encoders, reported as probe events.
 	s.mux.HandleFunc("POST /api/v2/workers/{id}/capabilities/test", s.testWorkerCapabilities)
 	// Test one library's folder on a paired machine (page 10): the worker answers on its next hello.

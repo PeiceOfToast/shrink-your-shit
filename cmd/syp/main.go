@@ -387,6 +387,9 @@ func run(dataDir, listen string) error {
 	// A share that comes back is noticed without the person pressing anything (S3-7 §5): the loop
 	// remounts in helper mode, asks the point, and resumes the libraries waiting for it.
 	go srv.ResumeSharesLoop(ctx)
+	// A paired machine's lease that runs out puts its job back to waiting, even when the worker is gone and
+	// nobody is looking at a page (page 10).
+	go srv.RemoteLeasesLoop(ctx)
 	fmt.Fprintln(os.Stderr, "syp serving on", ln.Addr())
 
 	var runErr error
