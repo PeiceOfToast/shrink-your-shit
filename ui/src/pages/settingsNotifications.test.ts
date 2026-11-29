@@ -33,3 +33,8 @@ test("on the real build there is no summary control, the line says it comes late
   assert.match(page, /\{isReal\("settings"\) \? \(\s*\n\s*<p className="muted sm">Summary messages come in a later update\.<\/p>/);
   assert.match(page, /const summaryChanged = !isReal\("settings"\) && JSON\.stringify/);
 });
+
+// A non-field refusal stays visible after the reload, when the form is clean (review2 F2).
+test("a refusal not on a field stays visible when the form is clean after a reload", () => {
+  assert.match(src("./settings/Notifications.tsx"), /\{!d\.dirty && text && <p className="bad sm" role="alert">\{text\}<\/p>\}/);
+});
