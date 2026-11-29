@@ -223,6 +223,46 @@ func TestJobsListShowsASkippedJobsReason(t *testing.T) {
 	}
 }
 
+// A claimed retry starts clean: the last attempt's reason and failed step go with the claim, so the running item
+// shows neither. job_attempts keeps that attempt's own failure; the row is the new attempt's.
+func TestJobsListShowsNoReasonWhileARetryRuns(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.waiting {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{
+		Verdict: jobs.VerdictRetry, Reason: "the encoder stopped", Code: "encoder_failed", FailedStep: "encode",
+	}); err != nil {
+		t.Fatalf("finish the may-pass: %v", err)
+	}
+	f.e.clock.Advance(time.Hour) // past the retry wait
+	j, err = f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.waiting {
+		t.Fatalf("claim the retry: %+v, %v", j, err)
+	}
+	var page struct {
+		Items []struct {
+			State  string
+			Result struct {
+				Reason     *string `json:"reason"`
+				FailedStep *string `json:"failedStep"`
+			} `json:"result"`
+		} `json:"items"`
+	}
+	decodeInto(t, f.get("/api/v2/jobs?state=running"), &page)
+	if len(page.Items) != 1 || page.Items[0].State != "running" {
+		t.Fatalf("running items = %+v; want the claimed retry", page.Items)
+	}
+	if got := page.Items[0].Result.Reason; got != nil {
+		t.Errorf("reason while the retry runs = %q; want none", *got)
+	}
+	if got := page.Items[0].Result.FailedStep; got != nil {
+		t.Errorf("failedStep while the retry runs = %q; want none", *got)
+	}
+}
+
 func TestJobsListFiltersAndRefusesBadInput(t *testing.T) {
 	f := newJobsFixture(t)
 	rec := f.get("/api/v2/jobs?state=done")
