@@ -22,3 +22,12 @@ test("leaving the page stops every folder-test wait, and each library's test has
   assert.match(page, /stops\.current\[libraryId\]\?\.abort\(\);\s*const stop = new AbortController\(\);\s*stops\.current\[libraryId\] = stop;/);
   assert.match(page, /\.then\(\(\) => api\.waitForPathTest\(id, libraryId, stop\.signal\)\)/);
 });
+
+test("editing a library row clears the refusal that belongs to it, on its tick and its path", () => {
+  // Each handler clears the row's refusal right after its own update.
+  const ticked = "setLibForm({ ...libForm, [l.id]: { ...row, ticked: e.target.checked } });";
+  const path = "setLibForm({ ...libForm, [l.id]: { ...row, workerPath: e.target.value } });";
+  const clear = "if (libProblemId === l.id) setLibProblem(null);";
+  assert.ok(page.includes(`${ticked}\n                      ${clear}`), "a tick clears its row's refusal");
+  assert.ok(page.includes(`${path}\n                      // Editing the row answers its refusal: the sentence goes, so the person can save again.\n                      ${clear}`), "a path edit clears its row's refusal");
+});
