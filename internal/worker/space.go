@@ -19,6 +19,11 @@ import (
 // once per library.
 const spaceStatTimeout = 5 * time.Second
 
+// spaceFresh is how old the gate's answer may be before the Jobs list stops using it. A slot that has not asked for
+// work for longer than this is not being held by a short disk, so the words could name a disk that no longer holds
+// anything; the list then says nothing rather than something stale.
+const spaceFresh = 30 * time.Second
+
 // Space is the low-space gate (page 11's processing.lowSpaceGB). Before a claim it reads the free space of the data
 // folder, where staging lives, and of each library's folder. A short data disk starts no job at all. A library whose
 // disk is short takes no job, and its jobs wait, not fail. A read that fails or hangs does not stop work: the health
@@ -36,6 +41,34 @@ type Space struct {
 
 	mu      sync.Mutex
 	waiting map[string]bool
+	// last is the gate's most recent answer for each disk ("data", "lib:<id>"), so a waiting job's row can
+	// say what holds it. Guarded by mu. nil until the first Gate call.
+	last map[string]spaceReading
+}
+
+// spaceReading is the gate's answer for one disk: whether it is short, how much was free, and when it was read.
+type spaceReading struct {
+	low  bool
+	free uint64
+	at   time.Time
+}
+
+// WaitingReason is the sentence the Jobs list shows for a waiting job, or "" when no fresh answer says a disk is
+// short. The data disk is asked first: while it is short, no job starts anywhere.
+func (s *Space) WaitingReason(libraryID int64) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r, ok := s.last["data"]; ok && r.fresh() && r.low {
+		return fsx.WaitReason(fsx.OnDataDisk, r.free)
+	}
+	if r, ok := s.last["lib:"+strconv.FormatInt(libraryID, 10)]; ok && r.fresh() && r.low {
+		return fsx.WaitReason(fsx.OnLibraryDisk, r.free)
+	}
+	return ""
+}
+
+func (r spaceReading) fresh() bool {
+	return time.Since(r.at) <= spaceFresh
 }
 
 // Gate says which libraries may take a job now. libs is nil when no check could be made (no database to read the
@@ -60,7 +93,7 @@ func (s *Space) Gate(ctx context.Context, db *store.DB) (libs []int64, stopAll b
 	if s.DataDir != "" {
 		if free, err := s.stat(rctx, s.DataDir); err == nil {
 			low := fsx.Low(free, limit)
-			s.note(ctx, "data", low, "Waiting for space: "+fsx.WaitSentence(fsx.OnDataDisk, free, limit),
+			s.note(ctx, "data", low, free, "Waiting for space: "+fsx.WaitSentence(fsx.OnDataDisk, free, limit),
 				"Space is back on the data disk: jobs start again.")
 			if low {
 				return []int64{}, true
@@ -101,19 +134,24 @@ func (s *Space) Gate(ctx context.Context, db *store.DB) (libs []int64, stopAll b
 }
 
 func (s *Space) libraryNote(ctx context.Context, key string, name string, low bool, free uint64, limit int) {
-	s.note(ctx, key, low,
+	s.note(ctx, key, low, free,
 		"Waiting for space: library "+name+". "+fsx.WaitSentence(fsx.OnLibraryDisk, free, limit),
 		"Space is back on library "+name+": its jobs start again.")
 }
 
-// note emits the wait line when a disk starts to be short and the back line when it recovers, once each.
-func (s *Space) note(ctx context.Context, key string, low bool, waitMsg, backMsg string) {
+// note keeps the gate's answer for this disk, so the Jobs list can say what a waiting job waits for, and emits the
+// wait line when a disk starts to be short and the back line when it recovers, once each.
+func (s *Space) note(ctx context.Context, key string, low bool, free uint64, waitMsg, backMsg string) {
 	s.mu.Lock()
 	if s.waiting == nil {
 		s.waiting = map[string]bool{}
 	}
+	if s.last == nil {
+		s.last = map[string]spaceReading{}
+	}
 	was := s.waiting[key]
 	s.waiting[key] = low
+	s.last[key] = spaceReading{low: low, free: free, at: time.Now()}
 	s.mu.Unlock()
 	if s.Events == nil {
 		return
