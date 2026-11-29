@@ -219,7 +219,7 @@ export function Dashboard() {
               ) : (
                 <>
                   <span className="v ">{o.avgShrink.pct} %</span>
-                  <span className="d">{paceLabel(o.avgShrink.secPerGB)} / GB</span>
+                  <span className="d">{paceLabel(o.avgShrink.secPerGB)} per GB to convert</span>
                 </>
               )}
             </div>

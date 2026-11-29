@@ -27,3 +27,9 @@ test("Failed 24 h shows its percentage only when there were jobs in the last 24 
 test("Freed keeps its real zero", () => {
   assert.match(page(), /formatGB\(o\.freed\.totalBytes \/ 1e9\)/);
 });
+
+// The time under the % is labelled as the time to convert, so it is not read as part of the shrink figure (qa-final item 7).
+test("the Avg shrink tile says what its time is: per GB to convert", () => {
+  assert.match(page(), /<span className="d">\{paceLabel\(o\.avgShrink\.secPerGB\)\} per GB to convert<\/span>/);
+  assert.doesNotMatch(page(), /paceLabel\(o\.avgShrink\.secPerGB\)\} \/ GB/);
+});
