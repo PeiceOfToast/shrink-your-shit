@@ -4,6 +4,7 @@ package library
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -963,5 +964,81 @@ func TestScanCountsOnlyVideoFiles(t *testing.T) {
 			names = append(names, f.RelPath)
 		}
 		t.Errorf("rows = %v, want only the 2 videos", names)
+	}
+}
+
+// TestAWorkflowSavedDuringAScanReachesTheQueue: Add library starts a scan, and a person can pick the workflow before
+// it ends. Decide reads the catalog, so it says yes; Enqueue must get the library as it is now, not the copy the scan
+// started with, or every file is skipped with "the library has no workflow" (#976's e2e).
+func TestAWorkflowSavedDuringAScanReachesTheQueue(t *testing.T) {
+	st := newScanTest(t)
+	st.write("clip.mp4", "0123456789")
+	workflow := int64(7)
+	saved := false
+	st.onSleep = func() {
+		// The settle wait is mid-scan: the person saves the library's workflow now.
+		if saved {
+			return
+		}
+		saved = true
+		if _, err := st.c.UpdateLibrary(context.Background(), st.lib.ID, Patch{WorkflowID: &workflow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var gotWorkflow *int64
+	st.scanner.Enqueue = func(ctx context.Context, lib Library, f File) error {
+		gotWorkflow = lib.WorkflowID
+		if lib.WorkflowID == nil {
+			return errors.New("the library has no workflow")
+		}
+		return st.queue.enqueue(ctx, lib, f)
+	}
+	if st.lib.WorkflowID != nil {
+		t.Fatalf("the scan's library starts with workflow %v, want none", *st.lib.WorkflowID)
+	}
+	st.run()
+	if !saved {
+		t.Fatal("the scan never waited to settle, so the test saved nothing mid-scan")
+	}
+	if gotWorkflow == nil || *gotWorkflow != workflow {
+		t.Fatalf("Enqueue got workflow %v, want %d (the one saved during the scan)", gotWorkflow, workflow)
+	}
+	wantQueued(t, st.queue.names(), "clip.mp4")
+}
+
+// TestAPathChangeDuringAScanKeepsTheScansRoot: Enqueue takes only the workflow from the catalog. The files a scan found
+// are relative to the folder it walked, so a library path changed during the scan must not move their jobs under the
+// new root (dev-review of 4665fdac).
+func TestAPathChangeDuringAScanKeepsTheScansRoot(t *testing.T) {
+	st := newScanTest(t)
+	st.write("clip.mp4", "0123456789")
+	root := st.lib.Path
+	other := newFolder(t)
+	workflow := int64(7)
+	changed := false
+	st.onSleep = func() {
+		if changed {
+			return
+		}
+		changed = true
+		if _, err := st.c.UpdateLibrary(context.Background(), st.lib.ID, Patch{Path: &other, WorkflowID: &workflow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var gotPath string
+	var gotWorkflow *int64
+	st.scanner.Enqueue = func(ctx context.Context, lib Library, f File) error {
+		gotPath, gotWorkflow = lib.Path, lib.WorkflowID
+		return st.queue.enqueue(ctx, lib, f)
+	}
+	st.run()
+	if !changed {
+		t.Fatal("the scan never waited to settle, so the test changed nothing mid-scan")
+	}
+	if gotPath != root {
+		t.Fatalf("Enqueue got the library at %q, want the root the scan walked %q", gotPath, root)
+	}
+	if gotWorkflow == nil || *gotWorkflow != workflow {
+		t.Fatalf("Enqueue got workflow %v, want %d", gotWorkflow, workflow)
 	}
 }

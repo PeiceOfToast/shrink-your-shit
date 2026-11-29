@@ -59,6 +59,19 @@ func mustAddLibrary(t *testing.T, e *env, cookie *http.Cookie, name, path, watch
 	return decodeLibrary(t, rec)
 }
 
+// TestAddLibraryStartsTheFirstScan: page 09's Add starts the library's first scan, so a new folder is
+// counted straight away instead of waiting for its schedule or for Scan now.
+func TestAddLibraryStartsTheFirstScan(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	clips := t.TempDir()
+	added := mustAddLibrary(t, e, cookie, "Clips", clips, "daily")
+	id, _ := strconv.ParseInt(added.ID, 10, 64)
+	if got := e.nextScan(); got.ID != id || got.Path != clips {
+		t.Fatalf("first scan = %+v, want library %d at %s", got, id, clips)
+	}
+}
+
 // expectLibraryChanged reads the one library.changed a save or a removal put on the stream.
 func expectLibraryChanged(t *testing.T, ch <-chan events.Event, id int64) {
 	t.Helper()
@@ -261,6 +274,10 @@ func TestPatchLibrarySettingTheWorkflowQueuesTheCountedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	libID, _ := strconv.ParseInt(added.ID, 10, 64)
+	if got := e.nextScan(); got.ID != libID {
+		t.Fatalf("the add's first scan = %+v, want library %d", got, libID)
+	}
+	scanned := len(e.scans.scanned())
 	if _, err := e.catalog.SaveFile(ctx, library.File{
 		LibraryID: libID, RelPath: "clip.mkv", Size: info.Size(), MTime: info.ModTime(),
 	}, library.Skipped, "needs_workflow", nil); err != nil {
@@ -281,9 +298,10 @@ func TestPatchLibrarySettingTheWorkflowQueuesTheCountedFiles(t *testing.T) {
 	if asks := e.scans.queueRequests(); len(asks) != 1 || asks[0].ID != libID {
 		t.Fatalf("queue requests = %+v, want one for library %d", asks, libID)
 	}
-	// No rescan: the files came from the catalog, not a walk.
-	if scans := e.scans.scanned(); len(scans) != 0 {
-		t.Fatalf("scan started %v; setting a workflow is not a scan", scans)
+	// No rescan: the files came from the catalog, not a walk. (The add's own first scan is the
+	// one counted above.)
+	if scans := e.scans.scanned(); len(scans) != scanned {
+		t.Fatalf("the save started a scan: %v", scans)
 	}
 
 	list, err := e.queue.List(ctx, jobs.ListFilter{})
