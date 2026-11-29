@@ -47,6 +47,10 @@ function TargetCard({
         <span className="sp" />
         <Switch label={`On: ${t.name}`} on={t.enabled} onChange={(enabled) => onChange({ ...t, enabled })} />
       </div>
+      <div className="set-row">
+        <div className="set-lab"><label htmlFor={`n-name-${t.id}`}>Name</label><div className="hint">Shown on the page and in messages, so two targets can be told apart.</div></div>
+        <div className="set-ctl"><input id={`n-name-${t.id}`} className="inp" value={t.name} onChange={(e) => onChange({ ...t, name: e.target.value })} /></div>
+      </div>
       <div className="set-row full">
         <div className="set-lab"><label>Send these</label><div className="hint">Which events go to this target.</div></div>
         <div className="ticks">
@@ -123,6 +127,11 @@ export function Notifications() {
   const save = () => {
     const server = s.data;
     if (!server) return;
+    // The server keeps a target's old name when the new one is blank, and answers saved: refuse it here, say why, and send nothing.
+    if (draft.targets.some((t) => t.name.trim() === "")) {
+      setText("Each target needs a name. Type one, then save.");
+      return;
+    }
     setBusy(true);
     setProblem(null);
     setText(null);
