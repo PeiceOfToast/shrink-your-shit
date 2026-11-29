@@ -277,6 +277,87 @@ func TestDigestRunStopsWhenCancelled(t *testing.T) {
 	}
 }
 
+// TestDigestReadsTheTrashOnlyWhenSending: the trash is listed on the tick that sends a summary, and on
+// no other. Listing sample-hashes every original in it, so a tick that sends nothing (off, a daily
+// window before its time, a drained one while the queue is busy) must not pay for it.
+func TestDigestReadsTheTrashOnlyWhenSending(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name string
+		sum  Summary
+		busy bool
+	}{
+		{"off", Summary{Mode: "off", At: "09:00"}, false},
+		{"daily before its time", Summary{Mode: "daily", At: "10:00"}, false},
+		{"drained while the queue is busy", Summary{Mode: "drained", At: "09:00"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s, db := newStore(t)
+			target := &fakeTarget{}
+			srv := httptest.NewServer(target)
+			defer srv.Close()
+			create(t, s, NewTarget{Kind: KindWebhook, URL: srv.URL + "/hook/tok3n", Events: []string{"batch.done"}})
+			if _, _, err := s.SaveSettings(ctx, &c.sum, nil, false); err != nil {
+				t.Fatalf("save the summary setting: %v", err)
+			}
+			clock := testNow
+			reads := 0
+			d := &Digest{Store: s, DB: db,
+				Sender: &Sender{Client: srv.Client(), Waits: []time.Duration{0, 0}},
+				Now:    func() time.Time { return clock },
+				Trash:  func(context.Context) ([]safety.TrashEntry, error) { reads++; return nil, nil }}
+			if err := d.Tick(ctx); err != nil {
+				t.Fatalf("first tick: %v", err)
+			}
+			addFinishedJob(t, db, jobs.Done, clock.Add(time.Minute))
+			var open int64
+			if c.busy {
+				open = addOpenJob(t, db)
+			}
+			for i := 0; i < 3; i++ {
+				clock = clock.Add(time.Minute)
+				if err := d.Tick(ctx); err != nil {
+					t.Fatalf("tick %d: %v", i, err)
+				}
+			}
+			if reads != 0 {
+				t.Fatalf("a tick that sent no summary listed the trash %d times, want none", reads)
+			}
+			// Make the summary due: for off, turn it on (which starts a fresh window, so one job more
+			// finished after that); for daily, reach its time; for drained, let the queue drain.
+			switch c.sum.Mode {
+			case "off":
+				if _, _, err := s.SaveSettings(ctx, &Summary{Mode: "drained", At: "09:00"}, nil, false); err != nil {
+					t.Fatalf("turn the summary on: %v", err)
+				}
+				if err := d.Tick(ctx); err != nil {
+					t.Fatalf("the tick that starts the fresh window: %v", err)
+				}
+				addFinishedJob(t, db, jobs.Done, clock.Add(30*time.Second))
+			case "daily":
+				clock = time.Date(clock.Year(), clock.Month(), clock.Day(), 10, 0, 0, 0, clock.Location())
+			case "drained":
+				if err := db.Tx(ctx, func(tx *sql.Tx) error {
+					_, err := tx.Exec(`UPDATE jobs SET state = 'cancelled' WHERE id = ?`, open)
+					return err
+				}); err != nil {
+					t.Fatalf("drain the queue: %v", err)
+				}
+			}
+			clock = clock.Add(time.Minute)
+			if err := d.Tick(ctx); err != nil {
+				t.Fatalf("the tick that sends: %v", err)
+			}
+			if got := target.requests(); len(got) != 1 {
+				t.Fatalf("%d messages, want exactly one summary (the trash was read %d times)", len(got), reads)
+			}
+			if reads != 1 {
+				t.Errorf("the sending tick listed the trash %d times, want once", reads)
+			}
+		})
+	}
+}
+
 // addFinishedJob puts one job that ended at finished into the database, which is all the summary reads.
 func addFinishedJob(t *testing.T, db *store.DB, state jobs.State, finished time.Time) {
 	t.Helper()
@@ -300,6 +381,24 @@ func addEndedJob(t *testing.T, db *store.DB, state jobs.State, outcome string, b
 		return err
 	}); err != nil {
 		t.Fatalf("insert a finished job: %v", err)
+	}
+	return id
+}
+
+// addOpenJob puts one job waiting in the queue and answers its id: the queue is busy until it ends.
+func addOpenJob(t *testing.T, db *store.DB) int64 {
+	t.Helper()
+	var id int64
+	if err := db.Tx(context.Background(), func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO jobs (file_id, library_id, path, state, queued_at)
+			VALUES (2, 1, '/videos/y.mkv', 'waiting', ?)`, testNow.UnixMilli())
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	}); err != nil {
+		t.Fatalf("insert a waiting job: %v", err)
 	}
 	return id
 }

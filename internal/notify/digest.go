@@ -49,6 +49,10 @@ type Digest struct {
 	// Stderr receives one line per failed check or send. A line names the event and the target's id,
 	// never the address.
 	Stderr io.Writer
+	// Trash lists the originals the safety journal still holds in the trash. nil means a fresh journal
+	// over DB. Only a tick that sends a summary reads it: listing sample-hashes every original it holds,
+	// so a daily or weekly window counts that cost once, not on every tick. A test counts the calls.
+	Trash func(ctx context.Context) ([]safety.TrashEntry, error)
 }
 
 // Run ticks until ctx is done. A check that fails says so, and the next tick tries again.
@@ -95,7 +99,7 @@ func (d *Digest) Tick(ctx context.Context) error {
 			return err
 		}
 	}
-	c, err := d.finishedSince(ctx, state.LastSent)
+	converted, failed, err := d.finishedCount(ctx, state.LastSent)
 	if err != nil {
 		return err
 	}
@@ -105,19 +109,27 @@ func (d *Digest) Tick(ctx context.Context) error {
 	}
 	// The batch is what the summary can report: converted and failed. A skipped job is not in the line, so a
 	// window with only skips has nothing to say and moves on like an empty one.
-	finished := c.converted + c.failed
+	finished := converted + failed
 	if !summaryDue(sum, now, state.LastSent, empty, finished) {
 		return nil
 	}
 	// The window moves on whether or not there is something to say, and before the send: an empty day
 	// sends no message, a target that did not answer is not asked again every tick, and the next summary
 	// counts from now.
+	if finished == 0 {
+		state.LastSent = now
+		return d.save(ctx, state)
+	}
+	// The line's sizes and its trash list are read here, only on the tick that sends: listing the trash
+	// sample-hashes every original it holds, so a tick that sends nothing never pays for it. A read that
+	// fails leaves the window where it was, and the next tick tries again.
+	c, err := d.batchOf(ctx, state.LastSent)
+	if err != nil {
+		return err
+	}
 	state.LastSent = now
 	if err := d.save(ctx, state); err != nil {
 		return err
-	}
-	if finished == 0 {
-		return nil
 	}
 	d.send(ctx, summaryMessage(c, now, linkBase))
 	return nil
@@ -155,7 +167,8 @@ func atOn(now time.Time, at string) time.Time {
 }
 
 // digestCounts is the batch a summary reports: the jobs that ended since the last summary, and what
-// they meant for the library's size and its trash.
+// they meant for the library's size and its trash. saved and waiting are read by batchOf, only on the
+// tick that sends; the due check uses finishedCount's numbers alone.
 type digestCounts struct {
 	// converted are the done jobs, as the Dashboard's Converted number counts them.
 	converted int
@@ -169,11 +182,41 @@ type digestCounts struct {
 	failed  int
 }
 
-// finishedSince reads the jobs that ended after since. A cancelled job is left out: the person ended it,
-// so it is not work a summary reports. Waiting is this window's done jobs whose original the safety
-// journal still lists in the trash — the journal's own membership, so a copy that has gone missing is
-// not waiting, but only this batch's copies, since the line reports one batch.
-func (d *Digest) finishedSince(ctx context.Context, since time.Time) (digestCounts, error) {
+// finishedCount counts the done and failed jobs that ended after since. It is all summaryDue needs, and
+// it is cheap, so Tick asks it on every tick: a cancelled job is left out (the person ended it, so it is
+// not work a summary reports), and no size or trash is read.
+func (d *Digest) finishedCount(ctx context.Context, since time.Time) (converted, failed int, err error) {
+	rows, err := d.DB.Read().QueryContext(ctx,
+		`SELECT state, COUNT(*) FROM jobs WHERE finished_at > ? AND state IN (?, ?) GROUP BY state`,
+		since.UnixMilli(), string(jobs.Done), string(jobs.Failed))
+	if err != nil {
+		return 0, 0, fmt.Errorf("count the finished jobs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var state string
+		var n int
+		if err := rows.Scan(&state, &n); err != nil {
+			return 0, 0, fmt.Errorf("count the finished jobs: %w", err)
+		}
+		switch jobs.State(state) {
+		case jobs.Done:
+			converted = n
+		case jobs.Failed:
+			failed = n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, fmt.Errorf("count the finished jobs: %w", err)
+	}
+	return converted, failed, nil
+}
+
+// batchOf reads the line a summary is about to send: the jobs that ended after since, their sizes, and
+// this batch's originals the safety journal still lists in the trash. Waiting is the journal's own
+// membership, so a copy that has gone missing is not waiting, but only this window's copies, since the
+// line reports one batch.
+func (d *Digest) batchOf(ctx context.Context, since time.Time) (digestCounts, error) {
 	var c digestCounts
 	rows, err := d.DB.Read().QueryContext(ctx,
 		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after FROM jobs
@@ -210,7 +253,7 @@ func (d *Digest) finishedSince(ctx context.Context, since time.Time) (digestCoun
 	if len(done) == 0 {
 		return c, nil
 	}
-	entries, err := safety.NewJournal(d.DB).Trash(ctx)
+	entries, err := d.trash(ctx)
 	if err != nil {
 		return c, fmt.Errorf("read the trash: %w", err)
 	}
@@ -222,6 +265,14 @@ func (d *Digest) finishedSince(ctx context.Context, since time.Time) (digestCoun
 		}
 	}
 	return c, nil
+}
+
+// trash lists what the safety journal still holds in the trash: the Dashboard's own list, or a test's.
+func (d *Digest) trash(ctx context.Context) ([]safety.TrashEntry, error) {
+	if d.Trash != nil {
+		return d.Trash(ctx)
+	}
+	return safety.NewJournal(d.DB).Trash(ctx)
 }
 
 // queueEmpty says whether nothing is waiting, retrying or running. The drained summary speaks once the
