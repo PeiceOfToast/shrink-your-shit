@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { navigate } from "../router.tsx";
-import { api, type JoinRequest, type Worker } from "../api/index.ts";
+import { api, ApiError, type JoinRequest, type Worker } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { useKeys } from "../ui/useKeys.ts";
 import { clock } from "../format/time.ts";
@@ -14,6 +14,7 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
   const [joined, setJoined] = useState<Worker | null>(null);
   const [denied, setDenied] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [expired, setExpired] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const pairId = pair.data?.id;
@@ -27,17 +28,38 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
     navigator.clipboard.writeText(command).then(() => setCopied(true), cantCopy);
   };
 
+  // The wait is one long request that answers when the other machine asks, or 410 when the code ran out. A failure
+  // that is not that (a dropped connection) is waited on again, so the person still gets the request; an expired code
+  // shows the server's sentence and a button for a new code.
   useEffect(() => {
     if (!pairId) return;
     let alive = true;
-    api.waitForJoinRequest(pairId).then(
-      (r) => alive && setRequest(r),
-      (e: unknown) => alive && setErr(errorText(e)),
-    );
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+      api.waitForJoinRequest(pairId).then(
+        (r) => alive && setRequest(r),
+        (e: unknown) => {
+          if (!alive) return;
+          if (e instanceof ApiError && e.code === "pairing_expired") {
+            setExpired(e.message);
+            return;
+          }
+          again = setTimeout(wait, 3000);
+        },
+      );
+    };
+    wait();
     return () => {
       alive = false;
+      clearTimeout(again);
     };
   }, [pairId]);
+
+  const newCode = () => {
+    setExpired(null);
+    setRequest(null);
+    pair.reload();
+  };
 
   const decide = (allow: boolean) => {
     if (!request) return;
@@ -72,6 +94,9 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
             <p className="bad">Can't create the command. <button type="button" className="btn ghost sm" onClick={pair.reload}>Try now</button></p>
           ))}
           {pair.loading && !pair.data && <span className="skel" style={{ height: 80 }} />}
+          {expired && (
+            <p className="bad">{expired} <button type="button" className="btn sm" onClick={newCode}>Make a new code</button></p>
+          )}
           {pair.data && (
             <>
               <p>Run this on the other machine:</p>
