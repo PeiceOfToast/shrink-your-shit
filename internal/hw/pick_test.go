@@ -171,8 +171,8 @@ func TestPickScaleRequiredOnlyWhereTheCardScales(t *testing.T) {
 // "Conversion failed!" is "this card has no AV1 encoder".
 func TestPickNoCardUsesTheProbeReason(t *testing.T) {
 	inv := Inventory{Verdicts: []Verdict{
-		{Candidate: Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Available: true},
-		{Candidate: Candidate{Encoder: "av1_qsv", Family: encode.FamilyQSV, Codec: "av1"},
+		{Candidate: Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc", Device: "/dev/dri/renderD128"}, Available: true},
+		{Candidate: Candidate{Encoder: "av1_qsv", Family: encode.FamilyQSV, Codec: "av1", Device: "/dev/dri/renderD128"},
 			Reason: "this card has no AV1 encoder"},
 	}}
 	got := Pick(inv, []DeviceRecord{device(encode.FamilyQSV, "hevc", nil)}, Need{Codec: encode.CodecAV1})
