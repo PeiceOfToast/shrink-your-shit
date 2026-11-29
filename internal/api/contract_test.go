@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,9 @@ func TestScrubDirEscapedPath(t *testing.T) {
 	}
 }
 
+// backupSize matches a backup's byte count in a marshalled body.
+var backupSize = regexp.MustCompile(`"sizeBytes":[0-9]+`)
+
 // writeGolden writes internal/api/testdata/contract/<slug>.json from a real response. The UI's `npm run contract`
 // checks each golden's body against the exported type named here, so a golden that drifts from types.ts fails CI.
 // Each normalize string is replaced with $DIR in the body, so a temp folder does not rewrite the golden on every run.
@@ -71,6 +75,11 @@ func writeGolden(t *testing.T, slug, typeName, method, path string, rec *httptes
 		}
 		// Only the body is normalized: the request path is the same on every run.
 		body = scrubDir(raw, normalize...)
+		// A backup's size is the database file's, which depends on what the package's earlier tests left in the
+		// page cache and WAL, so it would rewrite these goldens on most runs. Its type is what the UI checks.
+		if strings.HasPrefix(slug, "backup-") {
+			body = backupSize.ReplaceAll(body, []byte(`"sizeBytes":0`))
+		}
 	} else {
 		body = json.RawMessage("null")
 	}
