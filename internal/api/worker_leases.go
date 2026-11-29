@@ -331,8 +331,14 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// The fence is taken here, before anything is written: a lease the sweep has taken back answers 409 and gains
-	// no lines, and the commit below runs under the renewed lease.
-	until := rs.now().Add(remote.LeaseFor)
+	// no lines. A commit runs under this lease and may take its whole bound, so the lease is renewed to outlast it:
+	// a lease that ran out mid-commit would let the sweep put the job back while the commit was placing its file,
+	// and the finish would then be refused (lease_gone) after the original had already been replaced.
+	hold := remote.LeaseFor
+	if staged {
+		hold += commitTimeout
+	}
+	until := rs.now().Add(hold)
 	if err := rs.Jobs.RenewLease(ctx, jobID, attempt, in.LeaseID, until); err != nil {
 		if errors.Is(err, jobs.ErrLeaseGone) {
 			writeLeaseGone(w)
