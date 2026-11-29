@@ -249,7 +249,7 @@ export function testWorkerPath(id: string, libraryId: string): Promise<{ state: 
   });
 }
 
-export function waitForPathTest(id: string, libraryId: string): Promise<WorkerLibrary["test"]> {
+export function waitForPathTest(id: string, libraryId: string, _signal?: AbortSignal): Promise<WorkerLibrary["test"]> {
   return new Promise((resolve) => {
     setTimeout(() => {
       const l = find(id).libraries.find((x) => x.libraryId === libraryId);
