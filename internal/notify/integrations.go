@@ -156,6 +156,25 @@ func (s *Store) ListIntegrations(ctx context.Context) ([]Integration, error) {
 	return out, rows.Err()
 }
 
+// enabledIntegrations is every instance that is switched on, with its key, for the refresher.
+func (s *Store) enabledIntegrations(ctx context.Context) ([]integrationRow, error) {
+	rows, err := s.db.Read().QueryContext(ctx, `SELECT id, kind, name, url, key_sealed, mappings, enabled, last_ok,
+		last_message, last_at, failing_since FROM integrations WHERE enabled = 1 ORDER BY created, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []integrationRow
+	for rows.Next() {
+		r, err := s.scanIntegration(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // GetIntegration is one instance by id, or ErrIntegrationNotFound.
 func (s *Store) GetIntegration(ctx context.Context, id string) (Integration, error) {
 	r, err := s.integrationRowOf(ctx, id)

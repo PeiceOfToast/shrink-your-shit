@@ -243,7 +243,7 @@ func failure(label, keyword string, status int, err error, base string) (string,
 		return "Could not reach " + host + ".", true
 	}
 	switch {
-	case status == http.StatusOK:
+	case status >= 200 && status < 300:
 		return "", false
 	case status == http.StatusUnauthorized:
 		return label + " answered 401: the " + keyword + " is wrong.", true

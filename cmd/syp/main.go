@@ -118,6 +118,8 @@ func run(dataDir, listen string) error {
 	// bus, so a target that does not answer never holds a job.
 	notifyStore := notify.Open(db, access)
 	go (&notify.Deliverer{Store: notifyStore, Bus: bus}).Run(ctx)
+	// The apps are told about a file a job replaced; best effort, beside the job, never in it.
+	go notify.NewRefresher(notifyStore, bus).Run(ctx)
 	flows := flow.Open(db)
 	// A replace that a crash left unsettled is settled from the files' identity before any job runs (L-SAFE-9).
 	journal := safety.NewJournal(db)
