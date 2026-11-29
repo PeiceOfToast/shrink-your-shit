@@ -25,7 +25,7 @@ test("when the events call fails the page shows its own error and retry, not the
 });
 
 test("the Settings comment says only Connections is not available yet", () => {
-  assert.match(src("./settings/SettingsPage.tsx"), /Connections has no route yet, so it says so; Notifications has its API\./);
+  assert.match(src("./settings/SettingsPage.tsx"), /Connections and Notifications have their API, so they show their pages\./);
 });
 
 // The real build has no summary control: the line says it comes later, and Save sends no summary (the server has no sender).

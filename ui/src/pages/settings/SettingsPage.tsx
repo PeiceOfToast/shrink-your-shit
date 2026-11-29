@@ -11,7 +11,6 @@ import { Appearance } from "./Appearance.tsx";
 import { General } from "./General.tsx";
 import { Trash } from "./Trash.tsx";
 import { Health } from "./Health.tsx";
-import { NotYet } from "./NotYet.tsx";
 import { Shares } from "./Shares.tsx";
 import { Notifications } from "./Notifications.tsx";
 import { Processing } from "./Processing.tsx";
@@ -35,9 +34,9 @@ function Body({ section, onDoctor }: { section: SettingsSection; onDoctor: (d: D
     case "appearance": return <Appearance />;
     case "processing": return <Processing />;
     case "trash": return <Trash />;
-    // The settings group is real on the real build. Connections has no route yet, so it says so; Notifications has its API.
+    // The settings group is real on the real build: Connections and Notifications have their API, so they show their pages.
     // ?api=mock keeps the sample pages.
-    case "connections": return isReal("settings") ? <NotYet title="Connections" /> : <><SampleBanner /><Connections /></>;
+    case "connections": return isReal("settings") ? <Connections /> : <><SampleBanner /><Connections /></>;
     case "shares": return <><SampleBanner group="libraries" /><Shares /></>;
     case "notifications": return isReal("settings") ? <Notifications /> : <><SampleBanner /><Notifications /></>;
     case "backup": return <Backup />;

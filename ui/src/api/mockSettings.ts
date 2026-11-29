@@ -169,10 +169,10 @@ const URL_RE = /^https?:\/\/[^\s/]+/;
 
 function checkIntegration(input: { kind?: string; url?: string; apiKey?: string; pathMappings?: { theirPath: string; ourPath: string }[] }, needKey: boolean) {
   if (input.kind !== undefined && !KINDS.includes(input.kind)) throw new ApiError("invalid_kind", "Pick Sonarr, Radarr, Plex or Jellyfin.", "kind");
-  if (input.url !== undefined && !URL_RE.test(input.url)) throw new ApiError("invalid_url", "Start the address with http:// or https://.", "url");
-  if (needKey && !input.apiKey) throw new ApiError("missing_key", "Paste the API key from that app.", "apiKey");
+  if (input.url !== undefined && !URL_RE.test(input.url)) throw new ApiError("invalid_url", "Use an address that starts with http:// or https:// and names a host.", "url");
+  if (needKey && !input.apiKey) throw new ApiError("missing_key", "Enter the app's key.", "apiKey");
   for (const m of input.pathMappings ?? []) {
-    if (!m.theirPath.trim() || !m.ourPath.trim()) throw new ApiError("invalid_mapping", "Fill in both paths for each mapping.", "pathMappings");
+    if (!m.theirPath.trim() || !m.ourPath.trim()) throw new ApiError("invalid_mapping", "Each mapping needs an absolute folder on both sides.", "pathMappings");
   }
 }
 
@@ -229,7 +229,7 @@ export function testIntegration(input: { id?: string; kind?: string; url?: strin
   return respond(() => {
     const cur = input.id ? integrations.find((i) => i.id === input.id) : undefined;
     const url = input.url ?? cur?.url ?? "";
-    if (!URL_RE.test(url)) throw new ApiError("invalid_url", "Start the address with http:// or https://.", "url");
+    if (!URL_RE.test(url)) throw new ApiError("invalid_url", "Use an address that starts with http:// or https:// and names a host.", "url");
     if (url.includes("down")) {
       return { ok: false, message: "Didn't answer. Check the address, and that the app is running.", version: null, folders: [] };
     }
@@ -304,7 +304,7 @@ export function getNotifyEvents(): Promise<NotifyEvent[]> {
 export function createTarget(input: { name?: string; kind: "webhook" | "discord"; url: string; enabled?: boolean; events?: string[] }): Promise<NotifyTarget> {
   return respond(() => {
     if (input.kind !== "webhook" && input.kind !== "discord") throw new ApiError("invalid_kind", "Pick a webhook or Discord.", "kind");
-    if (!URL_RE.test(input.url)) throw new ApiError("invalid_url", "Start the address with http:// or https://.", "url");
+    if (!URL_RE.test(input.url)) throw new ApiError("invalid_url", "Use an address that starts with http:// or https:// and names a host.", "url");
     checkEvents(input.events);
     const t: NotifyTarget = {
       id: `t-${notifications.targets.length + 1}-${Date.now().toString(36)}`,
@@ -346,7 +346,7 @@ export function testTarget(input: { id?: string; kind?: string; url?: string }):
     if (saved) {
       return saved.failingSince ? { ok: false, message: "Didn't answer. Check the address." } : { ok: true, message: "Message delivered." };
     }
-    if (input.url !== undefined && !URL_RE.test(input.url)) throw new ApiError("invalid_url", "Start the address with http:// or https://.", "url");
+    if (input.url !== undefined && !URL_RE.test(input.url)) throw new ApiError("invalid_url", "Use an address that starts with http:// or https:// and names a host.", "url");
     return input.url?.includes("down") ? { ok: false, message: "Didn't answer. Check the address." } : { ok: true, message: "Message delivered." };
   });
 }
