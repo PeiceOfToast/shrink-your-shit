@@ -144,8 +144,11 @@ func run(dataDir, listen string) error {
 		_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
 			Source: "safety", Code: "sweep.try_left", Message: message})
 	})
+	// The low-space gate (page 11): the worker reads it before every claim, and the Jobs list reads the same
+	// instance to say why a waiting job has not started.
+	space := &worker.Space{Free: fsx.FreeBytes, DataDir: dataDir, WorkerID: workers.LocalID, Events: bus}
 	q := jobs.New(jobs.Options{DB: db, Bus: bus})
-	srv.Jobs(q, library.NewCatalog(db), flows, bus)
+	srv.Jobs(q, library.NewCatalog(db), flows, bus, space)
 	if err := q.Recover(ctx, sweepLeftovers(bus)); err != nil {
 		httpSrv.Close()
 		bus.Close(context.Background())
@@ -209,10 +212,8 @@ func run(dataDir, listen string) error {
 		Slots: local.Slots, WorkerID: local.ID, DataDir: dataDir, Bus: bus, DB: db,
 		MayClaim:   mayClaim(workerStore),
 		SharePause: catalog,
-		Source: worker.Builtin{Queue: q, DB: db, Flows: flows, Space: &worker.Space{
-			Free: fsx.FreeBytes, DataDir: dataDir, WorkerID: local.ID, Events: bus,
-		}},
-		Run: flow.Run, Env: env,
+		Source:     worker.Builtin{Queue: q, DB: db, Flows: flows, Space: space},
+		Run:        flow.Run, Env: env,
 	})
 	wctx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})

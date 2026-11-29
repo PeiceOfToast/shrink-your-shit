@@ -75,7 +75,7 @@ func TestOverviewEmptyInstall(t *testing.T) {
 func wireJobs(t *testing.T, e *env) {
 	t.Helper()
 	q := jobs.New(jobs.Options{DB: e.db, Bus: e.bus, Clock: e.clock.Now})
-	e.srv.Jobs(q, library.NewCatalog(e.db), flow.Open(e.db), e.bus)
+	e.srv.Jobs(q, library.NewCatalog(e.db), flow.Open(e.db), e.bus, nil)
 }
 
 // Seeded jobs: all-time and today's savings, the 24-hour counts, the failed percent, and a running job.
