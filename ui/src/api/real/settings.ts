@@ -3,8 +3,17 @@
 // read_only, each with its field.
 import type * as mock from "../mock.ts";
 import { request, requestBlob, requestForm, type Out } from "../http.ts";
-import type { BackupItem, BackupList, BackupPreview, BackupRestored, Doctor, Notifications, NotifyEvent, NotifyTarget, NotifyTest, Worker } from "../types.ts";
+import type { BackupItem, BackupList, BackupPreview, BackupRestored, Doctor, Integration, IntegrationTest, Notifications, NotifyEvent, NotifyTarget, NotifyTest, Worker } from "../types.ts";
 import { testFinished, waitUntil } from "../../pages/encoderTest.ts";
+
+// Connections (page 11, #986): the integrations list, add, edit, remove, and the test of one. The server's refusals
+// (invalid_url, invalid_kind, missing_key, ...) reach the page as written.
+export const getIntegrations: typeof mock.getIntegrations = () => request<Integration[]>("GET", "/integrations");
+export const createIntegration: typeof mock.createIntegration = (input) => request<Integration>("POST", "/integrations", input);
+export const patchIntegration: typeof mock.patchIntegration = (id, patch) =>
+  request<Integration>("PATCH", `/integrations/${encodeURIComponent(id)}`, patch);
+export const deleteIntegration: typeof mock.deleteIntegration = (id) => request<void>("DELETE", `/integrations/${encodeURIComponent(id)}`);
+export const testIntegration: typeof mock.testIntegration = (input) => request<IntegrationTest>("POST", "/integrations/test", input);
 
 // Notifications (page 11, #971): the document (the summary and the link base), its patch, the events a target can send, and a
 // target's create, patch, delete and test. The server's refusals (invalid_url, invalid_request) reach the page as written.
