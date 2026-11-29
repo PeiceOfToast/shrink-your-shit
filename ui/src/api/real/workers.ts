@@ -31,8 +31,41 @@ export const allowJoinRequest: typeof mock.allowJoinRequest = (requestId) =>
   request<Out<typeof mock.allowJoinRequest>>("POST", `/workers/join-requests/${encodeURIComponent(requestId)}/allow`);
 export const denyJoinRequest: typeof mock.denyJoinRequest = (requestId) =>
   request<void>("POST", `/workers/join-requests/${encodeURIComponent(requestId)}/deny`);
-export const testWorkerPath: typeof mock.testWorkerPath = () => notYet("Testing a worker's folder isn't connected yet.");
-export const waitForPathTest: typeof mock.waitForPathTest = () => notYet("Testing a worker's folder isn't connected yet.");
+// The folder test: the POST starts it (the worker is asked on its next hello); the wait reads the worker until that
+// library's test leaves pending. A server answer other than a dropped connection stops the wait and is returned as the
+// error; an unreachable server is tried again after 2 s. The signal stops the wait (the page does this on unmount).
+export const testWorkerPath: typeof mock.testWorkerPath = (id, libraryId) =>
+  request<Out<typeof mock.testWorkerPath>>("POST", `/workers/${encodeURIComponent(id)}/paths/test`, { libraryId });
+export const waitForPathTest: typeof mock.waitForPathTest = (id, libraryId, signal) =>
+  new Promise((resolve, reject) => {
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const stop = () => {
+      clearTimeout(again);
+      reject(new DOMException("The wait was stopped.", "AbortError"));
+    };
+    if (signal?.aborted) return stop();
+    signal?.addEventListener("abort", stop, { once: true });
+    const look = () => {
+      getWorker(id).then(
+        (w) => {
+          if (signal?.aborted) return;
+          const l = w.libraries.find((x) => x.libraryId === libraryId);
+          if (!l) return resolve({ state: "failed", message: "The library isn't taken any more." });
+          if (l.test.state !== "pending") return resolve(l.test);
+          again = setTimeout(look, 2000);
+        },
+        (e: unknown) => {
+          if (signal?.aborted) return;
+          if (e instanceof ApiError && e.code === "unreachable") {
+            again = setTimeout(look, 2000);
+            return;
+          }
+          reject(e);
+        },
+      );
+    };
+    look();
+  });
 export const testEncoders: typeof mock.testEncoders = () => notYet("Testing the encoders isn't connected yet.");
 export const drainAllWorkers: typeof mock.drainAllWorkers = () =>
   request<Out<typeof mock.drainAllWorkers>>("POST", "/workers/all/drain");

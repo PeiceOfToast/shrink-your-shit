@@ -533,10 +533,71 @@ test("Remove deletes the worker and expects a 204; the server's sentence reaches
     e instanceof ApiError && e.code === "local_worker" && e.message === "This computer can't be removed.");
 });
 
+// The folder test on a paired machine (page 10, #997): the POST starts it, and the wait reads the worker until that
+// library's test leaves pending. A server answer stops the wait; only a dropped connection is tried again.
+// Answers each request in turn: a [status, body] pair, or "down" for a dropped connection.
+function inTurn(...turns: ([number, string] | "down")[]): Call[] {
+  const calls: Call[] = [];
+  let i = 0;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    const t = turns[Math.min(i++, turns.length - 1)];
+    if (t === "down") throw new TypeError("fetch failed");
+    return new Response(t[1], { status: t[0], headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  return calls;
+}
+const libTest = (state: string) => JSON.stringify({ libraries: [{ libraryId: "2", test: { state } }] });
+
+test("starting a folder test posts the library and answers pending", async () => {
+  const calls = stub(200, JSON.stringify({ state: "pending" }));
+  assert.deepEqual(await testWorkerPath("w1", "2"), { state: "pending" });
+  assert.equal(calls[0].url, "/api/v2/workers/w1/paths/test");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { libraryId: "2" });
+});
+
+test("the offline and 'tick first' refusals reach the page as the server writes them", async () => {
+  stub(409, JSON.stringify({ error: { code: "worker_offline", message: "This worker is offline, so its folder can't be checked." } }));
+  await assert.rejects(testWorkerPath("w1", "2"), (e: unknown) =>
+    e instanceof ApiError && e.code === "worker_offline" && e.message === "This worker is offline, so its folder can't be checked.");
+  stub(400, JSON.stringify({ error: { code: "invalid_setting", message: "Tick the library first.", field: "libraryId" } }));
+  await assert.rejects(testWorkerPath("w1", "2"), (e: unknown) =>
+    e instanceof ApiError && e.field === "libraryId" && e.message === "Tick the library first.");
+});
+
+test("the wait reads the worker until the library's test leaves pending", async () => {
+  const calls = inTurn([200, libTest("pending")], [200, libTest("ok")]);
+  assert.deepEqual(await waitForPathTest("w1", "2"), { state: "ok" });
+  assert.equal(calls[0].url, "/api/v2/workers/w1");
+  assert.equal(calls[0].init.method, "GET");
+  assert.equal(calls.length, 2);
+});
+
+test("a server answer on the wait stops it and reaches the page; no second read", async () => {
+  const calls = inTurn([404, JSON.stringify({ error: { code: "worker_not_found", message: "That worker doesn't exist." } })]);
+  await assert.rejects(waitForPathTest("w1", "2"), (e: unknown) =>
+    e instanceof ApiError && e.code === "worker_not_found" && e.message === "That worker doesn't exist.");
+  assert.equal(calls.length, 1);
+});
+
+test("a dropped connection on the wait is tried again", async () => {
+  const calls = inTurn("down", [200, libTest("ok")]);
+  assert.deepEqual(await waitForPathTest("w1", "2"), { state: "ok" });
+  assert.equal(calls.length, 2);
+});
+
+test("stopping the wait ends it, and no later read is sent", async () => {
+  const calls = inTurn([200, libTest("pending")]);
+  const stop = new AbortController();
+  const wait = waitForPathTest("w1", "2", stop.signal);
+  stop.abort();
+  await assert.rejects(wait, { name: "AbortError" });
+  assert.equal(calls.length, 1);
+});
+
 test("worker actions the server has no route for say so, and send nothing", async () => {
   const cases: [string, () => Promise<unknown>, string][] = [
-    ["folder test", () => testWorkerPath("local", "1"), "Testing a worker's folder isn't connected yet."],
-    ["folder test wait", () => waitForPathTest("local", "1"), "Testing a worker's folder isn't connected yet."],
     ["encoder test", () => testEncoders("local"), "Testing the encoders isn't connected yet."],
   ];
   for (const [name, call, message] of cases) {
