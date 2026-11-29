@@ -229,7 +229,7 @@ func (s *Store) CreateIntegration(ctx context.Context, in NewIntegration) (Integ
 		name = KindLabel(in.Kind)
 	}
 	enabled := in.Enabled == nil || *in.Enabled
-	sealed, err := s.sealer.Seal([]byte(in.APIKey))
+	sealed, err := s.sealer.Seal([]byte(strings.TrimSpace(in.APIKey)))
 	if err != nil {
 		return Integration{}, fmt.Errorf("seal the key: %w", err)
 	}

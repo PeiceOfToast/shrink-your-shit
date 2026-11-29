@@ -296,3 +296,15 @@ func TestPlexVersionKeepsThreeParts(t *testing.T) {
 		}
 	}
 }
+
+// A key pasted with a trailing newline is saved without it, as an update already does: otherwise every request carries
+// the newline in its header and fails, and the person reads that as a wrong key (#986 review).
+func TestCreateTrimsThePastedKey(t *testing.T) {
+	s, _ := newStore(t)
+	srv := fakeArr(t, "good", "/tv")
+	it := newIntegration(t, s, NewIntegration{Kind: KindSonarr, URL: srv.URL, APIKey: "good\n"})
+	res, err := s.TestIntegration(context.Background(), TestRequest{ID: it.ID}, nil)
+	if err != nil || !res.OK {
+		t.Fatalf("test by id after creating with \"good\\n\" = %+v, %v; want ok (the key saved as \"good\")", res, err)
+	}
+}
