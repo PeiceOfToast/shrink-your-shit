@@ -74,6 +74,9 @@ const (
 	KindRestored Kind = "restored"
 	// KindWorkerJoined is a paired machine the person allowed (page 10): the Workers list refetches.
 	KindWorkerJoined Kind = "worker.joined"
+	// KindWorkerPathTest is a folder test ending on a paired machine (page 10): the worker's page
+	// refetches that library's test.
+	KindWorkerPathTest Kind = "worker.path_test"
 )
 
 var knownKinds = map[Kind]bool{
@@ -86,7 +89,8 @@ var knownKinds = map[Kind]bool{
 	KindShareDown: true, KindShareUp: true,
 	KindQueued: true, KindPicked: true, KindRetry: true, KindRequeued: true, KindCancelled: true,
 	KindDone: true, KindSkipped: true, KindFailed: true,
-	KindWorkerJoined: true,
+	KindWorkerJoined:   true,
+	KindWorkerPathTest: true,
 }
 
 // jobKinds are kept in the job's own record (keep "job") rather than only in the log.

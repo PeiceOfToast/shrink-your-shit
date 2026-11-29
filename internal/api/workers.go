@@ -276,6 +276,10 @@ func (s *Server) workerDetail(ctx context.Context, rs *Deps, wk workers.Worker) 
 	if wk.Local {
 		return d, nil
 	}
+	// The page is where a person looks while a worker is away: a test that ran its minute out is
+	// ended here, so it does not sit pending until the worker comes back.
+	offline, _ := s.workerPresence(ctx, rs, wk)
+	s.sweepPathTests(ctx, rs, wk.ID, !offline)
 	libs, err := s.remoteStore(rs).Libraries(ctx, wk.ID)
 	if err != nil {
 		return workerDetailJSON{}, err
@@ -410,6 +414,7 @@ func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
+		waiting, _ := s.remoteStore(rs).PendingTests(ctx, wk.ID)
 		if err := s.remoteStore(rs).SaveLibraries(ctx, wk.ID, wanted); err != nil {
 			var invalid remote.InvalidLibrary
 			if errors.As(err, &invalid) {
@@ -419,6 +424,7 @@ func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
 			internalError(w)
 			return
 		}
+		dropReplacedProbes(waiting, wanted)
 	}
 	if p.Slots != nil {
 		if *p.Slots < 1 {
