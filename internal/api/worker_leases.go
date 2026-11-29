@@ -79,7 +79,9 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 	taken := make(map[int64]remote.WorkerLibrary, len(libs))
 	ids := make([]int64, 0, len(libs))
 	for _, l := range libs {
-		if l.Test.State != remote.TestOK {
+		// A library the machine does not see (no folder of its own) has no folder test to pass: its jobs come
+		// over the wire, so the transfer itself proves the machine can run them.
+		if l.WorkerPath != "" && l.Test.State != remote.TestOK {
 			continue
 		}
 		taken[l.LibraryID] = l
@@ -121,29 +123,38 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, claimWireJSON{Job: &claimedJobWireJSON{
+	answer := &claimedJobWireJSON{
 		ID: strconv.FormatInt(job.ID, 10), Attempt: job.Attempt,
 		LeaseID: opts.LeaseID, LeaseUntil: opts.LeaseUntil.UTC().Format(time.RFC3339),
-		Path: run.path,
+		Path: run.path, Name: run.name,
 		Library: claimedLibraryJSON{
 			ID: strconv.FormatInt(l.LibraryID, 10), Name: l.Name,
 			ServerPath: l.ServerPath, WorkerPath: l.WorkerPath, Mode: l.Mode,
 		},
 		Size: run.size, MTime: run.mtime, FileID: run.fileID,
 		Workflow: remote.ClaimedWorkflow{ID: job.WorkflowID, Revision: run.rev, Flow: run.flow},
-	}})
+	}
+	if run.noMount {
+		answer.Transfer = &remote.Transfer{
+			File:   remote.TransferFile(answer.ID, answer.Attempt, answer.LeaseID),
+			Upload: remote.TransferUpload(answer.ID, answer.Attempt, answer.LeaseID),
+		}
+	}
+	writeJSON(w, http.StatusOK, claimWireJSON{Job: answer})
 }
 
 // claimRun is what the machine has no database for: the source in its own folders, the scan's record of the file,
 // and the published revision's flow. A job the machine could never run answers errClaimCannotRun, which says in one
-// sentence why.
+// sentence why. A no-mount library gives the machine no path: the source and the result travel over the wire.
 type claimRun struct {
-	path   string
-	size   int64
-	mtime  int64
-	fileID string
-	rev    int
-	flow   flow.Flow
+	path    string
+	name    string
+	noMount bool
+	size    int64
+	mtime   int64
+	fileID  string
+	rev     int
+	flow    flow.Flow
 }
 
 var errClaimCannotRun = errors.New("this job cannot run on a paired machine")
@@ -164,10 +175,18 @@ func (s *Server) claimRun(ctx context.Context, rs *Deps, job *jobs.Job, l remote
 		return claimRun{}, err
 	}
 	source := filepath.Join(lib.Path, filepath.FromSlash(f.RelPath))
+	run := claimRun{name: filepath.Base(source), size: f.Size, mtime: f.MTime.UnixNano(), fileID: f.FileID}
 
-	path, ok := pathmap.FromOurs(source, []pathmap.Mapping{{TheirPath: l.WorkerPath, OurPath: l.ServerPath}})
-	if !ok {
-		return claimRun{}, fmt.Errorf("%w: the library's folder is not the one this machine maps", errClaimCannotRun)
+	// A library with no folder on that machine moves the bytes over the wire: there is no path to translate, and
+	// the claim carries the two calls that do it instead.
+	if l.WorkerPath != "" {
+		path, ok := pathmap.FromOurs(source, []pathmap.Mapping{{TheirPath: l.WorkerPath, OurPath: l.ServerPath}})
+		if !ok {
+			return claimRun{}, fmt.Errorf("%w: the library's folder is not the one this machine maps", errClaimCannotRun)
+		}
+		run.path = path
+	} else {
+		run.noMount = true
 	}
 	wf, err := rs.Workflows.Get(ctx, job.WorkflowID)
 	if errors.Is(err, flow.ErrNotFound) {
@@ -193,10 +212,9 @@ func (s *Server) claimRun(ctx context.Context, rs *Deps, job *jobs.Job, l remote
 		return claimRun{}, err
 	}
 	// The same "my languages" rule a local run resolves before it plans (page 06).
-	fl := flow.ResolveMyLanguages(r.Flow, settings.Languages(ctx, rs.DB))
-	return claimRun{
-		path: path, size: f.Size, mtime: f.MTime.UnixNano(), fileID: f.FileID, rev: rev, flow: fl,
-	}, nil
+	run.rev = rev
+	run.flow = flow.ResolveMyLanguages(r.Flow, settings.Languages(ctx, rs.DB))
+	return run, nil
 }
 
 // failClaim ends a job the machine can never run, with the local worker's build-failure words. A write that fails
