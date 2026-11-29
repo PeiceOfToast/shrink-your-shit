@@ -7,7 +7,7 @@ const MODES: { value: NotifyMode; label: string }[] = [
   { value: "off", label: "Off" },
   { value: "drained", label: "When the queue empties" },
   { value: "daily", label: "Daily" },
-  { value: "weekly", label: "Weekly" },
+  { value: "weekly", label: "Weekly (Mondays)" },
 ];
 
 type Draft = NotifyData;
