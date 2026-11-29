@@ -30,14 +30,16 @@ type Event struct {
 	Name string `json:"name"`
 }
 
-// Events is the whole list, in the page's order: the events the app can send today. A code the bus
+// Events is the whole list, in the page's order: the events the app can send today. A code the app
 // has no signal for is not offered, so the page cannot promise a subscription that never fires.
-// Adding one here is the second half of giving it a signal, and the first half is EventCode.
+// Adding one here is the second half of giving it a signal; the first half is EventCode for a bus
+// event, or the summary's own sender for batch.done.
 var Events = []Event{
 	{Code: "job.failed", Name: "A job failed"},
 	{Code: "job.done", Name: "A job finished"},
 	{Code: "share.down", Name: "A share dropped"},
 	{Code: "health.failed", Name: "A health check failed"},
+	{Code: "batch.done", Name: "A summary of finished jobs"},
 }
 
 // knownEvent says whether code is one the page offers.
@@ -85,8 +87,8 @@ func refuse(field, code, message string) error {
 // ErrNotFound is a target id the table does not hold. The api answers 404 not_found.
 var ErrNotFound = errors.New("notify: no target with that id")
 
-// Summary is when a summary of finished work is sent. It is stored with the targets; nothing sends
-// the digest yet.
+// Summary is when a summary of finished work is sent. It is stored with the targets; Digest sends
+// what it names.
 type Summary struct {
 	Mode string `json:"mode"`
 	At   string `json:"at"`

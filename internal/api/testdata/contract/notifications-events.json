@@ -15,6 +15,10 @@
     {
       "code": "health.failed",
       "name": "A health check failed"
+    },
+    {
+      "code": "batch.done",
+      "name": "A summary of finished jobs"
     }
   ],
   "method": "GET",
