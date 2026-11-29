@@ -110,7 +110,9 @@ export function Notifications() {
   useDirty("notifications", d.dirty);
 
   const draft = d.draft;
-  if (!draft || !ev.data) return <><h2 className="set-title">Notifications</h2><LoadState s={s} /></>;
+  // The page needs both the document and the events: whichever failed says so, with its retry.
+  if (!draft) return <><h2 className="set-title">Notifications</h2><LoadState s={s} /></>;
+  if (!ev.data) return <><h2 className="set-title">Notifications</h2><LoadState s={ev} /></>;
   const edit = (next: Draft) => {
     setSaved(false);
     setProblem(null);
@@ -140,9 +142,12 @@ export function Notifications() {
         s.reload();
       },
       (e: unknown) => {
+        // A field refusal shows under its field only (asProblem gives no text for it), so the save bar does not repeat it.
         const r = asProblem(e);
         setProblem(r.problem);
-        setText(r.text ?? errText(e));
+        setText(r.text);
+        // Some of the saves may have gone through: read the document again, the error stays shown.
+        s.reload();
       },
     ).finally(() => setBusy(false));
   };
