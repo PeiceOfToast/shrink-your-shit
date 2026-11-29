@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PREVIEW } from "../fixtures/libraries.ts";
 import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, createPairing, waitForJoinRequest, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
-import { getSettings, patchSettings, getDoctor, runHealthFix, getBackups, createBackup, deleteBackup, downloadBackup, previewBackup, applyBackup, getNotifications, patchNotifications, getNotifyEvents, createTarget, patchTarget, deleteTarget, testTarget } from "./settings.ts";
+import { getSettings, patchSettings, getDoctor, runHealthFix, getBackups, createBackup, deleteBackup, downloadBackup, previewBackup, applyBackup, getNotifications, patchNotifications, getNotifyEvents, createTarget, patchTarget, deleteTarget, testTarget, getIntegrations, createIntegration, patchIntegration, deleteIntegration, testIntegration } from "./settings.ts";
 import { changePassword, getToken, rotateToken } from "./access.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
 import { getAttention, getOverview, runAction } from "./overview.ts";
@@ -850,3 +850,69 @@ test("a test message posts the target's id and answers what the server sent, as 
   assert.deepEqual(JSON.parse(String(calls[0].init.body)), { id: "target-1" });
 });
 
+// Connections (page 11, #986): each call's method, path and body, the goldens' shapes, and a refusal shown as written.
+test("the integrations list is read from /integrations and has the golden's shape", async () => {
+  const golden = notifyGolden("integrations.json");
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await getIntegrations(), golden);
+  assert.equal(calls[0].url, "/api/v2/integrations");
+  assert.equal(calls[0].init.method, "GET");
+});
+
+test("adding an integration posts to /integrations and answers it", async () => {
+  const calls = stub(201, JSON.stringify(notifyGolden("integrations.json")[0]));
+  const input = { kind: "sonarr" as const, name: "Sonarr", url: "http://sonarr:8989", apiKey: "k", pathMappings: [{ theirPath: "/tv", ourPath: "/mnt/tv" }], enabled: true };
+  await createIntegration(input);
+  assert.equal(calls[0].url, "/api/v2/integrations");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), input);
+});
+
+test("editing an integration patches /integrations/{id} with only what changed", async () => {
+  const calls = stub(200, JSON.stringify(notifyGolden("integrations.json")[0]));
+  await patchIntegration("int-1", { name: "Sonarr (TV)" });
+  assert.equal(calls[0].url, "/api/v2/integrations/int-1");
+  assert.equal(calls[0].init.method, "PATCH");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { name: "Sonarr (TV)" });
+});
+
+test("removing an integration sends DELETE to its id and answers nothing", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  assert.equal(await deleteIntegration("int-1"), null);
+  assert.equal(calls[0].url, "/api/v2/integrations/int-1");
+  assert.equal(calls[0].init.method, "DELETE");
+});
+
+test("testing an integration posts its input to /integrations/test and answers what the server found, as the golden does", async () => {
+  const golden = notifyGolden("integrations-test.json");
+  const calls = stub(200, JSON.stringify(golden));
+  const input = { kind: "sonarr" as const, url: "http://sonarr:8989", apiKey: "k" };
+  assert.deepEqual(await testIntegration(input), golden);
+  assert.equal(calls[0].url, "/api/v2/integrations/test");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), input);
+});
+
+test("an integration address the server refuses shows its sentence on its field", async () => {
+  stub(400, JSON.stringify({ error: { code: "invalid_url", message: "Start the address with http:// or https://.", field: "url" } }));
+  await assert.rejects(createIntegration({ kind: "sonarr", url: "sonarr:8989" }), (e: unknown) =>
+    e instanceof ApiError && e.code === "invalid_url" && e.field === "url" && e.message === "Start the address with http:// or https://.");
+});
+
+
+// The mock's integration sentences are the server's (internal/notify/integrations.go), so the page reads the same words on either build.
+test("the mock's integration refusals say what the server says", () => {
+  const mock = readFileSync(new URL("../mockSettings.ts", import.meta.url), "utf8");
+  assert.match(mock, /"Use an address that starts with http:\/\/ or https:\/\/ and names a host\."/);
+  // Notification targets say "Start the address" (internal/notify/notify.go:302), integrations say "Use an address" (integrations.go:109).
+  // A function's body is the text up to the next "export function", so each sentence is checked in its own function.
+  const fn = (name: string) => (mock.split(`export function ${name}`)[1] ?? "").split("export function")[0];
+  assert.match(fn("createTarget"), /"Start the address with http:\/\/ or https:\/\/\."/);
+  assert.match(fn("testTarget"), /"Start the address with http:\/\/ or https:\/\/\."/);
+  assert.match(mock, /"Enter the app's key\."/);
+  assert.match(mock, /"Each mapping needs an absolute folder on both sides\."/);
+});
