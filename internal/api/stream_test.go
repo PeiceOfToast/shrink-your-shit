@@ -314,6 +314,8 @@ func TestContractKindMapsTheLifecycle(t *testing.T) {
 		events.KindShareDown:      "library.changed", events.KindShareUp: "library.changed",
 		// A worker's encoder test reports as probe (page 10); a file probe is filtered out by the stream.
 		events.KindProbe: "probe",
+		// A folder test on a paired machine ends (page 10): the worker's page hears it by this name.
+		events.KindWorkerPathTest: "worker.path_test",
 	}
 	for k, name := range want {
 		if got, ok := contractKind(k); !ok || got != name {

@@ -13,6 +13,9 @@ import (
 
 	encode "github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
@@ -82,8 +85,32 @@ type workerDetailJSON struct {
 	Hours          *hoursJSON          `json:"hours"`
 	PrimaryEncoder *string             `json:"primaryEncoder"`
 	Encoders       []workerEncoderJSON `json:"encoders"`
-	Libraries      []struct{}          `json:"libraries"`
-	NewLibraries   []struct{}          `json:"newLibraries"`
+	Libraries      []workerLibraryJSON `json:"libraries"`
+	NewLibraries   []newLibraryJSON    `json:"newLibraries"`
+}
+
+// workerLibraryJSON is one library a paired machine takes, as types.ts shapes WorkerLibrary: the
+// library, where it is on that machine, what it may do there, and the folder test's state.
+type workerLibraryJSON struct {
+	LibraryID  string             `json:"libraryId"`
+	Name       string             `json:"name"`
+	ServerPath string             `json:"serverPath"`
+	WorkerPath string             `json:"workerPath"`
+	Mode       string             `json:"mode"`
+	Test       workerPathTestJSON `json:"test"`
+}
+
+// workerPathTestJSON is where a folder test stands: at is when it started or ended.
+type workerPathTestJSON struct {
+	State   string  `json:"state"`
+	At      *string `json:"at,omitempty"`
+	Message string  `json:"message,omitempty"`
+}
+
+// newLibraryJSON is a library the worker's page shows as not taken yet.
+type newLibraryJSON struct {
+	LibraryID string `json:"libraryId"`
+	Name      string `json:"name"`
 }
 
 // workerTestJSON is POST /workers/{id}/capabilities/test's answer (page 10): the run's id. What the run finds
@@ -237,7 +264,7 @@ func (s *Server) workerDetail(ctx context.Context, rs *Deps, wk workers.Worker) 
 	if err != nil {
 		return workerDetailJSON{}, err
 	}
-	d := workerDetailJSON{workerJSON: row, Encoders: []workerEncoderJSON{}, Libraries: []struct{}{}, NewLibraries: []struct{}{}}
+	d := workerDetailJSON{workerJSON: row, Encoders: []workerEncoderJSON{}, Libraries: []workerLibraryJSON{}, NewLibraries: []newLibraryJSON{}}
 	if wk.Hours != nil {
 		d.Hours = &hoursJSON{From: wk.Hours.From, To: wk.Hours.To}
 	}
@@ -246,6 +273,35 @@ func (s *Server) workerDetail(ctx context.Context, rs *Deps, wk workers.Worker) 
 		d.PrimaryEncoder = &enc
 	}
 	_, d.Encoders = s.workerCard(rs, wk)
+	if wk.Local {
+		return d, nil
+	}
+	// The page is where a person looks while a worker is away: a test that ran its minute out is
+	// ended here, so it does not sit pending until the worker comes back.
+	offline, _ := s.workerPresence(ctx, rs, wk)
+	s.sweepPathTests(ctx, rs, wk.ID, !offline)
+	libs, err := s.remoteStore(rs).Libraries(ctx, wk.ID)
+	if err != nil {
+		return workerDetailJSON{}, err
+	}
+	for _, l := range libs {
+		row := workerLibraryJSON{
+			LibraryID: strconv.FormatInt(l.LibraryID, 10), Name: l.Name, ServerPath: l.ServerPath,
+			WorkerPath: l.WorkerPath, Mode: l.Mode, Test: workerPathTestJSON{State: l.Test.State, Message: l.Test.Message},
+		}
+		if !l.Test.At.IsZero() {
+			at := l.Test.At.UTC().Format(time.RFC3339)
+			row.Test.At = &at
+		}
+		d.Libraries = append(d.Libraries, row)
+	}
+	fresh, err := s.remoteStore(rs).NewLibraries(ctx, wk.ID)
+	if err != nil {
+		return workerDetailJSON{}, err
+	}
+	for _, l := range fresh {
+		d.NewLibraries = append(d.NewLibraries, newLibraryJSON{LibraryID: strconv.FormatInt(l.LibraryID, 10), Name: l.Name})
+	}
 	return d, nil
 }
 
@@ -346,11 +402,29 @@ func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &p) {
 		return
 	}
-	// This computer's worker takes every library, at the same paths (page 10): a list is refused
+	// The libraries a paired machine takes, as the page saves them: the list replaces what it had.
+	// This computer's worker takes every library, at the same paths, so a list for it is refused
 	// rather than stored and ignored.
-	if p.Libraries != nil {
-		writeError(w, http.StatusConflict, "local_worker", "This computer takes every library, at the same paths.", "", 0)
-		return
+	if p.Libraries != nil && string(p.Libraries) != "null" {
+		if wk.Local {
+			writeError(w, http.StatusConflict, "local_worker", "This computer takes every library, at the same paths.", "", 0)
+			return
+		}
+		wanted, ok := s.wantedLibraries(w, ctx, rs, p.Libraries)
+		if !ok {
+			return
+		}
+		waiting, _ := s.remoteStore(rs).PendingTests(ctx, wk.ID)
+		if err := s.remoteStore(rs).SaveLibraries(ctx, wk.ID, wanted); err != nil {
+			var invalid remote.InvalidLibrary
+			if errors.As(err, &invalid) {
+				writeError(w, http.StatusBadRequest, "invalid_setting", invalid.Message, invalid.Field, 0)
+				return
+			}
+			internalError(w)
+			return
+		}
+		dropReplacedProbes(waiting, wanted)
 	}
 	if p.Slots != nil {
 		if *p.Slots < 1 {
@@ -405,6 +479,48 @@ func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
+}
+
+// wantedLibraries reads PATCH {libraries}: the whole list the paired machine takes. Each entry is
+// checked in the page's order — the library exists, the folder is a full path on that machine, the
+// mode is one of the two — so the sentence names the first entry that is wrong.
+func (s *Server) wantedLibraries(w http.ResponseWriter, ctx context.Context, rs *Deps, raw json.RawMessage) ([]remote.WantedLibrary, bool) {
+	var in []struct {
+		LibraryID  string `json:"libraryId"`
+		WorkerPath string `json:"workerPath"`
+		Mode       string `json:"mode"`
+	}
+	if err := json.Unmarshal(raw, &in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_setting", "That library list isn't in the form the page sends.", "libraries", 0)
+		return nil, false
+	}
+	out := make([]remote.WantedLibrary, 0, len(in))
+	for i, l := range in {
+		field := func(name string) string { return "libraries[" + strconv.Itoa(i) + "]." + name }
+		id, err := strconv.ParseInt(l.LibraryID, 10, 64)
+		if err != nil || id < 1 {
+			writeError(w, http.StatusBadRequest, "invalid_setting", "That library doesn't exist.", field("libraryId"), 0)
+			return nil, false
+		}
+		if _, err := rs.Catalog.GetLibrary(ctx, id); err != nil {
+			if errors.Is(err, library.ErrNotFound) {
+				writeError(w, http.StatusBadRequest, "invalid_setting", "That library doesn't exist.", field("libraryId"), 0)
+			} else {
+				internalError(w)
+			}
+			return nil, false
+		}
+		if !pathmap.Absolute(l.WorkerPath) {
+			writeError(w, http.StatusBadRequest, "invalid_setting", "Enter the folder's full path on that machine.", field("workerPath"), 0)
+			return nil, false
+		}
+		if l.Mode != remote.ModeRead && l.Mode != remote.ModeReadWrite {
+			writeError(w, http.StatusBadRequest, "invalid_setting", "Pick read or read_write.", field("mode"), 0)
+			return nil, false
+		}
+		out = append(out, remote.WantedLibrary{LibraryID: id, WorkerPath: l.WorkerPath, Mode: l.Mode})
+	}
+	return out, true
 }
 
 // pickEncoder reads a wanted primaryEncoder: null is automatic, "cpu" is the processor, and a name
