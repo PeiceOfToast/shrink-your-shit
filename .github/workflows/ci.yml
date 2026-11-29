@@ -48,7 +48,8 @@ jobs:
 
   go:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Unit tests (-race) take ~9 min and the real-ffmpeg tests follow; 10 cancelled #1000 mid-run (11-29).
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
