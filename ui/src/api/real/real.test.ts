@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PREVIEW } from "../fixtures/libraries.ts";
 import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, createPairing, waitForJoinRequest, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
-import { getSettings, patchSettings, getDoctor, runHealthFix, getBackups, createBackup, deleteBackup, downloadBackup, previewBackup, applyBackup } from "./settings.ts";
+import { getSettings, patchSettings, getDoctor, runHealthFix, getBackups, createBackup, deleteBackup, downloadBackup, previewBackup, applyBackup, getNotifications, patchNotifications, getNotifyEvents, createTarget, patchTarget, deleteTarget, testTarget } from "./settings.ts";
 import { changePassword, getToken, rotateToken } from "./access.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
 import { getAttention, getOverview, runAction } from "./overview.ts";
@@ -776,5 +776,77 @@ test("an import the server refuses shows its sentence: the old app's file, anoth
   await assert.rejects(importWorkflow("{}"), (e: unknown) => e instanceof ApiError && e.code === "not_a_workflow" && e.message.includes("format version 2"));
   stub(400, JSON.stringify({ error: { code: "invalid_flow", message: "A workflow has exactly three steps: Video, Audio and Save." } }));
   await assert.rejects(importWorkflow("{}"), (e: unknown) => e instanceof ApiError && e.code === "invalid_flow");
+});
+
+// Notifications (page 11, #971): each call's method, path and body, and the goldens' shapes.
+const notifyGolden = (name: string) => JSON.parse(readFileSync(new URL(`../../../../internal/api/testdata/contract/${name}`, import.meta.url), "utf8")).body;
+
+test("the notifications document is read from /notifications and has the golden's shape", async () => {
+  const golden = notifyGolden("notifications.json");
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await getNotifications(), golden);
+  assert.equal(calls[0].url, "/api/v2/notifications");
+  assert.equal(calls[0].init.method, "GET");
+});
+
+test("the events a target can send are read from /notifications/events, as the golden lists them", async () => {
+  const golden = notifyGolden("notifications-events.json");
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await getNotifyEvents(), golden);
+  assert.equal(calls[0].url, "/api/v2/notifications/events");
+});
+
+test("saving the document sends PATCH /notifications with only the changed fields, and answers the document", async () => {
+  const golden = notifyGolden("notifications-patch.json");
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await patchNotifications({ summary: { mode: "daily", at: "08:00" } }), golden);
+  assert.equal(calls[0].url, "/api/v2/notifications");
+  assert.equal(calls[0].init.method, "PATCH");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { summary: { mode: "daily", at: "08:00" } });
+});
+
+test("a link base the server refuses shows its sentence on its field", async () => {
+  stub(400, JSON.stringify({ error: { code: "invalid_url", message: "Start the address with http:// or https://.", field: "linkBase" } }));
+  await assert.rejects(patchNotifications({ linkBase: "nas:8484" }), (e: unknown) =>
+    e instanceof ApiError && e.code === "invalid_url" && e.field === "linkBase" && e.message === "Start the address with http:// or https://.");
+});
+
+test("creating a target posts to /notifications/targets and answers the target, as the golden does", async () => {
+  const golden = notifyGolden("notification-target.json");
+  const calls = stub(201, JSON.stringify(golden));
+  const input = { name: "Discord", kind: "discord" as const, url: "https://discord.com/api/webhooks/1", enabled: true, events: ["job.failed", "health.failed"] };
+  assert.deepEqual(await createTarget(input), golden);
+  assert.equal(calls[0].url, "/api/v2/notifications/targets");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), input);
+});
+
+test("changing a target patches /notifications/targets/{id} with only what changed", async () => {
+  const golden = notifyGolden("notification-target.json");
+  const calls = stub(200, JSON.stringify(golden));
+  await patchTarget("target-1", { enabled: false });
+  assert.equal(calls[0].url, "/api/v2/notifications/targets/target-1");
+  assert.equal(calls[0].init.method, "PATCH");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { enabled: false });
+});
+
+test("removing a target sends DELETE to its id and answers nothing", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  assert.equal(await deleteTarget("target-1"), null);
+  assert.equal(calls[0].url, "/api/v2/notifications/targets/target-1");
+  assert.equal(calls[0].init.method, "DELETE");
+});
+
+test("a test message posts the target's id and answers what the server sent, as the golden does", async () => {
+  const golden = notifyGolden("notification-test.json");
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await testTarget({ id: "target-1" }), golden);
+  assert.equal(calls[0].url, "/api/v2/notifications/test");
+  assert.equal(calls[0].init.method, "POST");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { id: "target-1" });
 });
 

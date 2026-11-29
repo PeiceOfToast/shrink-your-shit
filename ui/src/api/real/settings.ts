@@ -3,8 +3,19 @@
 // read_only, each with its field.
 import type * as mock from "../mock.ts";
 import { request, requestBlob, requestForm, type Out } from "../http.ts";
-import type { BackupItem, BackupList, BackupPreview, BackupRestored, Doctor, Worker } from "../types.ts";
+import type { BackupItem, BackupList, BackupPreview, BackupRestored, Doctor, Notifications, NotifyEvent, NotifyTarget, NotifyTest, Worker } from "../types.ts";
 import { testFinished, waitUntil } from "../../pages/encoderTest.ts";
+
+// Notifications (page 11, #971): the document (the summary and the link base), its patch, the events a target can send, and a
+// target's create, patch, delete and test. The server's refusals (invalid_url, invalid_request) reach the page as written.
+export const getNotifications: typeof mock.getNotifications = () => request<Notifications>("GET", "/notifications");
+export const patchNotifications: typeof mock.patchNotifications = (patch) => request<Notifications>("PATCH", "/notifications", patch);
+export const getNotifyEvents: typeof mock.getNotifyEvents = () => request<NotifyEvent[]>("GET", "/notifications/events");
+export const createTarget: typeof mock.createTarget = (input) => request<NotifyTarget>("POST", "/notifications/targets", input);
+export const patchTarget: typeof mock.patchTarget = (id, patch) =>
+  request<NotifyTarget>("PATCH", `/notifications/targets/${encodeURIComponent(id)}`, patch);
+export const deleteTarget: typeof mock.deleteTarget = (id) => request<void>("DELETE", `/notifications/targets/${encodeURIComponent(id)}`);
+export const testTarget: typeof mock.testTarget = (input) => request<NotifyTest>("POST", "/notifications/test", input);
 
 // Backups (page 11): the kept list, make one, delete one, download its file, preview it (a kept one, or a file the
 // person picked), and restore from a preview. The server's refusals reach the page as they are written.
