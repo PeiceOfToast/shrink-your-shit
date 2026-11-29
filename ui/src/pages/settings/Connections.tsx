@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type Integration, type IntegrationKind, type PathMapping } from "../../api/index.ts";
 import { useApi } from "../../api/useApi.ts";
 import { Link } from "../../router.tsx";
-import { LoadState, errText } from "./parts.tsx";
+import { LoadState, Row, asProblem, errText, type FieldProblem } from "./parts.tsx";
 
 const KINDS: { value: IntegrationKind; label: string }[] = [
   { value: "sonarr", label: "Sonarr" },
@@ -24,18 +24,30 @@ function ConnRow({ c, onChanged }: { c: Integration; onChanged: () => void }) {
   const [maps, setMaps] = useState<PathMapping[]>(c.pathMappings);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [problem, setProblem] = useState<FieldProblem | null>(null);
+  // Editing a field clears its own refusal; the general line stays until the next save.
+  const touchMaps = (next: PathMapping[]) => {
+    setProblem(null);
+    setMaps(next);
+  };
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const dirty = name !== c.name || url !== c.url || apiKey !== "" || JSON.stringify(maps) !== JSON.stringify(c.pathMappings);
 
   const save = () => {
     setBusy(true);
     setErr(null);
+    setProblem(null);
     api.patchIntegration(c.id, { name, url, ...(apiKey ? { apiKey } : {}), pathMappings: maps }).then(
       () => {
         setApiKey("");
         onChanged();
       },
-      (e: unknown) => setErr(errText(e)),
+      (e: unknown) => {
+        // A refusal that names a field sits under that field; any other refusal is the general line.
+        const r = asProblem(e);
+        setProblem(r.problem);
+        setErr(r.text);
+      },
     ).finally(() => setBusy(false));
   };
   const runTest = () => {
@@ -62,27 +74,22 @@ function ConnRow({ c, onChanged }: { c: Integration; onChanged: () => void }) {
         <div className="set-lab"><label htmlFor={`c-name-${c.id}`}>Name</label></div>
         <div className="set-ctl"><input id={`c-name-${c.id}`} className="inp" value={name} onChange={(e) => setName(e.target.value)} /></div>
       </div>
-      <div className="set-row">
-        <div className="set-lab"><label htmlFor={`c-url-${c.id}`}>Address</label><div className="hint">Where this app reaches it.</div></div>
-        <div className="set-ctl"><input id={`c-url-${c.id}`} className="inp" value={url} onChange={(e) => setUrl(e.target.value)} /></div>
-      </div>
-      <div className="set-row">
-        <div className="set-lab"><label htmlFor={`c-key-${c.id}`}>API key</label><div className="hint">{c.hasKey ? "A key is saved. Type one to replace it." : "No key saved."}</div></div>
-        <div className="set-ctl"><input id={`c-key-${c.id}`} className="inp" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} /></div>
-      </div>
-      <div className="set-row">
-        <div className="set-lab"><label>Path mappings</label><div className="hint">Their path on the left, ours on the right.</div></div>
-        <div className="set-ctl">
-          {maps.map((m, i) => (
-            <div className="row" key={i}>
-              <input aria-label={`Their path ${i + 1}`} placeholder="Their path" className="inp" value={m.theirPath} onChange={(e) => setMaps(maps.map((x, j) => (j === i ? { ...x, theirPath: e.target.value } : x)))} />
-              <input aria-label={`Our path ${i + 1}`} placeholder="Our path" className="inp" value={m.ourPath} onChange={(e) => setMaps(maps.map((x, j) => (j === i ? { ...x, ourPath: e.target.value } : x)))} />
-              <button type="button" className="btn ghost sm" onClick={() => setMaps(maps.filter((_, j) => j !== i))}>Remove</button>
-            </div>
-          ))}
-          <button type="button" className="btn ghost sm" onClick={() => setMaps([...maps, { theirPath: "", ourPath: "" }])}>Add mapping</button>
-        </div>
-      </div>
+      <Row id={`c-url-${c.id}`} label="Address" hint="Where this app reaches it." field="url" problem={problem}>
+        <input id={`c-url-${c.id}`} className="inp" value={url} onChange={(e) => { setUrl(e.target.value); setProblem(null); }} />
+      </Row>
+      <Row id={`c-key-${c.id}`} label="API key" hint={c.hasKey ? "A key is saved. Type one to replace it." : "No key saved."} field="apiKey" problem={problem}>
+        <input id={`c-key-${c.id}`} className="inp" type="password" autoComplete="off" value={apiKey} onChange={(e) => { setApiKey(e.target.value); setProblem(null); }} />
+      </Row>
+      <Row label="Path mappings" hint="Their path on the left, ours on the right." field="pathMappings" problem={problem}>
+        {maps.map((m, i) => (
+          <div className="row" key={i}>
+            <input aria-label={`Their path ${i + 1}`} placeholder="Their path" className="inp" value={m.theirPath} onChange={(e) => touchMaps(maps.map((x, j) => (j === i ? { ...x, theirPath: e.target.value } : x)))} />
+            <input aria-label={`Our path ${i + 1}`} placeholder="Our path" className="inp" value={m.ourPath} onChange={(e) => touchMaps(maps.map((x, j) => (j === i ? { ...x, ourPath: e.target.value } : x)))} />
+            <button type="button" className="btn ghost sm" onClick={() => touchMaps(maps.filter((_, j) => j !== i))}>Remove</button>
+          </div>
+        ))}
+        <button type="button" className="btn ghost sm" onClick={() => touchMaps([...maps, { theirPath: "", ourPath: "" }])}>Add mapping</button>
+      </Row>
       {err && <p className="bad" role="alert">{err}</p>}
       <div className="row">
         <button type="button" className="btn primary sm" onClick={save} disabled={busy || !dirty}>Save connection</button>
@@ -100,38 +107,39 @@ function AddConn({ onAdded }: { onAdded: () => void }) {
   const [url, setUrl] = useState("");
   const [key, setKey] = useState("");
   const [err, setErr] = useState<string | null>(null);
+  const [problem, setProblem] = useState<FieldProblem | null>(null);
   const [busy, setBusy] = useState(false);
   const add = () => {
     setBusy(true);
     setErr(null);
+    setProblem(null);
     api.createIntegration({ kind, url, apiKey: key || undefined }).then(
       () => {
         setUrl("");
         setKey("");
         onAdded();
       },
-      (e: unknown) => setErr(errText(e)),
+      (e: unknown) => {
+        const r = asProblem(e);
+        setProblem(r.problem);
+        setErr(r.text);
+      },
     ).finally(() => setBusy(false));
   };
   return (
     <section className="set-group">
       <div className="set-grouphead"><b>Add a connection</b></div>
-      <div className="set-row">
-        <div className="set-lab"><label htmlFor="c-new-kind">Kind</label></div>
-        <div className="set-ctl">
-          <select id="c-new-kind" className="sel" value={kind} onChange={(e) => setKind(e.target.value as IntegrationKind)}>
-            {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
-          </select>
-        </div>
-      </div>
-      <div className="set-row">
-        <div className="set-lab"><label htmlFor="c-new-url">Address</label></div>
-        <div className="set-ctl"><input id="c-new-url" className="inp" value={url} onChange={(e) => setUrl(e.target.value)} /></div>
-      </div>
-      <div className="set-row">
-        <div className="set-lab"><label htmlFor="c-new-key">API key</label></div>
-        <div className="set-ctl"><input id="c-new-key" className="inp" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} /></div>
-      </div>
+      <Row id="c-new-kind" label="Kind" field="kind" problem={problem}>
+        <select id="c-new-kind" className="sel" value={kind} onChange={(e) => { setKind(e.target.value as IntegrationKind); setProblem(null); }}>
+          {KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+        </select>
+      </Row>
+      <Row id="c-new-url" label="Address" field="url" problem={problem}>
+        <input id="c-new-url" className="inp" value={url} onChange={(e) => { setUrl(e.target.value); setProblem(null); }} />
+      </Row>
+      <Row id="c-new-key" label="API key" field="apiKey" problem={problem}>
+        <input id="c-new-key" className="inp" type="password" autoComplete="off" value={key} onChange={(e) => { setKey(e.target.value); setProblem(null); }} />
+      </Row>
       {err && <p className="bad" role="alert">{err}</p>}
       <div className="row"><button type="button" className="btn primary sm" onClick={add} disabled={busy || url === ""}>Add connection</button></div>
     </section>
