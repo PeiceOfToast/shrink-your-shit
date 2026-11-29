@@ -170,9 +170,10 @@ func (s *Store) CreatePairing(ctx context.Context) (Pairing, error) {
 	return p, nil
 }
 
-// Join checks code and records a request waiting for the person. A wrong or expired code waits
-// PairingFailDelay before it answers; PairingFailLimit of them from one address in PairingFailWindow
-// refuse every attempt from then on.
+// Join checks code and records a request waiting for the person. The code is single use: the first
+// request takes it, and a second join with the same code is a wrong code in every way. A wrong or
+// expired code waits PairingFailDelay before it answers; PairingFailLimit of them from one address in
+// PairingFailWindow refuse every attempt from then on.
 func (s *Store) Join(ctx context.Context, code, name, address, protocol string) (Join, error) {
 	name = strings.TrimSpace(name)
 	if err := checkName(name); err != nil {
@@ -238,10 +239,15 @@ func (s *Store) Join(ctx context.Context, code, name, address, protocol string) 
 			return err
 		}
 		out = Join{ID: newID(), Secret: secret, ExpiresAt: now.Add(JoinTTL)}
-		_, err = tx.ExecContext(ctx, `INSERT INTO worker_join_requests
+		if _, err := tx.ExecContext(ctx, `INSERT INTO worker_join_requests
 			(id, pairing_id, secret_hash, name, address, protocol, state, created_at, expires_at)
 			VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-			out.ID, pairingID, hashSecret(secret), name, address, protocol, now.Unix(), out.ExpiresAt.Unix())
+			out.ID, pairingID, hashSecret(secret), name, address, protocol, now.Unix(), out.ExpiresAt.Unix()); err != nil {
+			return err
+		}
+		// The code goes with the request that used it: a second join with it matches no live pairing
+		// and answers exactly like any wrong code. Same transaction, so a failed join leaves it live.
+		_, err = tx.ExecContext(ctx, `DELETE FROM worker_pairings WHERE id = ?`, pairingID)
 		return err
 	})
 	if err != nil {
@@ -317,10 +323,7 @@ func (s *Store) Pending(ctx context.Context) ([]Pending, error) {
 // it once and shows the request when it arrives.
 func (s *Store) WaitJoinRequest(ctx context.Context, pairingID string) (Pending, error) {
 	for {
-		var p Pending
-		err := s.db.Read().QueryRowContext(ctx, `SELECT id, name, address FROM worker_join_requests
-			WHERE pairing_id = ? AND state = 'pending' AND expires_at > ?
-			ORDER BY created_at, id LIMIT 1`, pairingID, s.now().Unix()).Scan(&p.ID, &p.Name, &p.Address)
+		p, err := s.waitingRequest(ctx, pairingID)
 		if err == nil {
 			return p, nil
 		}
@@ -329,11 +332,21 @@ func (s *Store) WaitJoinRequest(ctx context.Context, pairingID string) (Pending,
 		}
 		var expires int64
 		err = s.db.Read().QueryRowContext(ctx, `SELECT expires_at FROM worker_pairings WHERE id = ?`, pairingID).Scan(&expires)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && s.now().Unix() >= expires) {
+		if errors.Is(err, sql.ErrNoRows) {
+			// The code is single use, so a request that arrived since the query above took it away:
+			// ask once more before calling the wait over.
+			if p, err := s.waitingRequest(ctx, pairingID); err == nil {
+				return p, nil
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return Pending{}, err
+			}
 			return Pending{}, ErrPairingExpired
 		}
 		if err != nil {
 			return Pending{}, err
+		}
+		if s.now().Unix() >= expires {
+			return Pending{}, ErrPairingExpired
 		}
 		select {
 		case <-ctx.Done():
@@ -341,6 +354,15 @@ func (s *Store) WaitJoinRequest(ctx context.Context, pairingID string) (Pending,
 		case <-time.After(s.waitEvery()):
 		}
 	}
+}
+
+// waitingRequest is the oldest request the pairing made that still waits for the person.
+func (s *Store) waitingRequest(ctx context.Context, pairingID string) (Pending, error) {
+	var p Pending
+	err := s.db.Read().QueryRowContext(ctx, `SELECT id, name, address FROM worker_join_requests
+		WHERE pairing_id = ? AND state = 'pending' AND expires_at > ?
+		ORDER BY created_at, id LIMIT 1`, pairingID, s.now().Unix()).Scan(&p.ID, &p.Name, &p.Address)
+	return p, err
 }
 
 // Allow makes the request's worker real: a name a remote worker already has replaces that row and
