@@ -173,7 +173,7 @@ esac
 # key=value pair ("invalid format - value without key").
 if ! pve-api5 POST "/nodes/$NODE/lxc" \
   -d vmid="$VMID" -d ostemplate="$VOLID" -d hostname="$CT_HOSTNAME" \
-  -d memory=2048 -d cores=2 -d swap=512 -d rootfs=local-lvm:8 \
+  -d memory=2048 -d cores=2 -d swap=512 -d rootfs=local-lvm:20 \
   --data-urlencode "net0=name=eth0,bridge=vmbr0,ip=$IP/20,gw=10.10.0.1" \
   -d unprivileged=1 -d start=1 -d tags=syp-test -d pool=syp-test \
   --data-urlencode "description=R1-11 install test; deleted by deploy/test/install-test.sh" \
@@ -514,6 +514,12 @@ else
 fi
 
 # --- one job, done, with its output ----------------------------------------------------------------
+step "The disk and the health check before a job"
+# Evidence for a job that waits: the free space the app sees, what its log says about it, and what Health answers.
+say "df: $(ct 'df -h /var/lib/syp /srv/syp-clips 2>&1' | tr '\n' ' ')"
+say "journal (free space): $(ct 'journalctl -u syp --no-pager | grep -i free | tail -n 5' | tr '\n' ' ')"
+say "health: $(curl -sS -b "$JAR" -c "$JAR" "$BASE/api/v2/doctor?retest=1" | head -c 900)"
+
 step "One job reaches done (up to 3 minutes)"
 DEADLINE=$(( $(date +%s) + 180 ))
 JOB=""
@@ -648,3 +654,51 @@ if [ -n "$HELPER_STARTED" ] && [ -n "$HELPER_STARTED2" ] && [ "$HELPER_STARTED" 
 else
   fail "the helper was not restarted by the re-run (start time was '$HELPER_STARTED', now '$HELPER_STARTED2')"
 fi
+
+# disk_check prints the data disk check from a doctor answer on stdin: its status, a space, and its detail.
+disk_check() {
+  python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for c in d.get("checks") or []:
+    if c.get("id") == "disk":
+        print(c.get("status", "") + " " + c.get("detail", ""))
+        break
+'
+}
+
+step "Health says so when the disk is below the limit (the low-space check)"
+# Fill the data disk until it has 9 GB free, under the 10 GB default, and ask Health for a fresh run. The check is bad
+# with the same sentence the gate uses. The filler is removed afterwards, and Health is ok again.
+FILLER=/var/lib/syp/.install-test-filler
+FREE_BYTES=$(ct "df -B1 --output=avail /var/lib/syp | tail -n 1" 2>/dev/null | tr -d ' ' || true)
+case "$FREE_BYTES" in
+  ''|*[!0-9]*) fail "could not read the free space of /var/lib/syp (got: ${FREE_BYTES:-nothing})" ;;
+  *)
+    FILL=$(( FREE_BYTES - 9 * 1024 * 1024 * 1024 ))
+    if [ "$FILL" -le 0 ]; then
+      fail "the disk has less than 9 GB free before the filler ($FREE_BYTES bytes): the check cannot be made on this guest"
+    else
+      ct "fallocate -l $FILL $FILLER" >/dev/null 2>&1 || fail "could not fill the disk for the low-space check"
+      LOW=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/api/v2/doctor?retest=1")
+      say "health under the limit: $(printf %s "$LOW" | head -c 900)"
+      DISK=$(printf %s "$LOW" | disk_check)
+      case "$DISK" in
+        bad*'new jobs wait until there is 10 GB.'*)
+          pass "Health shows the low-space check as bad with the gate's sentence" ;;
+        *)
+          fail "Health did not show the low-space sentence under the limit (disk check: ${DISK:-none})" ;;
+      esac
+      ct "rm -f $FILLER" >/dev/null 2>&1 || fail "could not remove the filler $FILLER"
+      BACK=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/api/v2/doctor?retest=1")
+      DISK_BACK=$(printf %s "$BACK" | disk_check)
+      case "$DISK_BACK" in
+        ok*) pass "Health is ok again once the filler is removed" ;;
+        *) fail "Health is not ok after the filler is removed (disk check: ${DISK_BACK:-none})" ;;
+      esac
+    fi
+    ;;
+esac
