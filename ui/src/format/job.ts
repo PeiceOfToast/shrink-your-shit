@@ -41,7 +41,8 @@ export function jobResultText(job: Job): string {
       return `${r.reason ?? "Failed"}${warn}`;
     default:
       // A running job's estimate; otherwise the server's reason (a skipped, failed or waiting job has no outcome, but a reason).
-      if (job.state === "running" && r.sizeAfter != null) return `about ${sizeText(r.sizeBefore - r.sizeAfter)} saving`;
+      // A running job never shows a reason: its estimate, or a dash until there is one.
+      if (job.state === "running") return r.sizeAfter != null ? `about ${sizeText(r.sizeBefore - r.sizeAfter)} saving` : "—";
       return r.reason ? `${r.reason}${warn}` : "—";
   }
 }
