@@ -375,7 +375,10 @@ export function WorkerPage({ id }: { id: string }) {
                   <input
                     type="checkbox"
                     checked={row.ticked}
-                    onChange={(e) => setLibForm({ ...libForm, [l.id]: { ...row, ticked: e.target.checked } })}
+                    onChange={(e) => {
+                      setLibForm({ ...libForm, [l.id]: { ...row, ticked: e.target.checked } });
+                      if (libProblemId === l.id) setLibProblem(null);
+                    }}
                   />{" "}
                   <b>{l.name}</b>
                   <span className="librow-path muted xs mono">{l.path}</span>
@@ -387,7 +390,11 @@ export function WorkerPage({ id }: { id: string }) {
                     placeholder="Path on this worker"
                     value={row.workerPath}
                     disabled={!row.ticked}
-                    onChange={(e) => setLibForm({ ...libForm, [l.id]: { ...row, workerPath: e.target.value } })}
+                    onChange={(e) => {
+                      setLibForm({ ...libForm, [l.id]: { ...row, workerPath: e.target.value } });
+                      // Editing the row answers its refusal: the sentence goes, so the person can save again.
+                      if (libProblemId === l.id) setLibProblem(null);
+                    }}
                   />
                 </div>
                 <div className="librow-act">
