@@ -148,6 +148,9 @@ func (s *Server) postLibrary(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	// Page 09's Add starts the first scan, as Scan now does: the new library counts its files straight
+	// away instead of waiting for its schedule. A library with no workflow still scans to count them.
+	startScan(rs, lib)
 	counts, err := rs.Catalog.CountFiles(r.Context())
 	if err != nil {
 		internalError(w)
