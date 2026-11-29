@@ -248,6 +248,7 @@ export const NOTIFY_EVENTS: NotifyEvent[] = [
   { code: "job.done", name: "A job finished" },
   { code: "share.down", name: "A share dropped" },
   { code: "health.failed", name: "A health check failed" },
+  { code: "batch.done", name: "A summary of finished jobs" },
 ];
 
 function checkEvents(events: string[] | undefined) {
