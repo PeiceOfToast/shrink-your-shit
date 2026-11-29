@@ -4,13 +4,19 @@ package notify
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"fmt"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
@@ -55,6 +61,56 @@ func TestSummaryDue(t *testing.T) {
 		if got := summaryDue(c.sum, c.now, c.last, c.empty, c.finished); got != c.want {
 			t.Errorf("%s: due = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// TestSummaryText is L-NOT-49: the batch line, one decimal of GB as 1e9 bytes, and a batch that grew
+// says 0.0 GB smaller.
+func TestSummaryText(t *testing.T) {
+	got := summaryMessage(digestCounts{converted: 4, saved: 2_500_000_000, waiting: 1, failed: 2}, testNow, nil).Text
+	if want := "4 converted, 2.5 GB smaller, 1 waiting to be freed, 2 failed."; got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+	got = summaryMessage(digestCounts{converted: 2, saved: -500_000_000}, testNow, nil).Text
+	if want := "2 converted, 0.0 GB smaller, 0 waiting to be freed, 0 failed."; got != want {
+		t.Errorf("a grown batch = %q, want %q", got, want)
+	}
+}
+
+// TestDigestSummaryCountsTheBatch: two done jobs (one smaller by 1.5 GB, one bigger_kept) and one failed,
+// with the smaller one's original still in the trash. The line counts both done jobs as the Dashboard
+// counts converted, the smaller one's saved bytes only, the trash copy, and the failure.
+func TestDigestSummaryCountsTheBatch(t *testing.T) {
+	s, db := newStore(t)
+	ctx := context.Background()
+	target := &fakeTarget{}
+	srv := httptest.NewServer(target)
+	defer srv.Close()
+	create(t, s, NewTarget{Kind: KindWebhook, URL: srv.URL + "/hook/tok3n", Events: []string{"batch.done"}})
+	if _, _, err := s.SaveSettings(ctx, &Summary{Mode: "drained", At: "09:00"}, nil, false); err != nil {
+		t.Fatalf("save the summary setting: %v", err)
+	}
+	clock := testNow
+	d := &Digest{Store: s, DB: db,
+		Sender: &Sender{Client: srv.Client(), Waits: []time.Duration{0, 0}},
+		Now:    func() time.Time { return clock }}
+	if err := d.Tick(ctx); err != nil {
+		t.Fatalf("first tick: %v", err)
+	}
+	smaller := addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(time.Minute))
+	addEndedJob(t, db, jobs.Done, "bigger_kept", 1_000_000_000, 1_200_000_000, clock.Add(2*time.Minute))
+	addEndedJob(t, db, jobs.Failed, "", 0, 0, clock.Add(3*time.Minute))
+	trashOriginal(t, db, smaller, filepath.Join(t.TempDir(), "x.mkv"))
+	clock = clock.Add(4 * time.Minute)
+	if err := d.Tick(ctx); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	got := target.requests()
+	if len(got) != 1 {
+		t.Fatalf("%d messages, want exactly one summary", len(got))
+	}
+	if want := "2 converted, 1.5 GB smaller, 1 waiting to be freed, 1 failed."; got[0].body.Message != want {
+		t.Errorf("message = %q, want %q", got[0].body.Message, want)
 	}
 }
 
@@ -220,11 +276,83 @@ func TestDigestRunStopsWhenCancelled(t *testing.T) {
 // addFinishedJob puts one job that ended at finished into the database, which is all the summary reads.
 func addFinishedJob(t *testing.T, db *store.DB, state jobs.State, finished time.Time) {
 	t.Helper()
+	addEndedJob(t, db, state, "", 0, 0, finished)
+}
+
+// addEndedJob puts one finished job in the database and answers its id. outcome and the two sizes are
+// what the summary's saved bytes are read from; a failed or skipped job carries neither.
+func addEndedJob(t *testing.T, db *store.DB, state jobs.State, outcome string, before, after int64, finished time.Time) int64 {
+	t.Helper()
+	var id int64
 	if err := db.Tx(context.Background(), func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO jobs (file_id, library_id, path, state, queued_at, finished_at)
-			VALUES (1, 1, '/videos/x.mkv', ?, ?, ?)`, string(state), finished.UnixMilli(), finished.UnixMilli())
+		res, err := tx.Exec(`INSERT INTO jobs
+			(file_id, library_id, path, state, outcome, size_before, size_after, queued_at, finished_at)
+			VALUES (1, 1, '/videos/x.mkv', ?, ?, ?, ?, ?, ?)`,
+			string(state), outcome, before, after, finished.UnixMilli(), finished.UnixMilli())
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
 		return err
 	}); err != nil {
 		t.Fatalf("insert a finished job: %v", err)
 	}
+	return id
+}
+
+// trashOriginal settles jobID's swap with original in the library's trash folder: the file and the
+// journal row safety.Journal.Trash reads, which is where the Dashboard's in-trash figures come from.
+func trashOriginal(t *testing.T, db *store.DB, jobID int64, original string) {
+	t.Helper()
+	trash := filepath.Join(filepath.Dir(original), safety.TrashDir, filepath.Base(original))
+	content := []byte("the original bytes")
+	if err := os.MkdirAll(filepath.Dir(trash), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(trash, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(trash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := safety.NewJournal(db)
+	id, err := j.Begin(context.Background(), safety.Row{
+		JobID: jobID, Original: original, Trash: trash, Staged: original + ".part", Final: original,
+		Orig: safety.Ident{Size: fi.Size(), MTime: fi.ModTime().UnixNano(), Hash: sampleHash(content)},
+		New:  safety.Ident{Size: 1, Hash: "new"},
+	})
+	if err != nil {
+		t.Fatalf("begin a trash row: %v", err)
+	}
+	if err := j.SetState(context.Background(), id, safety.StateDone); err != nil {
+		t.Fatalf("settle the trash row: %v", err)
+	}
+	// The digest counts what the list holds: if the row is not in it, the test would be testing nothing.
+	if entries, err := j.Trash(context.Background()); err != nil || len(entries) != 1 || entries[0].JobID != jobID {
+		t.Fatalf("the trash does not list the row: %v %+v", err, entries)
+	}
+}
+
+// sampleHash is safety's sample hash of a file: its size, then up to 1 MiB from the start, the middle
+// and the end. The trash lists a row only while its file still matches what the row recorded.
+func sampleHash(content []byte) string {
+	const sampleSize = 1 << 20
+	h := sha256.New()
+	fmt.Fprintf(h, "%d:", len(content))
+	starts := []int64{0, int64(len(content))/2 - sampleSize/2, int64(len(content)) - sampleSize}
+	for _, off := range starts {
+		if off < 0 {
+			off = 0
+		}
+		n := int64(sampleSize)
+		if off+n > int64(len(content)) {
+			n = int64(len(content)) - off
+		}
+		if n <= 0 {
+			continue
+		}
+		h.Write(content[off : off+n])
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
