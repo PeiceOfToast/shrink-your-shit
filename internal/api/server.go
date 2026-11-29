@@ -23,6 +23,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/notify"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/share"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
@@ -87,6 +88,13 @@ type Deps struct {
 	// NotifySender posts a Test's message. nil means a default sender; a test swaps in one whose
 	// client answers without the network.
 	NotifySender *notify.Sender
+	// Remote is the paired machines: their pairings, join requests, tokens and presence (page 10's
+	// Add worker). nil uses a store over DB.
+	Remote *remote.Store
+	// JoinBase is the host:port the pairing command carries, which the other machine must reach.
+	// Empty falls back to the request's Host; cmd/syp sets the listen address's port on a private
+	// address of this machine.
+	JoinBase string
 }
 
 // shareDown asks whether a share's point is a live mount, bounded: a stat on a dead mount can hang
@@ -188,14 +196,26 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/v2/jobs/{id}/neighbours", s.neighbours)
 	s.mux.HandleFunc("GET /api/v2/jobs/{id}/events", s.jobLog)
 	s.mux.HandleFunc("GET /api/v2/jobs/{id}/history", s.jobHistory)
-	// The Workers page (S3-4): the built-in worker's list row and its settings. Remote workers come later.
+	// The Workers page (S3-4): the built-in worker's list row and its settings.
 	s.mux.HandleFunc("GET /api/v2/workers", s.listWorkers)
+	// Pairing a second machine (page 10's Add worker): a code, its join request, Allow or Deny, and
+	// Remove. The literal join-requests and pairings paths win over the {id} subtree.
+	s.mux.HandleFunc("POST /api/v2/workers/pairings", s.createWorkerPairing)
+	s.mux.HandleFunc("GET /api/v2/workers/pairings/{id}/join-request", s.waitJoinRequest)
+	s.mux.HandleFunc("GET /api/v2/workers/join-requests", s.listJoinRequests)
+	s.mux.HandleFunc("POST /api/v2/workers/join-requests/{id}/allow", s.allowJoinRequest)
+	s.mux.HandleFunc("POST /api/v2/workers/join-requests/{id}/deny", s.denyJoinRequest)
 	s.mux.HandleFunc("GET /api/v2/workers/{id}", s.getWorker)
 	s.mux.HandleFunc("PATCH /api/v2/workers/{id}", s.patchWorker)
+	s.mux.HandleFunc("DELETE /api/v2/workers/{id}", s.removeWorker)
 	s.mux.HandleFunc("POST /api/v2/workers/{id}/pause", s.pauseWorker)
 	s.mux.HandleFunc("POST /api/v2/workers/{id}/resume", s.resumeWorker)
 	s.mux.HandleFunc("POST /api/v2/workers/all/drain", s.drainWorkers)
 	s.mux.HandleFunc("POST /api/v2/workers/all/start", s.startWorkers)
+	// The worker wire: the other machine's own calls, with its own token and transport rule.
+	s.mux.HandleFunc("POST /api/worker/v2/join", s.workerJoin)
+	s.mux.HandleFunc("GET /api/worker/v2/join/{id}", s.workerJoinState)
+	s.mux.HandleFunc("POST /api/worker/v2/hello", s.workerHello)
 	// Test the encoders (page 10): a fresh pass over this computer's encoders, reported as probe events.
 	s.mux.HandleFunc("POST /api/v2/workers/{id}/capabilities/test", s.testWorkerCapabilities)
 	s.mux.HandleFunc("GET /api/v2/events", s.stream)
@@ -303,6 +323,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	apiPath := strings.HasPrefix(r.URL.Path, "/api/")
 	unsafe := !(r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions)
+
+	// The worker wire has its own tokens and its own transport rule: the browser's session, the access
+	// token and the CSRF header are not part of it, and a worker token works nowhere else.
+	if strings.HasPrefix(r.URL.Path, "/api/worker/") {
+		s.mux.ServeHTTP(w, r)
+		return
+	}
 
 	needs, err := rs.Access.NeedsAccount(ctx)
 	if err != nil {
