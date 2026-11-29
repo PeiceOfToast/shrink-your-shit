@@ -35,15 +35,20 @@ export function jobResultText(job: Job): string {
       // A check kept the original: say so, then the reason (the user can tell nothing was converted).
       return r.reason ? `Original kept · ${r.reason}${warn}` : `Original kept${warn}`;
     }
+    case "skipped":
+      return `${r.reason ?? "Skipped"}${warn}`;
     case "failed":
       return `${r.reason ?? "Failed"}${warn}`;
     default:
-      return job.state === "running" && r.sizeAfter != null ? `about ${sizeText(r.sizeBefore - r.sizeAfter)} saving` : "—";
+      // A running job's estimate; otherwise the server's reason (a skipped, failed or waiting job has no outcome, but a reason).
+      // A running job never shows a reason: its estimate, or a dash until there is one.
+      if (job.state === "running") return r.sizeAfter != null ? `about ${sizeText(r.sizeBefore - r.sizeAfter)} saving` : "—";
+      return r.reason ? `${r.reason}${warn}` : "—";
   }
 }
 
 export function jobResultTone(job: Job): "ok" | "bad" | "" {
-  return job.result.outcome === "smaller" ? "ok" : job.result.outcome === "failed" ? "bad" : "";
+  return job.result.outcome === "smaller" ? "ok" : job.result.outcome === "failed" || job.state === "failed" ? "bad" : "";
 }
 
 // The converting card's line: "Converting video · step 3 of 5 · about 18 GB saving".
