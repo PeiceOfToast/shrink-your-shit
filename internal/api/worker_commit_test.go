@@ -70,11 +70,12 @@ func stagedSetup(t *testing.T) (*env, *http.Cookie, joinStateWireJSON, int64, st
 	lib := addTestLibrary(t, e, "Clips")
 	mapForClaim(t, e, cookie, a, lib)
 	jobID, _ := enqueueJob(t, e, lib, "one.mkv")
-	folder, err := os.MkdirTemp(lib.Path, "job.*.syp-tmp")
+	// The folder is the one this job's run makes: .<stem>.job<N>.<random>.syp-tmp, named for the job.
+	staged, err := safety.StageIn(lib.Path, filepath.Join(lib.Path, "one.mkv"), jobID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stagedPath := filepath.Join(folder, "out.mkv")
+	folder, stagedPath := staged.Folder, staged.Path
 	if err := os.WriteFile(stagedPath, []byte("smaller"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +252,7 @@ func TestStagedFinishOutsideAStagingFolderIsRefused(t *testing.T) {
 // that leaves the library — a traversal, or one carrying a separator — is refused before the commit runs. The
 // original is left in place and nothing is written outside the library (review #1003, M3).
 func TestStagedFinishWithANameOutsideTheLibraryIsRefused(t *testing.T) {
-	for _, name := range []string{"../x.mkv", "a/b.mkv", `a\b.mkv`} {
+	for _, name := range []string{"../x.mkv", "a/b.mkv", `a\b.mkv`, ".."} {
 		t.Run(name, func(t *testing.T) {
 			e, _, a, jobID, libPath, folder, ident := stagedSetup(t)
 			original := filepath.Join(libPath, "one.mkv")
@@ -265,11 +266,17 @@ func TestStagedFinishWithANameOutsideTheLibraryIsRefused(t *testing.T) {
 			}
 			e.ready()
 			c := claimed(t, claimAs(t, e, a.Token))
+			staged := &remote.StagedRun{Folder: folder, Path: filepath.Join(folder, "out.mkv"), Name: name,
+				Ident: ident, SizeBefore: 1000, SizeAfter: ident.Size}
+			if name == ".." {
+				// ".." takes no extension, so the run's own file would be "out": the report names the folder's
+				// file alone, and only the placement guard is left to refuse it.
+				staged.Path = ""
+			}
 			rec := finishAs(t, e, a.Token, remote.FinishCall{
 				ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
 				Result: remote.Result{Verdict: "done", Outcome: "smaller", SizeBefore: 1000, SizeAfter: ident.Size,
-					Staged: &remote.StagedRun{Folder: folder, Path: filepath.Join(folder, "out.mkv"), Name: name,
-						Ident: ident, SizeBefore: 1000, SizeAfter: ident.Size}},
+					Staged: staged},
 			})
 			if rec.Code != http.StatusBadRequest || !jsonHas(rec, `"staged"`) {
 				t.Errorf("finish with name %q = %d %s; want 400 naming the staged report", name, rec.Code, rec.Body)
@@ -297,6 +304,95 @@ func TestStagedFinishWithANameOutsideTheLibraryIsRefused(t *testing.T) {
 					state, leaseID, at, tries)
 			}
 		})
+	}
+}
+
+// TestStagedFinishWithAnotherJobsStagingFolderIsRefused: the folder is the one staged for this job, not just any
+// staging folder in the library. A report naming another job's folder is a bad request: the commit never runs, and
+// the other job's folder is left exactly as it was (review #1003, nit 2).
+func TestStagedFinishWithAnotherJobsStagingFolderIsRefused(t *testing.T) {
+	e, _, a, jobID, libPath, _, _ := stagedSetup(t)
+	other, err := safety.StageIn(libPath, filepath.Join(libPath, "one.mkv"), jobID+100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(other.Path, []byte("another job's run"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ident, err := safety.Identify(other.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.commit = func(context.Context, flow.CommitInput) flow.Result {
+		t.Error("the server committed a report that named another job's staging folder")
+		return flow.Result{}
+	}
+	e.ready()
+	c := claimed(t, claimAs(t, e, a.Token))
+	rec := finishAs(t, e, a.Token, remote.FinishCall{
+		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+		Result: remote.Result{Verdict: "done", Outcome: "smaller", SizeBefore: 1000, SizeAfter: ident.Size,
+			Staged: &remote.StagedRun{Folder: other.Folder, Path: other.Path, Name: "one.mkv", Ident: ident,
+				SizeBefore: 1000, SizeAfter: ident.Size}},
+	})
+	if rec.Code != http.StatusBadRequest || !jsonHas(rec, `"staged"`) {
+		t.Fatalf("finish = %d %s; want 400 naming the staged report", rec.Code, rec.Body)
+	}
+	if got, err := os.ReadFile(other.Path); err != nil || string(got) != "another job's run" {
+		t.Errorf("the other job's file = %q, %v; want it untouched", got, err)
+	}
+	if _, err := os.Lstat(other.Folder); err != nil {
+		t.Errorf("the other job's staging folder is gone: %v; a refused report removes nothing", err)
+	}
+	state, at, leaseID, tries := jobLease(t, e, jobID)
+	if state != "running" || leaseID != c.Job.LeaseID || tries != 0 || at == nil ||
+		!at.Equal(e.clock.Now().Add(remote.LeaseFor)) {
+		t.Errorf("the job after a refused report = %s, lease %q until %v, %d tries; want it untouched",
+			state, leaseID, at, tries)
+	}
+}
+
+// TestStagedFinishWithALinkInPlaceOfTheRunIsRefused: the commit renames the staged file into place, so what it takes
+// must be the run's own regular file. A link would be the link that was placed, pointing wherever the machine chose:
+// it is a bad request, the commit never runs and the link is left where it was (review #1003, nit 3).
+func TestStagedFinishWithALinkInPlaceOfTheRunIsRefused(t *testing.T) {
+	e, _, a, jobID, _, folder, _ := stagedSetup(t)
+	stagedPath := filepath.Join(folder, "out.mkv")
+	target := filepath.Join(t.TempDir(), "elsewhere.mkv")
+	if err := os.WriteFile(target, []byte("not the run"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(stagedPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, stagedPath); err != nil {
+		t.Fatal(err)
+	}
+	e.commit = func(context.Context, flow.CommitInput) flow.Result {
+		t.Error("the server committed a link in place of the run's own file")
+		return flow.Result{}
+	}
+	e.ready()
+	c := claimed(t, claimAs(t, e, a.Token))
+	rec := finishAs(t, e, a.Token, remote.FinishCall{
+		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+		Result: remote.Result{Verdict: "done", Outcome: "smaller", SizeBefore: 1000, SizeAfter: 7,
+			Staged: &remote.StagedRun{Folder: folder, Path: stagedPath, Name: "one.mkv", SizeBefore: 1000, SizeAfter: 7}},
+	})
+	if rec.Code != http.StatusBadRequest || !jsonHas(rec, `"staged"`) {
+		t.Fatalf("finish = %d %s; want 400 naming the staged report", rec.Code, rec.Body)
+	}
+	if info, err := os.Lstat(stagedPath); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the staged link = %v, %v; want it left where it was", info, err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "not the run" {
+		t.Errorf("the link's target = %q, %v; want it untouched", got, err)
+	}
+	state, at, leaseID, tries := jobLease(t, e, jobID)
+	if state != "running" || leaseID != c.Job.LeaseID || tries != 0 || at == nil ||
+		!at.Equal(e.clock.Now().Add(remote.LeaseFor)) {
+		t.Errorf("the job after a refused report = %s, lease %q until %v, %d tries; want it untouched",
+			state, leaseID, at, tries)
 	}
 }
 

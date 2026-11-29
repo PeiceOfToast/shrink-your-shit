@@ -94,7 +94,7 @@ func SweepJob(base, dst string, jobID int64) (SweepReport, error) {
 		return rep, fmt.Errorf("sweep %s: %w", dir, err)
 	}
 	for _, e := range entries {
-		if !jobStaging(e.Name(), jobID) {
+		if !JobStaging(e.Name(), jobID) {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
@@ -111,10 +111,11 @@ func SweepJob(base, dst string, jobID int64) (SweepReport, error) {
 	return rep, nil
 }
 
-// jobStaging reports whether name is a staging folder jobID's StageIn made: .<stem>.job<N>.<random>.syp-tmp.
+// JobStaging reports whether name is a staging folder jobID's StageIn made: .<stem>.job<N>.<random>.syp-tmp.
 // The random part MkdirTemp adds has no dots and comes last, so the job's tag is the segment before it; a stem
 // that itself looks like a tag cannot be mistaken for one. A try's folder carries no tag and never matches.
-func jobStaging(name string, jobID int64) bool {
+// The finish uses it too: a machine may only hand back the folder staged for its own job.
+func JobStaging(name string, jobID int64) bool {
 	if !strings.HasSuffix(name, stagingSuffix) {
 		return false
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
 )
@@ -424,8 +426,8 @@ func (s *Server) commitInput(ctx context.Context, rs *Deps, workerID string, job
 		return flow.CommitInput{}, errors.New("The staged file's name is not a file name, so nothing was committed.")
 	}
 	folder, ok := pathmap.ToOurs(w.Folder, []pathmap.Mapping{mapping})
-	if !ok || !fsx.Inside(folder, lib.Path) || !strings.HasSuffix(filepath.Base(folder), ".syp-tmp") {
-		return flow.CommitInput{}, errors.New("The staged file is not in a staging folder in the job's library, so nothing was committed.")
+	if !ok || !fsx.Inside(folder, lib.Path) || !safety.JobStaging(filepath.Base(folder), job.ID) {
+		return flow.CommitInput{}, errors.New("The staged file is not in this job's staging folder in its library, so nothing was committed.")
 	}
 	stagedPath := filepath.Join(folder, "out"+filepath.Ext(w.Name))
 	if w.Path != "" {
@@ -433,6 +435,12 @@ func (s *Server) commitInput(ctx context.Context, rs *Deps, workerID string, job
 		if !ok || p != stagedPath {
 			return flow.CommitInput{}, errors.New("The staged file is not where the run puts one, so nothing was committed.")
 		}
+	}
+	// The commit renames this file into place: a link would be the link that was placed, pointing wherever the
+	// machine chose, so only the run's own regular file is taken. A file that is not there is left to Commit, which
+	// re-identifies it and answers in its own words.
+	if info, err := os.Lstat(stagedPath); err == nil && !info.Mode().IsRegular() {
+		return flow.CommitInput{}, errors.New("The staged file is a link, not the run's own file, so nothing was committed.")
 	}
 	if !fsx.Inside(filepath.Join(filepath.Dir(folder), w.Name), lib.Path) {
 		return flow.CommitInput{}, errors.New("The new file would go outside the job's library, so nothing was committed.")
