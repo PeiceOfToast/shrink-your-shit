@@ -870,3 +870,59 @@ func TestDeliveryStopsWhenTheBusCloses(t *testing.T) {
 		t.Fatal("Run did not return after the bus closed")
 	}
 }
+
+// TestDeliveryRunStopsWhenCancelled: main cancels the deliverer and waits for Run to return before the
+// store closes, so a stop must end a send that is already waiting on a target, not just the bus read.
+func TestDeliveryRunStopsWhenCancelled(t *testing.T) {
+	e := newDeliveryEnv(t)
+	// A target that holds the request open until the stopping test lets it go.
+	holding := make(chan struct{}, 1)
+	release := make(chan struct{})
+	hung := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case holding <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(hung.Close)
+	t.Cleanup(func() { close(release) })
+	create(t, e.store, NewTarget{Kind: KindWebhook, URL: hung.URL + "/hook", Events: []string{"job.failed"}})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d := e.deliverer()
+	d.Sender.Client = hung.Client()
+	subscribed := make(chan struct{}, 1)
+	d.Subscribed = func() {
+		select {
+		case subscribed <- struct{}{}:
+		default:
+		}
+	}
+	done := make(chan struct{})
+	go func() {
+		d.Run(ctx)
+		close(done)
+	}()
+	select {
+	case <-subscribed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the deliverer never subscribed to the bus")
+	}
+	_ = e.bus.Emit(events.Event{Kind: events.KindFailed, Level: events.LevelError, Message: "held", TS: testNow})
+	select {
+	case <-holding:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the delivery never reached the target")
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after the context was cancelled")
+	}
+}
