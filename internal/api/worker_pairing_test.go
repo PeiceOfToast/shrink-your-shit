@@ -372,6 +372,26 @@ func TestPairingRefusals(t *testing.T) {
 	}
 }
 
+// TestExpiredJoinAnswersGone: a request past its time answers 410 join_expired, so a machine that
+// polls too late is told to ask for a new code rather than handed a token that has run out with it.
+func TestExpiredJoinAnswersGone(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	p := createPairing(t, e, cookie)
+	j := joinAs(t, e, p.Code, "Den PC")
+	allowRequest(t, e, cookie, j.ID)
+
+	e.clock.Advance(remote.JoinTTL)
+	rec := e.do(http.MethodGet, "/api/worker/v2/join/"+j.ID, "",
+		map[string]string{"X-SYP-Join": j.Secret}, false)
+	if rec.Code != http.StatusGone {
+		t.Fatalf("poll past the request's time = %d %s", rec.Code, rec.Body)
+	}
+	if code, _, _ := errorBody(t, rec); code != "join_expired" {
+		t.Fatalf("poll past the request's time code = %q", code)
+	}
+}
+
 // TestWorkerWireTransport: plain HTTP is for this network only; TLS is accepted from anywhere; and a
 // worker's token works on the worker wire only, never on the browser's routes.
 func TestWorkerWireTransport(t *testing.T) {

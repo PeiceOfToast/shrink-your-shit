@@ -254,6 +254,40 @@ func TestDenyEndsTheRequest(t *testing.T) {
 	}
 }
 
+// TestExpiredJoinTokenIsCleared: the plaintext token a join request holds is gone once the request has
+// run out, even if the machine never polls, and a poll then says the request expired rather than
+// handing the token out.
+func TestExpiredJoinTokenIsCleared(t *testing.T) {
+	s, db, c := newTestStore(t)
+	ctx := context.Background()
+	j, _ := joinPair(t, s, "Den PC", "10.0.0.2")
+	if _, err := s.Allow(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	tokenOnRequest := func() string {
+		t.Helper()
+		var token string
+		if err := db.Read().QueryRow(`SELECT token FROM worker_join_requests WHERE id = ?`, j.ID).Scan(&token); err != nil {
+			t.Fatal(err)
+		}
+		return token
+	}
+	if tokenOnRequest() == "" {
+		t.Fatal("no plaintext token on the request for the machine to collect")
+	}
+	// The machine never polls: past the request's time, touching the tables clears the token.
+	c.Advance(JoinTTL)
+	if _, err := s.Pending(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := tokenOnRequest(); got != "" {
+		t.Fatalf("the plaintext token outlived the request: %q", got)
+	}
+	if _, err := s.Poll(ctx, j.ID, j.Secret); !errors.Is(err, ErrJoinExpired) {
+		t.Fatalf("poll past the request's time = %v, want ErrJoinExpired", err)
+	}
+}
+
 func TestSameNameReplacesTheOldWorker(t *testing.T) {
 	s, db, _ := newTestStore(t)
 	ctx := context.Background()

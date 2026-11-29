@@ -147,6 +147,25 @@ func (s *Store) waitEvery() time.Duration {
 	return PairingFailDelay
 }
 
+// sweep drops what has run out, so no table keeps a dead code or a readable token: a pairing past its
+// time, the plaintext token of a join request past its time (a machine that never polls must not
+// leave one behind), and refusals older than the window. Every call that touches these tables sweeps
+// first, so nothing dead waits for a worker that may never come.
+func (s *Store) sweep(ctx context.Context, now time.Time) error {
+	return s.db.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_pairings WHERE expires_at <= ?`, now.Unix()); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE worker_join_requests SET token = ''
+			WHERE token <> '' AND expires_at <= ?`, now.Unix()); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM worker_pairing_tries WHERE at <= ?`,
+			now.Add(-PairingFailWindow).Unix())
+		return err
+	})
+}
+
 // CreatePairing makes a code that works for PairingTTL.
 func (s *Store) CreatePairing(ctx context.Context) (Pairing, error) {
 	code, err := randomCode()
@@ -154,12 +173,11 @@ func (s *Store) CreatePairing(ctx context.Context) (Pairing, error) {
 		return Pairing{}, err
 	}
 	now := s.now()
+	if err := s.sweep(ctx, now); err != nil {
+		return Pairing{}, err
+	}
 	p := Pairing{ID: newID(), Code: code, ExpiresAt: now.Add(PairingTTL)}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		// A pairing past its time is no use to anyone: drop it rather than keep dead codes around.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_pairings WHERE expires_at <= ?`, now.Unix()); err != nil {
-			return err
-		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO worker_pairings(id, code_hash, created_at, expires_at)
 			VALUES (?, ?, ?, ?)`, p.ID, hashSecret(code), now.Unix(), p.ExpiresAt.Unix())
 		return err
@@ -180,6 +198,9 @@ func (s *Store) Join(ctx context.Context, code, name, address, protocol string) 
 		return Join{}, err
 	}
 	now := s.now()
+	if err := s.sweep(ctx, now); err != nil {
+		return Join{}, err
+	}
 	blocked, err := s.blocked(ctx, address, now)
 	if err != nil {
 		return Join{}, err
@@ -193,10 +214,6 @@ func (s *Store) Join(ctx context.Context, code, name, address, protocol string) 
 	var matched bool
 	var pairingID string
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_pairing_tries WHERE at <= ?`,
-			now.Add(-PairingFailWindow).Unix()); err != nil {
-			return err
-		}
 		// Every live pairing is compared, in constant time, so a code that is nearly right takes as
 		// long as one that is not right at all.
 		rows, err := tx.QueryContext(ctx, `SELECT id, code_hash FROM worker_pairings WHERE expires_at > ?`, now.Unix())
@@ -288,22 +305,28 @@ func (s *Store) Poll(ctx context.Context, id, secret string) (Answer, error) {
 	if subtle.ConstantTimeCompare([]byte(hashSecret(secret)), []byte(stored)) != 1 {
 		return Answer{}, ErrJoinNotFound
 	}
+	// Past its time a request answers nothing, whatever state it is in: the token an allowed one may
+	// still hold has run out with it.
+	if s.now().Unix() >= expires {
+		return Answer{}, ErrJoinExpired
+	}
 	switch state {
 	case "denied":
 		return Answer{}, ErrJoinDenied
 	case "allowed":
 		return Answer{State: "allowed", WorkerID: workerID, Name: name, Token: token}, nil
 	}
-	if s.now().Unix() >= expires {
-		return Answer{}, ErrJoinExpired
-	}
 	return Answer{State: "pending"}, nil
 }
 
 // Pending lists the requests waiting for the person, newest first.
 func (s *Store) Pending(ctx context.Context) ([]Pending, error) {
+	now := s.now()
+	if err := s.sweep(ctx, now); err != nil {
+		return nil, err
+	}
 	rows, err := s.db.Read().QueryContext(ctx, `SELECT id, name, address FROM worker_join_requests
-		WHERE state = 'pending' AND expires_at > ? ORDER BY created_at DESC, id`, s.now().Unix())
+		WHERE state = 'pending' AND expires_at > ? ORDER BY created_at DESC, id`, now.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -322,6 +345,9 @@ func (s *Store) Pending(ctx context.Context) ([]Pending, error) {
 // WaitJoinRequest holds until a request for the pairing waits or the code runs out. The page calls
 // it once and shows the request when it arrives.
 func (s *Store) WaitJoinRequest(ctx context.Context, pairingID string) (Pending, error) {
+	if err := s.sweep(ctx, s.now()); err != nil {
+		return Pending{}, err
+	}
 	for {
 		p, err := s.waitingRequest(ctx, pairingID)
 		if err == nil {
@@ -370,6 +396,9 @@ func (s *Store) waitingRequest(ctx context.Context, pairingID string) (Pending, 
 // hash; the plaintext waits on the request for the machine's poll.
 func (s *Store) Allow(ctx context.Context, requestID string) (string, error) {
 	now := s.now()
+	if err := s.sweep(ctx, now); err != nil {
+		return "", err
+	}
 	var workerID string
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		var name, address, protocol string
@@ -440,6 +469,9 @@ func (s *Store) Allow(ctx context.Context, requestID string) (string, error) {
 
 // Deny says no to a waiting request; its machine's poll learns it was denied.
 func (s *Store) Deny(ctx context.Context, requestID string) error {
+	if err := s.sweep(ctx, s.now()); err != nil {
+		return err
+	}
 	var changed int64
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE worker_join_requests SET state = 'denied'
@@ -472,6 +504,9 @@ func (s *Store) Hello(ctx context.Context, token, protocol string) (Worker, erro
 		return Worker{}, ErrBadToken
 	}
 	if err != nil {
+		return Worker{}, err
+	}
+	if err := s.sweep(ctx, now); err != nil {
 		return Worker{}, err
 	}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {

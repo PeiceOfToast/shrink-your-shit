@@ -29,8 +29,9 @@ func createPairing(tx *sql.Tx) error {
 			created_at INTEGER NOT NULL,
 			expires_at INTEGER NOT NULL
 		)`,
-		// token is the plaintext handed to the joining machine at its first hello, then cleared. The
-		// authority is worker_tokens' hash; this copy only survives while the worker collects it.
+		// token is the plaintext the joining machine collects, then cleared by its first hello or when
+		// the request runs out. The authority is worker_tokens' hash; this copy only survives while the
+		// worker can still collect it.
 		`CREATE TABLE worker_join_requests (
 			id          TEXT PRIMARY KEY,
 			pairing_id  TEXT NOT NULL,
