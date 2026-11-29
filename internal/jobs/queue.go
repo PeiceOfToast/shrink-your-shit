@@ -121,11 +121,15 @@ const (
 )
 
 // ClaimOptions narrow what a claim may take. Except holds job ids to skip. Libraries nil means every library, and
-// an empty non-nil slice means none. Order "" means newest.
+// an empty non-nil slice means none. Order "" means newest. LeaseID and LeaseUntil are written with the claim: a
+// paired machine holds its job under a lease it renews, and an empty LeaseID is this process's own worker, whose
+// job a restart recovers (Recover).
 type ClaimOptions struct {
-	Order     Order
-	Except    []int64
-	Libraries []int64
+	Order      Order
+	Except     []int64
+	Libraries  []int64
+	LeaseID    string
+	LeaseUntil time.Time
 }
 
 // orderBy is the ORDER BY for a claim. top always comes first. Size ordering reads files.size through the job's
@@ -171,8 +175,9 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 				// Run again clear it: a running retry must not show the last try's reason, or have its
 				// steps marked failed by the step that failed last time.
 				set: `, started_at = ?, worker_id = ?, attempt = attempt + 1, top = 0,
+					lease_id = ?, lease_until = ?,
 					reason = NULL, failure_code = NULL, failed_step = NULL, next_action = NULL`,
-				args: []any{ms(now), workerID},
+				args: []any{ms(now), workerID, nz(opts.LeaseID), leaseUntilArg(opts)},
 				// The library is asked again in the guarded move: a share that dropped between the
 				// pick and the claim leaves its job waiting (S3-7).
 				cond: ` AND library_id IN (SELECT id FROM libraries WHERE paused = 0 AND share_paused = 0)`,
@@ -206,6 +211,36 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 		return &job, nil
 	}
 	return nil, fmt.Errorf("jobs: claim lost %d races in a row", claimRaces)
+}
+
+// RenewLease extends the lease id holds on the running job's attempt. It answers ErrLeaseGone when the job is no
+// longer running under that attempt and lease, or when the lease had already run out: a renew that arrives late
+// must not take back a hold the sweep is about to release. A call on a lease taken back is refused the same way,
+// so the worker stops and reports nothing (L-REM-3).
+func (q *Queue) RenewLease(ctx context.Context, id int64, attempt int, leaseID string, until time.Time) error {
+	if leaseID == "" {
+		return ErrLeaseGone
+	}
+	n := 0
+	now := q.now()
+	err := q.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE jobs SET lease_until = ?
+			WHERE id = ? AND state = ? AND attempt = ? AND lease_id = ? AND lease_until > ?`,
+			ms(until), id, string(Running), attempt, leaseID, ms(now))
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		n = int(affected)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrLeaseGone
+	}
+	return nil
 }
 
 // nextCandidate is the first job a claim may take, read outside the write transaction. A waiting job is always
@@ -285,8 +320,27 @@ const (
 // waits; the third try used up, or a fail, is failed. The attempt row is written once, and a second Finish on the
 // same attempt is refused because the job has already left running.
 func (q *Queue) Finish(ctx context.Context, id int64, attempt int, r Result) error {
+	return q.finish(ctx, id, attempt, "", r)
+}
+
+// FinishLeased is Finish for a paired machine, fenced on the lease it holds: a job the sweep took back answers
+// ErrLeaseGone, and nothing it says is written. A finish answered lease_gone is expected, so the worker's loop
+// carries on to its next claim (L-REM-3).
+func (q *Queue) FinishLeased(ctx context.Context, id int64, attempt int, leaseID string, r Result) error {
+	return q.finish(ctx, id, attempt, leaseID, r)
+}
+
+func (q *Queue) finish(ctx context.Context, id int64, attempt int, leaseID string, r Result) error {
 	if err := r.validate(); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", ErrBadResult, err)
+	}
+	cond := ` AND attempt = ?`
+	condArgs := []any{attempt}
+	if leaseID != "" {
+		// A result that arrives after the lease ran out is not believed, even before the sweep has moved
+		// the job: the run was gone too long to own it.
+		cond += ` AND lease_id = ? AND lease_until > ?`
+		condArgs = append(condArgs, leaseID, ms(q.now()))
 	}
 	var libraryID int64
 	var reason string
@@ -348,13 +402,13 @@ func (q *Queue) Finish(ctx context.Context, id int64, attempt int, r Result) err
 		if err := move(tx, id, verb, to, change{
 			set: `, outcome = ?, failed_step = ?, reason = ?, failure_code = ?, next_action = ?, skip_reason = ?,
 				size_before = ?, size_after = ?, output_path = ?, tries = ?, next_try_at = ?,
-				finished_at = ?, worker_id = NULL`,
+				finished_at = ?, worker_id = NULL, lease_id = NULL, lease_until = NULL`,
 			args: []any{
 				nz(r.Outcome), nz(r.FailedStep), reasonText, nz(r.Code), nz(nextAction), nz(r.SkipReason),
 				nzInt(r.SizeBefore), nzInt(r.SizeAfter), nz(r.OutputPath), newTries, nullInt(nextTry), finishedAt,
 			},
-			cond:     ` AND attempt = ?`,
-			condArgs: []any{attempt},
+			cond:     cond,
+			condArgs: condArgs,
 		}); err != nil {
 			return err
 		}
@@ -372,6 +426,14 @@ func (q *Queue) Finish(ctx context.Context, id int64, attempt int, r Result) err
 		return nil
 	})
 	if err != nil {
+		// The job left running under this attempt and lease: a sweep put it back, or a new claim took
+		// it. A paired machine hears that as lease_gone, not as an internal failure.
+		if leaseID != "" {
+			var changed *ErrChangedSince
+			if errors.As(err, &changed) || errors.Is(err, ErrNotFound) {
+				return ErrLeaseGone
+			}
+		}
 		return err
 	}
 	switch to {
@@ -420,10 +482,26 @@ func attemptOutcome(r Result) string {
 // lease both use it. A job whose library was removed while it ran is cancelled instead of waited again: no claim
 // can take it, since a job is claimed only through a library that exists (page 09 Remove, review-890 Finding 2).
 func (q *Queue) Requeue(ctx context.Context, id int64, why string) error {
+	return q.requeue(ctx, id, why, nil)
+}
+
+// leaseFence narrows a requeue to the job whose lease ran out, and no other: a renew between the sweep's read and
+// its move leaves the job running under the worker that answered.
+type leaseFence struct{ until time.Time }
+
+func (f *leaseFence) cond() (string, []any) {
+	if f == nil {
+		return "", nil
+	}
+	return ` AND lease_id IS NOT NULL AND lease_until <= ?`, []any{ms(f.until)}
+}
+
+func (q *Queue) requeue(ctx context.Context, id int64, why string, fence *leaseFence) error {
 	var libraryID int64
 	var attempt int
 	removed := false
 	now := q.now()
+	cond, condArgs := fence.cond()
 	err := q.db.Tx(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRow(`SELECT attempt, library_id FROM jobs WHERE id = ?`, id).Scan(&attempt, &libraryID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -437,7 +515,12 @@ func (q *Queue) Requeue(ctx context.Context, id int64, why string) error {
 		}
 		if gone {
 			removed = true
-			if err := move(tx, id, verbCancel, Cancelled, change{set: ", finished_at = ?, worker_id = NULL", args: []any{ms(now)}}); err != nil {
+			if err := move(tx, id, verbCancel, Cancelled, change{
+				set:      ", finished_at = ?, worker_id = NULL, lease_id = NULL, lease_until = NULL",
+				args:     []any{ms(now)},
+				cond:     cond,
+				condArgs: condArgs,
+			}); err != nil {
 				return err
 			}
 			// The attempt the job was running is over.
@@ -447,7 +530,11 @@ func (q *Queue) Requeue(ctx context.Context, id int64, why string) error {
 				ms(now), id, attempt)
 			return err
 		}
-		if err := move(tx, id, verbRequeue, Waiting, change{set: ", worker_id = NULL, started_at = NULL"}); err != nil {
+		if err := move(tx, id, verbRequeue, Waiting, change{
+			set:      ", worker_id = NULL, started_at = NULL, lease_id = NULL, lease_until = NULL",
+			cond:     cond,
+			condArgs: condArgs,
+		}); err != nil {
 			return err
 		}
 		_, err = tx.Exec(`
@@ -464,6 +551,47 @@ func (q *Queue) Requeue(ctx context.Context, id int64, why string) error {
 		return q.emit(events.KindCancelled, events.LevelInfo, id, attempt, libraryID, "library removed", "library removed")
 	}
 	return q.emit(events.KindRequeued, events.LevelInfo, id, attempt, libraryID, why, why)
+}
+
+// ExpireLeases puts every running job whose lease has run out back to waiting, exactly once: each requeue is
+// guarded on the lease that lapsed, so two sweeps (a ticker and a worker's call) cannot move the same job twice,
+// and a renew that lands first keeps it running. The attempt row is closed requeued and no try is counted
+// (L-Q-5): the worker vanished, the file did nothing wrong. It answers how many jobs moved, for the one line the
+// log carries.
+func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) (int, error) {
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT id FROM jobs
+		WHERE state = ? AND lease_id IS NOT NULL AND lease_until <= ? ORDER BY id`, string(Running), ms(now))
+	if err != nil {
+		return 0, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	moved := 0
+	for _, id := range ids {
+		err := q.requeue(ctx, id, why, &leaseFence{until: now})
+		var changed *ErrChangedSince
+		if errors.As(err, &changed) {
+			continue // renewed, or already moved by another sweep
+		}
+		if err != nil {
+			return moved, err
+		}
+		moved++
+	}
+	return moved, nil
 }
 
 // libraryGone reports whether a job's library row is no longer there.
@@ -499,7 +627,10 @@ func (q *Queue) Cancel(ctx context.Context, id int64) (CancelResult, error) {
 			}
 			return err
 		}
-		if err := move(tx, id, verbCancel, Cancelled, change{set: ", finished_at = ?, worker_id = NULL", args: []any{ms(now)}}); err != nil {
+		if err := move(tx, id, verbCancel, Cancelled, change{
+			set:  ", finished_at = ?, worker_id = NULL, lease_id = NULL, lease_until = NULL",
+			args: []any{ms(now)},
+		}); err != nil {
 			return err
 		}
 		if state != Running {
@@ -655,11 +786,13 @@ func (q *Queue) Top(ctx context.Context, id int64) error {
 	return err
 }
 
-// Recover runs at startup. Every running job goes back to waiting as a requeue, which is not a try. sweep, when
-// not nil, is called for each job first so safety can clean its staging. Jobs another actor has already moved are
-// left alone.
+// Recover runs at startup. Every running job this process held goes back to waiting as a requeue, which is not a
+// try. A paired machine's job is left alone: its worker outlives this process, so only its own renew or the lease
+// sweep may move it. The lease is what tells them apart — this process's claims carry none. sweep, when not nil,
+// is called for each job first so safety can clean its staging. Jobs another actor has already moved are left
+// alone.
 func (q *Queue) Recover(ctx context.Context, sweep func(context.Context, Job) error) error {
-	rows, err := q.db.Read().QueryContext(ctx, `SELECT id FROM jobs WHERE state = ? ORDER BY id`, string(Running))
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT id FROM jobs WHERE state = ? AND lease_id IS NULL ORDER BY id`, string(Running))
 	if err != nil {
 		return err
 	}
@@ -715,6 +848,14 @@ func (q *Queue) emit(kind events.Kind, level events.Level, id int64, attempt int
 		Reason:    reason,
 		Message:   message,
 	})
+}
+
+// leaseUntilArg is the claim's lease end, or NULL for a claim that holds no lease (this process's worker).
+func leaseUntilArg(opts ClaimOptions) any {
+	if opts.LeaseID == "" {
+		return nil
+	}
+	return ms(opts.LeaseUntil)
 }
 
 func ms(t time.Time) int64 { return t.UnixMilli() }

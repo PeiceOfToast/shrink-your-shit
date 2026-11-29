@@ -79,6 +79,14 @@ func fromStates(v verb, to State) []State {
 // ErrNotFound means no job has that id.
 var ErrNotFound = errors.New("jobs: no such job")
 
+// ErrLeaseGone means the job is not the caller's any more: a sweep put it back to waiting because its lease ran
+// out, or another claim took it since. The worker stops and reports nothing (L-REM-3).
+var ErrLeaseGone = errors.New("jobs: the lease is gone")
+
+// ErrBadResult means a Result the queue cannot take: an unknown verdict, a done with no outcome, a skip without
+// its code and reason. The wire answers it as a bad request rather than an internal failure.
+var ErrBadResult = errors.New("jobs: the worker's result is not valid")
+
 // ErrLibraryUnavailable means the library is missing or paused, so nothing is queued for it.
 var ErrLibraryUnavailable = errors.New("jobs: the library is missing or paused")
 
