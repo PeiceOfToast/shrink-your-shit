@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, type NotifyMode, type NotifyTarget, type Notifications as NotifyData } from "../../api/index.ts";
+import { api, isReal, type NotifyMode, type NotifyTarget, type Notifications as NotifyData } from "../../api/index.ts";
 import { useApi } from "../../api/useApi.ts";
 import { LoadState, Row, SaveBar, Seg, Switch, asProblem, errText, useDirty, useDraft, type FieldProblem } from "./parts.tsx";
 
@@ -110,7 +110,9 @@ export function Notifications() {
   useDirty("notifications", d.dirty);
 
   const draft = d.draft;
-  if (!draft || !ev.data) return <><h2 className="set-title">Notifications</h2><LoadState s={s} /></>;
+  // The page needs both the document and the events: whichever failed says so, with its retry.
+  if (!draft) return <><h2 className="set-title">Notifications</h2><LoadState s={s} /></>;
+  if (!ev.data) return <><h2 className="set-title">Notifications</h2><LoadState s={ev} /></>;
   const edit = (next: Draft) => {
     setSaved(false);
     setProblem(null);
@@ -124,7 +126,8 @@ export function Notifications() {
     setBusy(true);
     setProblem(null);
     setText(null);
-    const summaryChanged = JSON.stringify(draft.summary) !== JSON.stringify(server.summary);
+    // On the real build the summary cannot be edited, so Save never sends it.
+    const summaryChanged = !isReal("settings") && JSON.stringify(draft.summary) !== JSON.stringify(server.summary);
     const linkChanged = draft.linkBase !== server.linkBase;
     const changedTargets = draft.targets.filter((t) => JSON.stringify(t) !== JSON.stringify(serverTargets.get(t.id)));
     const jobs: Promise<unknown>[] = [];
@@ -134,31 +137,42 @@ export function Notifications() {
     for (const t of changedTargets) {
       jobs.push(api.patchTarget(t.id, { name: t.name, enabled: t.enabled, events: t.events }));
     }
-    Promise.all(jobs).then(
-      () => {
+    // Every save is tried. The document is read again only when one went through (its reload resets the draft, so a
+    // refused save with nothing saved keeps what the person typed). A field refusal shows under its field only.
+    Promise.allSettled(jobs).then((results) => {
+      const someSaved = results.some((r) => r.status === "fulfilled");
+      const refused = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+      if (!refused) {
         setSaved(true);
         s.reload();
-      },
-      (e: unknown) => {
-        const r = asProblem(e);
-        setProblem(r.problem);
-        setText(r.text ?? errText(e));
-      },
-    ).finally(() => setBusy(false));
+        return;
+      }
+      const r = asProblem(refused.reason);
+      setProblem(r.problem);
+      setText(r.text);
+      if (someSaved) s.reload();
+    }).finally(() => setBusy(false));
   };
 
   return (
     <>
       <h2 className="set-title">Notifications</h2>
-      <Row id="n-sum" label="Send a summary" hint="How often a summary of finished work is sent." problem={problem}>
-        <select id="n-sum" className="sel" value={draft.summary.mode} onChange={(e) => edit({ ...draft, summary: { ...draft.summary, mode: e.target.value as NotifyMode } })}>
-          {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-        </select>
-      </Row>
-      {draft.summary.mode !== "off" && draft.summary.mode !== "drained" && (
-        <Row id="n-at" label="Summary time" hint="Local time the summary is sent." problem={problem} field="summary.at">
-          <input id="n-at" className="inp" placeholder="08:00" value={draft.summary.at} onChange={(e) => edit({ ...draft, summary: { ...draft.summary, at: e.target.value } })} />
-        </Row>
+      {/* The server has no summary sender yet, so on the real build there is no summary control (and Save sends no summary). */}
+      {isReal("settings") ? (
+        <p className="muted sm">Summary messages come in a later update.</p>
+      ) : (
+        <>
+          <Row id="n-sum" label="Send a summary" hint="How often a summary of finished work is sent." problem={problem}>
+            <select id="n-sum" className="sel" value={draft.summary.mode} onChange={(e) => edit({ ...draft, summary: { ...draft.summary, mode: e.target.value as NotifyMode } })}>
+              {MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </select>
+          </Row>
+          {draft.summary.mode !== "off" && draft.summary.mode !== "drained" && (
+            <Row id="n-at" label="Summary time" hint="Local time the summary is sent." problem={problem} field="summary.at">
+              <input id="n-at" className="inp" placeholder="08:00" value={draft.summary.at} onChange={(e) => edit({ ...draft, summary: { ...draft.summary, at: e.target.value } })} />
+            </Row>
+          )}
+        </>
       )}
       <Row id="n-link" label="Address of this app" hint="Used to make links in messages. Leave empty to send names only." problem={problem} field="linkBase">
         <input id="n-link" className="inp" placeholder="http://192.168.1.20:8484" value={draft.linkBase ?? ""} onChange={(e) => edit({ ...draft, linkBase: e.target.value || null })} />
@@ -174,7 +188,21 @@ export function Notifications() {
         />
       ))}
       <AddTarget onAdded={s.reload} />
-      <SaveBar dirty={d.dirty} busy={busy} saved={saved} text={text} onSave={save} onUndo={() => d.undo()} />
+      <SaveBar
+        dirty={d.dirty}
+        busy={busy}
+        saved={saved}
+        text={text}
+        onSave={save}
+        onUndo={() => {
+          d.undo();
+          // Undo puts the server's copy back, so the refusal it answered goes too.
+          setText(null);
+          setProblem(null);
+        }}
+      />
+      {/* A refusal that is not on a field stays up after the document is read again (the bar shows it only while dirty). */}
+      {!d.dirty && text && <p className="bad sm" role="alert">{text}</p>}
     </>
   );
 }
