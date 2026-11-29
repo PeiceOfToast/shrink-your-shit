@@ -189,6 +189,8 @@ export function Notifications() {
       ))}
       <AddTarget onAdded={s.reload} />
       <SaveBar dirty={d.dirty} busy={busy} saved={saved} text={text} onSave={save} onUndo={() => d.undo()} />
+      {/* A refusal that is not on a field stays up after the document is read again (the bar shows it only while dirty). */}
+      {!d.dirty && text && <p className="bad sm" role="alert">{text}</p>}
     </>
   );
 }
