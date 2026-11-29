@@ -6,9 +6,15 @@ import { readFileSync } from "node:fs";
 
 const page = readFileSync(new URL("./WorkerPage.tsx", import.meta.url), "utf8");
 
-test("a libraries refusal goes to its row, by the ticked row's position", () => {
+test("a libraries refusal goes to the row that was sent, by its index in the sent list", () => {
   assert.match(page, /else if \(e instanceof ApiError && e\.field\?\.startsWith\("libraries\["\)\) setLibProblem\(\{ field: e\.field, message: e\.message \}\);/);
-  assert.match(page, /libProblem && pos >= 0 && libProblem\.field\.startsWith\(`libraries\[\$\{pos\}\]\.`\)/);
+  assert.match(page, /const list = tickedList\(\);\s*setLibSent\(list\);\s*run\(\(\) => api\.patchWorker\(id, \{ libraries: list \}\)/);
+  assert.match(page, /const libProblemId = problemIdx \? libSent\[Number\(problemIdx\[1\]\)\]\?\.libraryId : undefined;/);
+  assert.match(page, /\{libProblem && libProblemId === l\.id && \(/);
+});
+
+test("the libraries save sends each ticked library's id, path and mode", () => {
+  assert.match(page, /\.map\(\(\[libraryId, l\]\) => \(\{ libraryId, workerPath: l\.workerPath\.trim\(\), mode: l\.mode \}\)\);/);
 });
 
 test("leaving the page stops every folder-test wait, and each library's test has its own stop", () => {
