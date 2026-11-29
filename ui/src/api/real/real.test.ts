@@ -908,6 +908,11 @@ test("an integration address the server refuses shows its sentence on its field"
 test("the mock's integration refusals say what the server says", () => {
   const mock = readFileSync(new URL("../mockSettings.ts", import.meta.url), "utf8");
   assert.match(mock, /"Use an address that starts with http:\/\/ or https:\/\/ and names a host\."/);
+  // Notification targets say "Start the address" (internal/notify/notify.go:302), integrations say "Use an address" (integrations.go:109).
+  // A function's body is the text up to the next "export function", so each sentence is checked in its own function.
+  const fn = (name: string) => (mock.split(`export function ${name}`)[1] ?? "").split("export function")[0];
+  assert.match(fn("createTarget"), /"Start the address with http:\/\/ or https:\/\/\."/);
+  assert.match(fn("testTarget"), /"Start the address with http:\/\/ or https:\/\/\."/);
   assert.match(mock, /"Enter the app's key\."/);
   assert.match(mock, /"Each mapping needs an absolute folder on both sides\."/);
 });
