@@ -26,11 +26,11 @@ func TestPlainReasonForTheProofCards(t *testing.T) {
 		works bool
 	}{
 		{"Debian 13 Intel QSV has no runtime",
-			Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"},
+			Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc", Device: "/dev/dri/renderD128"},
 			"run ffmpeg: ffmpeg exited with code 171: Error parsing global options: Unknown error occurred",
 			"no QSV runtime for this chip on this system", false},
 		{"QSV with a generic library error",
-			Candidate{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264"},
+			Candidate{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"},
 			"run ffmpeg: ffmpeg exited with code 187: Error parsing global options: Generic error in an external library",
 			"no QSV runtime for this chip on this system", false},
 		{"NVIDIA AV1 has no encoder on the card",
@@ -82,7 +82,7 @@ func TestConversionFailedOnlyForACardThatWorks(t *testing.T) {
 
 // The decode step keeps the QSV runtime sentence, so a chip with no runtime is not blamed on the driver.
 func TestDecodeKeepsTheQSVRuntimeSentence(t *testing.T) {
-	c := Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}
+	c := Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc", Device: "/dev/dri/renderD128"}
 	if got := stepReason(context.Background(), context.Background(), c,
 		errString("run ffmpeg: ffmpeg exited with code 171: Error parsing global options: Unknown error occurred"), DecodeTimeout); got != "no QSV runtime for this chip on this system" {
 		t.Errorf("decode reason = %q, want the QSV runtime sentence", got)

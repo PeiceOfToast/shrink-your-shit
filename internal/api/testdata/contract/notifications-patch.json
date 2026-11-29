@@ -1,0 +1,28 @@
+{
+  "body": {
+    "linkBase": "http://nas:8484",
+    "summary": {
+      "at": "08:00",
+      "mode": "daily"
+    },
+    "targets": [
+      {
+        "enabled": true,
+        "events": [
+          "job.failed",
+          "health.failed"
+        ],
+        "failingSince": null,
+        "id": "target-1",
+        "kind": "discord",
+        "lastResult": null,
+        "name": "Discord",
+        "urlShown": "https://discord.com/…"
+      }
+    ]
+  },
+  "method": "PATCH",
+  "path": "/api/v2/notifications",
+  "status": 200,
+  "type": "Notifications"
+}

@@ -1,0 +1,14 @@
+{
+  "body": {
+    "linkBase": null,
+    "summary": {
+      "at": "09:00",
+      "mode": "drained"
+    },
+    "targets": []
+  },
+  "method": "GET",
+  "path": "/api/v2/notifications",
+  "status": 200,
+  "type": "Notifications"
+}
