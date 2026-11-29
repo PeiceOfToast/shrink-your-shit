@@ -554,15 +554,17 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 	return nil
 }
 
-// current is the library as the catalog has it now. A scan can run for a while (Add library starts one), and a
-// workflow saved meanwhile must reach the queue: Decide reads the catalog per file, so Enqueue gets the same library
-// rather than the copy the scan started with. If the catalog cannot answer, the scan's copy stands.
+// current is the scan's library with the workflow the catalog has now. A scan can run for a while (Add library
+// starts one), and a workflow saved meanwhile must reach the queue: Decide reads the catalog per file, so Enqueue gets
+// the same workflow rather than the one the scan started with. Everything else stays the scan's own, above all the
+// folder: the files' relative paths come from the root this scan walked, even if the library's path changed since.
+// If the catalog cannot answer, the scan's copy stands.
 func (s *Scanner) current(ctx context.Context, lib Library) Library {
 	if s.Catalog == nil {
 		return lib
 	}
 	if cur, err := s.Catalog.GetLibrary(ctx, lib.ID); err == nil {
-		return cur
+		lib.WorkflowID = cur.WorkflowID
 	}
 	return lib
 }
