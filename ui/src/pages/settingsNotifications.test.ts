@@ -69,3 +69,9 @@ test("the summary control is shown on the real build, with its time", () => {
   assert.doesNotMatch(page, /isReal\(/);
   assert.match(page, /<Row id="n-at" label="Summary time"/);
 });
+
+// The weekly summary says it goes on Mondays, and the mock lists the same five events as the server (workshop #985).
+test("the weekly summary says Mondays, and the mock lists the batch summary event", () => {
+  assert.match(src("./settings/Notifications.tsx"), /\{ value: "weekly", label: "Weekly \(Mondays\)" \}/);
+  assert.match(src("../api/mockSettings.ts"), /\{ code: "batch\.done", name: "A summary of finished jobs" \}/);
+});
