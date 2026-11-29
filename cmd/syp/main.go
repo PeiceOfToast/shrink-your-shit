@@ -118,9 +118,6 @@ func run(dataDir, listen string) error {
 	// bus, so a target that does not answer never holds a job.
 	notifyStore := notify.Open(db, access)
 	go (&notify.Deliverer{Store: notifyStore, Bus: bus}).Run(ctx)
-	// The summary (page 11's Summary) reads the clock and the queue on its own tick: it reports the quiet
-	// after the work, which no single bus event says.
-	go (&notify.Digest{Store: notifyStore, DB: db}).Run(ctx)
 	flows := flow.Open(db)
 	// A replace that a crash left unsettled is settled from the files' identity before any job runs (L-SAFE-9).
 	journal := safety.NewJournal(db)
@@ -217,6 +214,15 @@ func run(dataDir, listen string) error {
 		}},
 		Run: flow.Run, Env: env,
 	})
+	// The summary (page 11's Summary) reads the clock and the queue on its own tick: it reports the quiet
+	// after the work, which no single bus event says. A tick reads the database, so a stop waits for Run to
+	// return before the store closes.
+	digestCtx, stopDigest := context.WithCancel(ctx)
+	digestDone := make(chan struct{})
+	go func() {
+		(&notify.Digest{Store: notifyStore, DB: db}).Run(digestCtx)
+		close(digestDone)
+	}()
 	wctx, stopWorker := context.WithCancel(ctx)
 	workerDone := make(chan struct{})
 	go func() {
@@ -334,6 +340,9 @@ func run(dataDir, listen string) error {
 	// The worker must finish or requeue its job before the store closes (deferred above).
 	stopWorker()
 	<-workerDone
+	// A summary tick that started before the stop finishes now, before the store closes.
+	stopDigest()
+	<-digestDone
 	srv.CloseStreams() // event streams never end on their own
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
