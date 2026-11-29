@@ -79,7 +79,8 @@ func TestSummaryText(t *testing.T) {
 
 // TestDigestSummaryCountsTheBatch: two done jobs (one smaller by 1.5 GB, one bigger_kept) and one failed,
 // with the smaller one's original still in the trash. The line counts both done jobs as the Dashboard
-// counts converted, the smaller one's saved bytes only, the trash copy, and the failure.
+// counts converted, the smaller one's saved bytes only, the trash copy, and the failure. A copy trashed
+// by a job that ended before the window is not in this batch's line.
 func TestDigestSummaryCountsTheBatch(t *testing.T) {
 	s, db := newStore(t)
 	ctx := context.Background()
@@ -101,6 +102,9 @@ func TestDigestSummaryCountsTheBatch(t *testing.T) {
 	addEndedJob(t, db, jobs.Done, "bigger_kept", 1_000_000_000, 1_200_000_000, clock.Add(2*time.Minute))
 	addEndedJob(t, db, jobs.Failed, "", 0, 0, clock.Add(3*time.Minute))
 	trashOriginal(t, db, smaller, filepath.Join(t.TempDir(), "x.mkv"))
+	// A copy trashed by a job that ended before this window is not in this batch's line.
+	earlier := addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(-time.Hour))
+	trashOriginal(t, db, earlier, filepath.Join(t.TempDir(), "earlier.mkv"))
 	clock = clock.Add(4 * time.Minute)
 	if err := d.Tick(ctx); err != nil {
 		t.Fatalf("tick: %v", err)
@@ -329,8 +333,13 @@ func trashOriginal(t *testing.T, db *store.DB, jobID int64, original string) {
 		t.Fatalf("settle the trash row: %v", err)
 	}
 	// The digest counts what the list holds: if the row is not in it, the test would be testing nothing.
-	if entries, err := j.Trash(context.Background()); err != nil || len(entries) != 1 || entries[0].JobID != jobID {
-		t.Fatalf("the trash does not list the row: %v %+v", err, entries)
+	entries, err := j.Trash(context.Background())
+	listed := false
+	for _, e := range entries {
+		listed = listed || e.JobID == jobID
+	}
+	if err != nil || !listed {
+		t.Fatalf("the trash does not list job %d: %v %+v", jobID, err, entries)
 	}
 }
 
