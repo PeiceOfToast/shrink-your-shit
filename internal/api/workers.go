@@ -130,6 +130,9 @@ func (s *Server) workerStore(rs *Deps) *workers.Store {
 func (s *Server) listWorkers(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	ctx := r.Context()
+	// The page is where a person sees a worker that vanished: its lapsed leases go back to waiting here,
+	// as they do on the ticker and on the worker's own calls.
+	s.sweepLeases(ctx)
 	list, err := s.workerStore(rs).List(ctx)
 	if err != nil {
 		internalError(w)
@@ -149,6 +152,7 @@ func (s *Server) listWorkers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getWorker(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
+	s.sweepLeases(r.Context())
 	wk, ok := s.findWorker(w, r, rs)
 	if !ok {
 		return
