@@ -244,10 +244,10 @@ func TestRunGoodRunEventFrame(t *testing.T) {
 
 	expected := []string{
 		"run_start", "probe",
-		"step_start:video", "decision:video", "step_end:video",
-		"step_start:audio", "decision:audio", "step_end:audio",
+		"step_start:video", "decision:video",
+		"step_start:audio", "decision:audio",
 		"step_start:save", "decision:save",
-		"note", "command", "size", "move", "probe", "step_end:save", "run_end",
+		"note", "command", "size", "move", "probe", "step_end:video", "step_end:audio", "step_end:save", "run_end",
 	}
 	if got := frameKinds(bus.all()); strings.Join(got, ",") != strings.Join(expected, ",") {
 		t.Errorf("event frame =\n%v\nwant\n%v", got, expected)
@@ -810,4 +810,69 @@ func setAudio(t *testing.T, f flow.Flow, audio string) flow.Flow {
 		f.Steps[i].Settings = b
 	}
 	return f
+}
+
+// A video encode failure ends the video step failed with the error sentence; the save step, which did not run, has no end.
+func TestRunVideoEncodeFailureEndsVideoFailedAndNotSave(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	m := &fake.Media{
+		Probes: map[string]media.Info{src: info},
+		Runs:   []fake.RunScript{{Result: media.Result{ExitCode: 1, KeyLines: []string{"x265 [error]: out of memory"}}, Err: errors.New("ffmpeg exited 1")}},
+	}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeFatal || res.FailedStep != "video" {
+		t.Fatalf("result = %+v, want fatal in the video step", res)
+	}
+	var videoEnd *events.Event
+	saveEnded := false
+	for i, ev := range bus.all() {
+		if ev.Kind == events.KindStepEnd && ev.StepID == "video" {
+			videoEnd = &bus.all()[i]
+		}
+		if ev.Kind == events.KindStepEnd && ev.StepID == "save" {
+			saveEnded = true
+		}
+	}
+	if videoEnd == nil || videoEnd.Level != events.LevelError || videoEnd.Message != res.Message {
+		t.Errorf("video step end = %+v, want it failed with the error sentence", videoEnd)
+	}
+	if saveEnded {
+		t.Errorf("the save step has an end, but it did not run")
+	}
+}
+
+// A share that drops after the encode requeues the job: the save step is not ended failed (nor done), since the run stopped
+// before its work, and no step is ended failed.
+func TestRunShareDroppingAfterTheEncodeLeavesSaveUnended(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, filepath.Join(root, "clip-shrunk.mkv"): info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	env := newEnv(m, sf, bus, starterFlow(t), nil)
+	calls := 0
+	env.ShareDown = func(ctx context.Context, point string) bool {
+		calls++
+		return calls > 1 // up at the start, down after the encode
+	}
+	in := runInput(t, root, src)
+	in.OnShare = true
+	in.SharePoint = root
+	in.LibraryRoot = root
+	res := flow.Run(context.Background(), in, env)
+	if res.Outcome != flow.OutcomeRequeue {
+		t.Fatalf("result = %+v, want requeue (the share dropped)", res)
+	}
+	if calls != 2 {
+		t.Fatalf("the share was checked %d times; the drop must come after the encode, so twice", calls)
+	}
+	for _, ev := range bus.all() {
+		if ev.Kind == events.KindStepEnd && ev.StepID == "save" {
+			t.Errorf("the save step was ended (%s, level %s); a run that requeued before its work ends it no way", ev.Message, ev.Level)
+		}
+		if ev.Kind == events.KindStepEnd && ev.Level == events.LevelError {
+			t.Errorf("a step ended failed (%s) on a requeued run", ev.StepID)
+		}
+	}
 }
