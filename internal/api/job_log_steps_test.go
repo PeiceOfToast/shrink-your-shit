@@ -341,6 +341,49 @@ func TestTheJobLogCanBeReadForOneAttempt(t *testing.T) {
 	}
 }
 
+// The job's failed line is the History's copy of the run's own end. The processing log says the failure
+// once, in the run's end stamped with the failed step (#1005), so the events route leaves the job's
+// failed line out and History keeps it.
+func TestTheJobLogSaysAFailureOnce(t *testing.T) {
+	f := newJobsFixture(t)
+	emit := func(e events.Event) {
+		t.Helper()
+		if err := f.e.bus.Emit(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindRunEnd, Level: events.LevelError,
+		Message: "run ffmpeg: ffmpeg exited with code 255: Conversion failed!"})
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindFailed, Level: events.LevelError, Source: "jobs",
+		Message: "The video encoder stopped unexpectedly (ffmpeg exit 255)."})
+	if err := f.e.bus.WaitJob(context.Background(), f.failed); err != nil {
+		t.Fatal(err)
+	}
+
+	var lines []logEventJSON
+	decodeInto(t, f.get(fmt.Sprintf("/api/v2/jobs/%d/events", f.failed)), &lines)
+	var messages []string
+	for _, l := range lines {
+		messages = append(messages, l.Message)
+	}
+	if contains(messages, "The video encoder stopped unexpectedly (ffmpeg exit 255).") {
+		t.Errorf("the log repeats the job's failed line: %q", messages)
+	}
+	if !contains(messages, "run ffmpeg: ffmpeg exited with code 255: Conversion failed!") {
+		t.Errorf("the log = %q; want the run's own end", messages)
+	}
+
+	var hist []historyJSON
+	decodeInto(t, f.get(fmt.Sprintf("/api/v2/jobs/%d/history", f.failed)), &hist)
+	var texts []string
+	for _, h := range hist {
+		texts = append(texts, h.Text)
+	}
+	if !contains(texts, "The video encoder stopped unexpectedly (ffmpeg exit 255).") {
+		t.Errorf("history = %q; want the job's failed line kept there", texts)
+	}
+}
+
 func contains(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {
