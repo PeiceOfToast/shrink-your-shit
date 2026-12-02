@@ -19,10 +19,11 @@ so an AV1 job runs on the processor. A card that can't encode a format is skippe
 
 - **AMD (VAAPI):** `ffmpeg`, `vainfo`, `mesa-va-drivers`. Tested on Debian 13 with Mesa 25.0. Check with
   `vainfo --display drm --device /dev/dri/renderD128`.
-- **Intel QSV:** Ubuntu 24.04 with `intel-media-va-driver-non-free` and `libmfx1` (universe/multiverse). Older
-  Intel chips like gen9 have no QSV runtime on Debian 13; use VAAPI there. On Debian 13, VAAPI on those chips
-  needs `intel-media-va-driver-non-free` from the non-free section: the installer prints the two steps but never
-  edits the apt sources itself.
+- **Intel QSV:** Ubuntu 24.04 with `intel-media-va-driver-non-free` and `libmfx1` (universe/multiverse). Debian 13
+  with `intel-media-va-driver` (main section) and the oneVPL runtime `libvpl2` and `libmfx-gen1.2`; the installer
+  offers all of them. Older Intel chips like gen9 have no QSV runtime on Debian 13; use VAAPI there. On Debian 12
+  the Intel driver is `intel-media-va-driver-non-free` from the non-free section. The installer never edits the apt
+  sources itself.
 - **NVIDIA (NVENC):** the NVIDIA driver must already be installed on the machine (in a container, the same
   version as the host, without its kernel module). The app never installs it.
 
