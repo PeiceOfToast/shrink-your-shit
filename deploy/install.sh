@@ -2,7 +2,7 @@
 # shrink-your-shit installer for Debian 12, Debian 13 and Ubuntu 24.04 (amd64 and arm64), with systemd.
 #
 #   wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
-#   (as a user without root: wget -qO- <the same URL> | sudo sh)
+#   (as a user without root, or with sudo: wget -qO- <the same URL> | sudo sh)
 #
 # SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt and syp-linux-<arch>. Each download is checked against
 # checksums.txt before it is put in place. ffmpeg 8 is the pinned BtbN static build below; the distro ffmpeg is
@@ -283,7 +283,7 @@ if [ -n "$gpu_pkgs" ]; then
     fi
   done
 elif [ -z "$gpu_vendors" ]; then
-  say "note: no Intel, AMD or NVIDIA display device was found; syp will use the processor."
+  say "note: no Intel, AMD or NVIDIA display device was found; syp will use the processor. A graphics card added later needs this install command run again; on Debian 13 the Intel driver needs non-free enabled in your apt sources first (this install never edits them)."
 else
   say "note: no GPU helper packages are offered by this system's enabled sources; syp will use the processor for the card."
 fi
