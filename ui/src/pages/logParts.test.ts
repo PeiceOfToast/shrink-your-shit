@@ -672,3 +672,28 @@ test("Failed at: names the step by its number when a step's name matches the fai
   const unmatched = logText({ ...d, failure: { step: "Something else", reason: "r", nextAction: "n", actionLabel: "Retry" } });
   assert.ok(unmatched.includes("Failed at:  Something else\n"), "no matching step: the name alone");
 });
+
+// Take 5: no 'undefined' in the text for any server code, in any state; the size unit is chosen on the rounded value.
+test("no result code, in any state, prints 'undefined' in the .txt", async () => {
+  const base = await detailWith({});
+  for (const state of ["failed", "done"] as const) {
+    for (const code of ["smaller", "bigger_kept", "failed", "skipped", "skip", "may_pass", "fatal", "cancelled", "requeue"]) {
+      const job = { ...base.job, state, result: { ...base.job.result, outcome: code as never } };
+      const text = logText({ ...base, job });
+      assert.equal(text.includes("undefined"), false, `${code} in state ${state}`);
+    }
+  }
+});
+
+test("a server code we do not name reads the job's state word", async () => {
+  const base = await detailWith({});
+  const job = { ...base.job, state: "failed" as const, result: { ...base.job.result, outcome: "fatal" as never } };
+  assert.ok(logText({ ...base, job }).includes("Result:     Failed\n"));
+});
+
+test("the size unit is chosen on the rounded value: 999,999 B is 1 MB, 999,999,999 B is 1.00 GB", async () => {
+  const small = logText(await detailWith({ sizeBeforeBytes: 999999, sizeAfterBytes: null }));
+  assert.ok(small.includes("Size:       1 MB → —"), small.split("\n").find((l) => l.startsWith("Size:")));
+  const big = logText(await detailWith({ sizeBeforeBytes: 999999999, sizeAfterBytes: null }));
+  assert.ok(big.includes("Size:       1.00 GB → —"), big.split("\n").find((l) => l.startsWith("Size:")));
+});
