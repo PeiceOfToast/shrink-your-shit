@@ -262,8 +262,11 @@ func TestRealPictureCheckPassesAnHonestEncode(t *testing.T) {
 	defer cancel()
 	want := WantedVideo{Compare: true, Width: 640, Height: 360}
 	v, err := pictureCheck(ctx, media.MediaFuncs{CaptureFunc: media.Capture}, realInfo(src), realInfo(out), want)
-	if err != nil || v != nil {
+	if err != nil || v == nil || !v.OK {
 		t.Fatalf("verdict = %+v, %v; want the honest encode's picture to match", v, err)
+	}
+	if len(v.Detail) == 0 {
+		t.Errorf("verdict = %+v; want the pass to carry the scores it measured", v)
 	}
 }
 

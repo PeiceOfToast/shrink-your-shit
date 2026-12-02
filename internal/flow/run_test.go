@@ -242,12 +242,15 @@ func TestRunGoodRunEventFrame(t *testing.T) {
 		t.Errorf("sizes = %d -> %d, want the encoded file", res.SizeBefore, res.SizeAfter)
 	}
 
+	// The run's work lines carry the step they happened in: the encoder note and the command are the
+	// encode's, the size, the move and the probe of the placed file are the save's.
 	expected := []string{
 		"run_start", "probe",
-		"step_start:video", "decision:video", "step_end:video",
-		"step_start:audio", "decision:audio", "step_end:audio",
-		"step_start:save", "decision:save", "step_end:save",
-		"note", "command", "size", "move", "probe", "run_end",
+		"step_start:video", "decision:video",
+		"step_start:audio", "decision:audio",
+		"step_start:save", "decision:save",
+		"note:video", "command:video", "size:save", "move:save", "probe:save",
+		"step_end:video", "step_end:audio", "step_end:save", "run_end",
 	}
 	if got := frameKinds(bus.all()); strings.Join(got, ",") != strings.Join(expected, ",") {
 		t.Errorf("event frame =\n%v\nwant\n%v", got, expected)
@@ -334,6 +337,53 @@ func TestRunConvertedATrackTheFileTypeCannotHold(t *testing.T) {
 	argvs := m.Argvs()
 	if len(argvs) == 0 || !strings.Contains(strings.Join(argvs[0], " "), "-c:a:0 eac3") {
 		t.Errorf("argv = %v, want the Opus track written as E-AC-3", argvs)
+	}
+}
+
+// TestRunSubtitleLineSitsUnderTheAudioStep is the user's file: one audio track and 35 subtitles.
+// The Audio step's decision stays about the audio, and the subtitle sentence is its own plain line
+// carrying the Audio step, so the log places it in that step's section. The counts are the
+// subtitles' own, never the audio's ("Dropping 34 of 1 subtitles" was the bug).
+func TestRunSubtitleLineSitsUnderTheAudioStep(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	info.Audio = info.Audio[:1]
+	info.Subtitles = []media.SubtitleTrack{{Index: 3, Codec: "subrip", Language: "eng"}}
+	for i := 4; i <= 37; i++ {
+		info.Subtitles = append(info.Subtitles, media.SubtitleTrack{Index: i, Codec: "subrip", Language: "ger"})
+	}
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	rev := starterFlow(t)
+	rev.Steps[1].Settings = json.RawMessage(`{"format":"copy","channels":"source","subtitles":"my_languages","subtitleLanguages":["eng"],"allLanguages":true}`)
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, rev, nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("outcome = %q (%s: %s), want the subtitles dropped and the file saved", res.Outcome, res.Reason, res.Message)
+	}
+
+	wantLine := "Keeping 1 of 35 subtitles; dropping 34 (not in your languages)"
+	decision := ""
+	found := false
+	for _, e := range bus.all() {
+		if e.Kind == events.KindDecision && e.StepID == "audio" {
+			decision = e.Message
+		}
+		if e.Kind == events.KindNote && e.Message == wantLine {
+			found = true
+			if e.StepID != "audio" || e.StepName != "Audio" || e.StepIndex != 2 {
+				t.Errorf("subtitle line step = %q/%q/%d, want the Audio step", e.StepID, e.StepName, e.StepIndex)
+			}
+			if e.Level != events.LevelInfo {
+				t.Errorf("subtitle line level = %q, want info (it is not a warning)", e.Level)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("events = %v, want %q as its own note under the Audio step", frameKinds(bus.all()), wantLine)
+	}
+	if decision != "Audio copied as is" {
+		t.Errorf("audio decision = %q, want the audio's own sentence", decision)
 	}
 }
 
@@ -579,8 +629,9 @@ func TestRunEncodeFailureIsFatalWithKeyLines(t *testing.T) {
 	}
 	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
 	var raw bytes.Buffer
+	bus := &recorder{}
 	res := flow.Run(context.Background(), runInput(t, root, src),
-		newEnv(m, sf, &recorder{}, starterFlow(t), &raw))
+		newEnv(m, sf, bus, starterFlow(t), &raw))
 	if res.Outcome != flow.OutcomeFatal || res.Reason != "encode.failed" || res.FailedStep != "video" {
 		t.Fatalf("result = %+v, want fatal encode.failed in the video step", res)
 	}
@@ -592,6 +643,41 @@ func TestRunEncodeFailureIsFatalWithKeyLines(t *testing.T) {
 	}
 	if !strings.Contains(raw.String(), "out of memory") {
 		t.Errorf("raw file = %q, want ffmpeg's tail", raw.String())
+	}
+	// The failure's key line is in the log under the step that failed; without it the Video block
+	// ends without a reason. The sentence is said once, by the run's own end line (#1005), which is
+	// stamped with the failed step so the page shows it with that step.
+	var keyLines, failureSentences []events.Event
+	for _, e := range bus.all() {
+		if e.Kind != events.KindError || e.StepID != "video" {
+			continue
+		}
+		if e.Message == res.Message {
+			failureSentences = append(failureSentences, e)
+		} else {
+			keyLines = append(keyLines, e)
+		}
+	}
+	if len(failureSentences) != 0 {
+		t.Errorf("error lines repeating the sentence = %+v; want the run end to say it once", failureSentences)
+	}
+	if len(keyLines) != 1 || keyLines[0].Message != "x265 [error]: out of memory" ||
+		keyLines[0].StepIndex != 1 || keyLines[0].StepName != "Video" {
+		t.Errorf("video key lines = %+v; want ffmpeg's key line on step 1", keyLines)
+	}
+	var ends []events.Event
+	for _, e := range bus.all() {
+		if e.Kind == events.KindRunEnd {
+			ends = append(ends, e)
+		}
+	}
+	if len(ends) != 1 {
+		t.Fatalf("run end events = %+v; want one", ends)
+	}
+	end := ends[0]
+	if end.Message != res.Message || end.Level != events.LevelError ||
+		end.StepIndex != 1 || end.StepID != "video" || end.StepName != "Video" {
+		t.Errorf("run end = %+v; want the failure sentence once, under the failed step at error level", end)
 	}
 	if _, err := os.Stat(sf.staged[0].Folder); !os.IsNotExist(err) {
 		t.Errorf("staging folder still there after a failure")
@@ -613,7 +699,7 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 			if p == nil {
 				t.Error("the encode ran without a progress callback")
 			} else {
-				p(media.Progress{OutTime: 90 * time.Second, TotalSize: 128000000, Speed: 4.2})
+				p(media.Progress{OutTime: 30 * time.Second, TotalSize: 128000000, Speed: 4.2})
 			}
 			afterProgress = raw.String()
 			return media.Result{}, nil
@@ -629,18 +715,50 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 		t.Errorf("raw file while the step ran = %q, want its step line", atStepStart)
 	}
 	// And the progress line was written inside the run, not after it.
-	if !strings.Contains(afterProgress, "Encoded 1m30s, 128.0 MB, 4.2x") {
+	if !strings.Contains(afterProgress, "Encoded 50% (0:00:30), 128.0 MB, 4.2x") {
 		t.Errorf("raw file after one progress block = %q, want the progress line", afterProgress)
 	}
 	// The Job log page reads the stored events: the same line is one.
 	found := false
 	for _, e := range bus.all() {
-		if e.Kind == events.KindNote && e.Message == "Encoded 1m30s, 128.0 MB, 4.2x" {
+		if e.Kind == events.KindNote && e.Message == "Encoded 50% (0:00:30), 128.0 MB, 4.2x" {
 			found = true
 		}
 	}
 	if !found {
 		t.Errorf("no progress note in the job's log: %v", frameKinds(bus.all()))
+	}
+}
+
+// TestRunStampsEachLineWithItsStep: the job log puts a line under the step it happened in — the
+// encode's command under Video, the size and placing under Save — while the run's own start and end
+// lines stay the job's. All three steps are decided during planning, so without the stamp every one
+// of these lines lands under the last step.
+func TestRunStampsEachLineWithItsStep(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("result = %+v, want smaller", res)
+	}
+	firstOf := func(k events.Kind) (events.Event, bool) {
+		for _, e := range bus.all() {
+			if e.Kind == k {
+				return e, true
+			}
+		}
+		return events.Event{}, false
+	}
+	if e, ok := firstOf(events.KindCommand); !ok || e.StepID != "video" || e.StepName != "Video" || e.StepIndex != 1 {
+		t.Errorf("command line = %+v; want it stamped Video (1)", e)
+	}
+	if e, ok := firstOf(events.KindSize); !ok || e.StepID != "save" || e.StepName != "Save" || e.StepIndex != 3 {
+		t.Errorf("size line = %+v; want it stamped Save (3)", e)
+	}
+	if e, ok := firstOf(events.KindRunEnd); !ok || e.StepIndex != 0 {
+		t.Errorf("run end = %+v; want the job's own line, not a step's", e)
 	}
 }
 
@@ -753,5 +871,157 @@ func TestFlowJSONRoundTrips(t *testing.T) {
 	var settings map[string]any
 	if err := json.Unmarshal(back.Steps[0].Settings, &settings); err != nil || settings["format"] != "hevc" {
 		t.Errorf("settings = %v (%v)", settings, err)
+	}
+}
+
+// An already-target video (HEVC) with an audio change: the run copies the video (-c:v copy), looks up no encoder, names no
+// empty encoder, and the job ends done.
+func TestRunAlreadyTargetVideoWithAnAudioChangeCopiesTheVideo(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "hevc")
+	// Real bit rates, so the audio is converted rather than kept as a small lossy track.
+	for i := range info.Audio {
+		info.Audio[i].BitRate = 640_000
+	}
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	env := newEnv(m, sf, bus, setAudio(t, starterFlow(t), "opus"), nil)
+	res := flow.Run(context.Background(), runInput(t, root, src), env)
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("result = %+v, want the job done (smaller)", res)
+	}
+	copied := false
+	for _, argv := range m.Argvs() {
+		for i := 0; i+1 < len(argv); i++ {
+			if argv[i] == "-c:v:0" && argv[i+1] == "copy" {
+				copied = true
+			}
+		}
+	}
+	if !copied {
+		t.Errorf("the encode command does not copy the video: %v", m.Argvs())
+	}
+	for _, ev := range bus.all() {
+		if strings.Contains(ev.Message, "no processor encoder") || ev.Message == "" && ev.Kind == events.KindNote {
+			t.Errorf("a bad encoder line: %+v", ev)
+		}
+	}
+}
+
+// setAudio sets the audio step's format, so the run converts the audio (the source is E-AC-3 and the test asks for Opus).
+func setAudio(t *testing.T, f flow.Flow, audio string) flow.Flow {
+	t.Helper()
+	for i, ref := range f.Steps {
+		if ref.Type != "audio.tracks" {
+			continue
+		}
+		var s map[string]any
+		if err := json.Unmarshal(ref.Settings, &s); err != nil {
+			t.Fatal(err)
+		}
+		s["format"] = audio
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Steps[i].Settings = b
+	}
+	return f
+}
+
+// A video encode failure ends the video step failed with the error sentence; the save step, which did not run, has no end.
+func TestRunVideoEncodeFailureEndsVideoFailedAndNotSave(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	m := &fake.Media{
+		Probes: map[string]media.Info{src: info},
+		Runs:   []fake.RunScript{{Result: media.Result{ExitCode: 1, KeyLines: []string{"x265 [error]: out of memory"}}, Err: errors.New("ffmpeg exited 1")}},
+	}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeFatal || res.FailedStep != "video" {
+		t.Fatalf("result = %+v, want fatal in the video step", res)
+	}
+	var videoEnd *events.Event
+	saveEnded := false
+	for i, ev := range bus.all() {
+		if ev.Kind == events.KindStepEnd && ev.StepID == "video" {
+			videoEnd = &bus.all()[i]
+		}
+		if ev.Kind == events.KindStepEnd && ev.StepID == "save" {
+			saveEnded = true
+		}
+	}
+	if videoEnd == nil || videoEnd.Level != events.LevelError || videoEnd.Message != res.Message {
+		t.Errorf("video step end = %+v, want it failed with the error sentence", videoEnd)
+	}
+	if saveEnded {
+		t.Errorf("the save step has an end, but it did not run")
+	}
+}
+
+// A share that drops after the encode requeues the job: the video and audio steps are done, the save step stays unended, and no
+// step is ended failed.
+func TestRunShareDroppingAfterTheEncodeLeavesSaveUnended(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, filepath.Join(root, "clip-shrunk.mkv"): info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	env := newEnv(m, sf, bus, starterFlow(t), nil)
+	calls := 0
+	env.ShareDown = func(ctx context.Context, point string) bool {
+		calls++
+		return calls > 1 // up at the start, down after the encode
+	}
+	in := runInput(t, root, src)
+	in.OnShare = true
+	in.SharePoint = root
+	in.LibraryRoot = root
+	res := flow.Run(context.Background(), in, env)
+	if res.Outcome != flow.OutcomeRequeue {
+		t.Fatalf("result = %+v, want requeue (the share dropped)", res)
+	}
+	if calls != 2 {
+		t.Fatalf("the share was checked %d times; the drop must come after the encode, so twice", calls)
+	}
+	ended := map[string]events.Level{}
+	for _, ev := range bus.all() {
+		if ev.Kind == events.KindStepEnd {
+			ended[ev.StepID] = ev.Level
+		}
+	}
+	if _, ok := ended["save"]; ok {
+		t.Errorf("the save step was ended; a requeue leaves it unended")
+	}
+	for _, id := range []string{"video", "audio"} {
+		if lv, ok := ended[id]; !ok || lv != events.LevelInfo {
+			t.Errorf("step %s ends %v (ended %v), want done before the requeue", id, lv, ok)
+		}
+	}
+}
+
+// A cancel during the encode ends no step done: the encode did not finish, so the video and audio steps are not done.
+func TestRunCancelDuringEncodeEndsNoStepDone(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	ctx, cancel := context.WithCancel(context.Background())
+	m := media.MediaFuncs{
+		ProbeFunc: func(ctx context.Context, path string) (media.Info, error) { return info, nil },
+		RunFunc: func(ctx context.Context, argv []string, p func(media.Progress)) (media.Result, error) {
+			cancel()
+			<-ctx.Done()
+			return media.Result{ExitCode: -1}, ctx.Err()
+		},
+	}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	res := flow.Run(ctx, runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeCancelled {
+		t.Fatalf("result = %+v, want cancelled", res)
+	}
+	for _, ev := range bus.all() {
+		if ev.Kind == events.KindStepEnd && (ev.StepID == "video" || ev.StepID == "audio" || ev.StepID == "save") {
+			t.Errorf("step %s ended (level %s) on a cancel during the encode; none may end done", ev.StepID, ev.Level)
+		}
 	}
 }

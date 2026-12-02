@@ -701,6 +701,8 @@ export interface LogEvent {
   workerId: string | null;
   // Repeats folded by the server; count is every time this line happened.
   repeat?: { count: number; firstAt: string; lastAt: string };
+  // The job step the line belongs to (JobStep.index, 1-based). Job-level lines carry none.
+  stepIndex?: number;
 }
 
 export interface LogCounts {
