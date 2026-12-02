@@ -49,10 +49,13 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 	useGpu, ifFails := gpuChoice(d)
 	// ifGpuFails is about a card that could not do the file; with useGpu off there is no card in
 	// the attempt to stop.
-	stop := useGpu && ifFails == "stop"
+	// A video nothing re-encodes (the step found it already in the target) is copied: no encoder is looked up, no card
+	// is asked, and the stop setting has nothing to refuse.
+	encoding := plan.Video.Codec != "" && plan.Video.Codec != encode.CodecCopy
+	stop := encoding && useGpu && ifFails == "stop"
 
 	var card Attempt
-	picked := useGpu && e.env.Pick != nil
+	picked := encoding && useGpu && e.env.Pick != nil
 	if picked {
 		got, err := e.env.Pick(want)
 		if err != nil {
@@ -135,17 +138,23 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		}
 	}
 
-	rungs := append([]encode.Rung(nil), card.Rungs...)
-	// The processor rung ends the ladder, unless the step stops first or the picker named it.
-	if !stop && !namesProcessor(rungs) {
-		cpu, err := processorRung(want.Codec)
-		if err != nil {
-			return fatal("encoder.unavailable", err.Error(), "", NextEncoder)
+	var rungs []encode.Rung
+	if encoding {
+		rungs = append(rungs, card.Rungs...)
+		// The processor rung ends the ladder, unless the step stops first or the picker named it.
+		if !stop && !namesProcessor(rungs) {
+			cpu, err := processorRung(want.Codec)
+			if err != nil {
+				return fatal("encoder.unavailable", err.Error(), "", NextEncoder)
+			}
+			rungs = append(rungs, cpu)
 		}
-		rungs = append(rungs, cpu)
+	} else {
+		// Copying the video: Build writes -c:v copy, so the rung names no encoder.
+		rungs = []encode.Rung{{Family: encode.FamilyCPU, Decode: encode.DecodeSoftware}}
 	}
 	// A processor-only run says so once, when its ladder is settled.
-	if note := encodingNote(rungs); note != "" {
+	if note := encodingNote(rungs); encoding && note != "" {
 		e.note(note)
 	}
 
