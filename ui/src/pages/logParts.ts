@@ -1,5 +1,6 @@
 // Shared by the Job log (page 03) and the System log (page 12): the level words, copying and saving text.
-import type { JobStep, LogCounts, LogEvent, LogLine, LogPage, LogParams, LogStep } from "../api/types.ts";
+import type { Job, JobDetail, JobStep, LogCounts, LogEvent, LogLine, LogPage, LogParams, LogStep, StepOutcome } from "../api/types.ts";
+import { originalText } from "../format/job.ts";
 import { clock } from "../format/time.ts";
 
 export type LogLevelName = "info" | "warn" | "error" | "detail";
@@ -165,4 +166,101 @@ export function repeatWhen(firstAt: string, lastAt: string): string {
   const a = clock(firstAt);
   const b = clock(lastAt);
   return a === b ? `at ${a}` : `${a} to ${b}`;
+}
+
+// The job panel as text: Copy all and the .txt download (logging.md §6.3, slices/15-rebuild/job-log-gaps.md). One pure
+// function of the detail the page has; no new wire field. Body times are UTC, as LogLine.time is.
+const pad = (n: number) => String(n).padStart(2, "0");
+const utcClock = (iso: string) => new Date(iso).toISOString().slice(11, 23);
+const utcSecond = (iso: string) => new Date(iso).toISOString().slice(11, 19);
+const utcStamp = (iso: string) => `${new Date(iso).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+const localClock = (iso: string) => {
+  const d = new Date(iso);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+};
+const localDate = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+const NO_TIME = "--:--:--.---";
+const LEVEL3: Record<LogLine["level"], string> = { info: "INFO", detail: "INFO", warn: "WARN", error: "ERROR" };
+const STEP_WORD: Record<StepOutcome, string> = { done: "Done", nothing: "Nothing to do", failed: "Failed", running: "Running", skipped: "Skipped", waiting: "Waiting" };
+const RESULT_WORD: Record<string, string> = { smaller: "Smaller", bigger_kept: "Bigger, original kept", failed: "Failed", skipped: "Skipped" };
+const label = (name: string, value: string) => `${`${name}:`.padEnd(12)}${value}`;
+
+// "4 min 12 s"; 0 is "0 s"; null is "—".
+export function tookText(ms: number | null): string {
+  if (ms == null) return "—";
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}
+
+// Sizes for the .txt: GB with two decimals from a gigabyte, else whole MB.
+const sizeText = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.round(bytes / 1e6)} MB`);
+
+function resultText(job: Job): string {
+  const word = job.result.outcome == null ? "Running" : (RESULT_WORD[job.result.outcome] ?? "Running");
+  const n = job.result.warnings;
+  return n > 0 ? `${word} (${n} warning${n === 1 ? "" : "s"})` : word;
+}
+
+function sizesText(d: JobDetail): string {
+  const before = d.sizeBeforeBytes;
+  const after = d.sizeAfterBytes;
+  if (after == null) return `${sizeText(before)} → —`;
+  const pct = before > 0 ? ` (${Math.round(Math.abs(1 - after / before) * 100)}% ${after < before ? "smaller" : "bigger"})` : "";
+  return `${sizeText(before)} → ${sizeText(after)}${pct}`;
+}
+
+// The first line's time stands for the decision and command, which carry no time of their own.
+function stepBody(s: LogStep, startFallback: string): string[] {
+  const t = s.lines[0] ? utcClock(s.lines[0].time) : startFallback;
+  return [
+    ...(s.decision ? [`${t} INFO ${s.decision}`] : []),
+    ...(s.command ? [`${t} INFO $ ${s.command}`] : []),
+    ...s.lines.map((l) => `${utcClock(l.time)} ${LEVEL3[l.level]} ${l.text}`),
+  ];
+}
+
+export function logText(d: JobDetail): string {
+  const startFallback = d.startedAt ? utcClock(d.startedAt) : NO_TIME;
+  const header = [
+    label("File", d.job.file),
+    label("Path", d.path),
+    label("Library", d.job.library),
+    label("Workflow", d.job.workflow),
+    label("Worker", d.job.worker),
+    label("Attempt", String(d.attempt)),
+    label("Result", resultText(d.job)),
+    label("Started", d.startedAt ? `${utcStamp(d.startedAt)} (${localClock(d.startedAt)} local)` : "—"),
+    label("Finished", d.finishedAt ? `${utcStamp(d.finishedAt)} (${localClock(d.finishedAt)} local)` : "—"),
+    label("Took", tookText(d.tookMs)),
+    label("Size", sizesText(d)),
+    label("Output", d.outputPath ?? "—"),
+    label("Original", originalText(d.original)),
+  ].join("\n");
+  const steps = d.logs
+    ? d.logs
+        .map((s) => [`== Step ${s.index}: ${s.name} · ${tookText(s.durationMs)} · ${STEP_WORD[s.outcome]} ==`, ...stepBody(s, startFallback)].join("\n"))
+        .join("\n\n")
+    : "The detailed log is no longer kept.";
+  const failure = d.failure
+    ? [label("Failed at", d.failure.step), label("Reason", d.failure.reason), label("Next", d.failure.nextAction)].join("\n")
+    : null;
+  const history = ["== History ==", ...d.history.map((h) => `${utcSecond(h.time)} ${LEVEL3[h.level]} ${h.text}`)].join("\n");
+  const table = [
+    "== Steps ==",
+    `${"N".padEnd(3)}${"Step".padEnd(20)}${"Took".padEnd(14)}${"Outcome".padEnd(16)}Warnings`,
+    ...d.steps.map((st) => {
+      const block = d.logs?.find((l) => l.index === st.index);
+      const warnings = block ? block.lines.filter((l) => l.level === "warn" || l.level === "error").length : "—";
+      return `${String(st.index).padEnd(3)}${st.name.padEnd(20)}${tookText(st.durationMs).padEnd(14)}${STEP_WORD[st.outcome].padEnd(16)}${warnings}`;
+    }),
+  ].join("\n");
+  return [header, steps, ...(failure ? [failure] : []), history, table].join("\n\n") + "\n";
+}
+
+// The .txt's name: the file (its extension kept), the local date the job started, and "log.txt".
+export function logFileName(d: JobDetail): string {
+  return d.startedAt ? `${d.job.file} · ${localDate(d.startedAt)} · log.txt` : `${d.job.file} · log.txt`;
 }

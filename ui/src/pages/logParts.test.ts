@@ -1,8 +1,10 @@
 // The Job log's steps built from the events: the nth step_start..step_end block is steps[n-1].
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { JobStep, LogEvent, LogKind, LogLevel } from "../api/types.ts";
-import { addLiveLine, followsBottom, keptScrollTop, levelBadges, logsFromEvents, matches, olderCursorAfter, pagingCursor, repeatWhen, shownCounts, showLines, showLoadOlder, startCountReads } from "./logParts.ts";
+import type { JobDetail, JobStep, LogEvent, LogKind, LogLevel } from "../api/types.ts";
+import { JOBS } from "../api/fixtures/jobs.ts";
+import { getJob } from "../api/mock.ts";
+import { logFileName, logText, tookText, addLiveLine, followsBottom, keptScrollTop, levelBadges, logsFromEvents, matches, olderCursorAfter, pagingCursor, repeatWhen, shownCounts, showLines, showLoadOlder, startCountReads } from "./logParts.ts";
 import { readFileSync } from "node:fs";
 
 const steps: JobStep[] = [
@@ -418,4 +420,68 @@ test("job-level lines carry no index and stay in the sequence; a step index can 
   // The sequence has one block, so job-level lines go to step 1 with the first block, and the indexed Save line reaches step 3.
   assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["queued", "picked", "Starting sample.mp4", "video one", "Done"], [], ["saved one"]]);
   assert.equal(out.length, 3);
+});
+
+// The job panel as text (Copy all and the .txt download). A fixture job from the mock, with the parts under test set.
+async function detailWith(over: Partial<JobDetail>): Promise<JobDetail> {
+  const job = JOBS.find((j) => j.state === "failed") ?? JOBS[0];
+  return { ...(await getJob(job.id)), ...over };
+}
+const oneBlock = (over: Partial<JobDetail["logs"] extends (infer L)[] | null ? L : never> = {}) => [
+  {
+    index: 1,
+    name: "Video",
+    outcome: "done" as const,
+    durationMs: 252000,
+    decision: "Converting to HEVC",
+    command: "ffmpeg -i x",
+    values: [],
+    lines: [{ time: "2026-12-02T21:03:11.004Z", level: "info" as const, text: "Encoding" }],
+    ...over,
+  },
+];
+
+test("the .txt: header labels padded to 12, the step blocks, the failure before History, the steps table last", async () => {
+  const d = await detailWith({
+    failure: { step: "Step 3 · Save", reason: "The disk was full", nextAction: "Free some space and retry", actionLabel: "Retry" },
+    logs: oneBlock(),
+  });
+  const text = logText(d);
+  assert.match(text, new RegExp(`^File: {7}${d.job.file.replace(/[.]/g, "\\.")}$`, "m"), "File is labelled and padded to 12 columns");
+  const at = (s: string) => text.indexOf(s);
+  assert.ok(at("== Step 1: Video") > 0 && at("Failed at:  Step 3 · Save") > at("== Step 1: Video"), "step blocks, then the failure paragraph");
+  assert.ok(at("Next:       Free some space and retry") < at("== History =="), "the failure paragraph is before History");
+  assert.ok(at("== History ==") < at("== Steps =="), "the steps table is last");
+  assert.ok(text.endsWith("\n"));
+});
+
+test("a step's header has its took and outcome in words; its body has UTC times, the decision and command, then the lines", async () => {
+  const text = logText(await detailWith({ logs: oneBlock() }));
+  assert.ok(text.includes("== Step 1: Video · 4 min 12 s · Done =="), "header: took in words, outcome word");
+  assert.ok(text.includes("21:03:11.004 INFO Converting to HEVC\n21:03:11.004 INFO $ ffmpeg -i x\n21:03:11.004 INFO Encoding"), "decision, command with $, then the lines");
+});
+
+test("a job without its detailed log says so and has no step blocks", async () => {
+  const text = logText(await detailWith({ logs: null }));
+  assert.ok(text.includes("The detailed log is no longer kept."));
+  assert.equal(text.includes("== Step "), false);
+});
+
+test("took is in words: 0 s, seconds under a minute, minutes and seconds, and a dash when unknown", () => {
+  assert.equal(tookText(0), "0 s");
+  assert.equal(tookText(42000), "42 s");
+  assert.equal(tookText(252000), "4 min 12 s");
+  assert.equal(tookText(null), "—");
+});
+
+test("the size line: GB to two decimals, MB below a gigabyte, and the percent smaller", async () => {
+  const text = logText(await detailWith({ sizeBeforeBytes: 1.42e9, sizeAfterBytes: 310e6 }));
+  assert.ok(text.includes("Size:       1.42 GB → 310 MB (78% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
+});
+
+test("the .txt's name is the file, the local date the job started, and log.txt", async () => {
+  const d = await detailWith({ startedAt: "2026-12-02T23:30:00.000Z" });
+  const local = new Date("2026-12-02T23:30:00.000Z");
+  const date = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
+  assert.equal(logFileName(d), `${d.job.file} · ${date} · log.txt`);
 });
