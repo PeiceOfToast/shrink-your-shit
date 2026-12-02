@@ -301,7 +301,11 @@ export function logText(d: JobDetail): string {
   return [header, steps, ...(failure ? [failure] : []), history, table].join("\n\n") + "\n";
 }
 
-// The .txt's name, in ASCII (a "·" name downloads as "download" in Chromium): <file>-<local date started>-log.txt.
+// The file part as printable ASCII: accents folded (Amélie -> Amelie), any other character becomes '_' (日本 -> __).
+const asciiName = (name: string) => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\x20-\x7e]/g, "_");
+
+// The .txt's name, in ASCII (a non-ASCII name downloads as "download" in Chromium): <file>-<local date started>-log.txt.
 export function logFileName(d: JobDetail): string {
-  return d.startedAt ? `${d.job.file}-${localDate(d.startedAt)}-log.txt` : `${d.job.file}-log.txt`;
+  const file = asciiName(d.job.file);
+  return d.startedAt ? `${file}-${localDate(d.startedAt)}-log.txt` : `${file}-log.txt`;
 }
