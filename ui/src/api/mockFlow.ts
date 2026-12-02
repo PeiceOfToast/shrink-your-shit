@@ -92,7 +92,7 @@ const LADDER: BitrateLadder = {
   vbrMaxFactor: 1.5,
 };
 
-// The guided page's questions (page 06, "Data and API"). Built from the step definitions in the app; here it is the same shape.
+// The guide's questions (spec page 06, "Data and API"). Built from the step definitions in the app; here it is the same shape.
 const GUIDE: GuideDoc = {
   chips: [
     { id: "shrink_hevc", label: "Shrink to HEVC", always: false, on: { format: "hevc" }, off: { format: "h264" }, available: true },
@@ -219,7 +219,7 @@ const GUIDE: GuideDoc = {
   languages: ["eng", "ger"],
 };
 
-// The three fixed steps and their settings, from the answers the guided page sends. The server does this in the app.
+// The three fixed steps and their settings, from the answers the preview is built from. The server does this in the app.
 const AUDIO_FROM_GUIDED: Record<string, { format: string; channels: string; codec: string | null }> = {
   stereo_aac: { format: "aac", channels: "stereo", codec: null },
   stereo_aac_surround: { format: "aac", channels: "source", codec: null },
@@ -503,7 +503,7 @@ export function getGuide(): Promise<GuideDoc> {
   return respond(() => GUIDE);
 }
 
-// Opening the guided page: the saved answers (or the defaults for a new one), whether the guide still fits,
+// Opening a workflow's answers: the saved answers (or the defaults for a new one), whether the guide still fits,
 // and the draft's revision the page sends back as baseRev.
 export function getGuideAnswers(id: string): Promise<{ answers: Answers; fitsGuided: boolean; rev: number }> {
   return respond(() => {
@@ -523,8 +523,8 @@ export function guidePreview(answers: Answers): Promise<GuidePreview> {
   });
 }
 
-// Save as a draft from the guided page: stores the answers and writes the flow into the draft. The
-// page sends the revision it read as baseRev; a stale one is refused with changed_since.
+// Save the answers as a draft: stores them and writes the flow into the draft. The
+// caller sends the revision it read as baseRev; a stale one is refused with changed_since.
 export function putAnswers(id: string, answers: Answers, baseRev: number): Promise<{ flow: Flow; rev: number }> {
   return respond(() => {
     const d = docFor(id);
