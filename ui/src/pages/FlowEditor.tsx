@@ -337,6 +337,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
     save: (
       <>
         <p className="hint" style={{ marginTop: 0 }}>Every result is checked first: it must play and not be broken. A broken result is never saved, and the original stays as it was.</p>
+        <p className="hint" style={{ margin: "0 0 8px" }}>Always on: never make anything worse.</p>
         <Choose
           label="File type"
           full
