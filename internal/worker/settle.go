@@ -32,7 +32,7 @@ func Settle(res flow.Result, stopping bool) (jobs.Result, End) {
 	case flow.OutcomeSkip:
 		return jobs.Result{
 			Verdict: jobs.VerdictSkip, SkipReason: reasonOr(res, "skip"), Reason: messageOr(res, "skipped"),
-			FailedStep: res.FailedStep, NextAction: res.NextAction,
+			FailedStep: res.FailedStep, NextAction: res.NextAction, SizeBefore: res.SizeBefore,
 		}, EndFinish
 	case flow.OutcomeMayPass:
 		return jobs.Result{
@@ -42,7 +42,7 @@ func Settle(res flow.Result, stopping bool) (jobs.Result, End) {
 	case flow.OutcomeFatal:
 		return jobs.Result{
 			Verdict: jobs.VerdictFail, Reason: sentenceOr(res, "run.fatal"), Code: res.Reason,
-			FailedStep: res.FailedStep, NextAction: res.NextAction,
+			FailedStep: res.FailedStep, NextAction: res.NextAction, SizeBefore: res.SizeBefore,
 		}, EndFinish
 	case flow.OutcomeRequeue:
 		return jobs.Result{}, EndRequeue

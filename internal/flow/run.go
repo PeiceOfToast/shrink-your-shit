@@ -213,6 +213,11 @@ func (e *engine) stepMarkFor(id string) stepMark {
 func (e *engine) run(ctx context.Context) (res Result) {
 	e.started = e.env.now()
 	defer func() {
+		// The original's size is the scan's, known before any step works: a run that failed before the
+		// save still says how big the file was, for the card's "before" and the list's estimate.
+		if res.SizeBefore == 0 {
+			res.SizeBefore = e.in.Size
+		}
 		// The failed step's end carries the sentence too, but the job history and the Log tab show run ends and not step
 		// ends, so the sentence is one visible line (the run's end).
 		e.finishSteps(res)
@@ -1384,7 +1389,8 @@ func (e *engine) finishSteps(res Result) {
 			case i < failed:
 				e.endStepDone(p)
 			case i == failed:
-				e.stepEvent(events.KindStepEnd, p.ref, p.name, p.index, events.LevelError, res.Reason, res.Message, e.stepTime(p.ref.ID), p.decision.Detail)
+				// The end says the step failed; the reason is the run's end line alone, not a second copy here.
+				e.stepEvent(events.KindStepEnd, p.ref, p.name, p.index, events.LevelError, res.Reason, p.decision.Label, e.stepTime(p.ref.ID), p.decision.Detail)
 				return
 			default:
 				return
