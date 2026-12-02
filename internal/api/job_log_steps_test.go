@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
@@ -87,4 +88,160 @@ func TestAJobsLogCarriesEachLinesStepAndAStepThatDidNothing(t *testing.T) {
 		}
 	}
 	t.Fatalf("the command line is not in the log: %+v", lines)
+}
+
+// emitStepEvents is the seeding an api test needs: the claimed job's id and attempt, emitted through the bus.
+func emitStepEvents(t *testing.T, f *jobsFixture, j *jobs.Job) func(events.Event) {
+	t.Helper()
+	return func(ev events.Event) {
+		ev.JobID = j.ID
+		ev.Attempt = j.Attempt
+		if err := f.e.bus.Emit(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A step's time is its own, not the job's. The ends are written together when the run finishes, so the time
+// between a step's start and its end is the whole job's time: every step of a damaged original's run showed
+// 59454 ms, though Audio's own work was a copy inside the encode and Save's was the placing at the end.
+func TestEachStepEndCarriesItsOwnTime(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	emit := emitStepEvents(t, f, j)
+	base := time.Unix(1000, 0)
+	steps := []struct{ id, name string }{{"video", "Video"}, {"audio", "Audio"}, {"save", "Save"}}
+	for i, s := range steps {
+		emit(events.Event{Kind: events.KindStepStart, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Message: fmt.Sprintf("%d. %s", i+1, s.name), TS: base})
+	}
+	// Every end is written at the run's last moment, and each says how long its own step worked.
+	runEnd := base.Add(59454 * time.Millisecond)
+	for i, ms := range []int64{2400, 0, 300} {
+		emit(events.Event{Kind: events.KindStepEnd, Level: events.LevelInfo, StepID: steps[i].id, StepName: steps[i].name,
+			StepIndex: i + 1, TS: runEnd, DurationMS: ms})
+	}
+	if err := f.e.bus.WaitJob(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{
+		Verdict: jobs.VerdictDone, Outcome: "smaller", SizeBefore: 1000, SizeAfter: 400,
+	}); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	if err := f.e.closeBus(); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := f.get(fmt.Sprintf("/api/v2/jobs/%d", j.ID))
+	if rec.Code != 200 {
+		t.Fatalf("job detail: %d %s", rec.Code, rec.Body.String())
+	}
+	var detail jobDetailJSON
+	decodeInto(t, rec, &detail)
+	if len(detail.Steps) != 3 {
+		t.Fatalf("steps = %+v; want the run's three", detail.Steps)
+	}
+	for i, want := range []int64{2400, 0, 300} {
+		got := detail.Steps[i]
+		if got.DurationMs == nil || *got.DurationMs != want {
+			t.Errorf("step %d (%s) = %v ms; want its own %d, not the job's 59454", i+1, got.Name, got.DurationMs, want)
+		}
+	}
+}
+
+// A run that kept the original at the source check began no step, so it ends none: the steps read "Skipped",
+// not "Done" as though they had worked. The one that decided it had nothing to do still reads "Nothing to do".
+func TestAStepThatHadNothingToDoReadsNothingWhenNoStepBegan(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	emit := emitStepEvents(t, f, j)
+	steps := []struct{ id, name, port string }{{"video", "Video", "work"}, {"audio", "Audio", "nothing"}, {"save", "Save", "work"}}
+	for i, s := range steps {
+		emit(events.Event{Kind: events.KindStepStart, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Message: fmt.Sprintf("%d. %s", i+1, s.name)})
+		emit(events.Event{Kind: events.KindDecision, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Port: s.port, Message: s.name + "'s part"})
+	}
+	if err := f.e.bus.WaitJob(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{
+		Verdict: jobs.VerdictDone, Outcome: "bigger_kept", Reason: "source.damaged",
+	}); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	if err := f.e.closeBus(); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := f.get(fmt.Sprintf("/api/v2/jobs/%d", j.ID))
+	if rec.Code != 200 {
+		t.Fatalf("job detail: %d %s", rec.Code, rec.Body.String())
+	}
+	var detail jobDetailJSON
+	decodeInto(t, rec, &detail)
+	if len(detail.Steps) != 3 {
+		t.Fatalf("steps = %+v; want the run's three", detail.Steps)
+	}
+	for i, want := range []string{"skipped", "nothing", "skipped"} {
+		if got := detail.Steps[i].Outcome; got != want {
+			t.Errorf("step %d (%s) = %q; want %q", i+1, detail.Steps[i].Name, got, want)
+		}
+	}
+}
+
+// A running job's step is the one the run is working in. Every step_start (and its decision and note lines) is
+// written when the plan is made, so the newest of them is Save whatever the run is doing; the Jobs list read
+// "Save · step 3 of 3" while only Video encoded.
+func TestTheJobsListNamesTheStepTheRunIsWorkingIn(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	emit := emitStepEvents(t, f, j)
+	base := time.Unix(1000, 0)
+	steps := []struct{ id, name, port string }{{"video", "Video", "work"}, {"audio", "Audio", "nothing"}, {"save", "Save", "work"}}
+	for i, s := range steps {
+		emit(events.Event{Kind: events.KindStepStart, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Message: fmt.Sprintf("%d. %s", i+1, s.name), TS: base})
+		emit(events.Event{Kind: events.KindDecision, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Port: s.port, Message: s.name + "'s part", TS: base})
+	}
+	// A plan note under the last step, written before anything works: it cannot say where the run is.
+	emit(events.Event{Kind: events.KindNote, Level: events.LevelInfo, StepID: "save", StepName: "Save",
+		StepIndex: 3, Message: "The new file gets the original's name", TS: base})
+	if err := f.e.bus.WaitJob(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing has worked yet: the step that will do the work is the first one with work to do.
+	if ref := latestStepOf(ctx, f.e.bus, f.e.flows, *j); ref == nil || ref.Name != "Video" || ref.Index != 1 {
+		t.Errorf("step before work = %+v; want Video, the first step with work to do", ref)
+	}
+	emit(events.Event{Kind: events.KindCommand, Level: events.LevelInfo, StepID: "video", StepName: "Video",
+		StepIndex: 1, Message: "ffmpeg -i one.mkv", TS: base.Add(1 * time.Second)})
+	if err := f.e.bus.WaitJob(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ref := latestStepOf(ctx, f.e.bus, f.e.flows, *j); ref == nil || ref.Name != "Video" || ref.Index != 1 {
+		t.Errorf("step while Video works = %+v; want Video, not the last planned step", ref)
+	}
+	emit(events.Event{Kind: events.KindSize, Level: events.LevelInfo, StepID: "save", StepName: "Save",
+		StepIndex: 3, Message: "1000 B → 400 B", TS: base.Add(2 * time.Second)})
+	if err := f.e.bus.WaitJob(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	if ref := latestStepOf(ctx, f.e.bus, f.e.flows, *j); ref == nil || ref.Name != "Save" || ref.Index != 3 {
+		t.Errorf("step while Save works = %+v; want Save, the newest working line's step", ref)
+	}
 }
