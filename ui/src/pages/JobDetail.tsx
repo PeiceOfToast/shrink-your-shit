@@ -58,7 +58,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
   const detail = useApi(async () => {
     const job = await api.getJob(id);
     if (!isReal("events")) return job;
-    return { ...job, logs: logsFromEvents(job.steps, await api.getJobEvents(id)) };
+    return { ...job, logs: logsFromEvents(job.steps, await api.getJobEvents(id, job.attempt)) };
   }, [id]);
   const nb = useApi(() => api.getJobNeighbours(id, listState ?? "all"), [id, listState]);
   // The tab the reader picked stays put while ‹ › walks the list. Until they pick one, failed and running jobs open on Log.

@@ -199,7 +199,8 @@ export function getJob(id: string): Promise<JobDetail> {
 // GET /api/v2/jobs/{id}/events: the job log as flat events, oldest first. Derived from the job's logged steps: run start,
 // every step's start (at plan time, as the server writes them), then each step's lines with their stepIndex, then the
 // step ends and the run end.
-export function getJobEvents(id: string): Promise<LogEvent[]> {
+// The mock keeps one attempt's events per job, so the attempt number is accepted and ignored.
+export function getJobEvents(id: string, _attempt?: number): Promise<LogEvent[]> {
   return respond(() => {
     const job = JOBS.find((j) => j.id === id);
     if (!job) throw new ApiError("job_not_found", "That job doesn't exist.");
