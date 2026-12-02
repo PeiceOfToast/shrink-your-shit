@@ -7,8 +7,8 @@ import "../styles/workflows.css";
 
 type Starter = Awaited<ReturnType<typeof api.getStarters>>[number];
 
-// New workflow (page 05): a dialog over the Workflows list with one kind for now (Video), and a guided card and a Blank card.
-// Start opens the guided page (06) for a guided card, or the editor (07) for every other card. Nothing is saved yet.
+// New workflow (page 05): a dialog over the Workflows list with one kind for now (Video), a card per starter and a Blank card.
+// Start always opens the editor (07), with the starter's name and steps; Blank opens it with defaults. Nothing is saved yet.
 
 export function NewWorkflow() {
   const starters = useApi(() => api.getStarters(), []);
@@ -21,7 +21,7 @@ export function NewWorkflow() {
 
   const start = (s: Starter) => {
     if (s.id === "blank") return navigate("/workflows/new/editor");
-    navigate(s.guided ? `/workflows/new/guided?starter=${encodeURIComponent(s.id)}` : `/workflows/new/editor?starter=${encodeURIComponent(s.id)}`);
+    navigate(`/workflows/new/editor?starter=${encodeURIComponent(s.id)}`);
   };
 
   const move = (by: number) => {
@@ -70,7 +70,6 @@ export function NewWorkflow() {
               >
                 <span className="wf-card-name">
                   {s.name}
-                  {s.guided && <span className="wf-badge">guided</span>}
                 </span>
                 <span className="hint">{s.line}</span>
               </button>

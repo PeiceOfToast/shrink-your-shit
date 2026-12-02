@@ -13,7 +13,7 @@ import { publishFlowOnce } from "./flowPublish.ts";
 import { useTryFile } from "./useTryFile.ts";
 
 // Flow editor (07): the fixed walk Video → Audio → Save the result. Nothing is added or reordered.
-// The Advanced parts replace the simple choices for the things the guided page doesn't cover.
+// The Advanced parts hold the settings the simple choices don't show (picture size, bitrate, speed, HDR and so on).
 // Option lists come from flowFields.ts (checked against the step definitions golden); the greyed choices come from
 // the definitions the server sends.
 
@@ -75,11 +75,11 @@ export function FlowEditor({ id }: { id: string }) {
     const usedBy = row?.usedBy.map((u) => u.name) ?? [];
     if (id === NEW) {
       const g = await api.getGuideAnswers(NEW);
-      // A new workflow started from a starter takes the starter's name, not the default.
+      // A new workflow started from a starter takes the starter's name and line, not the defaults.
       const detail = starter ? await api.getStarter(starter) : null;
-      if (detail && detail.guided && !row) name = detail.name;
+      if (detail && !row) name = detail.name;
       const p = await api.guidePreview({ ...g.answers, ...(detail?.answers ?? {}) });
-      return { flow: { ...p.flow, name }, rev: 0, name, usedBy, defs };
+      return { flow: { ...p.flow, name, description: detail?.line ?? p.flow.description }, rev: 0, name, usedBy, defs };
     }
     const f = await api.getFlow(id);
     return { flow: f.flow, rev: f.rev, name, usedBy, defs };
@@ -217,6 +217,8 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
   // Keep every language (#883). A flow saved before the flag has none: a list then means only those languages.
   const keepAll = audio.allLanguages === undefined ? audioLanguages.length === 0 : audio.allLanguages !== false;
   const save_ = settings("save");
+  // The server's reason when no worker has a graphics card: the Graphics card choice greys and says why.
+  const gpuWhy = why("video", "useGpu");
 
   // The file types the picked video can't go in: the server's reasons, by choice key.
   const containerOff = (): Off => {
@@ -256,7 +258,8 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
         <Choose
           widget="select"
           label="Graphics card"
-          hint="Made on the graphics card when a worker has one."
+          hint={gpuWhy ?? "Made on the graphics card when a worker has one."}
+          off={gpuWhy ? { true: gpuWhy } : undefined}
           choices={GPU_CHOICES}
           value={String(video.useGpu !== false)}
           onChange={(v) => set("video", { useGpu: v === "true" })}
@@ -337,6 +340,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
     save: (
       <>
         <p className="hint" style={{ marginTop: 0 }}>Every result is checked first: it must play and not be broken. A broken result is never saved, and the original stays as it was.</p>
+        <p className="hint" style={{ margin: "0 0 8px" }}>Always on: never make anything worse.</p>
         <Choose
           label="File type"
           full

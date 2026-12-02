@@ -13,7 +13,6 @@
 .wf-dlg-head h2 { margin: 0; }
 .wf-close { background: none; border: 0; color: var(--text2); font-size: 22px; line-height: 1; padding: 4px 8px; cursor: pointer; }
 .wf-kind-label { margin: 14px 0 8px; }
-.wf-badge { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 3px; font-family: var(--mono); font-size: 11px; font-weight: 500; color: var(--accent); vertical-align: middle; }
 .wf-card-name { font-weight: 700; font-size: 15px; }
 .wf-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
