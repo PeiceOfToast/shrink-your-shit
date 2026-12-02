@@ -3,7 +3,13 @@
     "attempt": 1,
     "failure": null,
     "finishedAt": "2026-11-27T04:00:00.000Z",
-    "history": [],
+    "history": [
+      {
+        "level": "info",
+        "text": "queued",
+        "time": "2026-11-27T04:00:00.000Z"
+      }
+    ],
     "job": {
       "file": "one.mkv",
       "finishedAt": "2026-11-27T04:00:00.000Z",
