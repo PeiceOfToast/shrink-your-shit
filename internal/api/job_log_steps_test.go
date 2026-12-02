@@ -450,6 +450,36 @@ func TestAFailureWithNoRunEndKeepsItsLine(t *testing.T) {
 	}
 }
 
+// A run end that says nothing (a check kept the original) leaves a blank History row; the tab and the
+// .txt must not show a timestamp with no text.
+func TestTheHistoryLeavesOutAnEmptyRunEnd(t *testing.T) {
+	f := newJobsFixture(t)
+	emit := func(e events.Event) {
+		t.Helper()
+		if err := f.e.bus.Emit(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindRunEnd, Level: events.LevelInfo})
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindDone, Level: events.LevelInfo,
+		Message: "Original kept · shorter than the original"})
+	if err := f.e.bus.WaitJob(context.Background(), f.failed); err != nil {
+		t.Fatal(err)
+	}
+	var hist []historyJSON
+	decodeInto(t, f.get(fmt.Sprintf("/api/v2/jobs/%d/history", f.failed)), &hist)
+	var texts []string
+	for _, h := range hist {
+		texts = append(texts, h.Text)
+	}
+	if contains(texts, "") {
+		t.Errorf("history = %q; want no blank row", texts)
+	}
+	if !contains(texts, "Original kept · shorter than the original") {
+		t.Errorf("history = %q; want the done line kept", texts)
+	}
+}
+
 func contains(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {
