@@ -364,3 +364,58 @@ test("a folded line whose first and last fall in one minute reads once: 'at 19:4
   assert.equal(repeatWhen(first, sameLast), "at 19:46");
   assert.equal(repeatWhen(first, laterLast), "19:46 to 19:50");
 });
+
+// The server writes every step_start at plan time, before any step runs: a line that belongs to a step carries its
+// stepIndex (1-based), and it goes to that step however far the sequence has moved.
+const indexed = (e: LogEvent, stepIndex: number): LogEvent => ({ ...e, stepIndex });
+
+test("a line with a step index goes to that step, not to the last step_start (plan-time step starts)", () => {
+  const events = [
+    ev("run_start", "Starting sample.mp4"),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("note", "video one"), 1),
+    indexed(ev("command", "encoder -i in"), 1),
+    indexed(ev("note", "audio one"), 2),
+    indexed(ev("decision", "Keep audio"), 2),
+    indexed(ev("note", "saved one"), 3),
+    ev("step_end", ""),
+    ev("step_end", ""),
+    ev("step_end", ""),
+    ev("run_end", "Done"),
+  ];
+  const out = logsFromEvents(steps, events);
+  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["Starting sample.mp4", "video one"], ["audio one"], ["saved one", "Done"]]);
+  assert.equal(out[0].command, "encoder -i in");
+  assert.equal(out[1].decision, "Keep audio");
+});
+
+test("a line with no step index keeps the sequential rule (the block it arrives in)", () => {
+  const events = [ev("step_start", ""), ev("note", "one"), ev("step_end", ""), ev("step_start", ""), ev("note", "two")];
+  const out = logsFromEvents(steps, events);
+  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["one"], ["two"]]);
+});
+
+test("a step index no step has falls back to the sequential block; the line is never dropped", () => {
+  const events = [ev("step_start", ""), indexed(ev("note", "odd index"), 9), ev("step_end", ""), ev("step_start", ""), ev("note", "second block")];
+  const out = logsFromEvents(steps, events);
+  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["odd index"], ["second block"]]);
+});
+
+test("job-level lines carry no index and stay in the sequence; a step index can reach a step past the sequence", () => {
+  const events = [
+    ev("queued", "queued"),
+    ev("picked", "picked"),
+    ev("run_start", "Starting sample.mp4"),
+    ev("step_start", ""),
+    indexed(ev("note", "video one"), 1),
+    indexed(ev("note", "saved one"), 3),
+    ev("step_end", ""),
+    ev("run_end", "Done"),
+  ];
+  const out = logsFromEvents(steps, events);
+  // The sequence has one block, so job-level lines go to step 1 with the first block, and the indexed Save line reaches step 3.
+  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["queued", "picked", "Starting sample.mp4", "video one", "Done"], [], ["saved one"]]);
+  assert.equal(out.length, 3);
+});
