@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"strconv"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/sizes"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
 
@@ -440,7 +442,9 @@ func (q *Queue) finish(ctx context.Context, id int64, attempt int, leaseID strin
 	case RetryWait:
 		return q.emit(events.KindRetry, events.LevelWarn, id, attempt, libraryID, reason, reason)
 	case Done:
-		_ = q.emit(events.KindDone, events.LevelInfo, id, attempt, libraryID, r.Outcome, r.Outcome)
+		// The message is the line a person reads, so it is the sentence the Summary shows, not the
+		// stored outcome code; the code stays the event's reason.
+		_ = q.emit(events.KindDone, events.LevelInfo, id, attempt, libraryID, r.Outcome, doneSentence(r))
 	case Skipped:
 		_ = q.emit(events.KindSkipped, events.LevelInfo, id, attempt, libraryID, r.SkipReason, r.Reason)
 	case Failed:
@@ -476,6 +480,29 @@ func attemptOutcome(r Result) string {
 		return r.Outcome
 	}
 	return string(r.Verdict)
+}
+
+// doneSentence is a done job's log line, in the words the Summary uses (ui/src/format/job.ts): the
+// saving in percent and size, or that the bigger file was not kept. The outcome code is not a
+// sentence, so it never becomes the line.
+func doneSentence(r Result) string {
+	switch r.Outcome {
+	case "smaller":
+		if r.SizeBefore > 0 {
+			freed := r.SizeBefore - r.SizeAfter
+			pct := int(math.Round(float64(freed) * 100 / float64(r.SizeBefore)))
+			return fmt.Sprintf("%d%% smaller · %s freed", pct, sizes.Bytes(freed))
+		}
+		return "Smaller"
+	case "bigger_kept":
+		if r.SizeBefore > 0 && r.SizeAfter > r.SizeBefore {
+			grew := r.SizeAfter - r.SizeBefore
+			pct := int(math.Round(float64(grew) * 100 / float64(r.SizeBefore)))
+			return fmt.Sprintf("%d%% bigger · original kept", pct)
+		}
+		return "Original kept"
+	}
+	return "Done"
 }
 
 // Requeue puts a running job back to waiting. It is not a try (L-Q-5). Startup recovery and a worker that lost its
