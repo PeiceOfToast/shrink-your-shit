@@ -246,8 +246,8 @@ func TestRunGoodRunEventFrame(t *testing.T) {
 		"run_start", "probe",
 		"step_start:video", "decision:video", "step_end:video",
 		"step_start:audio", "decision:audio", "step_end:audio",
-		"step_start:save", "decision:save", "step_end:save",
-		"note", "command", "size", "move", "probe", "run_end",
+		"step_start:save", "decision:save",
+		"note", "command", "size", "move", "probe", "step_end:save", "run_end",
 	}
 	if got := frameKinds(bus.all()); strings.Join(got, ",") != strings.Join(expected, ",") {
 		t.Errorf("event frame =\n%v\nwant\n%v", got, expected)
@@ -754,4 +754,60 @@ func TestFlowJSONRoundTrips(t *testing.T) {
 	if err := json.Unmarshal(back.Steps[0].Settings, &settings); err != nil || settings["format"] != "hevc" {
 		t.Errorf("settings = %v (%v)", settings, err)
 	}
+}
+
+// An already-target video (HEVC) with an audio change: the run copies the video (-c:v copy), looks up no encoder, names no
+// empty encoder, and the job ends done.
+func TestRunAlreadyTargetVideoWithAnAudioChangeCopiesTheVideo(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "hevc")
+	// Real bit rates, so the audio is converted rather than kept as a small lossy track.
+	for i := range info.Audio {
+		info.Audio[i].BitRate = 640_000
+	}
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	env := newEnv(m, sf, bus, setAudio(t, starterFlow(t), "opus"), nil)
+	res := flow.Run(context.Background(), runInput(t, root, src), env)
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("result = %+v, want the job done (smaller)", res)
+	}
+	copied := false
+	for _, argv := range m.Argvs() {
+		for i := 0; i+1 < len(argv); i++ {
+			if argv[i] == "-c:v:0" && argv[i+1] == "copy" {
+				copied = true
+			}
+		}
+	}
+	if !copied {
+		t.Errorf("the encode command does not copy the video: %v", m.Argvs())
+	}
+	for _, ev := range bus.all() {
+		if strings.Contains(ev.Message, "no processor encoder") || ev.Message == "" && ev.Kind == events.KindNote {
+			t.Errorf("a bad encoder line: %+v", ev)
+		}
+	}
+}
+
+// setAudio sets the audio step's format, so the run converts the audio (the source is E-AC-3 and the test asks for Opus).
+func setAudio(t *testing.T, f flow.Flow, audio string) flow.Flow {
+	t.Helper()
+	for i, ref := range f.Steps {
+		if ref.Type != "audio.tracks" {
+			continue
+		}
+		var s map[string]any
+		if err := json.Unmarshal(ref.Settings, &s); err != nil {
+			t.Fatal(err)
+		}
+		s["format"] = audio
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Steps[i].Settings = b
+	}
+	return f
 }

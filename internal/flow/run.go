@@ -141,6 +141,9 @@ type engine struct {
 	in      RunInput
 	env     Env
 	started time.Time
+	// pendingSave is the save step, planned but not yet ended; saveReached is set when the work starts (the convert).
+	pendingSave *pendingSave
+	saveReached bool
 	// replace is true when the flow's save step replaces the original (S2-10b).
 	replace bool
 	// trashed are the earlier subtitles of ours a replace moved to the trash, to put back if the swap refuses.
@@ -149,7 +152,10 @@ type engine struct {
 
 func (e *engine) run(ctx context.Context) (res Result) {
 	e.started = e.env.now()
-	defer func() { e.runEnd(res) }()
+	defer func() {
+		e.saveEnd(res)
+		e.runEnd(res)
+	}()
 	e.runStart()
 
 	// 0. A share library whose share has dropped: the job waits for the share, not a failure and
@@ -274,6 +280,7 @@ func (e *engine) run(ctx context.Context) (res Result) {
 
 	// 5. Convert. Inside one attempt the file goes down the ladder — the full pipeline, then the
 	// hybrid, then the processor — and never back up (L-HW-5).
+	e.saveReached = true
 	converted := e.convert(ctx, plan, info, decisions, staged)
 	// The staging folder sits beside its destination, so for a share library it is on the share. A
 	// share that goes while the file is being encoded breaks every path step after this one (the
@@ -575,6 +582,12 @@ func (e *engine) plan(ctx context.Context, rev Revision, info media.Info) (Decis
 		sd := StepDecision{ID: ref.ID, Type: ref.Type, Name: name, Version: ref.Version, Index: i + 1, Decision: decision}
 		d.Steps = append(d.Steps, sd)
 		e.decisionEvent(sd)
+		if ref.Type == "file.save" {
+			// The save step's end says what happened once the run knows (saveEnd), so it is not "Done" while
+			// the file is still being encoded or may fail.
+			e.pendingSave = &pendingSave{ref: ref, name: name, index: i + 1, decision: decision, started: started}
+			continue
+		}
 		e.stepEvent(events.KindStepEnd, ref, name, i+1, events.LevelInfo,
 			decision.Reason, decision.Label, dur, decision.Detail)
 	}
@@ -1167,4 +1180,31 @@ func (e *engine) restoreTrashed() (allBack bool) {
 	}
 	e.trashed = nil
 	return allBack
+}
+
+// pendingSave is the save step as the plan left it: its decision is written when the step ends.
+type pendingSave struct {
+	ref      StepRef
+	name     string
+	index    int
+	decision Decision
+	started  time.Time
+}
+
+// saveEnd ends the save step with what happened. A run that reached the work says so: a success carries the step's
+// decision line, a failure ends the step failed with no message of its own, so the error appears once, in the run's end.
+// A run that stopped before the work (a share waiting, a changed file) leaves the step unended.
+func (e *engine) saveEnd(res Result) {
+	if e.pendingSave == nil || !e.saveReached {
+		return
+	}
+	p := e.pendingSave
+	dur := e.env.now().Sub(p.started)
+	switch res.Outcome {
+	case OutcomeFatal, OutcomeMayPass, OutcomeCancelled, OutcomeRequeue:
+		e.stepEvent(events.KindStepEnd, p.ref, p.name, p.index, events.LevelError, res.Reason, "", dur, p.decision.Detail)
+	default:
+		e.stepEvent(events.KindStepEnd, p.ref, p.name, p.index, events.LevelInfo,
+			p.decision.Reason, p.decision.Label, dur, p.decision.Detail)
+	}
 }

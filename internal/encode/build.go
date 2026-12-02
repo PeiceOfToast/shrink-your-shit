@@ -48,7 +48,8 @@ func Build(plan Plan, info media.Info, rung Rung) (Result, error) {
 		return res, fmt.Errorf("%w: the file has no video stream", ErrInvalidPlan)
 	}
 
-	encoding := plan.Video.Codec != CodecCopy
+	// An empty codec is a video nothing asked to re-encode (the step found it already in the target): it is copied.
+	encoding := plan.Video.Codec != CodecCopy && plan.Video.Codec != ""
 	var encoder string
 	if encoding {
 		switch plan.Video.Codec {
