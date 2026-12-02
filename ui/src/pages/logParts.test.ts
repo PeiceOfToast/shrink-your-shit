@@ -115,6 +115,17 @@ const failedSteps: JobStep[] = [
   { ...steps[2], outcome: "skipped" },
 ];
 
+// The server's shape after the workshop change: an unstarted step is left out of the list, so a running job lists only
+// Video while the events still carry the plan-time Audio and Save decisions.
+test("QA job6, running with only Video listed: Video alone, no Audio or Save decision", () => {
+  const onlyVideo: JobStep[] = [{ ...steps[0], outcome: "running" }];
+  const out = logsFromEvents(onlyVideo, qaStart());
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.equal(out[0].decision, "Converting to HEVC (the file is H.264)");
+  assert.ok(!JSON.stringify(out).includes("Audio copied as is"));
+  assert.ok(!JSON.stringify(out).includes("Saving next"));
+});
+
 test("a run that failed in step 1 of 3 shows step 1 alone, with its lines after the failure (plan-time step starts)", () => {
   // The server's real order: every step_start is written at plan time; the lines carry their stepIndex.
   const events = [
@@ -471,10 +482,10 @@ test("a line with no step index keeps the sequential rule (the block it arrives 
   assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["one"], ["two"]]);
 });
 
-test("a step index no step has falls back to the sequential block; the line is never dropped", () => {
+test("a numbered line for a step that is not listed stays out of the blocks; it does not fall into the block it arrives in", () => {
   const events = [ev("step_start", ""), indexed(ev("note", "odd index"), 9), ev("step_end", ""), ev("step_start", ""), ev("note", "second block")];
   const out = logsFromEvents(steps, events);
-  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["odd index"], ["second block"]]);
+  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [[], ["second block"]]);
 });
 
 test("job-level lines stay in the sequence; an indexed line reaches its step on plan-time starts", () => {

@@ -32,7 +32,8 @@ export function saveText(name: string, text: string): void {
 // every step 'running' while the job runs, so the outcome cannot say which); else every step that got a step_start.
 // A line with a stepIndex goes to that step; a line with none goes to the block it arrives in, capped at the last
 // reached step, so nothing unnumbered lands past a failure.
-// A line numbered for a step past the last reached one is left out of the blocks: that step never ran.
+// A line numbered for a step that is not listed, or past the last reached one, is left out of the blocks: that
+// step never ran.
 // A job-level decision holds a step's decision slot until the step's own decision arrives; then it moves into the lines
 // at its own time. A job-level decision that comes after the step's own becomes an info line.
 export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] {
@@ -58,7 +59,9 @@ export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] 
     }
     if (e.kind === "step_end") continue;
     const byIndex = posOf(e);
-    if (byIndex > last) continue;
+    // A numbered line whose step is not listed (the server omits unstarted steps) or is past the last reached step stays
+    // out of the blocks: that step never ran. It must not fall into the block it arrives in.
+    if (e.stepIndex && (byIndex < 0 || byIndex > last)) continue;
     const at = Math.min(byIndex >= 0 ? byIndex : Math.max(block, 0), last);
     const step = out[at];
     if (e.kind === "decision") {
