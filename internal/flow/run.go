@@ -787,8 +787,9 @@ const progressLogEvery = 10 * time.Second
 
 // progress is the encode run's progress callback: the block goes to the worker as before, and at a
 // sane rate its line also lands in the job's log — a note event the Job log page reads while the
-// job runs, and the raw file.
-func (e *engine) progress() func(media.Progress) {
+// job runs, and the raw file. total is the source's length, so the line can say how far along the
+// encode is.
+func (e *engine) progress(total time.Duration) func(media.Progress) {
 	var next time.Time
 	return func(p media.Progress) {
 		if e.env.Progress != nil {
@@ -799,22 +800,45 @@ func (e *engine) progress() func(media.Progress) {
 			return
 		}
 		next = now.Add(progressLogEvery)
-		line := progressLine(p)
+		line := progressLine(p, total)
 		e.emit(events.Event{Kind: events.KindNote, Level: events.LevelInfo, Message: line})
 		e.rawLine(line)
 	}
 }
 
-// progressLine is one progress line: how much of the file is encoded, its size so far and the speed.
-func progressLine(p media.Progress) string {
-	line := "Encoded " + p.OutTime.Truncate(time.Second).String()
+// progressLine is one progress line: how far along the encode is, the size so far, the frame rate
+// and the speed. The percent needs the source's length; without one the line gives the time alone.
+func progressLine(p media.Progress, total time.Duration) string {
+	line := "Encoded " + clockOf(p.OutTime)
+	if total > 0 {
+		pct := int(float64(p.OutTime)/float64(total)*100 + 0.5)
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		line = fmt.Sprintf("Encoded %d%% (%s)", pct, clockOf(p.OutTime))
+	}
 	if p.TotalSize > 0 {
 		line += ", " + humanBytes(p.TotalSize)
+	}
+	if p.FPS > 0 {
+		line += fmt.Sprintf(", %.1f fps", p.FPS)
 	}
 	if p.Speed > 0 {
 		line += ", " + trimFloat(p.Speed) + "x"
 	}
 	return line
+}
+
+// clockOf is a duration as h:mm:ss, the way a progress line reads.
+func clockOf(d time.Duration) string {
+	s := int64(d / time.Second)
+	if s < 0 {
+		s = 0
+	}
+	return fmt.Sprintf("%d:%02d:%02d", s/3600, (s%3600)/60, s%60)
 }
 
 // The events. Each one names the job and the file's library and worker, so a log line read on its
