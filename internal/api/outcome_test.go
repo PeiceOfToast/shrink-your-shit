@@ -3,6 +3,7 @@
 package api
 
 import (
+	"encoding/json"
 	"context"
 	"fmt"
 	"net/http"
@@ -68,7 +69,24 @@ func TestContractGoldenForAJobStoredWithAFlowCode(t *testing.T) {
 		t.Fatalf("finish skipped: %v", err)
 	}
 	path := fmt.Sprintf("/api/v2/jobs/%d", f.waiting)
-	writeGolden(t, "job-raw-outcome", "JobDetail", http.MethodGet, path, scrubJobs(f, f.get(path)))
+	rec := f.get(path)
+	// The stored "skip" reaches the page as the contract's "skipped", and the state agrees (#1014 review).
+	var body struct {
+		Job struct {
+			State  string `json:"state"`
+			Result struct {
+				Outcome *string `json:"outcome"`
+			} `json:"result"`
+		} `json:"job"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %s: %v (%s)", path, err, rec.Body.String())
+	}
+	if body.Job.Result.Outcome == nil || *body.Job.Result.Outcome != "skipped" || body.Job.State != "skipped" {
+		t.Fatalf("job = state %q, outcome %v; want state skipped and outcome skipped (body %s)",
+			body.Job.State, body.Job.Result.Outcome, rec.Body.String())
+	}
+	writeGolden(t, "job-raw-outcome", "JobDetail", http.MethodGet, path, scrubJobs(f, rec))
 }
 
 // scrubJobs shows the library folder as /videos, as the other job goldens do.
