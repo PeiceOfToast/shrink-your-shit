@@ -506,9 +506,9 @@ test("took is in words: 0 s, seconds under a minute, minutes and seconds, and a 
   assert.equal(tookText(null), "—");
 });
 
-test("the size line: GB to two decimals, MB below a gigabyte, and the percent smaller", async () => {
+test("the size line: the one size rule (one decimal), and the percent smaller", async () => {
   const text = logText(await detailWith({ sizeBeforeBytes: 1.42e9, sizeAfterBytes: 310e6 }));
-  assert.ok(text.includes("Size:       1.42 GB → 310 MB (78% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
+  assert.ok(text.includes("Size:       1.4 GB → 310.0 MB (78% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
 });
 
 test("the .txt's name is ASCII: <file>-<local date started>-log.txt (a '·' name downloads as 'download')", async () => {
@@ -656,7 +656,7 @@ test("the Result header: the state's word when the outcome is null; Running only
 
 test("a size under 1 MB prints in KB", async () => {
   const text = logText(await detailWith({ sizeBeforeBytes: 512000, sizeAfterBytes: 300000 }));
-  assert.ok(text.includes("Size:       512 KB → 300 KB (41% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
+  assert.ok(text.includes("Size:       512.0 KB → 300.0 KB (41% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
 });
 
 test("Failed at: names the step by its number when a step's name matches the failure's step", async () => {
@@ -693,9 +693,9 @@ test("a server code we do not name reads the job's state word", async () => {
 
 test("the size unit is chosen on the rounded value: 999,999 B is 1 MB, 999,999,999 B is 1.00 GB", async () => {
   const small = logText(await detailWith({ sizeBeforeBytes: 999999, sizeAfterBytes: null }));
-  assert.ok(small.includes("Size:       1 MB → —"), small.split("\n").find((l) => l.startsWith("Size:")));
+  assert.ok(small.includes("Size:       1.0 MB → —"), small.split("\n").find((l) => l.startsWith("Size:")));
   const big = logText(await detailWith({ sizeBeforeBytes: 999999999, sizeAfterBytes: null }));
-  assert.ok(big.includes("Size:       1.00 GB → —"), big.split("\n").find((l) => l.startsWith("Size:")));
+  assert.ok(big.includes("Size:       1.0 GB → —"), big.split("\n").find((l) => l.startsWith("Size:")));
 });
 
 // Take 6: a non-ASCII file name folds to ASCII in the .txt's name (a non-ASCII name downloads as "download").
