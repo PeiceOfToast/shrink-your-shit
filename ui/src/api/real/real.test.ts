@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
 import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
+import { getJobEvents } from "./events.ts";
 import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, testShare, createShare, reconnectShare, getShares, deleteShare } from "./libraries.ts";
 import { getLog, getLogSources, getLogDownload, markLogSeen, subscribeAppEvents } from "./log.ts";
 import { dirname, join } from "node:path";
@@ -76,6 +77,18 @@ test("neighbours take the state as a query value, and the overview is its own ro
   assert.equal(calls[0].url, "/api/v2/jobs/j-1/neighbours?state=done");
   stub(200, "{}");
   await getOverview();
+});
+
+test("a job's events ask for the current attempt only (?attempt=N); no attempt, or 0, asks for all", async () => {
+  const withAttempt = stub(200, "[]");
+  await getJobEvents("j-1", 2);
+  assert.equal(withAttempt[0].url, "/api/v2/jobs/j-1/events?attempt=2");
+  const noAttempt = stub(200, "[]");
+  await getJobEvents("j-1");
+  assert.equal(noAttempt[0].url, "/api/v2/jobs/j-1/events");
+  const zero = stub(200, "[]");
+  await getJobEvents("j-1", 0);
+  assert.equal(zero[0].url, "/api/v2/jobs/j-1/events");
 });
 
 test("needs attention is its own route, so the Dashboard never shows the mock's rows beside real data", async () => {
