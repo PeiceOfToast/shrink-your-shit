@@ -693,6 +693,21 @@ func TestAFailedRunStillKnowsTheOriginalsSize(t *testing.T) {
 	}
 }
 
+// An encode killed by a signal (OOM, SIGKILL) stopped unexpectedly; it did not fail to start, so the
+// sentence must not say it "did not run".
+func TestAKilledEncoderStoppedUnexpectedly(t *testing.T) {
+	res, _, _, _ := ladderRun(t, "", processorRungs(), []fake.RunScript{{
+		Result: media.Result{ExitCode: -1, KeyLines: []string{"signal: killed"}},
+		Err:    fmt.Errorf("run ffmpeg: signal: killed"),
+	}})
+	if res.Outcome != flow.OutcomeFatal || res.Reason != "encode.failed" {
+		t.Fatalf("result = %+v, want a fatal encode.failed", res)
+	}
+	if want := "The video encoder stopped unexpectedly (killed)."; res.Message != want {
+		t.Errorf("message = %q, want %q", res.Message, want)
+	}
+}
+
 // processorRungs is a picker that offers only the processor, so a failing encode ends the run with
 // encode.failed instead of stepping down a ladder.
 func processorRungs() func(flow.Want) (flow.Attempt, error) {
