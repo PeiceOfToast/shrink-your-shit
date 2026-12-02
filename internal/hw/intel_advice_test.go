@@ -37,6 +37,34 @@ func useDriverFolder(t *testing.T, withIHD bool) {
 	t.Cleanup(func() { driDirs = old })
 }
 
+// useCPUInfo points the chip read at a fixture /proc/cpuinfo whose model name is name.
+func useCPUInfo(t *testing.T, name string) {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "cpuinfo")
+	if err := os.WriteFile(p, []byte("processor\t: 0\nmodel name\t: "+name+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := cpuinfoFile
+	cpuinfoFile = p
+	t.Cleanup(func() { cpuinfoFile = old })
+}
+
+// useDpkgStatus points the installed-package read at a fixture status file listing the packages as installed.
+func useDpkgStatus(t *testing.T, installed ...string) {
+	t.Helper()
+	var b strings.Builder
+	for _, pkg := range installed {
+		b.WriteString("Package: " + pkg + "\nStatus: install ok installed\nVersion: 1\n\n")
+	}
+	p := filepath.Join(t.TempDir(), "status")
+	if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := dpkgStatusFile
+	dpkgStatusFile = p
+	t.Cleanup(func() { dpkgStatusFile = old })
+}
+
 const (
 	osDebian13 = "PRETTY_NAME=\"Debian GNU/Linux 13 (trixie)\"\nID=debian\nVERSION_ID=\"13\"\n"
 	osDebian12 = "ID=debian\nVERSION_ID=\"12\"\n"
@@ -44,20 +72,20 @@ const (
 	osArch     = "ID=arch\n"
 )
 
-// Each distro names the package its Intel media driver comes in: Debian 13 in main, the others in their non-free
-// or multiverse section.
+// Each distro names the package its Intel media driver comes in. Debian 12 and 13 have the free driver in main;
+// Ubuntu 24.04 has the iHD driver in multiverse, which its default sources enable.
 func TestIntelDriverAdviceByDistro(t *testing.T) {
 	cases := []struct {
 		name, osrel, want string
 	}{
 		{"Debian 13 takes the main-section driver",
 			osDebian13, "Intel media driver not installed: apt install intel-media-va-driver vainfo, then run the encoder test again."},
-		{"Debian 12 takes the non-free driver",
-			osDebian12, "Intel media driver not installed: apt install intel-media-va-driver-non-free (enable non-free in your apt sources first), then run the encoder test again."},
+		{"Debian 12 takes the main-section driver too",
+			osDebian12, "Intel media driver not installed: apt install intel-media-va-driver vainfo, then run the encoder test again."},
 		{"Ubuntu takes the multiverse driver",
-			osUbuntu, "Intel media driver not installed: apt install intel-media-va-driver-non-free (enable multiverse first), then run the encoder test again."},
+			osUbuntu, "Intel media driver not installed: apt install intel-media-va-driver-non-free, then run the encoder test again."},
 		{"an unknown distro names both",
-			osArch, "Intel media driver not installed: on Debian 13 apt install intel-media-va-driver vainfo; on Debian 12 or Ubuntu apt install intel-media-va-driver-non-free (enable non-free or multiverse first), then run the encoder test again."},
+			osArch, "Intel media driver not installed: apt install intel-media-va-driver vainfo on Debian 12 and 13; intel-media-va-driver-non-free on Ubuntu 24.04, then run the encoder test again."},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -89,10 +117,116 @@ func TestIntelEntrypointNamesTheChipWhenTheDriverIsThere(t *testing.T) {
 	}
 }
 
+// Once the driver is removed, ffmpeg's VA-API device setup fails with "Error parsing global options: Input/output
+// error" (the live check on Debian 13, guest 503). That is the missing driver, and the reason names its package. With
+// the driver installed the same text is not read as a missing driver.
+func TestVAAPIWithTheDriverRemovedNamesThePackage(t *testing.T) {
+	useOSRelease(t, osDebian13)
+	const removed = "run ffmpeg: ffmpeg exited with code 251: Error parsing global options: Input/output error"
+	c := Candidate{Encoder: "h264_vaapi", Family: encode.FamilyVAAPI, Codec: "h264", Device: "/dev/dri/renderD128", Vendor: vendorIntel}
+
+	useDriverFolder(t, false)
+	if got := plainReasonOn(c, errString(removed), false); got != intelDriverAdvice() {
+		t.Errorf("driver removed: reason = %q; want the install advice %q", got, intelDriverAdvice())
+	}
+	if got := plainReasonOn(c, errString("run ffmpeg: ffmpeg exited with code 1: Failed to initialise VAAPI connection: -1 (unknown libva error)"), false); got != intelDriverAdvice() {
+		t.Errorf("init failure with the driver removed: reason = %q; want the install advice", got)
+	}
+
+	useDriverFolder(t, true)
+	if got := plainReasonOn(c, errString(removed), false); strings.HasPrefix(got, "Intel media driver not installed") {
+		t.Errorf("driver installed: reason = %q; the install advice would be wrong", got)
+	}
+}
+
+// The QSV line names the packages each distro needs. Every line says the card still converts through VA-API, and
+// the Debian 13 line is for a chip that can use Quick Sync with the runtime absent (see the next test).
+func TestQSVRuntimeAdviceByDistro(t *testing.T) {
+	const tail = " This card still converts through VA-API."
+	cases := []struct {
+		name, osrel, want string
+	}{
+		{"Debian 13 names the runtime for a Tiger Lake chip with none installed",
+			osDebian13, "QSV not available: on Debian 13, Tiger Lake (11th gen) and newer need apt install libvpl2 libmfx-gen1.2; older chips have no Quick Sync there." + tail},
+		{"Ubuntu 24.04 names the packages for both releases",
+			osUbuntu, "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 13, Ubuntu 24.04)." + tail},
+		{"Debian 12 names the main-section runtime packages",
+			osDebian12, "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 12 main)." + tail},
+		{"an unknown distro names the packages with their releases",
+			osArch, "QSV not available: Debian 12, Debian 13 and Ubuntu 24.04 name libvpl2 and libmfx-gen1.2 (Debian 13: Tiger Lake and newer)." + tail},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useOSRelease(t, tc.osrel)
+			useCPUInfo(t, "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz")
+			useDpkgStatus(t)
+			if got := qsvRuntimeAdvice(); got != tc.want {
+				t.Errorf("advice = %q\nwant   %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// On Debian 13 the install line is only for a chip that can use Quick Sync with the runtime absent. A chip older than
+// Tiger Lake, or one whose runtime is already installed, is told only that it has no Quick Sync here and converts
+// through VA-API: naming packages it already has, or that will not help it, is the wrong advice.
+func TestDebian13QSVLineForOldChipsOrAPresentRuntime(t *testing.T) {
+	useOSRelease(t, osDebian13)
+	const noQS = "QSV not available: this chip has no Quick Sync on Debian 13. This card still converts through VA-API."
+	const install = "QSV not available: on Debian 13, Tiger Lake (11th gen) and newer need apt install libvpl2 libmfx-gen1.2; older chips have no Quick Sync there. This card still converts through VA-API."
+	cases := []struct {
+		name, cpu string
+		runtime   []string
+		want      string
+	}{
+		{"Tiger Lake with no runtime gets the install line", "11th Gen Intel(R) Core(TM) i5-1135G7", nil, install},
+		{"Tiger Lake with the runtime installed gets the chip line", "11th Gen Intel(R) Core(TM) i5-1135G7", []string{"libvpl2", "libmfx-gen1.2"}, noQS},
+		{"a gen9 chip with no runtime gets the chip line", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", nil, noQS},
+		{"a gen9 chip with the runtime installed gets the chip line", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", []string{"libvpl2", "libmfx-gen1.2"}, noQS},
+		{"an unknown chip with no runtime gets the install line", "Intel(R) Xeon(R) CPU E3-1270 v6", nil, install},
+		{"one of the two runtime packages is not enough", "11th Gen Intel(R) Core(TM) i5-1135G7", []string{"libvpl2"}, install},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useCPUInfo(t, tc.cpu)
+			useDpkgStatus(t, tc.runtime...)
+			if got := qsvRuntimeAdvice(); got != tc.want {
+				t.Errorf("advice = %q\nwant   %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The chip generation reads as the installer's intel_generation does: the first two digits of an i3/i5/i7/i9 number
+// starting with 1, otherwise the first digit. A name with no such number is unknown.
+func TestIntelGenerationMirrorsTheInstaller(t *testing.T) {
+	cases := []struct {
+		name string
+		want int
+		ok   bool
+	}{
+		{"11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz", 11, true},
+		{"Intel(R) Core(TM) i5-1235U", 12, true},
+		{"Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz", 10, true},
+		{"Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", 8, true},
+		{"Intel(R) Core(TM) i5-7200U", 7, true},
+		{"Intel(R) Xeon(R) CPU E3-1270 v6", 0, false},
+		{"AMD Ryzen 7 5800X", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := intelGeneration(tc.name)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("intelGeneration(%q) = %d, %v; want %d, %v", tc.name, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
 // A QSV card whose runtime is missing converts through VA-API when a VA-API card proved on the same machine, and the
 // QSV line says what the distro needs. With no VA-API card to fall back to, the line stays the plain runtime sentence.
 func TestQSVRuntimeMissingNamesThePackagesWhenVAAPIProves(t *testing.T) {
 	useOSRelease(t, osDebian13)
+	useCPUInfo(t, "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz")
+	useDpkgStatus(t)
 	qsv := Verdict{Candidate: Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Reason: qsvNoRuntime}
 	vaapi := Verdict{Candidate: Candidate{Encoder: "hevc_vaapi", Family: encode.FamilyVAAPI, Codec: "hevc"}, Available: true}
 
@@ -106,33 +240,6 @@ func TestQSVRuntimeMissingNamesThePackagesWhenVAAPIProves(t *testing.T) {
 	settleQSVRuntime(&alone)
 	if got := alone.Verdicts[0].Reason; got != qsvNoRuntime {
 		t.Errorf("with no VA-API card: QSV reason = %q; want %q", got, qsvNoRuntime)
-	}
-}
-
-// The QSV line names the packages each distro needs. Debian 13 says which chips the runtime is for, since older chips
-// have no Quick Sync there (the installer's own note). Every line says the card still converts through VA-API, and the
-// text is true on any chip, so no chip check is needed.
-func TestQSVRuntimeAdviceByDistro(t *testing.T) {
-	const tail = " This card still converts through VA-API."
-	cases := []struct {
-		name, osrel, want string
-	}{
-		{"Debian 13 names the runtime and the chips it is for",
-			osDebian13, "QSV not available: on Debian 13, Tiger Lake (11th gen) and newer need apt install libvpl2 libmfx-gen1.2; older chips have no Quick Sync there." + tail},
-		{"Ubuntu 24.04 names the packages for both releases",
-			osUbuntu, "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 13, Ubuntu 24.04)." + tail},
-		{"Debian 12 needs the non-free Intel runtime",
-			osDebian12, "QSV not available: Quick Sync on Debian 12 needs the non-free Intel runtime (enable non-free in your apt sources first)." + tail},
-		{"an unknown distro names the packages with their releases",
-			osArch, "QSV not available: Debian 13 and Ubuntu 24.04 need apt install libvpl2 libmfx-gen1.2 (Debian 13: Tiger Lake and newer); Debian 12 needs the non-free Intel runtime." + tail},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			useOSRelease(t, tc.osrel)
-			if got := qsvRuntimeAdvice(); got != tc.want {
-				t.Errorf("advice = %q\nwant   %q", got, tc.want)
-			}
-		})
 	}
 }
 

@@ -256,8 +256,8 @@ if has_gpu intel; then
   offer intel-media-va-driver
   offer intel-media-va-driver-non-free
   offer libmfx1
-  # Debian 13 keeps the Intel driver in its main section and needs the oneVPL runtime for Quick Sync (L-HW-21).
-  if [ "${ID:-}" = debian ] && [ "${VERSION_ID:-}" = 13 ]; then
+  # Debian 12 and 13 keep the Intel driver and the oneVPL runtime for Quick Sync in their main sections (L-HW-21).
+  if [ "${ID:-}" = debian ] && { [ "${VERSION_ID:-}" = 12 ] || [ "${VERSION_ID:-}" = 13 ]; }; then
     offer libvpl2
     offer libmfx-gen1.2
   fi
