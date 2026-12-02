@@ -134,6 +134,44 @@ test("a run that failed in step 1 of 3 shows step 1 alone, with its lines after 
   assert.equal(out[0].decision, "Decision one");
 });
 
+test("a numbered line for a step the failure never reached stays out of the step blocks (Save under a failed Video)", () => {
+  // The live finding: the save decision is numbered for step 3 and arrives at the job's start; the run failed in Video.
+  const events = [
+    ev("queued", "queued"),
+    ev("run_start", "Starting sample.mp4"),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("decision", "Decision one"), 1),
+    indexed(ev("decision", "Saving next to the original as MKV"), 3),
+    indexed(ev("error", "Could not read the video", "error"), 1),
+    ev("run_end", "Run failed"),
+  ];
+  const out = logsFromEvents(failedSteps, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.equal(out[0].decision, "Decision one", "the unreached save decision does not take Video's decision slot");
+  assert.deepEqual(out[0].lines.map((l) => l.text), ["queued", "Starting sample.mp4", "Could not read the video", "Run failed"]);
+});
+
+test("a running job keeps the numbered line on its furthest step (the cut is for unreached steps only)", () => {
+  const runningSteps: JobStep[] = [
+    { ...steps[0], outcome: "done" },
+    { ...steps[1], outcome: "done" },
+    { ...steps[2], outcome: "running" },
+  ];
+  const events = [
+    ev("run_start", "Starting sample.mp4"),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("decision", "Decision one"), 1),
+    indexed(ev("decision", "Saving next to the original as MKV"), 3),
+  ];
+  const out = logsFromEvents(runningSteps, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video", "Audio", "Save"]);
+  assert.equal(out[2].decision, "Saving next to the original as MKV");
+});
+
 test("a full run with lines on steps 1 and 3 reaches all three steps (step 2 has no lines of its own)", () => {
   const events = [
     ev("step_start", ""),
