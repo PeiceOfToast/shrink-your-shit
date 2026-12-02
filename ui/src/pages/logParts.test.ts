@@ -697,3 +697,16 @@ test("the size unit is chosen on the rounded value: 999,999 B is 1 MB, 999,999,9
   const big = logText(await detailWith({ sizeBeforeBytes: 999999999, sizeAfterBytes: null }));
   assert.ok(big.includes("Size:       1.00 GB → —"), big.split("\n").find((l) => l.startsWith("Size:")));
 });
+
+// Take 6: a non-ASCII file name folds to ASCII in the .txt's name (a non-ASCII name downloads as "download").
+test("the .txt's name folds accents to ASCII and turns other characters into '_'", async () => {
+  const base = await detailWith({ startedAt: "2026-12-02T23:30:00.000Z" });
+  const local = new Date("2026-12-02T23:30:00.000Z");
+  const date = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
+  const named = (file: string) => ({ ...base, job: { ...base.job, file } });
+  assert.equal(logFileName(named("Amélie.2001.mkv")), `Amelie.2001.mkv-${date}-log.txt`);
+  const cjk = logFileName(named("日本.mkv"));
+  assert.equal(cjk, `__.mkv-${date}-log.txt`);
+  assert.match(cjk, /^[\x20-\x7e]+$/, "a CJK name gives only printable ASCII");
+  assert.equal(logFileName(named("Wedding.Raw.2018.mov")), `Wedding.Raw.2018.mov-${date}-log.txt`, "an ASCII name is unchanged");
+});
