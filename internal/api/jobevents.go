@@ -111,12 +111,18 @@ func (s *Server) jobLog(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// The job's failed line is the History's copy of the run's own end (#1005), but only when the run
+	// wrote one. A failure outside a run (a build error, an internal error) has no other line that says
+	// what happened, so its failed line stays in the log.
+	runEnded := map[int]bool{}
+	for _, e := range evs {
+		if e.Kind == events.KindRunEnd {
+			runEnded[e.Attempt] = true
+		}
+	}
 	out := make([]logEventJSON, 0, len(evs))
 	for _, e := range evs {
-		// The job's failed line is the History's copy of the run's own end (#1005). The processing log
-		// says the failure once, in the run's end stamped with the failed step, so this one stays out
-		// of it; History reads the same events and keeps it.
-		if e.Kind == events.KindFailed {
+		if e.Kind == events.KindFailed && runEnded[e.Attempt] {
 			continue
 		}
 		out = append(out, logLine(e))
