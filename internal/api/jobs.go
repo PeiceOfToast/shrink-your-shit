@@ -499,8 +499,21 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 			nothing[e.StepIndex] = true
 		}
 	}
+	// A running job shows only the steps that have begun. Every step_start is written when the plan is
+	// made, so listing them all would say Audio and Save are running before they start. The step the run
+	// is in is its newest working line's (latestStepOf); the steps before it have finished, and the ones
+	// after it are left out until they begin.
+	running := 0
+	if j.State == jobs.Running {
+		if ref := latestStepOf(ctx, d.bus, d.flows, j); ref != nil {
+			running = ref.Index
+		}
+	}
 	out := []stepJSON{}
 	for _, st := range starts {
+		if running > 0 && st.StepIndex > running {
+			continue
+		}
 		step := stepJSON{Index: st.StepIndex, Name: st.StepName, id: st.StepID}
 		if end, ok := endBy[st.StepIndex]; ok {
 			// The end carries the step's own time (it starts when the step starts and the run's end
@@ -517,7 +530,16 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 				step.Outcome = "failed"
 			}
 		} else if j.State == jobs.Running {
-			step.Outcome = "running"
+			// Its end is written when the run finishes, so a step before the one the run is in has finished
+			// without one; only the step the run is in is still going.
+			switch {
+			case st.StepIndex == running:
+				step.Outcome = "running"
+			case nothing[st.StepIndex]:
+				step.Outcome = "nothing"
+			default:
+				step.Outcome = "done"
+			}
 		} else if j.FailedStep != "" && j.FailedStep == st.StepID {
 			// The run failed at this step (matched by its id, the name the engine stores in failed_step).
 			step.Outcome = "failed"
