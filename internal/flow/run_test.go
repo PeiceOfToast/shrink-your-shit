@@ -595,6 +595,18 @@ func TestRunKeepsTheOriginalWhenTheResultIsNotSmaller(t *testing.T) {
 	if size.SizeBefore != 1 || size.SizeAfter != 7 || !strings.Contains(size.Message, "1 B") || !strings.Contains(size.Message, "7 B") {
 		t.Errorf("size event = %+v; want both sizes, 1 B and 7 B", *size)
 	}
+	// The run's end keeps its sentence here: the job's decision line says "N% bigger · original kept",
+	// so the reason the size rule kept it is not said anywhere else.
+	var runEnd *events.Event
+	for _, e := range bus.all() {
+		if e.Kind == events.KindRunEnd {
+			e := e
+			runEnd = &e
+		}
+	}
+	if runEnd == nil || runEnd.Message != res.Message {
+		t.Errorf("run end = %+v; want the size rule's sentence %q", runEnd, res.Message)
+	}
 }
 
 func TestRunCancelMidEncodeIsCancelledAndCleansUp(t *testing.T) {
