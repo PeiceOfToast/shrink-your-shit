@@ -210,7 +210,7 @@ const localDate = (iso: string) => {
 const NO_TIME = "--:--:--.---";
 const LEVEL3: Record<LogLine["level"], string> = { info: "INFO", detail: "INFO", warn: "WARN", error: "ERROR" };
 const STEP_WORD: Record<StepOutcome, string> = { done: "Done", nothing: "Nothing to do", failed: "Failed", running: "Running", skipped: "Skipped", waiting: "Waiting" };
-const RESULT_WORD: Record<string, string> = { smaller: "Smaller", bigger_kept: "Bigger, original kept", failed: "Failed", skipped: "Skipped" };
+const RESULT_WORD: Record<string, string> = { smaller: "Smaller", bigger_kept: "Bigger, original kept", failed: "Failed", skipped: "Skipped", skip: "Skipped" };
 const STATE_WORD: Record<JobState, string> = { waiting: "Waiting", running: "Running", done: "Done", failed: "Failed", skipped: "Skipped", cancelled: "Cancelled" };
 // A line whose text is exactly a result code reads as its word (the code is never printed as a line).
 const shownText = (text: string) => (Object.prototype.hasOwnProperty.call(RESULT_WORD, text) ? RESULT_WORD[text] : text);
@@ -224,12 +224,18 @@ export function tookText(ms: number | null): string {
 }
 
 // Sizes for the .txt: GB with two decimals from a gigabyte, whole MB from a megabyte, else whole KB.
-const sizeText = (bytes: number) =>
-  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.round(bytes / 1e3)} KB`;
+// The unit is chosen on the rounded value, so 999,999 B reads 1 MB, not 1000 KB.
+const sizeText = (bytes: number) => {
+  const kb = Math.round(bytes / 1e3);
+  if (kb < 1000) return `${kb} KB`;
+  const mb = Math.round(bytes / 1e6);
+  return mb < 1000 ? `${mb} MB` : `${(bytes / 1e9).toFixed(2)} GB`;
+};
 
-// The outcome when the job has one; otherwise its state's word (Running only while it runs).
+// The outcome's word when the server's code is one we name; otherwise the job's state's word (Running only while it runs).
 function resultText(job: Job): string {
-  const word = job.result.outcome == null ? STATE_WORD[job.state] : RESULT_WORD[job.result.outcome];
+  const code = job.result.outcome;
+  const word = (code != null && Object.prototype.hasOwnProperty.call(RESULT_WORD, code) ? RESULT_WORD[code] : undefined) ?? STATE_WORD[job.state];
   const n = job.result.warnings;
   return n > 0 ? `${word} (${n} warning${n === 1 ? "" : "s"})` : word;
 }
