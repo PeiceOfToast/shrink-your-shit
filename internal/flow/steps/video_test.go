@@ -58,8 +58,8 @@ func TestVideoPlansTheEncode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	if !d.Work || d.Reason != "video.convert" || d.Label != "Converting to HEVC" {
-		t.Errorf("decision = %+v, want a convert", d)
+	if !d.Work || d.Reason != "video.convert" || d.Label != "Converting to HEVC (the file is H.264)" {
+		t.Errorf("decision = %+v, want a convert that names the source codec", d)
 	}
 	if p.Video.Codec != encode.CodecHEVC || p.Video.CRF == nil || *p.Video.CRF != 23 {
 		t.Errorf("video plan = %+v, want HEVC at CRF 23", p.Video)
@@ -501,9 +501,10 @@ func TestVideoDolbyVisionNeedsHEVC(t *testing.T) {
 	}
 }
 
-// A workflow that allows the graphics card still names only the codec on its plan line: which encoder runs is decided
-// when the encode starts, and the job log says it then, so the plan never claims a card the file will not use.
-func TestVideoLabelNeverClaimsTheCard(t *testing.T) {
+// The plan line names the codecs being swapped and nothing else: which encoder runs is decided when the encode starts,
+// and the job log says it then, so the plan never claims a card the file will not use. The source's codec is the value
+// that decided the conversion, so it belongs in the sentence (the user's reference log: the decision and why).
+func TestVideoLabelNamesTheSourceCodecNotTheCard(t *testing.T) {
 	var p encode.Plan
 	s := videoSettings("hevc", 3)
 	s.UseGpu = true
@@ -511,7 +512,12 @@ func TestVideoLabelNeverClaimsTheCard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
-	if d.Label != "Converting to HEVC" {
-		t.Errorf("label = %q, want the codec only: the card is not decided yet", d.Label)
+	if d.Label != "Converting to HEVC (the file is H.264)" {
+		t.Errorf("label = %q, want both codecs", d.Label)
+	}
+	for _, enc := range []string{"x265", "qsv", "nvenc", "vaapi", "processor", "card"} {
+		if strings.Contains(strings.ToLower(d.Label), strings.ToLower(enc)) {
+			t.Errorf("label = %q; the encoder is not decided yet, so it must not be named", d.Label)
+		}
 	}
 }
