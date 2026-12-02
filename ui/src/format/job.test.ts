@@ -171,3 +171,9 @@ test("the Job page's Summary bar and media sizes use sizeText, not formatGB", ()
   assert.match(page, /\{sizeText\(d\.sizeBeforeBytes\)\} → \{d\.sizeAfterBytes != null \? sizeText\(d\.sizeAfterBytes\) : "—"\}/);
   assert.doesNotMatch(page, /formatGB/, "JobDetail no longer uses formatGB for job sizes");
 });
+
+// The Job page's loader passes the job's attempt, so the events request asks for the current attempt only (?attempt=N).
+test("JobDetail passes the job's attempt to getJobEvents", () => {
+  const page = readFileSync(new URL("../pages/JobDetail.tsx", import.meta.url), "utf8");
+  assert.match(page, /api\.getJobEvents\(id, job\.attempt\)/);
+});

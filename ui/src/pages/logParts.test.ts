@@ -126,6 +126,27 @@ test("QA job6, running with only Video listed: Video alone, no Audio or Save dec
   assert.ok(!JSON.stringify(out).includes("Saving next"));
 });
 
+// A retried job: the server returns only the current attempt's events (?attempt=N), so attempt 1's step ends and lines are
+// never sent. Attempt 2 shows its own lines, and Video alone while it runs.
+test("a retried job, attempt 2 only: its own lines show, Video alone while it runs, no attempt 1 lines", () => {
+  const attempt2 = [
+    ev("run_start", "Retry 2 of Long.Kill.2026.mkv"),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("decision", "Converting to HEVC (the file is H.264)"), 1),
+    indexed(ev("decision", "Audio copied as is"), 2),
+    indexed(ev("decision", "Saving next to the original as MKV"), 3),
+    indexed(ev("note", "Encoding on the processor (libx265)."), 1),
+  ];
+  const onlyVideo: JobStep[] = [{ ...steps[0], outcome: "running" }];
+  const out = logsFromEvents(onlyVideo, attempt2);
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.deepEqual(out[0].lines.map((l) => l.text), ["Retry 2 of Long.Kill.2026.mkv", "Encoding on the processor (libx265)."]);
+  assert.equal(out[0].decision, "Converting to HEVC (the file is H.264)");
+  assert.ok(!JSON.stringify(out).includes("Audio copied"));
+});
+
 test("a run that failed in step 1 of 3 shows step 1 alone, with its lines after the failure (plan-time step starts)", () => {
   // The server's real order: every step_start is written at plan time; the lines carry their stepIndex.
   const events = [
