@@ -1,6 +1,6 @@
 // Shared by the Job log (page 03) and the System log (page 12): the level words, copying and saving text.
 import type { Job, JobDetail, JobState, JobStep, LogCounts, LogEvent, LogLine, LogPage, LogParams, LogStep, StepOutcome } from "../api/types.ts";
-import { originalText } from "../format/job.ts";
+import { originalText, sizeText } from "../format/job.ts";
 import { clock } from "../format/time.ts";
 
 export type LogLevelName = "info" | "warn" | "error" | "detail";
@@ -222,15 +222,6 @@ export function tookText(ms: number | null): string {
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
-
-// Sizes for the .txt: GB with two decimals from a gigabyte, whole MB from a megabyte, else whole KB.
-// The unit is chosen on the rounded value, so 999,999 B reads 1 MB, not 1000 KB.
-const sizeText = (bytes: number) => {
-  const kb = Math.round(bytes / 1e3);
-  if (kb < 1000) return `${kb} KB`;
-  const mb = Math.round(bytes / 1e6);
-  return mb < 1000 ? `${mb} MB` : `${(bytes / 1e9).toFixed(2)} GB`;
-};
 
 // The outcome's word when the server's code is one we name; otherwise the job's state's word (Running only while it runs).
 function resultText(job: Job): string {

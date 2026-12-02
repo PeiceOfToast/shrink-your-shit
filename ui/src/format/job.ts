@@ -3,10 +3,21 @@ import { dayOf } from "./time.ts";
 
 // Text the job list and panels build from a job's structured fields. The server sends names and numbers only.
 
-// "5.9 GB" under 10 GB, "18 GB" above. Sizes in bytes.
+// The one size rule, the server's (internal/sizes/sizes.go Bytes): base 1000, one decimal, rounded half up. The unit is
+// chosen on the rounded value, so 999,950 B reads "1.0 MB", not "1000.0 KB". Under 1 KB, whole bytes. Sizes in bytes.
+const UNITS: [number, string][] = [[1e9, "GB"], [1e6, "MB"], [1e3, "KB"]];
+// Half up to one decimal, explicitly (toFixed(1) rounds 1.25 down on some values).
+const oneDecimal = (n: number) => Math.floor(n * 10 + 0.5) / 10;
 export function sizeText(bytes: number): string {
-  const gb = bytes / 1e9;
-  return gb < 10 ? `${gb.toFixed(1)} GB` : `${Math.round(gb)} GB`;
+  const b = Math.round(bytes);
+  if (b < 1e3) return `${b} B`;
+  let i = UNITS.findIndex(([base]) => b >= base);
+  let v = oneDecimal(b / UNITS[i][0]);
+  if (v >= 1000 && i > 0) {
+    i -= 1;
+    v = oneDecimal(b / UNITS[i][0]);
+  }
+  return `${v.toFixed(1)} ${UNITS[i][1]}`;
 }
 
 // "Converting video · step 3 of 5"; "Waiting for a worker" while queued; "—" otherwise.
