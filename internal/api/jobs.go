@@ -109,13 +109,21 @@ func jobState(s jobs.State) string {
 	return string(s)
 }
 
-// outcomeOf is what the Jobs page's Result column switches on, named after how the job ended. A done job
-// stores its conversion's result ("smaller" or "bigger_kept"); a skipped or failed one stores none, so
-// its state names it and the page shows the reason sentence beside it (page 02's Result column). Reading
-// the state rather than writing a new outcome means rows ended before this change show their reason too.
+// outcomeOf is result.outcome, the contract's four values (types.ts JobResult): "smaller" or "bigger_kept" for a
+// done job, "skipped" or "failed" for one that ended so, and null otherwise. The stored outcome is a flow code
+// only on rows the older remote path wrote; those map here, so the page never sees a flow code. A job with no
+// stored outcome is named by its state, which is how the page shows the reason sentence beside it (page 02's
+// Result column).
 func outcomeOf(j jobs.Job) string {
-	if j.Outcome != "" {
+	switch j.Outcome {
+	case "smaller", "bigger_kept":
 		return j.Outcome
+	case "skip":
+		return "skipped"
+	case "fatal", "may_pass":
+		return "failed"
+	case "cancelled", "requeue":
+		return ""
 	}
 	switch j.State {
 	case jobs.Skipped:
