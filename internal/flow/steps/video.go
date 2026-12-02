@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
@@ -88,15 +89,8 @@ func (VideoStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 	if !ok {
 		return flow.Decision{}, &flow.PlanError{Code: "video.no_video", Message: "The file has no picture to convert."}
 	}
-	want := encode.Codec(set.Format)
-	if main.Codec == string(want) {
-		return flow.Decision{
-			Work: false, Label: "Already " + codecName(want), Reason: "video.already_target",
-			Detail: flow.F{"format": string(want), "from": main.Codec},
-		}, nil
-	}
-
-	// HDR skip leaves an HDR file alone, with the reason in the job (L-HW-16); nothing is planned.
+	// HDR skip leaves an HDR file alone whatever its codec (L-HW-16); nothing is planned, so this
+	// answer comes before the codec's: an HEVC HDR file is left alone too.
 	hdr := ""
 	if set.HDR != nil {
 		hdr = *set.HDR
@@ -108,10 +102,28 @@ func (VideoStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 		}, nil
 	}
 
+	want := encode.Codec(set.Format)
+	box := sizeBox(set)
+	// The codec alone is not "nothing to do": every target the workflow sets is compared, and a
+	// file already in the target codec still converts when it is over one of them (user bug 11-29:
+	// a 720p workflow skipped a 1080p HEVC file as "Already HEVC"). why names the first target the
+	// file does not meet; empty means it meets them all.
+	why := ""
+	if main.Codec == string(want) {
+		why = offTarget(set, in.Info, main, box)
+		if why == "" {
+			return flow.Decision{
+				Work: false, Label: alreadyLabel(set, in.Info, main, box), Reason: "video.already_target",
+				Detail: flow.F{"format": string(want), "from": main.Codec,
+					"checked": strings.Join(targetWords(set, in.Info, main, box), ", ")},
+			}, nil
+		}
+	}
+
 	p.Video.Codec = want
 	p.Video.Preset = presetChoice(set)
 	if set.Size != nil {
-		p.Video.Scale = sizeBox(set)
+		p.Video.Scale = box
 	}
 	p.Video.FPS = fpsAsked(set, main)
 	p.Video.BitDepth = bitDepthAsked(set)
@@ -156,10 +168,137 @@ func (VideoStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 	}
 
 	// The label names the codecs and no encoder: which encoder runs is decided when the encode starts, and that line
-	// says it (the encoder note in the flow), so the label never claims a card the file will not use. The source's own
-	// codec is the value that decided the conversion, so the sentence carries it for the log.
-	label := "Converting to " + codecName(want) + " (the file is " + codecName(encode.Codec(main.Codec)) + ")"
+	// says it (the encoder note in the flow), so the label never claims a card the file will not use.
+	label := "Converting to " + codecName(want)
+	if why != "" {
+		// A file that already has the codec converts for a target it is over, and the label says which one
+		// (logging.md's branch rule). Naming the codec again here would only repeat the target it misses.
+		label += ": " + why
+		detail["checked"] = strings.Join(targetWords(set, in.Info, main, box), ", ")
+		detail["off"] = why
+	} else {
+		// The source's own codec is the value that decided the conversion, so the sentence carries it for the log.
+		label += " (the file is " + codecName(encode.Codec(main.Codec)) + ")"
+	}
 	return flow.Decision{Work: true, Label: label, Reason: "video.convert", Detail: detail}, nil
+}
+
+// offTarget names the first target a file already in the target codec does not meet, in the words
+// the decision shows ("the picture is 1080p; the target is 720p"), or "" when it meets every target
+// the workflow sets. The order is the order the log asks in: picture, frame rate, colour depth,
+// HDR, bitrate.
+func offTarget(set VideoSettings, info media.Info, main media.VideoTrack, box encode.Scale) string {
+	if box.Width > 0 || box.Height > 0 {
+		// OutputSize is the picture the plan writes: the source's own size when the box would not
+		// shrink it, because the box is never grown.
+		if w, h := encode.OutputSize(main, box); w != main.Width || h != main.Height {
+			return "the picture is " + pictureWords(main) + "; the target is " + sizeWords(set)
+		}
+	}
+	if set.FPS != nil && *set.FPS > 0 {
+		if src := main.FrameRate.Float(); src > 0 && src > *set.FPS {
+			return number(src) + " fps is over the " + number(*set.FPS) + " fps target"
+		}
+	}
+	if set.BitDepth != nil {
+		if *set.BitDepth == 10 && main.BitDepth != 10 {
+			return "the picture is " + strconv.Itoa(main.BitDepth) + "-bit; the target is 10-bit"
+		}
+		if *set.BitDepth == 8 && main.BitDepth > 8 {
+			return "the picture is " + strconv.Itoa(main.BitDepth) + "-bit; the target is 8-bit"
+		}
+	}
+	if set.HDR != nil && *set.HDR == "tonemap" && main.HDRKind() != "SDR" {
+		return main.HDRKind() + " is not the SDR target"
+	}
+	if set.RateControl != nil {
+		rate, err := rateControl(set, info, main, ladderRow(main, box))
+		if err == nil && rate.AvgMbps > 0 {
+			if src := sourceMbps(info, main); src > 0 && src > rate.AvgMbps {
+				return number(src) + " Mb/s is over the " + number(rate.AvgMbps) + " Mb/s target"
+			}
+		}
+	}
+	return ""
+}
+
+// targetWords is every target the workflow sets, in the order offTarget compares them, so a
+// decision can say which targets were checked.
+func targetWords(set VideoSettings, info media.Info, main media.VideoTrack, box encode.Scale) []string {
+	var out []string
+	if w := sizeWords(set); w != "" {
+		out = append(out, w)
+	}
+	if set.FPS != nil && *set.FPS > 0 {
+		out = append(out, number(*set.FPS)+" fps")
+	}
+	if set.BitDepth != nil {
+		out = append(out, strconv.Itoa(*set.BitDepth)+"-bit")
+	}
+	if set.HDR != nil && *set.HDR == "tonemap" {
+		out = append(out, "SDR")
+	}
+	if set.RateControl != nil {
+		// The bitrate is compared only when the source's own rate is known; without it the
+		// comparison cannot be made, so the number is not claimed.
+		if rate, err := rateControl(set, info, main, ladderRow(main, box)); err == nil && rate.AvgMbps > 0 && sourceMbps(info, main) > 0 {
+			out = append(out, number(rate.AvgMbps)+" Mb/s")
+		}
+	}
+	return out
+}
+
+// alreadyLabel is the skip decision's words: the codec and every target it meets, so the log says
+// what was compared ("Already HEVC at or below 720p").
+func alreadyLabel(set VideoSettings, info media.Info, main media.VideoTrack, box encode.Scale) string {
+	label := "Already " + codecName(encode.Codec(set.Format))
+	if parts := targetWords(set, info, main, box); len(parts) > 0 {
+		label += " at or below " + strings.Join(parts, ", ")
+	}
+	return label
+}
+
+// sizeWords names the picture-size target: "720p", or the custom box in pixels.
+func sizeWords(set VideoSettings) string {
+	if set.Size == nil || *set.Size == "" {
+		return ""
+	}
+	if *set.Size != "custom" {
+		return *set.Size + "p"
+	}
+	var w, h string
+	if set.Width != nil {
+		w = strconv.Itoa(*set.Width)
+	}
+	if set.Height != nil {
+		h = strconv.Itoa(*set.Height)
+	}
+	switch {
+	case w != "" && h != "":
+		return w + "×" + h
+	case w != "":
+		return w + " wide"
+	case h != "":
+		return h + " high"
+	}
+	return ""
+}
+
+// pictureWords is a picture's upright height the way the log says it: "1080p".
+func pictureWords(v media.VideoTrack) string {
+	h := v.Height
+	if v.Rotation%180 != 0 {
+		h = v.Width // a quarter turn makes the coded width the upright height
+	}
+	return strconv.Itoa(h) + "p"
+}
+
+// number writes a measurement the way the log should read: two decimals at most, no trailing
+// zeros ("29.97", "2.5", "30").
+func number(v float64) string {
+	s := strconv.FormatFloat(v, 'f', 2, 64)
+	s = strings.TrimRight(s, "0")
+	return strings.TrimRight(s, ".")
 }
 
 // rateControl turns the Advanced card's bitrate choice into the encoder's numbers. Low, Medium and
