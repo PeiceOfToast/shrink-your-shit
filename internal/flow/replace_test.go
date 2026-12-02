@@ -607,15 +607,17 @@ func TestRunSaveFailureEndsTheSaveStepFailedAndSaysTheErrorOnce(t *testing.T) {
 		if ev.Kind == events.KindStepEnd && ev.StepID == "video" {
 			videoEnd = &bus.all()[i]
 		}
-		if ev.Message == res.Message && res.Message != "" {
+		// The job history and the Log tab show run ends, warnings and errors, not step ends: count those.
+		visible := ev.Kind == events.KindRunEnd || ev.Kind == events.KindWarning || ev.Kind == events.KindError
+		if visible && ev.Message == res.Message && res.Message != "" {
 			errorLines++
 		}
 	}
 	if saveEnd == nil || saveEnd.Level != events.LevelError {
 		t.Fatalf("save step end = %+v, want it failed (error)", saveEnd)
 	}
-	if saveEnd.Message != "" {
-		t.Errorf("save step end says %q; the error belongs once, in the run's end", saveEnd.Message)
+	if saveEnd.Message != res.Message {
+		t.Errorf("save step end says %q, want the error sentence on the failed step", saveEnd.Message)
 	}
 	if videoEnd == nil || videoEnd.Level != events.LevelInfo {
 		t.Errorf("video step end = %+v, want it to keep its done status", videoEnd)
