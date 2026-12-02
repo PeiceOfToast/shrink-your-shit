@@ -108,6 +108,14 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
   // The draft this page made, if it made one: a refused publish keeps the address bar on it.
   const madeRef = useRef<string | null>(null);
   const [tryOpen, setTryOpen] = useState(false);
+  const tryInput = useRef<HTMLInputElement>(null);
+  // Opening "Try on one file" puts the cursor in its file field, so the button leads straight there.
+  useEffect(() => {
+    if (tryOpen) {
+      tryInput.current?.scrollIntoView({ block: "nearest" });
+      tryInput.current?.focus();
+    }
+  }, [tryOpen]);
   // After Publish the page stays here and says what happens next; it does not jump to the list.
   const [published, setPublished] = useState(false);
   const seq = useRef(0);
@@ -407,7 +415,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
       {tryOpen && (
         <section className="card" style={{ marginBottom: 14 }} aria-label="Try on one file">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <input className="inp" aria-label="File to try" placeholder="Full path" aria-describedby="try-file-hint" value={tryFile} onChange={(e) => setTryFile(e.target.value)} style={{ flex: "1 1 220px", minWidth: 0 }} />
+            <input ref={tryInput} className="inp" aria-label="File to try" placeholder="Full path" aria-describedby="try-file-hint" value={tryFile} onChange={(e) => setTryFile(e.target.value)} style={{ flex: "1 1 220px", minWidth: 0 }} />
             <button ref={tryRun.button} type="button" className="btn sm" onClick={onTry} disabled={!check || tryRun.trying}>
               {tryRun.trying ? "Trying… about a minute" : "Try"}
             </button>
