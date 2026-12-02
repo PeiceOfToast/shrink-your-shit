@@ -72,6 +72,10 @@ type Decision struct {
 	// nothing, a track kept because dropping it would leave no sound. They are warnings, not
 	// refusals: the run continues.
 	Notes []string
+	// Lines are plain sentences the log carries under the step, after the decision: what a
+	// part of the step did that its own one-line decision cannot say (the subtitles beside the
+	// audio, when the audio itself is left as it is). They are not warnings.
+	Lines []string
 }
 
 // F is a small set of named fields for an event's data.

@@ -337,6 +337,53 @@ func TestRunConvertedATrackTheFileTypeCannotHold(t *testing.T) {
 	}
 }
 
+// TestRunSubtitleLineSitsUnderTheAudioStep is the user's file: one audio track and 35 subtitles.
+// The Audio step's decision stays about the audio, and the subtitle sentence is its own plain line
+// carrying the Audio step, so the log places it in that step's section. The counts are the
+// subtitles' own, never the audio's ("Dropping 34 of 1 subtitles" was the bug).
+func TestRunSubtitleLineSitsUnderTheAudioStep(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	info.Audio = info.Audio[:1]
+	info.Subtitles = []media.SubtitleTrack{{Index: 3, Codec: "subrip", Language: "eng"}}
+	for i := 4; i <= 37; i++ {
+		info.Subtitles = append(info.Subtitles, media.SubtitleTrack{Index: i, Codec: "subrip", Language: "ger"})
+	}
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	rev := starterFlow(t)
+	rev.Steps[1].Settings = json.RawMessage(`{"format":"copy","channels":"source","subtitles":"my_languages","subtitleLanguages":["eng"],"allLanguages":true}`)
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, rev, nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("outcome = %q (%s: %s), want the subtitles dropped and the file saved", res.Outcome, res.Reason, res.Message)
+	}
+
+	wantLine := "Keeping 1 of 35 subtitles; dropping 34 (not in your languages)"
+	decision := ""
+	found := false
+	for _, e := range bus.all() {
+		if e.Kind == events.KindDecision && e.StepID == "audio" {
+			decision = e.Message
+		}
+		if e.Kind == events.KindNote && e.Message == wantLine {
+			found = true
+			if e.StepID != "audio" || e.StepName != "Audio" || e.StepIndex != 2 {
+				t.Errorf("subtitle line step = %q/%q/%d, want the Audio step", e.StepID, e.StepName, e.StepIndex)
+			}
+			if e.Level != events.LevelInfo {
+				t.Errorf("subtitle line level = %q, want info (it is not a warning)", e.Level)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("events = %v, want %q as its own note under the Audio step", frameKinds(bus.all()), wantLine)
+	}
+	if decision != "Audio copied as is" {
+		t.Errorf("audio decision = %q, want the audio's own sentence", decision)
+	}
+}
+
 func TestRunSkipsWhenEveryStepSaysNothing(t *testing.T) {
 	root, src, info := libraryFile(t, "clip.mkv", "hevc")
 	m := &fake.Media{Probes: map[string]media.Info{src: info}}

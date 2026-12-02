@@ -126,8 +126,10 @@ func (AudioStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 		}
 		if subs.work() {
 			return flow.Decision{
-				Work: true, Label: "The file has no audio; " + lowerFirst(subtitleWords(subs, len(in.Info.Subtitles))),
-				Reason: "audio.subtitles", Notes: subs.notes, Detail: detail,
+				Work: true, Label: "The file has no audio",
+				Reason: "audio.subtitles", Notes: subs.notes,
+				Lines:  []string{subtitleWords(set.Subtitles, subs)},
+				Detail: detail,
 			}, nil
 		}
 		return flow.Decision{Work: false, Label: "The file has no audio", Reason: "audio.no_audio", Detail: detail}, nil
@@ -181,11 +183,22 @@ func (AudioStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 
 	p.Audio = append(p.Audio, entries...)
 
-	label, reason := audioDecisionLabel(set, len(tracks), len(keptTracks), converted, dropped, defaultChanged, subs)
+	label, reason := audioLabel(set, len(tracks), len(keptTracks), converted, dropped, defaultChanged)
+	// The audio's own sentence stays the decision; the subtitles get their own line under the step,
+	// so the subtitles' counts are never read as the audio's. When the audio itself is left as it
+	// is, the decision wears the subtitle code (the step did do that work).
+	audioWork := converted > 0 || dropped > 0 || defaultChanged
+	if !audioWork && subs.work() {
+		reason = "audio.subtitles"
+	}
+	var lines []string
+	if subs.work() {
+		lines = append(lines, subtitleWords(set.Subtitles, subs))
+	}
 	return flow.Decision{
-		Work: converted > 0 || dropped > 0 || defaultChanged || subs.work(),
+		Work: audioWork || subs.work(),
 		// Reason is the code the log types this decision with; Label is its sentence.
-		Reason: reason, Label: label, Notes: notes,
+		Reason: reason, Label: label, Notes: notes, Lines: lines,
 		Detail: flow.F{
 			"format": set.AudioCodec(), "audioTracks": len(tracks), "kept": len(keptTracks),
 			"converted": converted, "dropped": dropped, "subtitleTracks": len(in.Info.Subtitles),
@@ -193,21 +206,6 @@ func (AudioStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 			"subtitlesDropped": subs.dropped, "subtitlesExtracted": subs.extracted,
 		},
 	}, nil
-}
-
-// audioDecisionLabel is the decision's sentence and code, from what the plan does. The subtitle
-// choice gets its own code when the audio itself is left as it is; beside an audio change the
-// audio's own code stays the headline, and the sentence says what happened to the subtitles.
-func audioDecisionLabel(set AudioSettings, total, kept, converted, dropped int, defaultChanged bool, subs subtitlePlan) (label, reason string) {
-	audioWork := converted > 0 || dropped > 0 || defaultChanged
-	if !audioWork && subs.work() {
-		return subtitleWords(subs, total), "audio.subtitles"
-	}
-	label, reason = audioLabel(set, total, kept, converted, dropped, defaultChanged)
-	if subs.work() {
-		label += "; " + lowerFirst(subtitleWords(subs, total))
-	}
-	return label, reason
 }
 
 // audioLabel is the sentence for the audio choices alone.
@@ -238,26 +236,27 @@ type subtitlePlan struct {
 // work reports whether the subtitle choice changes the file at all.
 func (s subtitlePlan) work() bool { return s.dropped > 0 || s.extracted > 0 }
 
-// subtitleWords is the sentence for the subtitle choice alone.
-func subtitleWords(subs subtitlePlan, total int) string {
+// subtitleWords is the sentence for the subtitle choice alone. The count is the file's own
+// subtitle tracks, read from the plan itself, so it can never be the audio's count.
+func subtitleWords(choice string, subs subtitlePlan) string {
 	if subs.extracted > 0 {
 		if subs.extracted == 1 {
 			return "Saving 1 subtitle as an SRT file"
 		}
 		return fmt.Sprintf("Saving %d subtitles as SRT files", subs.extracted)
 	}
-	if subs.dropped == 1 {
-		return "Dropping 1 of " + strconv.Itoa(total) + " subtitles"
+	if subs.dropped == 0 {
+		return ""
 	}
-	return fmt.Sprintf("Dropping %d of %d subtitles", subs.dropped, total)
-}
-
-// lowerFirst turns the first capital of a sentence into a clause ("Saving" -> "saving").
-func lowerFirst(s string) string {
-	if s == "" {
-		return s
+	total := subs.kept + subs.dropped + subs.extracted
+	s := fmt.Sprintf("Keeping %d of %d subtitles; dropping %d", subs.kept, total, subs.dropped)
+	switch choice {
+	case "text_only":
+		return s + " picture subtitles"
+	case "my_languages":
+		return s + " (not in your languages)"
 	}
-	return strings.ToLower(s[:1]) + s[1:]
+	return s
 }
 
 // planSubtitles applies page 07's Subtitles choice:
