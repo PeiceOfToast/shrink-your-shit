@@ -140,6 +140,9 @@ func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 			{TS: t0.Add(45 * time.Second), Kind: "step_end", StepIndex: 1, StepName: "Audio", StepType: "copy"},
 			{TS: t0, Kind: "step_start", StepIndex: 0, StepName: "Encode", StepType: "encode"},
 			{TS: t0.Add(30 * time.Second), Kind: "step_end", StepIndex: 0, StepName: "Encode", StepType: "encode"},
+			// The Audio step decided to do nothing: the page says so instead of calling it done.
+			{TS: t0.Add(42 * time.Second), Kind: "decision", StepIndex: 1, StepName: "Audio", Port: "nothing",
+				Message: "Copying the sound"},
 			{TS: t0.Add(45 * time.Second), Kind: "decision", Message: "Saved one.mkv"},
 		},
 	})
@@ -158,15 +161,16 @@ func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 		t.Fatalf("the job's steps = %+v; want the run's two, so the Log tab has steps to lay out", detail.Steps)
 	}
 	for i, want := range []struct {
-		name string
-		ms   int64
+		name    string
+		outcome string
+		ms      int64
 	}{
-		{"Audio", 5000},
-		{"Encode", 30000},
+		{"Audio", "nothing", 5000},
+		{"Encode", "done", 30000},
 	} {
 		got := detail.Steps[i]
-		if got.Name != want.name || got.Outcome != "done" || got.DurationMs == nil || *got.DurationMs != want.ms {
-			t.Errorf("step %d = %+v; want %s done in %d ms from the worker's own times", i, got, want.name, want.ms)
+		if got.Name != want.name || got.Outcome != want.outcome || got.DurationMs == nil || *got.DurationMs != want.ms {
+			t.Errorf("step %d = %+v; want %s %s in %d ms from the worker's own times", i, got, want.name, want.outcome, want.ms)
 		}
 	}
 }

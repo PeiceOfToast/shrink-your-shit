@@ -242,12 +242,14 @@ func TestRunGoodRunEventFrame(t *testing.T) {
 		t.Errorf("sizes = %d -> %d, want the encoded file", res.SizeBefore, res.SizeAfter)
 	}
 
+	// The run's work lines carry the step they happened in: the encoder note and the command are the
+	// encode's, the size, the move and the probe of the placed file are the save's.
 	expected := []string{
 		"run_start", "probe",
 		"step_start:video", "decision:video", "step_end:video",
 		"step_start:audio", "decision:audio", "step_end:audio",
 		"step_start:save", "decision:save", "step_end:save",
-		"note", "command", "size", "move", "probe", "run_end",
+		"note:video", "command:video", "size:save", "move:save", "probe:save", "run_end",
 	}
 	if got := frameKinds(bus.all()); strings.Join(got, ",") != strings.Join(expected, ",") {
 		t.Errorf("event frame =\n%v\nwant\n%v", got, expected)
@@ -579,8 +581,9 @@ func TestRunEncodeFailureIsFatalWithKeyLines(t *testing.T) {
 	}
 	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
 	var raw bytes.Buffer
+	bus := &recorder{}
 	res := flow.Run(context.Background(), runInput(t, root, src),
-		newEnv(m, sf, &recorder{}, starterFlow(t), &raw))
+		newEnv(m, sf, bus, starterFlow(t), &raw))
 	if res.Outcome != flow.OutcomeFatal || res.Reason != "encode.failed" || res.FailedStep != "video" {
 		t.Fatalf("result = %+v, want fatal encode.failed in the video step", res)
 	}
@@ -592,6 +595,29 @@ func TestRunEncodeFailureIsFatalWithKeyLines(t *testing.T) {
 	}
 	if !strings.Contains(raw.String(), "out of memory") {
 		t.Errorf("raw file = %q, want ffmpeg's tail", raw.String())
+	}
+	// The failure is in the log under the step that failed: its sentence, then ffmpeg's key line.
+	// Without this the Video block ends without a reason and the only account is the job's end line.
+	var failureLines []events.Event
+	for _, e := range bus.all() {
+		if e.Kind == events.KindError && e.StepID == "video" {
+			failureLines = append(failureLines, e)
+		}
+	}
+	if len(failureLines) != 2 {
+		t.Fatalf("video error lines = %+v; want the sentence and the key line", failureLines)
+	}
+	if failureLines[0].Message != res.Message || failureLines[0].StepIndex != 1 || failureLines[0].StepName != "Video" {
+		t.Errorf("first error line = %+v; want the failure sentence on step 1", failureLines[0])
+	}
+	if failureLines[1].Message != "x265 [error]: out of memory" {
+		t.Errorf("second error line = %+v; want ffmpeg's key line", failureLines[1])
+	}
+	// The job's end line stays the job's: no step, so the page does not count it as the step's own.
+	for _, e := range bus.all() {
+		if e.Kind == events.KindRunEnd && e.StepIndex != 0 {
+			t.Errorf("run end = %+v; want no step stamp", e)
+		}
 	}
 	if _, err := os.Stat(sf.staged[0].Folder); !os.IsNotExist(err) {
 		t.Errorf("staging folder still there after a failure")
@@ -641,6 +667,38 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no progress note in the job's log: %v", frameKinds(bus.all()))
+	}
+}
+
+// TestRunStampsEachLineWithItsStep: the job log puts a line under the step it happened in — the
+// encode's command under Video, the size and placing under Save — while the run's own start and end
+// lines stay the job's. All three steps are decided during planning, so without the stamp every one
+// of these lines lands under the last step.
+func TestRunStampsEachLineWithItsStep(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("result = %+v, want smaller", res)
+	}
+	firstOf := func(k events.Kind) (events.Event, bool) {
+		for _, e := range bus.all() {
+			if e.Kind == k {
+				return e, true
+			}
+		}
+		return events.Event{}, false
+	}
+	if e, ok := firstOf(events.KindCommand); !ok || e.StepID != "video" || e.StepName != "Video" || e.StepIndex != 1 {
+		t.Errorf("command line = %+v; want it stamped Video (1)", e)
+	}
+	if e, ok := firstOf(events.KindSize); !ok || e.StepID != "save" || e.StepName != "Save" || e.StepIndex != 3 {
+		t.Errorf("size line = %+v; want it stamped Save (3)", e)
+	}
+	if e, ok := firstOf(events.KindRunEnd); !ok || e.StepIndex != 0 {
+		t.Errorf("run end = %+v; want the job's own line, not a step's", e)
 	}
 }
 
