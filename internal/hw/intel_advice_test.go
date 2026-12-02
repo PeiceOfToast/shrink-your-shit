@@ -3,12 +3,14 @@
 package hw
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media/fake"
 )
 
 // useOSRelease points the distro read at a fixture file for the rest of the test.
@@ -148,8 +150,8 @@ func TestQSVRuntimeAdviceByDistro(t *testing.T) {
 	}{
 		{"Debian 13 names the runtime for a Tiger Lake chip with none installed",
 			osDebian13, "QSV not available: on Debian 13, Tiger Lake (11th gen) and newer need apt install libvpl2 libmfx-gen1.2; older chips have no Quick Sync there." + tail},
-		{"Ubuntu 24.04 names the packages for both releases",
-			osUbuntu, "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 13, Ubuntu 24.04)." + tail},
+		{"Ubuntu 24.04 names the packages it has",
+			osUbuntu, "QSV not available: apt install libvpl2 libmfx-gen1.2 (Ubuntu 24.04)." + tail},
 		{"Debian 12 names the main-section runtime packages",
 			osDebian12, "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 12 main)." + tail},
 		{"an unknown distro names the packages with their releases",
@@ -185,6 +187,7 @@ func TestDebian13QSVLineForOldChipsOrAPresentRuntime(t *testing.T) {
 		{"Tiger Lake with the runtime installed says its test failed", "11th Gen Intel(R) Core(TM) i5-1135G7", []string{"libvpl2", "libmfx-gen1.2"}, present},
 		{"Gen12 with the runtime installed never says no Quick Sync", "12th Gen Intel(R) Core(TM) i5-1235U", []string{"libvpl2", "libmfx-gen1.2"}, present},
 		{"a gen9 chip with no runtime gets the chip line", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", nil, noQS},
+		{"a gen10 chip with no runtime gets the chip line", "Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz", nil, noQS},
 		{"a gen9 chip with the runtime installed gets the chip line", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", []string{"libvpl2", "libmfx-gen1.2"}, noQS},
 		{"an unknown chip with no runtime gets the install line", "Intel(R) Xeon(R) CPU E3-1270 v6", nil, install},
 		{"one of the two runtime packages is not enough", "11th Gen Intel(R) Core(TM) i5-1135G7", []string{"libvpl2"}, install},
@@ -263,5 +266,89 @@ func TestQSVRenderTextReadsAsTheRuntime(t *testing.T) {
 func TestFirstLineOfTheTestMessage(t *testing.T) {
 	if got := firstLine("  run ffmpeg: ffmpeg exited with code 187: Error parsing global options  \nmore detail"); got != "run ffmpeg: ffmpeg exited with code 187: Error parsing global options" {
 		t.Errorf("firstLine = %q", got)
+	}
+}
+
+// Debian 12 and Ubuntu 24.04 gate the same way Debian 13 does. A chip below gen 11 has the Media SDK runtime (libmfx1),
+// which both releases ship; gen 11 and newer take libmfx-gen1.2. A machine whose packages are installed is told its
+// test failed, not told to install them again.
+func TestDebian12AndUbuntuQSVLineGatesOnThePackages(t *testing.T) {
+	const raw = "run ffmpeg: ffmpeg exited with code 187: Error creating a MFX session: -9"
+	const tail = " This card still converts through VA-API."
+	present := "the Quick Sync runtime is installed but its test failed: " + raw + ". " + tail[1:]
+	cases := []struct {
+		osrel, where string
+		cpu          string
+		runtime      []string
+		want         string
+	}{
+		{osDebian12, "Debian 12 main", "11th Gen Intel(R) Core(TM) i5-1135G7", nil,
+			"QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 12 main)." + tail},
+		{osDebian12, "Debian 12 main", "Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz", nil,
+			"QSV not available: apt install libvpl2 libmfx1 (Debian 12 main)." + tail},
+		{osDebian12, "Debian 12 main", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", []string{"libvpl2", "libmfx1"}, present},
+		{osDebian12, "Debian 12 main", "Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz", []string{"libvpl2", "libmfx1"}, present},
+		{osDebian12, "Debian 12 main", "11th Gen Intel(R) Core(TM) i5-1135G7", []string{"libvpl2", "libmfx-gen1.2"}, present},
+		{osDebian12, "Debian 12 main", "11th Gen Intel(R) Core(TM) i5-1135G7", []string{"libvpl2"},
+			"QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 12 main)." + tail},
+		{osUbuntu, "Ubuntu 24.04", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", nil,
+			"QSV not available: apt install libvpl2 libmfx1 (Ubuntu 24.04)." + tail},
+		{osUbuntu, "Ubuntu 24.04", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", []string{"libvpl2", "libmfx1"}, present},
+		{osUbuntu, "Ubuntu 24.04", "11th Gen Intel(R) Core(TM) i5-1135G7", []string{"libvpl2", "libmfx-gen1.2"}, present},
+	}
+	for _, tc := range cases {
+		t.Run(tc.where+" "+tc.cpu+" "+strings.Join(tc.runtime, "+"), func(t *testing.T) {
+			useOSRelease(t, tc.osrel)
+			useCPUInfo(t, tc.cpu)
+			useDpkgStatus(t, tc.runtime...)
+			if got := qsvRuntimeAdvice(raw); got != tc.want {
+				t.Errorf("advice = %q\nwant   %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// The quoted line is not given a second full stop: ffmpeg's own "!" or "." ends the sentence.
+func TestRawLineKeepsItsOwnPunctuation(t *testing.T) {
+	useOSRelease(t, osDebian13)
+	useCPUInfo(t, "11th Gen Intel(R) Core(TM) i5-1135G7")
+	useDpkgStatus(t, "libvpl2", "libmfx-gen1.2")
+	const head = "the Quick Sync runtime is installed but its test failed: "
+	const tail = " This card still converts through VA-API."
+	cases := []struct{ raw, want string }{
+		{"run ffmpeg: ffmpeg exited with code 255: Conversion failed!", head + "run ffmpeg: ffmpeg exited with code 255: Conversion failed!" + tail},
+		{"run ffmpeg: what happened?", head + "run ffmpeg: what happened?" + tail},
+		{"run ffmpeg: ffmpeg exited with code 187.", head + "run ffmpeg: ffmpeg exited with code 187." + tail},
+		{"run ffmpeg: ffmpeg exited with code 187", head + "run ffmpeg: ffmpeg exited with code 187." + tail},
+		{"", "the Quick Sync runtime is installed but its test failed." + tail},
+	}
+	for _, tc := range cases {
+		if got := qsvRuntimeAdvice(tc.raw); got != tc.want {
+			t.Errorf("raw %q: advice = %q\nwant   %q", tc.raw, got, tc.want)
+		}
+	}
+}
+
+// The verdict a real failed test produces carries that test's first line to the advice: the path from ProveOn, not a
+// hand-built verdict.
+func TestProveOnPassesTheTestLineToTheAdvice(t *testing.T) {
+	useOSRelease(t, osDebian13)
+	useCPUInfo(t, "12th Gen Intel(R) Core(TM) i5-1235U")
+	useDpkgStatus(t, "libvpl2", "libmfx-gen1.2")
+	const line = "run ffmpeg: ffmpeg exited with code 187: Error creating a MFX session: -9"
+	c := Candidate{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"}
+	m := &fake.Media{Runs: []fake.RunScript{{Err: errString(line + "\nsecond line of ffmpeg output")}}}
+	v := ProveOn(context.Background(), m, t.TempDir(), c, false)
+	if v.Available {
+		t.Fatalf("the failed test reads as available: %+v", v)
+	}
+	if v.Reason != qsvNoRuntime {
+		t.Errorf("reason = %q; want %q", v.Reason, qsvNoRuntime)
+	}
+	if v.raw != line {
+		t.Errorf("raw = %q; want the first line %q", v.raw, line)
+	}
+	if got := qsvRuntimeAdvice(v.raw); !strings.Contains(got, "installed but its test failed: "+line+".") {
+		t.Errorf("advice = %q; want the test line quoted", got)
 	}
 }

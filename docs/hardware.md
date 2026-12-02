@@ -19,11 +19,15 @@ so an AV1 job runs on the processor. A card that can't encode a format is skippe
 
 - **AMD (VAAPI):** `ffmpeg`, `vainfo`, `mesa-va-drivers`. Tested on Debian 13 with Mesa 25.0. Check with
   `vainfo --display drm --device /dev/dri/renderD128`.
-- **Intel QSV:** Ubuntu 24.04 with `intel-media-va-driver-non-free` and `libmfx1` (universe/multiverse). Debian 13
-  with `intel-media-va-driver` (main section) and the oneVPL runtime `libvpl2` and `libmfx-gen1.2`; the installer
-  offers all of them. Older Intel chips like gen9 have no QSV runtime on Debian 13; use VAAPI there. Debian 12 has
-  `intel-media-va-driver` and `libvpl2` and `libmfx-gen1.2` in its main section too. The installer never edits the
-  apt sources itself.
+- **Intel QSV:** the packages the advice names, per release:
+  - Debian 13 (main section): `intel-media-va-driver`, and `libvpl2` with `libmfx-gen1.2` for Tiger Lake (11th gen)
+    and newer. Older chips like gen9 have no Quick Sync there; use VAAPI.
+  - Debian 12 (main section): `intel-media-va-driver`, and `libvpl2` with `libmfx1` below gen 11 or `libmfx-gen1.2`
+    from gen 11 on.
+  - Ubuntu 24.04: `intel-media-va-driver-non-free` (multiverse, enabled by default), and `libvpl2` with `libmfx1`
+    below gen 11 or `libmfx-gen1.2` from gen 11 on (universe).
+  The installer offers the driver and `libmfx1` on every release, and the oneVPL runtime on Debian 12 and 13. On
+  Ubuntu, install `libvpl2` yourself. The installer never edits the apt sources itself.
 - **NVIDIA (NVENC):** the NVIDIA driver must already be installed on the machine (in a container, the same
   version as the host, without its kernel module). The app never installs it.
 
