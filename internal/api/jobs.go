@@ -574,7 +574,7 @@ func (s *Server) kindEvents(ctx context.Context, d *jobDeps, id int64, kind even
 // detail builds the job's detail page data.
 func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJSON, error) {
 	head := s.view(ctx, d, j)
-	evs, err := s.jobEvents(ctx, d, j.ID)
+	evs, err := s.jobEvents(ctx, d, j.ID, 0)
 	if err != nil {
 		return jobDetailJSON{}, err
 	}
