@@ -108,19 +108,44 @@ test("only queued and picked: no steps reached, so none come back", () => {
   assert.deepEqual(logsFromEvents(steps, events), []);
 });
 
-test("a run that failed in step 1 of 3 shows step 1 alone, with its lines after the failure", () => {
+test("a run that failed in step 1 of 3 shows step 1 alone, with its lines after the failure (plan-time step starts)", () => {
+  // The server's real order: every step_start is written at plan time; the lines carry their stepIndex.
   const events = [
     ev("queued", "queued"),
     ev("run_start", "Starting sample.mp4"),
     ev("step_start", ""),
-    ev("decision", "Decision one"),
-    ev("error", "Could not read the video", "error"),
-    ev("note", "Check the file and try again"),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("decision", "Decision one"), 1),
+    indexed(ev("error", "Could not read the video", "error"), 1),
+    indexed(ev("note", "Check the file and try again"), 1),
+    ev("run_end", "Run failed"),
   ];
   const out = logsFromEvents(steps, events);
   assert.deepEqual(out.map((s) => s.name), ["Video"]);
-  assert.deepEqual(out[0].lines.map((l) => l.text), ["queued", "Starting sample.mp4", "Could not read the video", "Check the file and try again"]);
+  assert.deepEqual(out[0].lines.map((l) => l.text), ["queued", "Starting sample.mp4", "Could not read the video", "Check the file and try again", "Run failed"]);
   assert.equal(out[0].decision, "Decision one");
+});
+
+test("a full run with lines on steps 1 and 3 reaches all three steps (step 2 has no lines of its own)", () => {
+  const events = [
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("note", "video done"), 1),
+    indexed(ev("note", "saved"), 3),
+    ev("run_end", "Done"),
+  ];
+  const out = logsFromEvents(steps, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video", "Audio", "Save"]);
+  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["video done"], [], ["saved", "Done"]]);
+});
+
+test("an old job with a single step_start keeps today's rule: its block is the one step", () => {
+  const events = [ev("run_start", "Starting"), ev("step_start", ""), ev("note", "one"), ev("run_end", "Done")];
+  const out = logsFromEvents(steps, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.deepEqual(out[0].lines.map((l) => l.text), ["Starting", "one", "Done"]);
 });
 
 // Follow: a folded repeat replaces the line it folds, so the page shows it once.

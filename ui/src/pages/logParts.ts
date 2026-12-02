@@ -26,26 +26,31 @@ export function saveText(name: string, text: string): void {
   URL.revokeObjectURL(url);
 }
 
-// The Job log's steps, built from the job's events (GET /jobs/{id}/events). A line with a stepIndex goes to the step with
-// that index. A line with none, or an index no step has, takes the sequential block: the nth step_start..step_end block
-// is steps[n-1]; lines before the first step go at the top of step 1, and lines after the last reached step go to the
-// last block. step_start and step_end only mark the blocks, and empty messages are skipped. Only the steps that were
-// reached come back: no step_start gives none (the log says "Not started yet"), and a run that failed in step 1 gives
-// step 1 alone.
+// The Job log's steps, built from the job's events (GET /jobs/{id}/events). The server writes every step_start at plan
+// time, so the block a line falls in is not where it belongs. A line with a stepIndex that matches a step goes to that
+// step. When some line matches one, the run's reached steps are the furthest of those (job-level lines do not count),
+// and a line with no index goes to the block it arrives in, but never past the last reached step, so nothing is dropped.
+// When no line matches a step index (old jobs), the nth step_start..step_end block is steps[n-1], and the reached steps
+// are the blocks. Lines before the first step go at the top of step 1. step_start and step_end only mark the blocks, and
+// empty messages are skipped. No step_start gives none (the log says "Not started yet").
 export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] {
   if (steps.length === 0 || !events.some((e) => e.kind === "step_start")) return [];
   const out: LogStep[] = steps.map((s) => ({ ...s, decision: "", command: null, values: [], lines: [] }));
+  const posOf = (e: LogEvent) => (e.stepIndex ? out.findIndex((s) => s.index === e.stepIndex) : -1);
+  const marks = (e: LogEvent) => e.kind === "step_start" || e.kind === "step_end";
+  // The furthest step a line with a matching index went to; -1 when no line has one.
+  const furthest = Math.max(-1, ...events.filter((e) => !marks(e)).map(posOf));
+  const indexed = furthest >= 0;
   let block = -1; // becomes 0 at the first step_start
-  let furthest = -1; // the position in out of the furthest step a line went to
   for (const e of events) {
     if (e.kind === "step_start") {
       block += 1;
       continue;
     }
     if (e.kind === "step_end") continue;
-    const byIndex = e.stepIndex ? out.findIndex((s) => s.index === e.stepIndex) : -1;
-    const at = byIndex >= 0 ? byIndex : Math.min(Math.max(block, 0), out.length - 1);
-    furthest = Math.max(furthest, at);
+    const byIndex = posOf(e);
+    let at = byIndex >= 0 ? byIndex : Math.min(Math.max(block, 0), out.length - 1);
+    if (indexed && byIndex < 0) at = Math.min(at, furthest);
     const step = out[at];
     if (e.kind === "decision") {
       if (e.message) step.decision = e.message;
@@ -59,7 +64,7 @@ export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] 
     const level: LogLine["level"] = e.level === "warn" || e.level === "error" ? e.level : "info";
     step.lines.push({ time: e.ts, level, text: e.message });
   }
-  return out.slice(0, Math.min(Math.max(block + 1, furthest + 1), out.length));
+  return out.slice(0, Math.min(indexed ? furthest + 1 : block + 1, out.length));
 }
 
 // The live lines the page adds. The server folds a repeated line into the newest row (its seq moves up, and its repeat says
