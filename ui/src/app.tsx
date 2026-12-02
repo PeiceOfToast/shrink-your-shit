@@ -14,11 +14,11 @@ import { Workers } from "./pages/Workers.tsx";
 import { WorkerPage } from "./pages/WorkerPage.tsx";
 import { Workflows } from "./pages/Workflows.tsx";
 import { NewWorkflow } from "./pages/NewWorkflow.tsx";
-import { Guided } from "./pages/Guided.tsx";
 import { FlowEditor } from "./pages/FlowEditor.tsx";
 import { api, sampleOnly } from "./api/index.ts";
 import { useApi } from "./api/useApi.ts";
 import { navigate, resolve, useLocation } from "./router.tsx";
+import { guidedTarget, replaceUrl } from "./urlBar.ts";
 
 export function App() {
   const { pathname } = useLocation();
@@ -33,6 +33,11 @@ export function App() {
   useEffect(() => {
     if (!setup.loading && needsSetup) navigate("/start");
   }, [setup.loading, needsSetup]);
+  // The guided page is gone: its old addresses move to the editor (or the workflow), keeping the starter in the search.
+  useEffect(() => {
+    const to = guidedTarget(pathname);
+    if (to) replaceUrl(to + location.search);
+  }, [pathname]);
 
   // Until the first answer arrives, draw nothing. If the check itself fails, the app shows its own
   // "Can't reach the server" line instead of a blank page.
@@ -100,9 +105,6 @@ export function App() {
           <NewWorkflow />
         </>
       );
-      break;
-    case "workflowGuided":
-      page = <Guided id={route.id} />;
       break;
     case "workflowEditor":
       page = <FlowEditor id={route.id} />;

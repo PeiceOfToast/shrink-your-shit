@@ -170,3 +170,40 @@ func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 		}
 	}
 }
+
+// A failed save: the page's steps say Save failed, the steps before it stay done, and the failure names the step by its
+// display name ("Save"), not its id.
+func TestAFailedSaveShowsSaveFailedAndTheEarlierStepsDone(t *testing.T) {
+	e, cookie, a, jobID := eventsSetup(t)
+	c := claimed(t, claimAs(t, e, a.Token))
+	t0 := e.clock.Now().Add(-10 * time.Minute)
+	finishAs(t, e, a.Token, remote.FinishCall{
+		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+		Result: remote.Result{Verdict: "fail", Reason: "The new file could not be placed.", FailedStep: "save", Code: "replace.record_unsettled"},
+		Events: []remote.Event{
+			{TS: t0, Kind: "step_start", StepIndex: 0, StepName: "Encode", StepID: "video", StepType: "encode"},
+			{TS: t0.Add(30 * time.Second), Kind: "step_end", Level: "info", StepIndex: 0, StepName: "Encode", StepID: "video", StepType: "encode"},
+			{TS: t0.Add(31 * time.Second), Kind: "step_start", StepIndex: 1, StepName: "Save", StepID: "save", StepType: "file.save"},
+			{TS: t0.Add(40 * time.Second), Kind: "step_end", Level: "error", Message: "The new file could not be placed.", StepIndex: 1, StepName: "Save", StepID: "save", StepType: "file.save"},
+		},
+	})
+	if err := e.closeBus(); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.do(http.MethodGet, "/api/v2/jobs/"+strconv.FormatInt(jobID, 10), "",
+		map[string]string{"Cookie": cookie.String()}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("job detail = %d %s", rec.Code, rec.Body)
+	}
+	var detail jobDetailJSON
+	decodeInto(t, rec, &detail)
+	if len(detail.Steps) != 2 {
+		t.Fatalf("steps = %+v, want the two the run had", detail.Steps)
+	}
+	if detail.Steps[0].Outcome != "done" || detail.Steps[1].Outcome != "failed" {
+		t.Errorf("steps = %+v, want Encode done and Save failed", detail.Steps)
+	}
+	if detail.Failure == nil || detail.Failure.Step != "Save" {
+		t.Errorf("failure = %+v, want the failed step named by its display name, Save", detail.Failure)
+	}
+}

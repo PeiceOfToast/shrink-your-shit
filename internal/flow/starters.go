@@ -39,7 +39,7 @@ func Starters() []Starter {
 		Kind:        "video",
 		Name:        "Shrink videos",
 		Description: "Smaller HEVC files next to the originals.",
-		Line:        "Answer a few plain questions. The steps are set for you, and you can open them in the editor later.",
+		Line:        "Converts each video to a smaller HEVC file and checks every result before it is kept.",
 		Icon:        "flow",
 		Guided:      true,
 		Flow: Flow{
