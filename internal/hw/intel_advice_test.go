@@ -90,24 +90,49 @@ func TestIntelEntrypointNamesTheChipWhenTheDriverIsThere(t *testing.T) {
 }
 
 // A QSV card whose runtime is missing converts through VA-API when a VA-API card proved on the same machine, and the
-// QSV line says which packages to add. With no VA-API card to fall back to, the line stays the plain runtime sentence.
+// QSV line says what the distro needs. With no VA-API card to fall back to, the line stays the plain runtime sentence.
 func TestQSVRuntimeMissingNamesThePackagesWhenVAAPIProves(t *testing.T) {
+	useOSRelease(t, osDebian13)
 	qsv := Verdict{Candidate: Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Reason: qsvNoRuntime}
 	vaapi := Verdict{Candidate: Candidate{Encoder: "hevc_vaapi", Family: encode.FamilyVAAPI, Codec: "hevc"}, Available: true}
 
 	withVAAPI := Inventory{Verdicts: []Verdict{qsv, vaapi}}
 	settleQSVRuntime(&withVAAPI)
-	if got := withVAAPI.Verdicts[0].Reason; got != qsvRuntimeMissing {
-		t.Errorf("with VA-API proved: QSV reason = %q; want %q", got, qsvRuntimeMissing)
-	}
-	if !strings.Contains(qsvRuntimeMissing, "apt install libvpl2 libmfx-gen1.2") {
-		t.Errorf("the runtime sentence does not name the packages: %q", qsvRuntimeMissing)
+	if got := withVAAPI.Verdicts[0].Reason; got != qsvRuntimeAdvice() {
+		t.Errorf("with VA-API proved: QSV reason = %q; want %q", got, qsvRuntimeAdvice())
 	}
 
 	alone := Inventory{Verdicts: []Verdict{qsv}}
 	settleQSVRuntime(&alone)
 	if got := alone.Verdicts[0].Reason; got != qsvNoRuntime {
 		t.Errorf("with no VA-API card: QSV reason = %q; want %q", got, qsvNoRuntime)
+	}
+}
+
+// The QSV line names the packages each distro needs. Debian 13 says which chips the runtime is for, since older chips
+// have no Quick Sync there (the installer's own note). Every line says the card still converts through VA-API, and the
+// text is true on any chip, so no chip check is needed.
+func TestQSVRuntimeAdviceByDistro(t *testing.T) {
+	const tail = " This card still converts through VA-API."
+	cases := []struct {
+		name, osrel, want string
+	}{
+		{"Debian 13 names the runtime and the chips it is for",
+			osDebian13, "QSV not available: on Debian 13, Tiger Lake (11th gen) and newer need apt install libvpl2 libmfx-gen1.2; older chips have no Quick Sync there." + tail},
+		{"Ubuntu 24.04 names the packages for both releases",
+			osUbuntu, "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 13, Ubuntu 24.04)." + tail},
+		{"Debian 12 needs the non-free Intel runtime",
+			osDebian12, "QSV not available: Quick Sync on Debian 12 needs the non-free Intel runtime (enable non-free in your apt sources first)." + tail},
+		{"an unknown distro names the packages with their releases",
+			osArch, "QSV not available: Debian 13 and Ubuntu 24.04 need apt install libvpl2 libmfx-gen1.2 (Debian 13: Tiger Lake and newer); Debian 12 needs the non-free Intel runtime." + tail},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			useOSRelease(t, tc.osrel)
+			if got := qsvRuntimeAdvice(); got != tc.want {
+				t.Errorf("advice = %q\nwant   %q", got, tc.want)
+			}
+		})
 	}
 }
 

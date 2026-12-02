@@ -17,12 +17,8 @@ var osReleaseFile = "/etc/os-release"
 // driDirs are the folders libva loads its drivers from. Intel's media driver is iHD_drv_video.so in one of them.
 var driDirs = []string{"/usr/lib/x86_64-linux-gnu/dri", "/usr/lib/aarch64-linux-gnu/dri", "/usr/lib/dri", "/usr/lib64/dri"}
 
-// The two QSV sentences. A QSV card whose runtime is absent reads qsvNoRuntime; once a VA-API card proved on the same
-// machine, the card still converts, so the line names the runtime packages instead (settleQSVRuntime).
-const (
-	qsvNoRuntime      = "no QSV runtime for this chip on this system"
-	qsvRuntimeMissing = "QSV runtime missing: apt install libvpl2 libmfx-gen1.2. This card still converts through VA-API."
-)
+// qsvNoRuntime is a QSV card's sentence when no VA-API card proved either: nothing on the machine converts.
+const qsvNoRuntime = "no QSV runtime for this chip on this system"
 
 // distro reads ID and the major part of VERSION_ID from osReleaseFile. Both are empty or zero when it cannot be read.
 func distro() (string, int) {
@@ -74,8 +70,26 @@ func intelDriverInstalled() bool {
 	return false
 }
 
+// qsvRuntimeAdvice is the QSV line once a VA-API card has proved on the machine: the packages each distro needs for the
+// oneVPL runtime. It is true on any chip, so it needs no chip check. Debian 13 says which chips the runtime is for,
+// since older chips have no Quick Sync there (the installer's own note). The Ubuntu package names are not checked
+// against that release yet; the live run will show them.
+func qsvRuntimeAdvice() string {
+	const tail = " This card still converts through VA-API."
+	id, major := distro()
+	switch {
+	case id == "debian" && major >= 13:
+		return "QSV not available: on Debian 13, Tiger Lake (11th gen) and newer need apt install libvpl2 libmfx-gen1.2; older chips have no Quick Sync there." + tail
+	case id == "ubuntu":
+		return "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 13, Ubuntu 24.04)." + tail
+	case id == "debian" && major == 12:
+		return "QSV not available: Quick Sync on Debian 12 needs the non-free Intel runtime (enable non-free in your apt sources first)." + tail
+	}
+	return "QSV not available: Debian 13 and Ubuntu 24.04 need apt install libvpl2 libmfx-gen1.2 (Debian 13: Tiger Lake and newer); Debian 12 needs the non-free Intel runtime." + tail
+}
+
 // settleQSVRuntime rewrites a QSV card's runtime sentence once the pass is done: when a VA-API card proved on this
-// machine, the QSV card's missing runtime is named with its packages. Without a VA-API card the sentence stays.
+// machine, the QSV line says what the runtime needs and that the card still converts. Without a VA-API card it stays.
 func settleQSVRuntime(inv *Inventory) {
 	vaapi := false
 	for _, v := range inv.Verdicts {
@@ -89,7 +103,7 @@ func settleQSVRuntime(inv *Inventory) {
 	for i := range inv.Verdicts {
 		v := &inv.Verdicts[i]
 		if v.Family == encode.FamilyQSV && !v.Available && !v.NoDevice && v.Reason == qsvNoRuntime {
-			v.Reason = qsvRuntimeMissing
+			v.Reason = qsvRuntimeAdvice()
 		}
 	}
 }
