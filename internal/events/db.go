@@ -218,6 +218,26 @@ func (b *Bus) committed(rows []Event) {
 	b.cond.Broadcast()
 }
 
+// WaitJob waits until the events accepted for job have been written to the database, so a query of
+// that job's events sees them. A sentence built from a count of those events (a job's done line
+// counting its warnings) needs this: the sink writes in the background, and the warning lines a run
+// emits just before it ends may still be queued.
+func (b *Bus) WaitJob(ctx context.Context, job int64) error {
+	for {
+		b.mu.Lock()
+		pending := b.pending[job]
+		b.mu.Unlock()
+		if pending == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Millisecond):
+		}
+	}
+}
+
 // seedLocked gives a job its seq counter the first time this bus sees it, from the largest seq in the database.
 // It waits until the job's accepted events are all written, so the database maximum is the true one.
 // The caller holds b.mu.
