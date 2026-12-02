@@ -52,6 +52,9 @@ type Result struct {
 	Message    string
 	FailedStep string
 	NextAction string
+	// RawMessage is what the run's log line says when it differs from Message: a failed encode's
+	// ffmpeg output, which the person can read in the log while the card gets Message's sentence.
+	RawMessage string
 	// KeyLines is ffmpeg's tail when it failed, so the job's failure card can show the lines that
 	// matter without reading the raw file.
 	KeyLines []string
@@ -954,6 +957,19 @@ func (e *engine) runStart() {
 // failureKeyLines is how many of ffmpeg's tail lines the failed step's block carries.
 const failureKeyLines = 20
 
+// keyLineLevel reads a tool's own stderr line at the level it names: x265 writes "[info]" lines beside the
+// encode (its version and build), and ffmpeg tags warnings. A line that names no level is a real error —
+// it is there because the run failed.
+func keyLineLevel(line string) events.Level {
+	switch {
+	case strings.Contains(line, "[info]"):
+		return events.LevelInfo
+	case strings.Contains(line, "[warning]"), strings.Contains(line, "[warn]"):
+		return events.LevelWarn
+	}
+	return events.LevelError
+}
+
 func (e *engine) runEnd(res Result) {
 	// The run's own end line is the job's, not the current step's: the step's lines were stamped as
 	// they happened.
@@ -962,8 +978,8 @@ func (e *engine) runEnd(res Result) {
 	// The failure sentence stays the run end's one visible line (#1005): it is not written again.
 	mark := e.stepMarkFor(res.FailedStep)
 	if mark.Index > 0 {
-		failed := func(message string) events.Event {
-			return events.Event{Kind: events.KindError, Level: events.LevelError,
+		failed := func(message string, level events.Level) events.Event {
+			return events.Event{Kind: events.KindError, Level: level,
 				StepID: mark.ID, StepType: mark.Type, StepName: mark.Name, StepIndex: mark.Index,
 				Message: message}
 		}
@@ -971,7 +987,7 @@ func (e *engine) runEnd(res Result) {
 			if i == failureKeyLines {
 				break
 			}
-			e.emit(failed(line))
+			e.emit(failed(line, keyLineLevel(line)))
 		}
 	}
 	level := events.LevelInfo
@@ -981,9 +997,13 @@ func (e *engine) runEnd(res Result) {
 	case OutcomeMayPass, OutcomeCancelled, OutcomeRequeue:
 		level = events.LevelWarn
 	}
-	// A check that kept the original says why in the job's decision line ("Original kept · <reason>");
-	// the run's end would say the same sentence a second time under the last step, so it says nothing.
+	// The run's end says the failure in the tool's own words when there are some (the card shows the
+	// sentence); otherwise it says the message. A check that kept the original says why in the job's
+	// decision line ("Original kept · <reason>"), so its run end says nothing.
 	message := res.Message
+	if res.RawMessage != "" {
+		message = res.RawMessage
+	}
 	if res.Outcome == OutcomeBiggerKept && res.SizeAfter == 0 {
 		message = ""
 	}

@@ -240,13 +240,30 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 			}
 		}
 		return Result{
-			Outcome: OutcomeFatal, Reason: "encode.failed", Message: err.Error(),
+			Outcome: OutcomeFatal, Reason: "encode.failed",
+			Message: encoderStoppedSentence(e.encodeOwner(d), run.ExitCode), RawMessage: err.Error(),
 			FailedStep: e.encodeOwner(d), NextAction: NextRetryLog, KeyLines: run.KeyLines,
 		}
 	}
 	// The ladder always ends in a rung that returns; this is only reachable if every rung was
 	// skipped by Build, which leaves nothing that could convert the file.
 	return fatal("encoder.unavailable", "no encoder could convert this file", e.encodeOwner(d), NextEncoder)
+}
+
+// encoderStoppedSentence is the failure card's sentence when the encoder exited with an error: the
+// tool's own words stay in the log (Result.RawMessage), this is what the person reads.
+func encoderStoppedSentence(step string, exit int) string {
+	word := "file"
+	switch step {
+	case "video":
+		word = "video"
+	case "audio":
+		word = "audio"
+	}
+	if exit <= 0 {
+		return "The " + word + " encoder did not run."
+	}
+	return fmt.Sprintf("The %s encoder stopped unexpectedly (ffmpeg exit %d).", word, exit)
 }
 
 // namesProcessor says whether the rungs already end on the processor, so a picker's own processor
