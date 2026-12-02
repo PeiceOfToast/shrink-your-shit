@@ -10,7 +10,7 @@ On a Linux machine, run this as root (a fresh Debian container has no `sudo`), o
 wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
 ```
 
-Run the same command again after you add a graphics card: the install picks it up. On Debian 13 the Intel graphics driver
-needs non-free packages enabled in your apt sources first; the install never edits apt sources itself.
+Run the same command again after you add a graphics card: the install picks it up. On Debian 13 the Intel graphics driver is in
+the main section, so the install needs no apt changes; Debian 12 has it in main too. The install never edits apt sources itself.
 
 Licensed under the terms in [LICENSE](LICENSE).
