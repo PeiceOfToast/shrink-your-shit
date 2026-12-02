@@ -223,7 +223,6 @@ export function tookText(ms: number | null): string {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
-
 // The outcome's word when the server's code is one we name; otherwise the job's state's word (Running only while it runs).
 function resultText(job: Job): string {
   const code = job.result.outcome;

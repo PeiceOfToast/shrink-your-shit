@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { jobActionText, jobHint, jobResultText, jobResultTone, jobStepText, originalText, sizeText } from "./job.ts";
 import { dayOf } from "./time.ts";
 import type { Job, JobResult } from "../api/types.ts";
@@ -162,3 +163,11 @@ test("jobResultText: a running job with no estimate yet shows a dash, not its re
   assert.equal(jobResultText(job({ state: "running", result: result({ sizeAfter: null, outcome: null, reason: "try 1 of 3 failed" }) })), "—");
 });
 
+// The Job page's Summary bar prints the job's sizes with sizeText, so a MB job reads "9.6 MB → 2.7 MB" (not "0.0 GB").
+test("the Job page's Summary bar and media sizes use sizeText, not formatGB", () => {
+  assert.equal(sizeText(9.6e6), "9.6 MB");
+  assert.equal(sizeText(2.7e6), "2.7 MB");
+  const page = readFileSync(new URL("../pages/JobDetail.tsx", import.meta.url), "utf8");
+  assert.match(page, /\{sizeText\(d\.sizeBeforeBytes\)\} → \{d\.sizeAfterBytes != null \? sizeText\(d\.sizeAfterBytes\) : "—"\}/);
+  assert.doesNotMatch(page, /formatGB/, "JobDetail no longer uses formatGB for job sizes");
+});
