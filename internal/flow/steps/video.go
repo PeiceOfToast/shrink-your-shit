@@ -155,9 +155,10 @@ func (VideoStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 		detail["row"] = row
 	}
 
-	// The label names the codec only: which encoder runs is decided when the encode starts, and that line says it
-	// (the encoder note in the flow), so the label never claims a card the file will not use.
-	label := "Converting to " + codecName(want)
+	// The label names the codecs and no encoder: which encoder runs is decided when the encode starts, and that line
+	// says it (the encoder note in the flow), so the label never claims a card the file will not use. The source's own
+	// codec is the value that decided the conversion, so the sentence carries it for the log.
+	label := "Converting to " + codecName(want) + " (the file is " + codecName(encode.Codec(main.Codec)) + ")"
 	return flow.Decision{Work: true, Label: label, Reason: "video.convert", Detail: detail}, nil
 }
 
