@@ -5,10 +5,12 @@ package safety
 import (
 	"context"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media/fake"
 )
 
@@ -87,6 +89,46 @@ func TestSourceCheckLogsItsVerdict(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no decision line for the source check")
+	}
+}
+
+// A passing picture check says its number: the scores it measured ride on the line, so the text
+// log shows the quality the review asked for instead of a bare "pass".
+func TestPicturePassLineCarriesTheScore(t *testing.T) {
+	bus, err := events.New(events.Options{Stderr: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { bus.Close(context.Background()) })
+	ch, unsub := bus.Subscribe(events.Filter{Kind: events.KindDecision, JobID: 7})
+	defer unsub()
+
+	src, out := matchedPair(20 * time.Second)
+	st, _ := stagedWith(t, "x")
+	src.Path, out.Path = "/src.mkv", st.Path
+	m := &fake.Media{
+		Probes:   map[string]media.Info{st.Path: out},
+		Captures: []fake.CaptureScript{{}, ssimScript("0.991")},
+	}
+	want := wantAll
+	want.Video = WantedVideo{Compare: true, Width: 320, Height: 180}
+	if _, err := Verify(context.Background(), m, Recorder{Bus: bus, JobID: 7}, st, src, want, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.After(2 * time.Second)
+	for {
+		select {
+		case e := <-ch:
+			if !strings.HasPrefix(e.Message, "picture:") {
+				continue
+			}
+			if e.Code != "check.pass" || !strings.Contains(e.Message, "0.991") || !strings.Contains(e.Message, "0.93 required") {
+				t.Errorf("picture line = %q; want the pass with its score and the floor", e.Message)
+			}
+			return
+		case <-timeout:
+			t.Fatal("no picture decision line")
+		}
 	}
 }
 
