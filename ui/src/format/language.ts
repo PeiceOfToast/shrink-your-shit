@@ -44,7 +44,7 @@ export function sameLanguage(a: string, b: string): boolean {
   return normalizeLanguage(a) === normalizeLanguage(b);
 }
 
-// The audio languages a guided answer keeps (page 07: allLanguages on the audio step). allLanguages true keeps every
+// The audio languages an answer keeps (page 07: allLanguages on the audio step). allLanguages true keeps every
 // language and ignores the list; false with an empty list keeps the person's own languages (Settings, My languages);
 // false with codes keeps those codes. A missing allLanguages is read as true, the default.
 export function keptAudioLanguages(allLanguages: unknown, list: string[]): { summary: string; hint?: string } {

@@ -1,4 +1,4 @@
-/* Workflows: the picker (05), the guided builder (06) and the flow editor (07). Tokens come from draft-b.css. */
+/* Workflows: the picker (05) and the flow editor (07). Tokens come from draft-b.css. */
 
 /* ---- picker ---- */
 .wf-dlg { width: min(640px, calc(100vw - 32px)); }
@@ -29,13 +29,12 @@
 .wf-dim { opacity: .55; }
 .wf-note { font-size: 13px; color: var(--text2); margin: 6px 0 0; }
 
-/* ---- guided (06) ---- */
+/* ---- flow editor head ---- */
 .wf-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
 .wf-head-main { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
 .wf-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .wf-head h1 { margin: 0; font-size: 22px; }
 .wf-head .sp { flex: 1; }
-.wf-guided { display: grid; grid-template-columns: 200px minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
 .wf-index { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 4px; list-style: none; margin: 0; padding: 0; }
 .wf-index button { width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 4px; padding: 8px 10px; color: var(--text); display: flex; flex-direction: row; justify-content: space-between; align-items: center; gap: 8px; }
 .wf-index button[aria-current="true"] { border-color: var(--accent); background: var(--raised); }
@@ -102,7 +101,6 @@
 
 /* ---- phone: one column, a full-screen sheet for the picker ---- */
 @media (max-width: 900px) {
-  .wf-guided { grid-template-columns: minmax(0, 1fr); }
   .wf-index { position: static; flex-direction: row; overflow-x: auto; }
   .wf-index button { width: auto; white-space: nowrap; }
   .wf-side { position: static; }

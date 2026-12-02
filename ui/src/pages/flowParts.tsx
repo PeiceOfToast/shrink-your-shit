@@ -5,7 +5,7 @@ import type { GpuFamily } from "../api/types.ts";
 import { useApi } from "../api/useApi.ts";
 import { cardFamilies } from "../format/quality.ts";
 
-// Pieces the guided page (06) and the flow editor (07) share: a setting row, a segmented control, a choice field.
+// Pieces the flow editor (07) is built from: a setting row, a segmented control, a choice field.
 
 export interface Err {
   field?: string;
@@ -20,8 +20,7 @@ export function useBitrateLadder(): BitrateLadder | null {
   return useApi(() => api.getBitrateLadder(), []).data ?? null;
 }
 
-// The graphics-card families the workers have, for a Quality line. `useGpu` false (the editor's None, or Guided's
-// no-card answer) gives none, so the line shows only the processor CRF. null while the workers load.
+// The graphics-card families the workers have, for a Quality line. `useGpu` false (Graphics card Off) gives none, so the line shows only the processor CRF. null while the workers load.
 export function useCardFamilies(useGpu: boolean): GpuFamily[] {
   const workers = useApi(() => api.getWorkers(), []).data;
   // The sample cards would add made-up GPU lines: only while the workers group is sample data.
