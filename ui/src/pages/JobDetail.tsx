@@ -14,7 +14,7 @@ import { Icon } from "../ui/Icon.tsx";
 import { useKeys } from "../ui/useKeys.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
 import { PILL } from "./Jobs.tsx";
-import { LEVEL_LABEL, copyText, logsFromEvents, saveText } from "./logParts.ts";
+import { LEVEL_LABEL, copyText, logFileName, logText, logsFromEvents, saveText } from "./logParts.ts";
 
 // The job panel over the Jobs list (page 03). Opens at /jobs/:id; /jobs/:id/log opens the Log tab.
 type Tab = "summary" | "log" | "steps" | "before" | "history";
@@ -50,23 +50,6 @@ function fmtMs(ms: number | null): string {
   if (ms == null) return "—";
   if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
   return `${Math.floor(ms / 60_000)} min ${Math.round((ms % 60_000) / 1000)} s`;
-}
-
-// The text of the whole panel, for Copy all and the .txt download.
-function logText(d: Detail): string {
-  const head = `${d.job.file}\n${d.path}\n${jobResultText(d.job)}\n`;
-  const history = d.history.map((h) => `${clock(h.time)} ${h.text}`).join("\n");
-  if (!d.logs) return `${head}\nThe detailed log is no longer kept.\n\nHistory\n${history}\n`;
-  const steps = d.logs.map((s) =>
-    [
-      `${s.index}. ${s.name} · ${OUTCOME[s.outcome].label}`,
-      `   ${s.decision}`,
-      ...s.values.map((v) => `   ${v.name}: ${v.value} (${v.from})`),
-      ...(s.command ? [`   $ ${s.command}`] : []),
-      ...s.lines.map((l) => `   ${clockPrecise(l.time)} ${LEVEL_LABEL[l.level]} ${l.text}`),
-    ].join("\n"),
-  );
-  return `${head}\n${steps.join("\n\n")}\n\nHistory\n${history}\n`;
 }
 
 export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary" | "log" }) {
@@ -154,7 +137,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
 
   const downloadLog = () => {
     if (!d) return;
-    saveText(`job-${d.job.id}-log.txt`, logText(d));
+    saveText(logFileName(d), logText(d));
   };
 
   const copyAll = async () => {
