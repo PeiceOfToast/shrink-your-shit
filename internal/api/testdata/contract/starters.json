@@ -5,7 +5,7 @@
       "icon": "flow",
       "id": "shrink-videos",
       "kind": "video",
-      "line": "Answer a few plain questions. The steps are set for you, and you can open them in the editor later.",
+      "line": "Converts each video to a smaller HEVC file and checks every result before it is kept.",
       "name": "Shrink videos"
     }
   ],

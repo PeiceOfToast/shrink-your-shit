@@ -435,6 +435,8 @@ type stepJSON struct {
 	Name       string `json:"name"`
 	Outcome    string `json:"outcome"`
 	DurationMs *int64 `json:"durationMs"`
+	// id is the step's id in the workflow (what a failed run names), kept for the page's failure line only.
+	id string
 }
 
 // steps pairs each step's start and end events by index, in the order the steps started.
@@ -461,22 +463,26 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 	}
 	out := []stepJSON{}
 	for _, st := range starts {
-		step := stepJSON{Index: st.StepIndex, Name: st.StepName}
-		failed := j.FailedStep != "" && j.FailedStep == st.StepID
+		step := stepJSON{Index: st.StepIndex, Name: st.StepName, id: st.StepID}
 		if end, ok := endBy[st.StepIndex]; ok {
 			ms := end.TS.Sub(st.TS).Milliseconds()
 			step.DurationMs = &ms
 			step.Outcome = "done"
+			// A step whose decision was "nothing" did no work: the page says "Nothing to do", not "Done".
 			if nothing[st.StepIndex] {
 				step.Outcome = "nothing"
 			}
+			// A step ends failed when the run failed in it: its end is at error level (the engine writes it so).
+			if end.Level == events.LevelError {
+				step.Outcome = "failed"
+			}
 		} else if j.State == jobs.Running {
 			step.Outcome = "running"
+		} else if j.FailedStep != "" && j.FailedStep == st.StepID {
+			// The run failed at this step (matched by its id, the name the engine stores in failed_step).
+			step.Outcome = "failed"
 		} else {
 			step.Outcome = "skipped"
-		}
-		if failed {
-			step.Outcome = "failed"
 		}
 		out = append(out, step)
 	}
@@ -537,7 +543,7 @@ func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJ
 		if _, refused := jobs.RetryRefused(j.FailureCode); refused {
 			label = ""
 		}
-		out.Failure = &failureJSON{Step: j.FailedStep, Reason: j.Reason, NextAction: j.NextAction, ActionLabel: label}
+		out.Failure = &failureJSON{Step: failedStepName(out.Steps, j.FailedStep), Reason: j.Reason, NextAction: j.NextAction, ActionLabel: label}
 	}
 	return out, nil
 }
@@ -564,4 +570,15 @@ func onAttempt(evs []events.Event, attempt int) []events.Event {
 		}
 	}
 	return out
+}
+
+// failedStepName is the display name of the step a run failed at (by its id), so the page reads "Failed at Save". The id
+// is kept when no step matches it.
+func failedStepName(steps []stepJSON, id string) string {
+	for _, st := range steps {
+		if st.id == id {
+			return st.Name
+		}
+	}
+	return id
 }

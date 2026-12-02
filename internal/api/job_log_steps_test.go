@@ -34,7 +34,9 @@ func TestAJobsLogCarriesEachLinesStepAndAStepThatDidNothing(t *testing.T) {
 	step(events.KindStepStart, "video", "Video", 1, "1. Video")
 	emit(events.Event{Kind: events.KindDecision, Level: events.LevelInfo, StepID: "video", StepName: "Video",
 		StepIndex: 1, Port: "work", PortLabel: "Converting to HEVC", Message: "Converting to HEVC"})
-	step(events.KindStepEnd, "video", "Video", 1, "1. Video")
+	// The engine ends the step a run failed in at error level; that is what marks it failed.
+	emit(events.Event{Kind: events.KindStepEnd, Level: events.LevelError, StepID: "video", StepName: "Video",
+		StepIndex: 1, Message: "1. Video"})
 	step(events.KindStepStart, "audio", "Audio", 2, "2. Audio")
 	emit(events.Event{Kind: events.KindDecision, Level: events.LevelInfo, StepID: "audio", StepName: "Audio",
 		StepIndex: 2, Port: "nothing", PortLabel: "Copying the sound", Message: "Copying the sound"})
