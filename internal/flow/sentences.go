@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/sizes"
 )
 
 // The sentences a job's log shows for its events. The Job log is what the person reads at stop 1, so each event has
@@ -64,17 +65,7 @@ func sizeSentence(before, after int64) string {
 
 // humanBytes writes a size in KB, MB or GB, one decimal place, as the pages do.
 func humanBytes(n int64) string {
-	const k = 1000.0
-	f := float64(n)
-	switch {
-	case f >= k*k*k:
-		return fmt.Sprintf("%.1f GB", f/(k*k*k))
-	case f >= k*k:
-		return fmt.Sprintf("%.1f MB", f/(k*k))
-	case f >= k:
-		return fmt.Sprintf("%.1f KB", f/k)
-	}
-	return fmt.Sprintf("%d B", n)
+	return sizes.Bytes(n)
 }
 
 // trimFloat writes a number without trailing zeros: 4 for 4.0, 3.5 for 3.5.

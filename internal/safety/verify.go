@@ -84,6 +84,11 @@ func (r Recorder) log(check string, v Verdict) Verdict {
 	if v.OK {
 		e.Code = "check.pass"
 		e.Message = check + ": pass"
+		// A passing check still says its number: the picture comparison's scores, so the text log
+		// carries them and not just the JSON.
+		if len(v.Detail) > 0 {
+			e.Message += " (" + strings.Join(v.Detail, "; ") + ")"
+		}
 	} else {
 		e.Level = events.LevelWarn
 		e.Code = v.Code
@@ -185,15 +190,14 @@ func Verify(ctx context.Context, c Checker, rec Recorder, st Staged, src media.I
 	}
 	rec.log("playback", Verdict{OK: true})
 
-	// 5. Picture: the size and colour the plan writes, then the pictures themselves.
+	// 5. Picture: the size and colour the plan writes, then the pictures themselves. The check always
+	// answers with a verdict here, a pass carrying the scores it measured.
 	if want.Video.Compare {
-		if v, err := pictureCheck(ctx, c, src, *out, want.Video); v != nil || err != nil {
-			if err != nil {
-				return Verdict{}, err
-			}
-			return rec.log("picture", *v), nil
+		v, err := pictureCheck(ctx, c, src, *out, want.Video)
+		if err != nil {
+			return Verdict{}, err
 		}
-		rec.log("picture", Verdict{OK: true})
+		return rec.log("picture", *v), nil
 	}
 
 	return Verdict{OK: true}, nil
