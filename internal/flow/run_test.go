@@ -613,7 +613,7 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 			if p == nil {
 				t.Error("the encode ran without a progress callback")
 			} else {
-				p(media.Progress{OutTime: 90 * time.Second, TotalSize: 128000000, Speed: 4.2})
+				p(media.Progress{OutTime: 30 * time.Second, TotalSize: 128000000, Speed: 4.2})
 			}
 			afterProgress = raw.String()
 			return media.Result{}, nil
@@ -629,13 +629,13 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 		t.Errorf("raw file while the step ran = %q, want its step line", atStepStart)
 	}
 	// And the progress line was written inside the run, not after it.
-	if !strings.Contains(afterProgress, "Encoded 1m30s, 128.0 MB, 4.2x") {
+	if !strings.Contains(afterProgress, "Encoded 50% (0:00:30), 128.0 MB, 4.2x") {
 		t.Errorf("raw file after one progress block = %q, want the progress line", afterProgress)
 	}
 	// The Job log page reads the stored events: the same line is one.
 	found := false
 	for _, e := range bus.all() {
-		if e.Kind == events.KindNote && e.Message == "Encoded 1m30s, 128.0 MB, 4.2x" {
+		if e.Kind == events.KindNote && e.Message == "Encoded 50% (0:00:30), 128.0 MB, 4.2x" {
 			found = true
 		}
 	}
