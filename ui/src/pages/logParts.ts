@@ -28,11 +28,14 @@ export function saveText(name: string, text: string): void {
 
 // The Job log's steps, built from the job's events (GET /jobs/{id}/events). The server writes every step_start at plan
 // time, so a step_start only says a step was planned. How many steps are reached: up to and including a step marked
-// 'failed'; else, while a step is 'running', up to the furthest step a line with a stepIndex went to (or every started
-// step when no line has one); else every step that got a step_start. A line with a stepIndex goes to that step; a line
-// with none goes to the block it arrives in, capped at the last reached step, so nothing lands past a failure and nothing
-// is dropped. A job-level decision holds a step's decision slot until the step's own decision arrives; then it moves
-// into the lines at its own time. A job-level decision that comes after the step's own becomes an info line.
+// 'failed'; else, while the job runs, up to the step running now: the first step without a step_end (the server marks
+// every step 'running' while the job runs, so the outcome cannot say which); else every step that got a step_start.
+// A line with a stepIndex goes to that step; a line with none goes to the block it arrives in, capped at the last
+// reached step, so nothing unnumbered lands past a failure.
+// A line numbered for a step that is not listed, or past the last reached one, is left out of the blocks: that
+// step never ran.
+// A job-level decision holds a step's decision slot until the step's own decision arrives; then it moves into the lines
+// at its own time. A job-level decision that comes after the step's own becomes an info line.
 export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] {
   if (steps.length === 0 || !events.some((e) => e.kind === "step_start")) return [];
   const out: LogStep[] = steps.map((s) => ({ ...s, decision: "", command: null, values: [], lines: [] }));
@@ -42,8 +45,7 @@ export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] 
   let reached = started;
   if (failedAt >= 0) reached = failedAt + 1;
   else if (steps.some((s) => s.outcome === "running")) {
-    const furthest = Math.max(-1, ...events.filter((e) => e.kind !== "step_start" && e.kind !== "step_end").map(posOf));
-    if (furthest >= 0) reached = furthest + 1;
+    reached = Math.min(events.filter((e) => e.kind === "step_end").length + 1, steps.length);
   }
   if (reached === 0) return [];
   const last = reached - 1;
@@ -57,6 +59,9 @@ export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] 
     }
     if (e.kind === "step_end") continue;
     const byIndex = posOf(e);
+    // A numbered line whose step is not listed (the server omits unstarted steps) or is past the last reached step stays
+    // out of the blocks: that step never ran. It must not fall into the block it arrives in.
+    if (e.stepIndex && (byIndex < 0 || byIndex > last)) continue;
     const at = Math.min(byIndex >= 0 ? byIndex : Math.max(block, 0), last);
     const step = out[at];
     if (e.kind === "decision") {
