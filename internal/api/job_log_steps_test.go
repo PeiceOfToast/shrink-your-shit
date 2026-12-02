@@ -245,3 +245,39 @@ func TestTheJobsListNamesTheStepTheRunIsWorkingIn(t *testing.T) {
 		t.Errorf("step while Save works = %+v; want Save, the newest working line's step", ref)
 	}
 }
+
+// A running job's steps are the ones that have begun. Every step_start is written when the plan is made,
+// so Audio and Save read "running" while only Video encoded; the page must not show them at all yet.
+func TestARunningJobShowsOnlyTheStepItIsIn(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	emit := emitStepEvents(t, f, j)
+	base := time.Unix(1000, 0)
+	for i, s := range []struct{ id, name, port string }{{"video", "Video", "work"}, {"audio", "Audio", "nothing"}, {"save", "Save", "work"}} {
+		emit(events.Event{Kind: events.KindStepStart, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Message: fmt.Sprintf("%d. %s", i+1, s.name), TS: base})
+		emit(events.Event{Kind: events.KindDecision, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Port: s.port, Message: s.name + "'s part", TS: base})
+	}
+	emit(events.Event{Kind: events.KindCommand, Level: events.LevelInfo, StepID: "video", StepName: "Video",
+		StepIndex: 1, Message: "ffmpeg -i one.mkv", TS: base.Add(1 * time.Second)})
+	if err := f.e.bus.WaitJob(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	var detail jobDetailJSON
+	decodeInto(t, f.get(fmt.Sprintf("/api/v2/jobs/%d", j.ID)), &detail)
+	if len(detail.Steps) != 1 {
+		t.Fatalf("steps = %+v; want only the step that has begun", detail.Steps)
+	}
+	if got := detail.Steps[0]; got.Name != "Video" || got.Outcome != "running" {
+		t.Errorf("step = %+v; want Video running", got)
+	}
+	if ref := latestStepOf(ctx, f.e.bus, f.e.flows, *j); ref == nil || ref.Name != "Video" || ref.Index != 1 {
+		t.Errorf("list step = %+v; want Video", ref)
+	}
+}
