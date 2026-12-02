@@ -130,9 +130,9 @@ test("the editor's fixes from the audit: the fps wording, the fallback select, p
   assert.match(src, /<Icon name="settings" \/> <span className="wf-fs-title">Flow settings<\/span>/);
 });
 
-test("a new workflow started from a starter takes the starter's name (the editor; the guided page is its own PR)", () => {
+test("a new workflow started from a starter takes the starter's name (any starter, in the editor)", () => {
   const src = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
-  assert.match(src, /if \(detail && detail\.guided && !row\) name = detail\.name;/);
+  assert.match(src, /if \(detail && !row\) name = detail\.name;/);
 });
 
 test("after Publish the page says what happens next and does not jump to the list", () => {
