@@ -1,0 +1,52 @@
+{
+  "body": {
+    "attempt": 1,
+    "failure": null,
+    "finishedAt": "2026-11-27T04:00:00.000Z",
+    "history": [],
+    "job": {
+      "file": "one.mkv",
+      "finishedAt": "2026-11-27T04:00:00.000Z",
+      "id": "1",
+      "library": "Clips",
+      "progress": null,
+      "queuedAt": "2026-11-27T04:00:00.000Z",
+      "result": {
+        "failedStep": null,
+        "outcome": "skipped",
+        "reason": "The file has more than one name, so it is left alone.",
+        "sizeAfter": null,
+        "sizeBefore": 0,
+        "warnings": 0
+      },
+      "startedAt": "2026-11-27T04:00:00.000Z",
+      "state": "skipped",
+      "step": null,
+      "tookMs": 0,
+      "worker": "local",
+      "workflow": "Shrink"
+    },
+    "logs": [],
+    "media": [],
+    "original": {
+      "action": "not_yet",
+      "until": null
+    },
+    "outputPath": null,
+    "path": "/videos/one.mkv",
+    "sizeAfterBytes": null,
+    "sizeBeforeBytes": 0,
+    "skipReason": "file.shared",
+    "startedAt": "2026-11-27T04:00:00.000Z",
+    "steps": [],
+    "timeLeftMs": null,
+    "tookMs": 0,
+    "worker": "local",
+    "workflow": "Shrink",
+    "writtenAt": null
+  },
+  "method": "GET",
+  "path": "/api/v2/jobs/1",
+  "status": 200,
+  "type": "JobDetail"
+}
