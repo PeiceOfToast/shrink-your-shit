@@ -467,7 +467,7 @@ export type Setup = { needsAccount: boolean; starting: boolean };
 export type SetupDone = { scanStarted: boolean };
 export type Health = { ok: boolean; starting: boolean; version?: string };
 
-// The first run's own reads: a starting workflow (page 05), the answers the guided page begins from,
+// The first run's own reads: a starting workflow (page 05), the answers a workflow begins from,
 // and the languages the app offers. ScanAllDone is POST /libraries/scan's answer; LibraryRemoved is
 // DELETE /libraries/{id}'s, named for what it says so the two do not borrow each other's name.
 export type Starter = { id: string; kind: string; name: string; line: string; icon: string; guided: boolean };

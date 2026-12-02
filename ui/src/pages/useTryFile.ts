@@ -1,4 +1,4 @@
-// The "Try on one file" run, shared by the guided page and the editor: one try at a time, a Stop that aborts it, and
+// The "Try on one file" run, used by the editor: one try at a time, a Stop that aborts it, and
 // a stopped try shows only "Stopped. Nothing was kept." (no error line).
 import { useEffect, useRef, useState } from "react";
 import type { TryLine } from "../api/index.ts";
