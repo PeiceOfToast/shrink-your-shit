@@ -66,7 +66,7 @@ test("the app moves the address bar for an old guided address, and the router sh
   assert.doesNotMatch(router, /workflowGuided/);
 });
 
-// "Try on one file" focuses its file field when it opens, so the button leads straight there (the guided head did this).
+// "Try on one file" focuses its file field when it opens, so the button leads straight there.
 test("Try on one file focuses and scrolls to its file field when it opens", () => {
   assert.match(editor, /<input ref=\{tryInput\} className="inp" aria-label="File to try"/);
   assert.match(editor, /useEffect\(\(\) => \{\s*if \(tryOpen\) \{\s*tryInput\.current\?\.scrollIntoView\(\{ block: "nearest" \}\);\s*tryInput\.current\?\.focus\(\);\s*\}\s*\}, \[tryOpen\]\);/);
