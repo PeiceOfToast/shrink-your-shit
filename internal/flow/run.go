@@ -586,6 +586,10 @@ func (e *engine) plan(ctx context.Context, rev Revision, info media.Info) (Decis
 		sd := StepDecision{ID: ref.ID, Type: ref.Type, Name: name, Version: ref.Version, Index: i + 1, Decision: decision}
 		d.Steps = append(d.Steps, sd)
 		e.decisionEvent(sd)
+		// The step's own note lines (the subtitle sentence on the Audio step) belong to its plan, so they are written now.
+		for _, line := range decision.Lines {
+			e.stepNote(ref, name, i+1, line)
+		}
 		// The end is written once the run's outcome is known (finishSteps): a step is not Done while the file is
 		// still being encoded, and the step a failed run stopped at is the one that says so.
 		e.planned = append(e.planned, pendingStep{ref: ref, name: name, index: i + 1, decision: decision, dur: dur})
@@ -920,6 +924,16 @@ func (e *engine) decisionEvent(sd StepDecision) {
 	for _, note := range sd.Decision.Notes {
 		e.warn(note)
 	}
+}
+
+// stepNote writes a plain line under a step: part of what the step did that its one-line decision
+// cannot say. It carries the step, so the log places it in that step's section.
+func (e *engine) stepNote(ref StepRef, name string, index int, message string) {
+	e.emit(events.Event{
+		Kind: events.KindNote, Level: events.LevelInfo, Message: message,
+		StepID: ref.ID, StepType: ref.Type, StepName: name, StepIndex: index,
+	})
+	e.rawLine(message)
 }
 
 // warn writes a warning line for the job log.
