@@ -160,7 +160,7 @@ func TestQSVRuntimeAdviceByDistro(t *testing.T) {
 			useOSRelease(t, tc.osrel)
 			useCPUInfo(t, "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz")
 			useDpkgStatus(t)
-			if got := qsvRuntimeAdvice(); got != tc.want {
+			if got := qsvRuntimeAdvice(""); got != tc.want {
 				t.Errorf("advice = %q\nwant   %q", got, tc.want)
 			}
 		})
@@ -174,13 +174,16 @@ func TestDebian13QSVLineForOldChipsOrAPresentRuntime(t *testing.T) {
 	useOSRelease(t, osDebian13)
 	const noQS = "QSV not available: this chip has no Quick Sync on Debian 13. This card still converts through VA-API."
 	const install = "QSV not available: on Debian 13, Tiger Lake (11th gen) and newer need apt install libvpl2 libmfx-gen1.2; older chips have no Quick Sync there. This card still converts through VA-API."
+	const raw = "run ffmpeg: ffmpeg exited with code 187: Error parsing global options: Generic error in an external library"
+	const present = "the Quick Sync runtime is installed but its test failed: " + raw + ". This card still converts through VA-API."
 	cases := []struct {
 		name, cpu string
 		runtime   []string
 		want      string
 	}{
 		{"Tiger Lake with no runtime gets the install line", "11th Gen Intel(R) Core(TM) i5-1135G7", nil, install},
-		{"Tiger Lake with the runtime installed gets the chip line", "11th Gen Intel(R) Core(TM) i5-1135G7", []string{"libvpl2", "libmfx-gen1.2"}, noQS},
+		{"Tiger Lake with the runtime installed says its test failed", "11th Gen Intel(R) Core(TM) i5-1135G7", []string{"libvpl2", "libmfx-gen1.2"}, present},
+		{"Gen12 with the runtime installed never says no Quick Sync", "12th Gen Intel(R) Core(TM) i5-1235U", []string{"libvpl2", "libmfx-gen1.2"}, present},
 		{"a gen9 chip with no runtime gets the chip line", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", nil, noQS},
 		{"a gen9 chip with the runtime installed gets the chip line", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz", []string{"libvpl2", "libmfx-gen1.2"}, noQS},
 		{"an unknown chip with no runtime gets the install line", "Intel(R) Xeon(R) CPU E3-1270 v6", nil, install},
@@ -190,7 +193,7 @@ func TestDebian13QSVLineForOldChipsOrAPresentRuntime(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			useCPUInfo(t, tc.cpu)
 			useDpkgStatus(t, tc.runtime...)
-			if got := qsvRuntimeAdvice(); got != tc.want {
+			if got := qsvRuntimeAdvice(raw); got != tc.want {
 				t.Errorf("advice = %q\nwant   %q", got, tc.want)
 			}
 		})
@@ -227,13 +230,13 @@ func TestQSVRuntimeMissingNamesThePackagesWhenVAAPIProves(t *testing.T) {
 	useOSRelease(t, osDebian13)
 	useCPUInfo(t, "11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz")
 	useDpkgStatus(t)
-	qsv := Verdict{Candidate: Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Reason: qsvNoRuntime}
+	qsv := Verdict{Candidate: Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Reason: qsvNoRuntime, raw: "run ffmpeg: ffmpeg exited with code 187: Error parsing global options"}
 	vaapi := Verdict{Candidate: Candidate{Encoder: "hevc_vaapi", Family: encode.FamilyVAAPI, Codec: "hevc"}, Available: true}
 
 	withVAAPI := Inventory{Verdicts: []Verdict{qsv, vaapi}}
 	settleQSVRuntime(&withVAAPI)
-	if got := withVAAPI.Verdicts[0].Reason; got != qsvRuntimeAdvice() {
-		t.Errorf("with VA-API proved: QSV reason = %q; want %q", got, qsvRuntimeAdvice())
+	if got := withVAAPI.Verdicts[0].Reason; got != qsvRuntimeAdvice(qsv.raw) {
+		t.Errorf("with VA-API proved: QSV reason = %q; want %q", got, qsvRuntimeAdvice(qsv.raw))
 	}
 
 	alone := Inventory{Verdicts: []Verdict{qsv}}
@@ -253,5 +256,12 @@ func TestQSVRenderTextReadsAsTheRuntime(t *testing.T) {
 	vaapi := Candidate{Encoder: "h264_vaapi", Family: encode.FamilyVAAPI, Codec: "h264", Device: "/dev/dri/renderD128"}
 	if got := plainReasonOn(vaapi, errString("run ffmpeg: ffmpeg exited with code 1: No renders available"), false); got == qsvNoRuntime {
 		t.Errorf("a VA-API card got the QSV runtime sentence: %q", got)
+	}
+}
+
+// The raw line is the first line of ffmpeg's message, trimmed, so a multi-line message quotes one line.
+func TestFirstLineOfTheTestMessage(t *testing.T) {
+	if got := firstLine("  run ffmpeg: ffmpeg exited with code 187: Error parsing global options  \nmore detail"); got != "run ffmpeg: ffmpeg exited with code 187: Error parsing global options" {
+		t.Errorf("firstLine = %q", got)
 	}
 }

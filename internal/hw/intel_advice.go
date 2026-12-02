@@ -130,16 +130,23 @@ func debInstalled(pkg string) bool {
 }
 
 // qsvRuntimeAdvice is the QSV line once a VA-API card has proved on the machine: what the distro needs for the oneVPL
-// runtime, and that the card still converts through VA-API. It is true on any chip. On Debian 13 the install line is
-// only for a chip that can use Quick Sync with the runtime absent; an older chip, or one with the runtime installed,
-// is told only that it has no Quick Sync there.
-func qsvRuntimeAdvice() string {
+// runtime, and that the card still converts through VA-API. raw is the first line of the failed QSV test. On Debian 13
+// a chip older than Tiger Lake is told it has no Quick Sync; a Tiger Lake or newer chip with both runtime packages
+// installed is told the runtime is there and its test failed, quoting the test's line; otherwise the install line
+// stands.
+func qsvRuntimeAdvice(raw string) string {
 	const tail = " This card still converts through VA-API."
 	id, major := distro()
 	switch {
 	case id == "debian" && major >= 13:
-		if debian13NoQuickSync() {
+		if gen, ok := intelGeneration(cpuModelName()); ok && gen < 11 {
 			return "QSV not available: this chip has no Quick Sync on Debian 13." + tail
+		}
+		if debInstalled("libvpl2") && debInstalled("libmfx-gen1.2") {
+			if raw == "" {
+				return "the Quick Sync runtime is installed but its test failed." + tail
+			}
+			return "the Quick Sync runtime is installed but its test failed: " + raw + "." + tail
 		}
 		return "QSV not available: on Debian 13, Tiger Lake (11th gen) and newer need apt install libvpl2 libmfx-gen1.2; older chips have no Quick Sync there." + tail
 	case id == "ubuntu":
@@ -148,15 +155,6 @@ func qsvRuntimeAdvice() string {
 		return "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 12 main)." + tail
 	}
 	return "QSV not available: Debian 12, Debian 13 and Ubuntu 24.04 name libvpl2 and libmfx-gen1.2 (Debian 13: Tiger Lake and newer)." + tail
-}
-
-// debian13NoQuickSync says the install line would not help this machine: its chip is older than Tiger Lake, or both
-// runtime packages are already installed.
-func debian13NoQuickSync() bool {
-	if gen, ok := intelGeneration(cpuModelName()); ok && gen < 11 {
-		return true
-	}
-	return debInstalled("libvpl2") && debInstalled("libmfx-gen1.2")
 }
 
 // settleQSVRuntime rewrites a QSV card's runtime sentence once the pass is done: when a VA-API card proved on this
@@ -174,7 +172,12 @@ func settleQSVRuntime(inv *Inventory) {
 	for i := range inv.Verdicts {
 		v := &inv.Verdicts[i]
 		if v.Family == encode.FamilyQSV && !v.Available && !v.NoDevice && v.Reason == qsvNoRuntime {
-			v.Reason = qsvRuntimeAdvice()
+			v.Reason = qsvRuntimeAdvice(v.raw)
 		}
 	}
+}
+
+// firstLine is the first line of a test's message, trimmed: the line a person can search for.
+func firstLine(msg string) string {
+	return strings.TrimSpace(strings.SplitN(msg, "\n", 2)[0])
 }
