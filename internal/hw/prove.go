@@ -34,6 +34,8 @@ type Candidate struct {
 	Family  encode.Family
 	Codec   string
 	Device  string
+	// Vendor is the PCI vendor id of the card behind a VA-API node, like "0x8086" (Intel); empty for the others.
+	Vendor string
 }
 
 // Verdict is the answer for one candidate. Reason is plain words, set only when the encoder is not available.
@@ -170,6 +172,18 @@ func plainReason(c Candidate, err error) string {
 // plainReasonOn is plainReason for a card whose family already proved another encoder (familyWorks). The drivers say
 // "Conversion failed!" both when the card has no AV1 encoder and for failures of their own, so that reading waits for
 // proof that the card works at all.
+// intelDriverNote is the answer for an Intel VA-API card whose driver is not installed (or has no encode entrypoint).
+const intelDriverNote = "Intel media driver not installed: apt install intel-media-va-driver-non-free " +
+	"(Debian 13: enable non-free in your apt sources first), then run the encoder test again."
+
+// intelDriverMissing says whether ffmpeg's VA-API text is the driver-refused family: the driver did not start, or it has
+// no encode entrypoint for the codec.
+func intelDriverMissing(low string) bool {
+	return strings.Contains(low, "no usable encoding entrypoint") ||
+		strings.Contains(low, "vainitialize failed") || strings.Contains(low, "no va display") ||
+		strings.Contains(low, "failed to initialise vaapi") || strings.Contains(low, "failed to initialize vaapi")
+}
+
 func plainReasonOn(c Candidate, err error, familyWorks bool) string {
 	msg := err.Error()
 	low := strings.ToLower(msg)
@@ -179,6 +193,8 @@ func plainReasonOn(c Candidate, err error, familyWorks bool) string {
 		return "no QSV runtime for this chip on this system"
 	case strings.Contains(low, "conversion failed") && c.Codec == "av1" && familyWorks:
 		return "this card has no AV1 encoder"
+	case c.Family == encode.FamilyVAAPI && c.Vendor == vendorIntel && intelDriverMissing(low):
+		return intelDriverNote
 	case strings.Contains(low, "no usable encoding entrypoint"):
 		return fmt.Sprintf("this card's VA-API driver has no %s encoder", codecName(c.Codec))
 	case strings.Contains(low, "_tramp_resolve"), strings.Contains(low, ".init.c:") && strings.Contains(low, "assertion"):
