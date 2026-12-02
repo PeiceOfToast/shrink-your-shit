@@ -384,6 +384,50 @@ func TestTheJobLogSaysAFailureOnce(t *testing.T) {
 	}
 }
 
+// The step a running job is in comes from its current attempt. An earlier attempt that failed in Save
+// leaves a working line under Save; attempt 2's plan alone must not read as Save running.
+func TestTheRunningStepReadsTheCurrentAttemptOnly(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	emit := func(e events.Event) {
+		t.Helper()
+		if err := f.e.bus.Emit(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindStepStart, Level: events.LevelInfo,
+		StepID: "video", StepName: "Video", StepIndex: 1})
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindError, Level: events.LevelError,
+		StepID: "save", StepName: "Save", StepIndex: 3, Message: "run ffmpeg: signal: killed"})
+
+	if err := f.q.Retry(ctx, f.failed); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.failed || j.Attempt != 2 {
+		t.Fatalf("claim after retry = %+v, %v; want attempt 2", j, err)
+	}
+	base := time.Unix(2000, 0)
+	for i, s := range []struct{ id, name, port string }{{"video", "Video", "work"}, {"audio", "Audio", "nothing"}, {"save", "Save", "work"}} {
+		emit(events.Event{JobID: j.ID, Attempt: 2, Kind: events.KindStepStart, Level: events.LevelInfo,
+			StepID: s.id, StepName: s.name, StepIndex: i + 1, Message: fmt.Sprintf("%d. %s", i+1, s.name), TS: base})
+		emit(events.Event{JobID: j.ID, Attempt: 2, Kind: events.KindDecision, Level: events.LevelInfo,
+			StepID: s.id, StepName: s.name, StepIndex: i + 1, Port: s.port, Message: s.name + "'s part", TS: base})
+	}
+	if err := f.e.bus.WaitJob(ctx, f.failed); err != nil {
+		t.Fatal(err)
+	}
+
+	if ref := latestStepOf(ctx, f.e.bus, f.e.flows, *j); ref == nil || ref.Name != "Video" || ref.Index != 1 {
+		t.Errorf("list step = %+v; want Video, the current attempt's first working step", ref)
+	}
+	var detail jobDetailJSON
+	decodeInto(t, f.get(fmt.Sprintf("/api/v2/jobs/%d", f.failed)), &detail)
+	if len(detail.Steps) != 1 || detail.Steps[0].Name != "Video" || detail.Steps[0].Outcome != "running" {
+		t.Errorf("steps = %+v; want only Video running", detail.Steps)
+	}
+}
+
 func contains(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {

@@ -197,9 +197,10 @@ func latestStepOf(ctx context.Context, bus *events.Bus, flows workflowReader, j 
 	}
 	// Every step_start is written when the steps are planned, so the newest one is the last planned
 	// step, not the step the run is in (a Job row said "Save" while Video encoded). The step is the
-	// one the run's newest working line belongs to.
+	// one the run's newest working line belongs to — of the current attempt: an earlier attempt's
+	// error line under Save must not name Save while the new attempt checks the original.
 	var ref *stepRefJSON
-	evs, _, err := bus.Query(ctx, events.Filter{JobID: j.ID}, events.Page{Limit: 50, Newest: true})
+	evs, _, err := bus.Query(ctx, events.Filter{JobID: j.ID, Attempt: j.Attempt}, events.Page{Limit: 50, Newest: true})
 	if err == nil {
 		for _, e := range evs {
 			if e.StepIndex == 0 || !workKinds[e.Kind] {
