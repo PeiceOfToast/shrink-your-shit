@@ -5,17 +5,21 @@ package hw
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 )
 
-// osReleaseFile is where the distro is read from, for the Intel advice. A variable so a test can point it at a fixture.
-var osReleaseFile = "/etc/os-release"
-
-// driDirs are the folders libva loads its drivers from. Intel's media driver is iHD_drv_video.so in one of them.
-var driDirs = []string{"/usr/lib/x86_64-linux-gnu/dri", "/usr/lib/aarch64-linux-gnu/dri", "/usr/lib/dri", "/usr/lib64/dri"}
+// Where the advice reads the machine from. Variables so a test can point them at fixtures.
+var (
+	osReleaseFile  = "/etc/os-release"
+	cpuinfoFile    = "/proc/cpuinfo"
+	dpkgStatusFile = "/var/lib/dpkg/status"
+	// driDirs are the folders libva loads its drivers from. Intel's media driver is iHD_drv_video.so in one of them.
+	driDirs = []string{"/usr/lib/x86_64-linux-gnu/dri", "/usr/lib/aarch64-linux-gnu/dri", "/usr/lib/dri", "/usr/lib64/dri"}
+)
 
 // qsvNoRuntime is a QSV card's sentence when no VA-API card proved either: nothing on the machine converts.
 const qsvNoRuntime = "no QSV runtime for this chip on this system"
@@ -44,20 +48,19 @@ func distro() (string, int) {
 	return id, major
 }
 
-// intelDriverAdvice names the package this distro's Intel media driver comes in. Debian 13 has it in its main section;
-// Debian 12 and Ubuntu have the iHD driver only in non-free and multiverse.
+// intelDriverAdvice names the package this distro's Intel media driver comes in. Debian 12 and 13 have the free driver
+// in main, which is enough for the VA-API encoders; Ubuntu 24.04 has the iHD driver in multiverse, which its default
+// sources enable.
 func intelDriverAdvice() string {
 	const tail = ", then run the encoder test again."
 	id, major := distro()
 	switch {
-	case id == "debian" && major >= 13:
+	case id == "debian" && major >= 12:
 		return "Intel media driver not installed: apt install intel-media-va-driver vainfo" + tail
-	case id == "debian" && major == 12:
-		return "Intel media driver not installed: apt install intel-media-va-driver-non-free (enable non-free in your apt sources first)" + tail
 	case id == "ubuntu":
-		return "Intel media driver not installed: apt install intel-media-va-driver-non-free (enable multiverse first)" + tail
+		return "Intel media driver not installed: apt install intel-media-va-driver-non-free" + tail
 	}
-	return "Intel media driver not installed: on Debian 13 apt install intel-media-va-driver vainfo; on Debian 12 or Ubuntu apt install intel-media-va-driver-non-free (enable non-free or multiverse first)" + tail
+	return "Intel media driver not installed: apt install intel-media-va-driver vainfo on Debian 12 and 13; intel-media-va-driver-non-free on Ubuntu 24.04" + tail
 }
 
 // intelDriverInstalled says whether the Intel iHD driver file is in one of the driver folders.
@@ -70,22 +73,90 @@ func intelDriverInstalled() bool {
 	return false
 }
 
-// qsvRuntimeAdvice is the QSV line once a VA-API card has proved on the machine: the packages each distro needs for the
-// oneVPL runtime. It is true on any chip, so it needs no chip check. Debian 13 says which chips the runtime is for,
-// since older chips have no Quick Sync there (the installer's own note). The Ubuntu package names are not checked
-// against that release yet; the live run will show them.
+// cpuModelName is the first model name in cpuinfoFile, or "" when it cannot be read.
+func cpuModelName() string {
+	b, err := os.ReadFile(cpuinfoFile)
+	if err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "model name" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+// intelNumber matches the number in an i3/i5/i7/i9 name, as the installer's intel_generation does.
+var intelNumber = regexp.MustCompile(`i[3579]-([0-9]+)`)
+
+// intelGeneration is the chip's generation from its model name: the first two digits of a number that starts with 1
+// (i5-1135G7 is 11), otherwise the first digit (i7-8550U is 8). A name with no such number is unknown.
+func intelGeneration(name string) (int, bool) {
+	m := intelNumber.FindStringSubmatch(name)
+	if m == nil {
+		return 0, false
+	}
+	num := m[1]
+	digits := num[:1]
+	if len(num) >= 2 && num[0] == '1' {
+		digits = num[:2]
+	}
+	gen, err := strconv.Atoi(digits)
+	return gen, err == nil
+}
+
+// debInstalled says whether dpkg lists pkg as installed in dpkgStatusFile.
+func debInstalled(pkg string) bool {
+	b, err := os.ReadFile(dpkgStatusFile)
+	if err != nil {
+		return false
+	}
+	for _, block := range strings.Split(string(b), "\n\n") {
+		hasName, installed := false, false
+		for _, line := range strings.Split(block, "\n") {
+			switch strings.TrimSpace(line) {
+			case "Package: " + pkg:
+				hasName = true
+			case "Status: install ok installed":
+				installed = true
+			}
+		}
+		if hasName && installed {
+			return true
+		}
+	}
+	return false
+}
+
+// qsvRuntimeAdvice is the QSV line once a VA-API card has proved on the machine: what the distro needs for the oneVPL
+// runtime, and that the card still converts through VA-API. It is true on any chip. On Debian 13 the install line is
+// only for a chip that can use Quick Sync with the runtime absent; an older chip, or one with the runtime installed,
+// is told only that it has no Quick Sync there.
 func qsvRuntimeAdvice() string {
 	const tail = " This card still converts through VA-API."
 	id, major := distro()
 	switch {
 	case id == "debian" && major >= 13:
+		if debian13NoQuickSync() {
+			return "QSV not available: this chip has no Quick Sync on Debian 13." + tail
+		}
 		return "QSV not available: on Debian 13, Tiger Lake (11th gen) and newer need apt install libvpl2 libmfx-gen1.2; older chips have no Quick Sync there." + tail
 	case id == "ubuntu":
 		return "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 13, Ubuntu 24.04)." + tail
 	case id == "debian" && major == 12:
-		return "QSV not available: Quick Sync on Debian 12 needs the non-free Intel runtime (enable non-free in your apt sources first)." + tail
+		return "QSV not available: apt install libvpl2 libmfx-gen1.2 (Debian 12 main)." + tail
 	}
-	return "QSV not available: Debian 13 and Ubuntu 24.04 need apt install libvpl2 libmfx-gen1.2 (Debian 13: Tiger Lake and newer); Debian 12 needs the non-free Intel runtime." + tail
+	return "QSV not available: Debian 12, Debian 13 and Ubuntu 24.04 name libvpl2 and libmfx-gen1.2 (Debian 13: Tiger Lake and newer)." + tail
+}
+
+// debian13NoQuickSync says the install line would not help this machine: its chip is older than Tiger Lake, or both
+// runtime packages are already installed.
+func debian13NoQuickSync() bool {
+	if gen, ok := intelGeneration(cpuModelName()); ok && gen < 11 {
+		return true
+	}
+	return debInstalled("libvpl2") && debInstalled("libmfx-gen1.2")
 }
 
 // settleQSVRuntime rewrites a QSV card's runtime sentence once the pass is done: when a VA-API card proved on this

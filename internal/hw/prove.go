@@ -173,12 +173,15 @@ func plainReason(c Candidate, err error) string {
 // "Conversion failed!" both when the card has no AV1 encoder and for failures of their own, so that reading waits for
 // proof that the card works at all.
 // intelDriverMissing says whether ffmpeg's VA-API text is the driver-missing family: the driver did not start, or it has
-// no encode entrypoint for the codec, and the iHD driver is not installed. With the driver installed, the same text is
-// the chip's own limit or a driver fault, and the install advice would be wrong.
+// no encode entrypoint for the codec, and the iHD driver is not installed. With the driver removed, ffmpeg's device
+// setup fails as "Error parsing global options: Input/output error" (the live check on Debian 13), so that text counts
+// too. With the driver installed, the same text is the chip's own limit or a driver fault, and the install advice would
+// be wrong.
 func intelDriverMissing(low string) bool {
 	failed := strings.Contains(low, "no usable encoding entrypoint") ||
 		strings.Contains(low, "vainitialize failed") || strings.Contains(low, "no va display") ||
-		strings.Contains(low, "failed to initialise vaapi") || strings.Contains(low, "failed to initialize vaapi")
+		strings.Contains(low, "failed to initialise vaapi") || strings.Contains(low, "failed to initialize vaapi") ||
+		strings.Contains(low, "error parsing global options")
 	return failed && !intelDriverInstalled()
 }
 

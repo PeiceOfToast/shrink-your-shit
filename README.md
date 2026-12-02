@@ -11,6 +11,6 @@ wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/reb
 ```
 
 Run the same command again after you add a graphics card: the install picks it up. On Debian 13 the Intel graphics driver is in
-the main section, so the install needs no apt changes; on Debian 12 it needs non-free enabled first. The install never edits apt sources itself.
+the main section, so the install needs no apt changes; Debian 12 has it in main too. The install never edits apt sources itself.
 
 Licensed under the terms in [LICENSE](LICENSE).
