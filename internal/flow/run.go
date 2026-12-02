@@ -1189,10 +1189,16 @@ type pendingStep struct {
 // finishSteps writes each planned step's end from the run's outcome. A success (or a run that may pass, or skip) ends every
 // step done. A fatal run ends the step it failed at (FailedStep) failed with the error sentence, ends the steps before it done,
 // and leaves the steps after it unended: they did not run. A run that was cancelled or requeued ends no step done, since it
-// did not finish.
+// did not finish: its steps before the save are done and the save step stays unended.
 func (e *engine) finishSteps(res Result) {
 	switch res.Outcome {
 	case OutcomeCancelled, OutcomeRequeue:
+		// The work before the save ran, so those steps are done; the save step did not run, so it stays unended.
+		for _, p := range e.planned {
+			if p.ref.Type != "file.save" {
+				e.endStepDone(p)
+			}
+		}
 		return
 	case OutcomeFatal:
 		failed := -1
