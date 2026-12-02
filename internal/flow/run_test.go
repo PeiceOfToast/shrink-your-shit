@@ -242,12 +242,15 @@ func TestRunGoodRunEventFrame(t *testing.T) {
 		t.Errorf("sizes = %d -> %d, want the encoded file", res.SizeBefore, res.SizeAfter)
 	}
 
+	// The run's work lines carry the step they happened in: the encoder note and the command are the
+	// encode's, the size, the move and the probe of the placed file are the save's.
 	expected := []string{
 		"run_start", "probe",
 		"step_start:video", "decision:video",
 		"step_start:audio", "decision:audio",
 		"step_start:save", "decision:save",
-		"note", "command", "size", "move", "probe", "step_end:video", "step_end:audio", "step_end:save", "run_end",
+		"note:video", "command:video", "size:save", "move:save", "probe:save",
+		"step_end:video", "step_end:audio", "step_end:save", "run_end",
 	}
 	if got := frameKinds(bus.all()); strings.Join(got, ",") != strings.Join(expected, ",") {
 		t.Errorf("event frame =\n%v\nwant\n%v", got, expected)
@@ -626,8 +629,9 @@ func TestRunEncodeFailureIsFatalWithKeyLines(t *testing.T) {
 	}
 	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
 	var raw bytes.Buffer
+	bus := &recorder{}
 	res := flow.Run(context.Background(), runInput(t, root, src),
-		newEnv(m, sf, &recorder{}, starterFlow(t), &raw))
+		newEnv(m, sf, bus, starterFlow(t), &raw))
 	if res.Outcome != flow.OutcomeFatal || res.Reason != "encode.failed" || res.FailedStep != "video" {
 		t.Fatalf("result = %+v, want fatal encode.failed in the video step", res)
 	}
@@ -639,6 +643,41 @@ func TestRunEncodeFailureIsFatalWithKeyLines(t *testing.T) {
 	}
 	if !strings.Contains(raw.String(), "out of memory") {
 		t.Errorf("raw file = %q, want ffmpeg's tail", raw.String())
+	}
+	// The failure's key line is in the log under the step that failed; without it the Video block
+	// ends without a reason. The sentence is said once, by the run's own end line (#1005), which is
+	// stamped with the failed step so the page shows it with that step.
+	var keyLines, failureSentences []events.Event
+	for _, e := range bus.all() {
+		if e.Kind != events.KindError || e.StepID != "video" {
+			continue
+		}
+		if e.Message == res.Message {
+			failureSentences = append(failureSentences, e)
+		} else {
+			keyLines = append(keyLines, e)
+		}
+	}
+	if len(failureSentences) != 0 {
+		t.Errorf("error lines repeating the sentence = %+v; want the run end to say it once", failureSentences)
+	}
+	if len(keyLines) != 1 || keyLines[0].Message != "x265 [error]: out of memory" ||
+		keyLines[0].StepIndex != 1 || keyLines[0].StepName != "Video" {
+		t.Errorf("video key lines = %+v; want ffmpeg's key line on step 1", keyLines)
+	}
+	var ends []events.Event
+	for _, e := range bus.all() {
+		if e.Kind == events.KindRunEnd {
+			ends = append(ends, e)
+		}
+	}
+	if len(ends) != 1 {
+		t.Fatalf("run end events = %+v; want one", ends)
+	}
+	end := ends[0]
+	if end.Message != res.Message || end.Level != events.LevelError ||
+		end.StepIndex != 1 || end.StepID != "video" || end.StepName != "Video" {
+		t.Errorf("run end = %+v; want the failure sentence once, under the failed step at error level", end)
 	}
 	if _, err := os.Stat(sf.staged[0].Folder); !os.IsNotExist(err) {
 		t.Errorf("staging folder still there after a failure")
@@ -660,7 +699,7 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 			if p == nil {
 				t.Error("the encode ran without a progress callback")
 			} else {
-				p(media.Progress{OutTime: 90 * time.Second, TotalSize: 128000000, Speed: 4.2})
+				p(media.Progress{OutTime: 30 * time.Second, TotalSize: 128000000, Speed: 4.2})
 			}
 			afterProgress = raw.String()
 			return media.Result{}, nil
@@ -676,18 +715,50 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 		t.Errorf("raw file while the step ran = %q, want its step line", atStepStart)
 	}
 	// And the progress line was written inside the run, not after it.
-	if !strings.Contains(afterProgress, "Encoded 1m30s, 128.0 MB, 4.2x") {
+	if !strings.Contains(afterProgress, "Encoded 50% (0:00:30), 128.0 MB, 4.2x") {
 		t.Errorf("raw file after one progress block = %q, want the progress line", afterProgress)
 	}
 	// The Job log page reads the stored events: the same line is one.
 	found := false
 	for _, e := range bus.all() {
-		if e.Kind == events.KindNote && e.Message == "Encoded 1m30s, 128.0 MB, 4.2x" {
+		if e.Kind == events.KindNote && e.Message == "Encoded 50% (0:00:30), 128.0 MB, 4.2x" {
 			found = true
 		}
 	}
 	if !found {
 		t.Errorf("no progress note in the job's log: %v", frameKinds(bus.all()))
+	}
+}
+
+// TestRunStampsEachLineWithItsStep: the job log puts a line under the step it happened in — the
+// encode's command under Video, the size and placing under Save — while the run's own start and end
+// lines stay the job's. All three steps are decided during planning, so without the stamp every one
+// of these lines lands under the last step.
+func TestRunStampsEachLineWithItsStep(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("result = %+v, want smaller", res)
+	}
+	firstOf := func(k events.Kind) (events.Event, bool) {
+		for _, e := range bus.all() {
+			if e.Kind == k {
+				return e, true
+			}
+		}
+		return events.Event{}, false
+	}
+	if e, ok := firstOf(events.KindCommand); !ok || e.StepID != "video" || e.StepName != "Video" || e.StepIndex != 1 {
+		t.Errorf("command line = %+v; want it stamped Video (1)", e)
+	}
+	if e, ok := firstOf(events.KindSize); !ok || e.StepID != "save" || e.StepName != "Save" || e.StepIndex != 3 {
+		t.Errorf("size line = %+v; want it stamped Save (3)", e)
+	}
+	if e, ok := firstOf(events.KindRunEnd); !ok || e.StepIndex != 0 {
+		t.Errorf("run end = %+v; want the job's own line, not a step's", e)
 	}
 }
 

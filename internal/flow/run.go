@@ -149,6 +149,33 @@ type engine struct {
 	replace bool
 	// trashed are the earlier subtitles of ours a replace moved to the trash, to put back if the swap refuses.
 	trashed []trashedSub
+	// decisions is the plan's answer for this file: the step refs enterStep looks up.
+	decisions Decisions
+	// cur is the step the run is in now: emit stamps the events written while it is set, so a job's
+	// log puts each line under the step it belongs to.
+	cur stepMark
+}
+
+// stepMark is one step's identity, as the step events carry it.
+type stepMark struct {
+	ID, Type, Name string
+	Index          int
+}
+
+// enterStep makes the named step the one the run is in. An id the plan never decided clears the
+// mark: the line belongs to the job, not a step.
+func (e *engine) enterStep(id string) {
+	e.cur = e.stepMarkFor(id)
+}
+
+// stepMarkFor is the plan's step with this id, zero when the plan has none.
+func (e *engine) stepMarkFor(id string) stepMark {
+	for _, sd := range e.decisions.Steps {
+		if sd.ID == id {
+			return stepMark{ID: sd.ID, Type: sd.Type, Name: sd.Name, Index: sd.Index}
+		}
+	}
+	return stepMark{}
 }
 
 func (e *engine) run(ctx context.Context) (res Result) {
@@ -198,6 +225,7 @@ func (e *engine) run(ctx context.Context) (res Result) {
 		}
 		return skip("flow.nothing", strings.Join(labels, "; "))
 	}
+	e.decisions = decisions
 
 	// 3a. Decode the original before anything is written (L-SAFE-4): a damaged file is kept with its
 	// reason, never converted, and its damage is never blamed on the encoder. Light damage converts.
@@ -207,7 +235,8 @@ func (e *engine) run(ctx context.Context) (res Result) {
 
 	// 3b. Measure the loudness of every track whose loudness will be evened out (L-AUD-15). The
 	// measurement only feeds Build's filter, so it happens after the steps have agreed there is
-	// work and before the command is written.
+	// work and before the command is written. Its lines belong to the step that encodes the file.
+	e.enterStep(e.encodeOwner(decisions))
 	if res = e.measureLoudness(ctx, &plan, info); res.Outcome != "" {
 		return res
 	}
@@ -215,6 +244,8 @@ func (e *engine) run(ctx context.Context) (res Result) {
 	// 4. Where the new file goes: its staging folder, and the name the place will use. The name is
 	// resolved now, when subtitles become .srt files, because their names are built from it; Place
 	// still never overwrites anything, so a file that appears meanwhile moves the new file instead.
+	// Staging and placing are the Save step's work; the encode in step 5 is its own step's.
+	e.enterStep("save")
 	if res = ctxStop(ctx); res.Outcome != "" {
 		return res
 	}
@@ -282,7 +313,9 @@ func (e *engine) run(ctx context.Context) (res Result) {
 	}
 
 	// 5. Convert. Inside one attempt the file goes down the ladder — the full pipeline, then the
-	// hybrid, then the processor — and never back up (L-HW-5).
+	// hybrid, then the processor — and never back up (L-HW-5). The command, the encoder chosen, the
+	// progress and every fallback belong to the step that encodes the file.
+	e.enterStep(e.encodeOwner(decisions))
 	converted := e.convert(ctx, plan, info, decisions, staged)
 	// The encode is complete when convert returns no outcome: the file was written by its last rung.
 	e.encoded = converted.Outcome == ""
@@ -297,7 +330,9 @@ func (e *engine) run(ctx context.Context) (res Result) {
 		return converted
 	}
 
-	// 6. Check the result against the source (§7.1 checks 1-3 in stage 1).
+	// 6. Check the result against the source (§7.1 checks 1-3 in stage 1). Checking, measuring and
+	// placing the new file are the Save step's work.
+	e.enterStep("save")
 	want, err := e.verifyWant(plan, info)
 	if err != nil {
 		return fatal("encode.plan_failed", err.Error(), "save", NextFixWorkflow)
@@ -803,8 +838,9 @@ const progressLogEvery = 10 * time.Second
 
 // progress is the encode run's progress callback: the block goes to the worker as before, and at a
 // sane rate its line also lands in the job's log — a note event the Job log page reads while the
-// job runs, and the raw file.
-func (e *engine) progress() func(media.Progress) {
+// job runs, and the raw file. total is the source's length, so the line can say how far along the
+// encode is.
+func (e *engine) progress(total time.Duration) func(media.Progress) {
 	var next time.Time
 	return func(p media.Progress) {
 		if e.env.Progress != nil {
@@ -815,22 +851,45 @@ func (e *engine) progress() func(media.Progress) {
 			return
 		}
 		next = now.Add(progressLogEvery)
-		line := progressLine(p)
+		line := progressLine(p, total)
 		e.emit(events.Event{Kind: events.KindNote, Level: events.LevelInfo, Message: line})
 		e.rawLine(line)
 	}
 }
 
-// progressLine is one progress line: how much of the file is encoded, its size so far and the speed.
-func progressLine(p media.Progress) string {
-	line := "Encoded " + p.OutTime.Truncate(time.Second).String()
+// progressLine is one progress line: how far along the encode is, the size so far, the frame rate
+// and the speed. The percent needs the source's length; without one the line gives the time alone.
+func progressLine(p media.Progress, total time.Duration) string {
+	line := "Encoded " + clockOf(p.OutTime)
+	if total > 0 {
+		pct := int(float64(p.OutTime)/float64(total)*100 + 0.5)
+		if pct < 0 {
+			pct = 0
+		}
+		if pct > 100 {
+			pct = 100
+		}
+		line = fmt.Sprintf("Encoded %d%% (%s)", pct, clockOf(p.OutTime))
+	}
 	if p.TotalSize > 0 {
 		line += ", " + humanBytes(p.TotalSize)
+	}
+	if p.FPS > 0 {
+		line += fmt.Sprintf(", %.1f fps", p.FPS)
 	}
 	if p.Speed > 0 {
 		line += ", " + trimFloat(p.Speed) + "x"
 	}
 	return line
+}
+
+// clockOf is a duration as h:mm:ss, the way a progress line reads.
+func clockOf(d time.Duration) string {
+	s := int64(d / time.Second)
+	if s < 0 {
+		s = 0
+	}
+	return fmt.Sprintf("%d:%02d:%02d", s/3600, (s%3600)/60, s%60)
 }
 
 // The events. Each one names the job and the file's library and worker, so a log line read on its
@@ -844,6 +903,11 @@ func (e *engine) emit(ev events.Event) {
 	ev.Attempt = e.in.Attempt
 	ev.LibraryID = e.in.LibraryID
 	ev.WorkerID = e.in.WorkerID
+	// A line written while the run is in a step belongs to that step. The step's own events and the
+	// decisions already carry theirs, so only a line without one is stamped.
+	if ev.StepIndex == 0 && e.cur.Index > 0 {
+		ev.StepID, ev.StepType, ev.StepName, ev.StepIndex = e.cur.ID, e.cur.Type, e.cur.Name, e.cur.Index
+	}
 	ev.TS = e.env.now()
 	e.env.Bus.Emit(ev)
 }
@@ -861,7 +925,29 @@ func (e *engine) runStart() {
 	})
 }
 
+// failureKeyLines is how many of ffmpeg's tail lines the failed step's block carries.
+const failureKeyLines = 20
+
 func (e *engine) runEnd(res Result) {
+	// The run's own end line is the job's, not the current step's: the step's lines were stamped as
+	// they happened.
+	e.cur = stepMark{}
+	// A failure's ffmpeg tail is written under the step that failed, so the log says why there.
+	// The failure sentence stays the run end's one visible line (#1005): it is not written again.
+	mark := e.stepMarkFor(res.FailedStep)
+	if mark.Index > 0 {
+		failed := func(message string) events.Event {
+			return events.Event{Kind: events.KindError, Level: events.LevelError,
+				StepID: mark.ID, StepType: mark.Type, StepName: mark.Name, StepIndex: mark.Index,
+				Message: message}
+		}
+		for i, line := range res.KeyLines {
+			if i == failureKeyLines {
+				break
+			}
+			e.emit(failed(line))
+		}
+	}
 	level := events.LevelInfo
 	switch res.Outcome {
 	case OutcomeFatal:
@@ -869,7 +955,7 @@ func (e *engine) runEnd(res Result) {
 	case OutcomeMayPass, OutcomeCancelled, OutcomeRequeue:
 		level = events.LevelWarn
 	}
-	e.emit(events.Event{
+	end := events.Event{
 		Kind: events.KindRunEnd, Level: level,
 		Message: res.Message, Reason: res.Reason, NextAction: res.NextAction,
 		SizeBefore: res.SizeBefore, SizeAfter: res.SizeAfter,
@@ -879,7 +965,13 @@ func (e *engine) runEnd(res Result) {
 			"outputPath": res.OutputPath,
 			"failedStep": res.FailedStep,
 		},
-	})
+	}
+	// A failed run's end line is shown under the step that failed, beside its key lines, not under
+	// the last step that happened to start.
+	if mark.Index > 0 {
+		end.StepID, end.StepType, end.StepName, end.StepIndex = mark.ID, mark.Type, mark.Name, mark.Index
+	}
+	e.emit(end)
 }
 
 func (e *engine) probeEvent(side string, info media.Info) {

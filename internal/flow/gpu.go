@@ -209,7 +209,7 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		argv[len(argv)-1] = staged.Path
 		e.command(argv)
 
-		run, err = e.env.Media.Run(ctx, argv, e.progress())
+		run, err = e.env.Media.Run(ctx, argv, e.progress(info.Format.Duration))
 		e.writeRaw(run)
 		if res := ctxStop(ctx); res.Outcome != "" {
 			return res

@@ -17,15 +17,18 @@ const maxJobLog = 20000
 
 // logEventJSON is one line of the job log as types.ts shapes LogEvent.
 type logEventJSON struct {
-	Seq        int64   `json:"seq"`
-	TS         string  `json:"ts"`
-	Level      string  `json:"level"`
-	Kind       string  `json:"kind"`
-	Source     string  `json:"source"`
-	Message    string  `json:"message"`
-	JobID      *string `json:"jobId"`
-	LibraryID  *string `json:"libraryId"`
-	WorkerID   *string `json:"workerId"`
+	Seq       int64   `json:"seq"`
+	TS        string  `json:"ts"`
+	Level     string  `json:"level"`
+	Kind      string  `json:"kind"`
+	Source    string  `json:"source"`
+	Message   string  `json:"message"`
+	JobID     *string `json:"jobId"`
+	LibraryID *string `json:"libraryId"`
+	WorkerID  *string `json:"workerId"`
+	// StepIndex is the step the line belongs to (1-based, the same numbering as JobStep.index), so
+	// the page groups a run's lines by the step that wrote them. Absent on job-level lines.
+	StepIndex  int     `json:"stepIndex,omitempty"`
 	NextAction *string `json:"nextAction,omitempty"`
 }
 
@@ -152,7 +155,7 @@ func logLine(e events.Event) logEventJSON {
 	return logEventJSON{
 		Seq: e.Seq, TS: timeJSON2(e.TS), Level: string(e.Level), Kind: logKind(e.Kind), Source: e.Source,
 		Message: e.Message, JobID: idOrNil(e.JobID), LibraryID: strOrNil(e.LibraryID), WorkerID: strOrNil(e.WorkerID),
-		NextAction: strOrNil(e.NextAction),
+		StepIndex: e.StepIndex, NextAction: strOrNil(e.NextAction),
 	}
 }
 
