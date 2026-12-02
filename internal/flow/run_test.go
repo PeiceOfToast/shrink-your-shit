@@ -843,8 +843,8 @@ func TestRunVideoEncodeFailureEndsVideoFailedAndNotSave(t *testing.T) {
 	}
 }
 
-// A share that drops after the encode requeues the job: the save step is not ended failed (nor done), since the run stopped
-// before its work, and no step is ended failed.
+// A share that drops after the encode requeues the job: the video and audio steps are done, the save step stays unended, and no
+// step is ended failed.
 func TestRunShareDroppingAfterTheEncodeLeavesSaveUnended(t *testing.T) {
 	root, src, info := libraryFile(t, "clip.mkv", "h264")
 	m := &fake.Media{Probes: map[string]media.Info{src: info, filepath.Join(root, "clip-shrunk.mkv"): info}}
@@ -867,12 +867,18 @@ func TestRunShareDroppingAfterTheEncodeLeavesSaveUnended(t *testing.T) {
 	if calls != 2 {
 		t.Fatalf("the share was checked %d times; the drop must come after the encode, so twice", calls)
 	}
+	ended := map[string]events.Level{}
 	for _, ev := range bus.all() {
-		if ev.Kind == events.KindStepEnd && ev.StepID == "save" {
-			t.Errorf("the save step was ended (%s, level %s); a run that requeued before its work ends it no way", ev.Message, ev.Level)
+		if ev.Kind == events.KindStepEnd {
+			ended[ev.StepID] = ev.Level
 		}
-		if ev.Kind == events.KindStepEnd && ev.Level == events.LevelError {
-			t.Errorf("a step ended failed (%s) on a requeued run", ev.StepID)
+	}
+	if _, ok := ended["save"]; ok {
+		t.Errorf("the save step was ended; a requeue leaves it unended")
+	}
+	for _, id := range []string{"video", "audio"} {
+		if lv, ok := ended[id]; !ok || lv != events.LevelInfo {
+			t.Errorf("step %s ends %v (ended %v), want done before the requeue", id, lv, ok)
 		}
 	}
 }
