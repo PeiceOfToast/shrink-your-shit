@@ -130,7 +130,8 @@ func (s *Server) jobLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// jobHistory is GET /jobs/{id}/history: the job's lifecycle lines, oldest first. Debug lines are left out.
+// jobHistory is GET /jobs/{id}/history: the job's lifecycle lines, oldest first. Debug lines and lines
+// with no text are left out — a run end emptied to keep the reason said once would be a blank row.
 func (s *Server) jobHistory(w http.ResponseWriter, r *http.Request) {
 	d := s.jobs.Load()
 	if d == nil {
@@ -152,7 +153,7 @@ func (s *Server) jobHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []historyJSON{}
 	for _, e := range evs {
-		if !historyKinds[e.Kind] || e.Level == events.LevelDebug {
+		if !historyKinds[e.Kind] || e.Level == events.LevelDebug || e.Message == "" {
 			continue
 		}
 		out = append(out, historyJSON{Time: timeJSON2(e.TS), Level: string(e.Level), Text: e.Message})
