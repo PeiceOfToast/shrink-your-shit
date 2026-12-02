@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -280,4 +281,71 @@ func TestARunningJobShowsOnlyTheStepItIsIn(t *testing.T) {
 	if ref := latestStepOf(ctx, f.e.bus, f.e.flows, *j); ref == nil || ref.Name != "Video" || ref.Index != 1 {
 		t.Errorf("list step = %+v; want Video", ref)
 	}
+}
+
+// The job log can be read for one attempt: a retried job's attempt 2 log must not carry attempt 1's
+// lines and step ends. Without the parameter the whole log stays as it is.
+func TestTheJobLogCanBeReadForOneAttempt(t *testing.T) {
+	f := newJobsFixture(t)
+	bus := f.e.bus
+	emit := func(e events.Event) {
+		t.Helper()
+		if err := bus.Emit(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindRunStart, Level: events.LevelInfo, Message: "first attempt"})
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindStepEnd, Level: events.LevelError, StepIndex: 1, StepName: "Video", Message: "first step end"})
+
+	ctx := context.Background()
+	if err := f.q.Retry(ctx, f.failed); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.failed || j.Attempt != 2 {
+		t.Fatalf("claim after retry = %+v, %v; want attempt 2", j, err)
+	}
+	emit(events.Event{JobID: f.failed, Attempt: 2, Kind: events.KindRunStart, Level: events.LevelInfo, Message: "second attempt"})
+	if err := bus.WaitJob(ctx, f.failed); err != nil {
+		t.Fatal(err)
+	}
+
+	one := func(path string) []string {
+		var lines []logEventJSON
+		rec := f.get(path)
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		decodeInto(t, rec, &lines)
+		var out []string
+		for _, l := range lines {
+			out = append(out, l.Message)
+		}
+		return out
+	}
+	only := one(fmt.Sprintf("/api/v2/jobs/%d/events?attempt=2", f.failed))
+	for _, msg := range only {
+		if strings.HasPrefix(msg, "first ") {
+			t.Errorf("attempt 2's log carries %q from attempt 1", msg)
+		}
+	}
+	if !contains(only, "second attempt") {
+		t.Errorf("attempt 2's log = %q; want its run start", only)
+	}
+	all := one(fmt.Sprintf("/api/v2/jobs/%d/events", f.failed))
+	if !contains(all, "first attempt") || !contains(all, "second attempt") {
+		t.Errorf("the whole log = %q; want both attempts without the parameter", all)
+	}
+	if rec := f.get(fmt.Sprintf("/api/v2/jobs/%d/events?attempt=0", f.failed)); rec.Code != 400 {
+		t.Errorf("attempt=0 = %d; want 400", rec.Code)
+	}
+}
+
+func contains(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }

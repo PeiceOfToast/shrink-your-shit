@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
@@ -48,12 +49,13 @@ var historyKinds = map[events.Kind]bool{
 	events.KindRestored: true,
 }
 
-// jobEvents reads every event of a job, oldest first, one page at a time.
-func (s *Server) jobEvents(ctx context.Context, d *jobDeps, id int64) ([]events.Event, error) {
+// jobEvents reads a job's events, oldest first, one page at a time. attempt 0 is every attempt; a
+// positive attempt keeps only that run's events, so a retried job's log does not show the earlier one.
+func (s *Server) jobEvents(ctx context.Context, d *jobDeps, id int64, attempt int) ([]events.Event, error) {
 	var all []events.Event
 	page := events.Page{Limit: 500}
 	for {
-		evs, next, err := d.bus.Query(ctx, events.Filter{JobID: id}, page)
+		evs, next, err := d.bus.Query(ctx, events.Filter{JobID: id, Attempt: attempt}, page)
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +81,8 @@ func (s *Server) jobExists(w http.ResponseWriter, r *http.Request, d *jobDeps, i
 	return true
 }
 
-// jobLog is GET /jobs/{id}/events: the job's log, oldest first.
+// jobLog is GET /jobs/{id}/events: the job's log, oldest first. ?attempt=N keeps that attempt's run
+// events only; without it the log is every attempt's, as it always was.
 func (s *Server) jobLog(w http.ResponseWriter, r *http.Request) {
 	d := s.jobs.Load()
 	if d == nil {
@@ -94,7 +97,16 @@ func (s *Server) jobLog(w http.ResponseWriter, r *http.Request) {
 	if !s.jobExists(w, r, d, id) {
 		return
 	}
-	evs, err := s.jobEvents(r.Context(), d, id)
+	attempt := 0
+	if v := r.URL.Query().Get("attempt"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "The attempt must be a positive number.", "attempt", 0)
+			return
+		}
+		attempt = n
+	}
+	evs, err := s.jobEvents(r.Context(), d, id, attempt)
 	if err != nil {
 		internalError(w)
 		return
@@ -121,7 +133,7 @@ func (s *Server) jobHistory(w http.ResponseWriter, r *http.Request) {
 	if !s.jobExists(w, r, d, id) {
 		return
 	}
-	evs, err := s.jobEvents(r.Context(), d, id)
+	evs, err := s.jobEvents(r.Context(), d, id, 0)
 	if err != nil {
 		internalError(w)
 		return
