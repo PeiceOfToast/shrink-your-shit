@@ -45,6 +45,8 @@ type Verdict struct {
 	Reason    string
 	// NoDevice is set when the family's device is missing, so nothing was tested: the machine has no such card.
 	NoDevice bool
+	// raw is the first line of the test's own message, for the advice that quotes it. It is not shown on its own.
+	raw string
 }
 
 // Inventory is one pass's answer: every candidate, in the order they were tested.
@@ -110,7 +112,9 @@ func ProveOn(ctx context.Context, m media.Media, dir string, c Candidate, family
 		if errors.Is(tctx.Err(), context.DeadlineExceeded) {
 			return no(c, fmt.Sprintf("the test encode did not finish in %d s", int(TestTimeout.Seconds())))
 		}
-		return no(c, plainReasonOn(c, err, familyWorks))
+		v := no(c, plainReasonOn(c, err, familyWorks))
+		v.raw = firstLine(err.Error())
+		return v
 	}
 	info, err := m.Probe(ctx, out)
 	if err != nil {
