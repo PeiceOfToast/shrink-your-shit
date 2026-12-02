@@ -1,5 +1,5 @@
 // Shared by the Job log (page 03) and the System log (page 12): the level words, copying and saving text.
-import type { Job, JobDetail, JobStep, LogCounts, LogEvent, LogLine, LogPage, LogParams, LogStep, StepOutcome } from "../api/types.ts";
+import type { Job, JobDetail, JobState, JobStep, LogCounts, LogEvent, LogLine, LogPage, LogParams, LogStep, StepOutcome } from "../api/types.ts";
 import { originalText } from "../format/job.ts";
 import { clock } from "../format/time.ts";
 
@@ -27,21 +27,28 @@ export function saveText(name: string, text: string): void {
 }
 
 // The Job log's steps, built from the job's events (GET /jobs/{id}/events). The server writes every step_start at plan
-// time, so a step_start only says a step was planned. The steps reached come from the server's step outcomes: up to and
-// including a step marked 'failed', else every step that got a step_start, less the trailing steps still 'waiting' (a
-// running job). A line with a stepIndex that matches a step goes to that step. A line with none goes to the block it
-// arrives in, capped at the last reached step, so nothing lands past a failure and nothing is dropped. A job-level
-// decision never overwrites a step's own decision: it becomes an info line. step_start and step_end only mark the
-// blocks, and empty messages are skipped. No reached step gives none (the log says "Not started yet").
+// time, so a step_start only says a step was planned. How many steps are reached: up to and including a step marked
+// 'failed'; else, while a step is 'running', up to the furthest step a line with a stepIndex went to (or every started
+// step when no line has one); else every step that got a step_start. A line with a stepIndex goes to that step; a line
+// with none goes to the block it arrives in, capped at the last reached step, so nothing lands past a failure and nothing
+// is dropped. A job-level decision holds a step's decision slot until the step's own decision arrives; then it moves
+// into the lines at its own time. A job-level decision that comes after the step's own becomes an info line.
 export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] {
   if (steps.length === 0 || !events.some((e) => e.kind === "step_start")) return [];
   const out: LogStep[] = steps.map((s) => ({ ...s, decision: "", command: null, values: [], lines: [] }));
   const failedAt = steps.findIndex((s) => s.outcome === "failed");
-  let reached = failedAt >= 0 ? failedAt + 1 : Math.min(events.filter((e) => e.kind === "step_start").length, steps.length);
-  if (failedAt < 0) while (reached > 0 && steps[reached - 1].outcome === "waiting") reached -= 1;
+  const posOf = (e: LogEvent) => (e.stepIndex ? out.findIndex((s) => s.index === e.stepIndex) : -1);
+  const started = Math.min(events.filter((e) => e.kind === "step_start").length, steps.length);
+  let reached = started;
+  if (failedAt >= 0) reached = failedAt + 1;
+  else if (steps.some((s) => s.outcome === "running")) {
+    const furthest = Math.max(-1, ...events.filter((e) => e.kind !== "step_start" && e.kind !== "step_end").map(posOf));
+    if (furthest >= 0) reached = furthest + 1;
+  }
   if (reached === 0) return [];
   const last = reached - 1;
-  const posOf = (e: LogEvent) => (e.stepIndex ? out.findIndex((s) => s.index === e.stepIndex) : -1);
+  // A job-level decision that took a step's decision slot, until the step's own decision replaces it.
+  const held: ({ ts: string; text: string } | undefined)[] = out.map(() => undefined);
   let block = -1; // becomes 0 at the first step_start
   for (const e of events) {
     if (e.kind === "step_start") {
@@ -54,8 +61,19 @@ export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] 
     const step = out[at];
     if (e.kind === "decision") {
       if (!e.message) continue;
-      if (byIndex >= 0 || !step.decision) step.decision = e.message;
-      else step.lines.push({ time: e.ts, level: "info", text: e.message });
+      if (byIndex >= 0) {
+        const h = held[at];
+        if (h) {
+          const info: LogLine = { time: h.ts, level: "info", text: h.text };
+          const before = step.lines.findIndex((l) => l.time > h.ts);
+          step.lines.splice(before < 0 ? step.lines.length : before, 0, info);
+          held[at] = undefined;
+        }
+        step.decision = e.message;
+      } else if (!step.decision) {
+        step.decision = e.message;
+        held[at] = { ts: e.ts, text: e.message };
+      } else step.lines.push({ time: e.ts, level: "info", text: e.message });
       continue;
     }
     if (e.kind === "command") {
@@ -193,6 +211,9 @@ const NO_TIME = "--:--:--.---";
 const LEVEL3: Record<LogLine["level"], string> = { info: "INFO", detail: "INFO", warn: "WARN", error: "ERROR" };
 const STEP_WORD: Record<StepOutcome, string> = { done: "Done", nothing: "Nothing to do", failed: "Failed", running: "Running", skipped: "Skipped", waiting: "Waiting" };
 const RESULT_WORD: Record<string, string> = { smaller: "Smaller", bigger_kept: "Bigger, original kept", failed: "Failed", skipped: "Skipped" };
+const STATE_WORD: Record<JobState, string> = { waiting: "Waiting", running: "Running", done: "Done", failed: "Failed", skipped: "Skipped", cancelled: "Cancelled" };
+// A line whose text is exactly a result code reads as its word (the code is never printed as a line).
+const shownText = (text: string) => (Object.prototype.hasOwnProperty.call(RESULT_WORD, text) ? RESULT_WORD[text] : text);
 const label = (name: string, value: string) => `${`${name}:`.padEnd(12)}${value}`;
 
 // "4 min 12 s"; 0 is "0 s"; null is "—".
@@ -202,11 +223,13 @@ export function tookText(ms: number | null): string {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
-// Sizes for the .txt: GB with two decimals from a gigabyte, else whole MB.
-const sizeText = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${Math.round(bytes / 1e6)} MB`);
+// Sizes for the .txt: GB with two decimals from a gigabyte, whole MB from a megabyte, else whole KB.
+const sizeText = (bytes: number) =>
+  bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : bytes >= 1e6 ? `${Math.round(bytes / 1e6)} MB` : `${Math.round(bytes / 1e3)} KB`;
 
+// The outcome when the job has one; otherwise its state's word (Running only while it runs).
 function resultText(job: Job): string {
-  const word = job.result.outcome == null ? "Running" : (RESULT_WORD[job.result.outcome] ?? "Running");
+  const word = job.result.outcome == null ? STATE_WORD[job.state] : RESULT_WORD[job.result.outcome];
   const n = job.result.warnings;
   return n > 0 ? `${word} (${n} warning${n === 1 ? "" : "s"})` : word;
 }
@@ -225,7 +248,7 @@ function stepBody(s: LogStep, startFallback: string): string[] {
   return [
     ...(s.decision ? [`${t} INFO ${s.decision}`] : []),
     ...(s.command ? [`${t} INFO $ ${s.command}`] : []),
-    ...s.lines.map((l) => `${utcClock(l.time)} ${LEVEL3[l.level]} ${l.text}`),
+    ...s.lines.map((l) => `${utcClock(l.time)} ${LEVEL3[l.level]} ${shownText(l.text)}`),
   ];
 }
 
@@ -251,10 +274,15 @@ export function logText(d: JobDetail): string {
         .map((s) => [`== Step ${s.index}: ${s.name} · ${tookText(s.durationMs)} · ${STEP_WORD[s.outcome]} ==`, ...stepBody(s, startFallback)].join("\n"))
         .join("\n\n")
     : "The detailed log is no longer kept.";
+  const failedStep = d.failure ? d.steps.find((st) => st.name === d.failure?.step) : undefined;
   const failure = d.failure
-    ? [label("Failed at", d.failure.step), label("Reason", d.failure.reason), label("Next", d.failure.nextAction)].join("\n")
+    ? [
+        label("Failed at", failedStep ? `Step ${failedStep.index} · ${failedStep.name}` : d.failure.step),
+        label("Reason", d.failure.reason),
+        label("Next", d.failure.nextAction),
+      ].join("\n")
     : null;
-  const history = ["== History ==", ...d.history.map((h) => `${utcSecond(h.time)} ${LEVEL3[h.level]} ${h.text}`)].join("\n");
+  const history = ["== History ==", ...d.history.map((h) => `${utcSecond(h.time)} ${LEVEL3[h.level]} ${shownText(h.text)}`)].join("\n");
   const table = [
     "== Steps ==",
     `${"N".padEnd(3)}${"Step".padEnd(20)}${"Took".padEnd(14)}${"Outcome".padEnd(16)}Warnings`,
@@ -267,7 +295,7 @@ export function logText(d: JobDetail): string {
   return [header, steps, ...(failure ? [failure] : []), history, table].join("\n\n") + "\n";
 }
 
-// The .txt's name: the file (its extension kept), the local date the job started, and "log.txt".
+// The .txt's name, in ASCII (a "·" name downloads as "download" in Chromium): <file>-<local date started>-log.txt.
 export function logFileName(d: JobDetail): string {
-  return d.startedAt ? `${d.job.file} · ${localDate(d.startedAt)} · log.txt` : `${d.job.file} · log.txt`;
+  return d.startedAt ? `${d.job.file}-${localDate(d.startedAt)}-log.txt` : `${d.job.file}-log.txt`;
 }

@@ -511,11 +511,12 @@ test("the size line: GB to two decimals, MB below a gigabyte, and the percent sm
   assert.ok(text.includes("Size:       1.42 GB → 310 MB (78% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
 });
 
-test("the .txt's name is the file, the local date the job started, and log.txt", async () => {
+test("the .txt's name is ASCII: <file>-<local date started>-log.txt (a '·' name downloads as 'download')", async () => {
   const d = await detailWith({ startedAt: "2026-12-02T23:30:00.000Z" });
   const local = new Date("2026-12-02T23:30:00.000Z");
   const date = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
-  assert.equal(logFileName(d), `${d.job.file} · ${date} · log.txt`);
+  assert.equal(logFileName(d), `${d.job.file}-${date}-log.txt`);
+  assert.match(logFileName(d), /^[\x20-\x7e]+$/, "the name is printable ASCII");
 });
 
 // The successful encode-only run in the real order: lines on step 1 only, then job-level lines that come after it.
@@ -575,4 +576,99 @@ test("a running job shows its started steps, not the waiting ones", () => {
   const out = logsFromEvents(runningSteps, events);
   assert.deepEqual(out.map((s) => s.name), ["Video", "Audio"]);
   assert.deepEqual(out[1].lines.map((l) => l.text), ["audio going"]);
+});
+
+// The reviewer's probe: a job-level decision lands on Save before Save's own decision arrives. It is not lost: it moves
+// into Save's lines, at its own time, and Save's own decision takes the slot.
+test("a job-level decision placed before the step's own decision moves into the lines at its time; the own decision takes the slot", () => {
+  const events = [
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("note", "encoded"), 1),
+    ev("decision", "complete: pass"),
+    indexed(ev("note", "moved to library"), 3),
+    indexed(ev("decision", "Save the result here"), 3),
+    ev("run_end", "Done"),
+  ];
+  const okSteps: JobStep[] = [
+    { ...steps[0], outcome: "done" },
+    { ...steps[1], outcome: "nothing" },
+    { ...steps[2], outcome: "done" },
+  ];
+  const out = logsFromEvents(okSteps, events);
+  assert.equal(out[2].decision, "Save the result here");
+  assert.deepEqual(out[2].lines.map((l) => [l.level, l.text]), [["info", "complete: pass"], ["info", "moved to library"], ["info", "Done"]]);
+  assert.ok(out[2].lines[0].time < out[2].lines[1].time, "the moved line keeps its own time, first");
+});
+
+// A running job: the server marks every started step 'running'. The reached steps are up to the furthest indexed line.
+const running: JobStep[] = [
+  { ...steps[0], outcome: "running" },
+  { ...steps[1], outcome: "running" },
+  { ...steps[2], outcome: "running" },
+];
+
+test("a running job with indexed lines on step 1 only shows step 1", () => {
+  const events = [ev("step_start", ""), ev("step_start", ""), ev("step_start", ""), indexed(ev("note", "video going"), 1)];
+  const out = logsFromEvents(running, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.deepEqual(out[0].lines.map((l) => l.text), ["video going"]);
+});
+
+test("a running job with indexed lines on steps 1 and 2 shows steps 1 and 2", () => {
+  const events = [
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("note", "video done"), 1),
+    indexed(ev("note", "audio going"), 2),
+  ];
+  assert.deepEqual(logsFromEvents(running, events).map((s) => s.name), ["Video", "Audio"]);
+});
+
+test("a running job with no indexed line keeps today's block rule (every started step)", () => {
+  const events = [ev("step_start", ""), ev("step_start", ""), ev("step_start", ""), ev("note", "plain")];
+  assert.deepEqual(logsFromEvents(running, events).map((s) => s.name), ["Video", "Audio", "Save"]);
+});
+
+// QA defects on the .txt (qa-1012-662f124.md), each pinned.
+test("a step line or History line that is exactly a result code prints its word", async () => {
+  const d = await detailWith({
+    logs: oneBlock({ lines: [{ time: "2026-12-02T21:03:11.004Z", level: "info" as const, text: "failed" }] }),
+    history: [{ time: "2026-12-02T21:05:00.000Z", level: "info" as const, text: "smaller" }],
+  });
+  const text = logText(d);
+  assert.ok(text.includes("21:03:11.004 INFO Failed\n"), "the step line reads its word");
+  assert.ok(text.includes("21:05:00 INFO Smaller\n"), "the History line reads its word");
+  assert.equal(text.includes(" failed\n"), false, "the raw code is not printed");
+});
+
+test("the Result header: the state's word when the outcome is null; Running only while the job runs", async () => {
+  const base = await detailWith({});
+  const failed = logText({ ...base, job: { ...base.job, state: "failed", result: { ...base.job.result, outcome: null } } });
+  assert.ok(failed.includes("Result:     Failed\n"), "a failed job without an outcome reads Failed");
+  const skipped = logText({ ...base, job: { ...base.job, state: "skipped", result: { ...base.job.result, outcome: null } } });
+  assert.ok(skipped.includes("Result:     Skipped\n"), "a skipped job reads Skipped");
+  const running = logText({ ...base, job: { ...base.job, state: "running", result: { ...base.job.result, outcome: null } } });
+  assert.ok(running.includes("Result:     Running\n"), "a running job reads Running");
+});
+
+test("a size under 1 MB prints in KB", async () => {
+  const text = logText(await detailWith({ sizeBeforeBytes: 512000, sizeAfterBytes: 300000 }));
+  assert.ok(text.includes("Size:       512 KB → 300 KB (41% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
+});
+
+test("Failed at: names the step by its number when a step's name matches the failure's step", async () => {
+  const d = await detailWith({
+    steps: [
+      { index: 1, name: "Video", outcome: "done", durationMs: 0 },
+      { index: 2, name: "Audio", outcome: "done", durationMs: 0 },
+      { index: 3, name: "Save", outcome: "failed", durationMs: 0 },
+    ],
+    failure: { step: "Save", reason: "The disk was full", nextAction: "Free some space", actionLabel: "Retry" },
+  });
+  assert.ok(logText(d).includes("Failed at:  Step 3 · Save\n"));
+  const unmatched = logText({ ...d, failure: { step: "Something else", reason: "r", nextAction: "n", actionLabel: "Retry" } });
+  assert.ok(unmatched.includes("Failed at:  Something else\n"), "no matching step: the name alone");
 });
