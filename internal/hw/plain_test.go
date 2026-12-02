@@ -16,6 +16,9 @@ import (
 // The raw texts are what ffmpeg printed on the proof cards (slices/15-rebuild/s3-1b-hw-proofs.md), each with the card's
 // family and codec. Each must read as the plain sentence the user needs.
 func TestPlainReasonForTheProofCards(t *testing.T) {
+	// The Intel cases read the distro and the driver folder: a Debian 13 machine with no iHD driver installed.
+	useOSRelease(t, osDebian13)
+	useDriverFolder(t, false)
 	cases := []struct {
 		name string
 		c    Candidate
@@ -56,11 +59,11 @@ func TestPlainReasonForTheProofCards(t *testing.T) {
 		{"an Intel VA-API card with no encode entrypoint names the driver",
 			Candidate{Encoder: "hevc_vaapi", Family: encode.FamilyVAAPI, Codec: "hevc", Device: "/dev/dri/renderD128", Vendor: "0x8086"},
 			"run ffmpeg: ffmpeg exited with code 218: [hevc_vaapi @ 0x1] No usable encoding entrypoint found for profile VAProfileHEVCMain (17).",
-			intelDriverNote, false},
+			intelDriverAdvice(), false},
 		{"an Intel VA-API driver that will not start names the driver",
 			Candidate{Encoder: "h264_vaapi", Family: encode.FamilyVAAPI, Codec: "h264", Device: "/dev/dri/renderD128", Vendor: "0x8086"},
 			"run ffmpeg: ffmpeg exited with code 1: vaInitialize failed: unknown libva error",
-			intelDriverNote, false},
+			intelDriverAdvice(), false},
 		{"an Intel VA-API card with another failure keeps that failure's reason",
 			Candidate{Encoder: "hevc_vaapi", Family: encode.FamilyVAAPI, Codec: "hevc", Device: "/dev/dri/renderD128", Vendor: "0x8086"},
 			"run ffmpeg: ffmpeg exited with code -1: ffmpeg: libva-drm.so.2.init.c:122: load_library: Assertion `0 && \"Assertion in generated code\"' failed.",

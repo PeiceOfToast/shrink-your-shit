@@ -47,6 +47,7 @@ func detect(ctx context.Context, m media.Media, dir string, cands []Candidate, o
 			onTest(v)
 		}
 	}
+	settleQSVRuntime(&inv)
 	return inv
 }
 
