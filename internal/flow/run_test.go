@@ -882,3 +882,28 @@ func TestRunShareDroppingAfterTheEncodeLeavesSaveUnended(t *testing.T) {
 		}
 	}
 }
+
+// A cancel during the encode ends no step done: the encode did not finish, so the video and audio steps are not done.
+func TestRunCancelDuringEncodeEndsNoStepDone(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	ctx, cancel := context.WithCancel(context.Background())
+	m := media.MediaFuncs{
+		ProbeFunc: func(ctx context.Context, path string) (media.Info, error) { return info, nil },
+		RunFunc: func(ctx context.Context, argv []string, p func(media.Progress)) (media.Result, error) {
+			cancel()
+			<-ctx.Done()
+			return media.Result{ExitCode: -1}, ctx.Err()
+		},
+	}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	res := flow.Run(ctx, runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeCancelled {
+		t.Fatalf("result = %+v, want cancelled", res)
+	}
+	for _, ev := range bus.all() {
+		if ev.Kind == events.KindStepEnd && (ev.StepID == "video" || ev.StepID == "audio" || ev.StepID == "save") {
+			t.Errorf("step %s ended (level %s) on a cancel during the encode; none may end done", ev.StepID, ev.Level)
+		}
+	}
+}

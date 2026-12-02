@@ -143,6 +143,8 @@ type engine struct {
 	started time.Time
 	// planned are the steps the plan decided, in order, whose ends are written when the run's outcome is known (finishSteps).
 	planned []pendingStep
+	// encoded is true once the encode finished (the file was written), so the work before the save is done.
+	encoded bool
 	// replace is true when the flow's save step replaces the original (S2-10b).
 	replace bool
 	// trashed are the earlier subtitles of ours a replace moved to the trash, to put back if the swap refuses.
@@ -282,6 +284,8 @@ func (e *engine) run(ctx context.Context) (res Result) {
 	// 5. Convert. Inside one attempt the file goes down the ladder — the full pipeline, then the
 	// hybrid, then the processor — and never back up (L-HW-5).
 	converted := e.convert(ctx, plan, info, decisions, staged)
+	// The encode is complete when convert returns no outcome: the file was written by its last rung.
+	e.encoded = converted.Outcome == ""
 	// The staging folder sits beside its destination, so for a share library it is on the share. A
 	// share that goes while the file is being encoded breaks every path step after this one (the
 	// probe, the size stat), which would fail the file for the share's fault. Asked again here, it is
@@ -1189,11 +1193,15 @@ type pendingStep struct {
 // finishSteps writes each planned step's end from the run's outcome. A success (or a run that may pass, or skip) ends every
 // step done. A fatal run ends the step it failed at (FailedStep) failed with the error sentence, ends the steps before it done,
 // and leaves the steps after it unended: they did not run. A run that was cancelled or requeued ends no step done, since it
-// did not finish: its steps before the save are done and the save step stays unended.
+// did not finish: when the encode finished, its steps before the save are done; the save step stays unended.
 func (e *engine) finishSteps(res Result) {
 	switch res.Outcome {
 	case OutcomeCancelled, OutcomeRequeue:
-		// The work before the save ran, so those steps are done; the save step did not run, so it stays unended.
+		// A finished encode means the video and audio steps are done; a run stopped during the encode ends none. The save
+		// step did not run either way, so it stays unended.
+		if !e.encoded {
+			return
+		}
 		for _, p := range e.planned {
 			if p.ref.Type != "file.save" {
 				e.endStepDone(p)
