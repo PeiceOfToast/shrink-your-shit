@@ -260,7 +260,12 @@ func encoderStoppedSentence(step string, exit int) string {
 	case "audio":
 		word = "audio"
 	}
-	if exit <= 0 {
+	if exit < 0 {
+		// A negative exit is Go's ExitCode for a process killed by a signal (an OOM kill, SIGKILL):
+		// the encoder did run, and stopped without an exit code of its own.
+		return "The " + word + " encoder stopped unexpectedly (killed)."
+	}
+	if exit == 0 {
 		return "The " + word + " encoder did not run."
 	}
 	return fmt.Sprintf("The %s encoder stopped unexpectedly (ffmpeg exit %d).", word, exit)
