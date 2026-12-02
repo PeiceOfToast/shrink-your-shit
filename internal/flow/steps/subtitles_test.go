@@ -102,6 +102,13 @@ func TestSubtitlesMyLanguages(t *testing.T) {
 	if d.Detail["subtitlesDropped"] != 2 || !d.Work || d.Reason != "audio.subtitles" {
 		t.Errorf("decision = %+v, want two subtitle drops", d)
 	}
+	// The audio itself is copied, so its sentence says so and the subtitles get their own line.
+	if d.Label != "Audio copied as is" {
+		t.Errorf("label = %q, want the audio's own sentence", d.Label)
+	}
+	if want := "Keeping 2 of 4 subtitles; dropping 2 (not in your languages)"; !sameStrings(d.Lines, []string{want}) {
+		t.Errorf("lines = %q, want %q", d.Lines, want)
+	}
 
 	// The subtitle list wins when both lists are set (L-AUD-20's precedence).
 	set.SubtitleLanguages = []string{"eng"}
@@ -149,6 +156,37 @@ func TestSubtitlesTextOnly(t *testing.T) {
 	if d.Detail["subtitlesKept"] != 2 {
 		t.Errorf("kept = %v, want the text and the unknown kind", d.Detail["subtitlesKept"])
 	}
+	if want := "Keeping 2 of 4 subtitles; dropping 2 picture subtitles"; !sameStrings(d.Lines, []string{want}) {
+		t.Errorf("lines = %q, want %q", d.Lines, want)
+	}
+}
+
+// TestSubtitleCountsAreTheSubtitleTracks is the user's file: one audio track and 35 subtitles, 34
+// of them not in the person's languages. The sentence must count the subtitles, never the audio
+// ("Dropping 34 of 1 subtitles" was the bug), and the Audio step's own sentence stays about audio.
+func TestSubtitleCountsAreTheSubtitleTracks(t *testing.T) {
+	tracks := []media.SubtitleTrack{subtitleTrack(2, "subrip", "eng", "English", false, false)}
+	for i := 3; i <= 36; i++ {
+		tracks = append(tracks, subtitleTrack(i, "subrip", "ger", "", false, false))
+	}
+	info := subtitleInfo(tracks...)
+	info.Audio = info.Audio[:1] // the user's file has one audio track, and it was that count in the sentence
+	set := audioDefaults()
+	set.Subtitles = "my_languages"
+	set.SubtitleLanguages = []string{"eng"}
+	d, p := planSubs(t, set, info)
+	if len(dropIndexes(p)) != 34 {
+		t.Fatalf("drops = %d, want the 34 German subtitles", len(dropIndexes(p)))
+	}
+	if d.Label != "Audio copied as is" {
+		t.Errorf("label = %q, want the audio's own sentence", d.Label)
+	}
+	if want := "Keeping 1 of 35 subtitles; dropping 34 (not in your languages)"; !sameStrings(d.Lines, []string{want}) {
+		t.Errorf("lines = %q, want %q", d.Lines, want)
+	}
+	if d.Detail["subtitleTracks"] != 35 || d.Detail["subtitlesKept"] != 1 {
+		t.Errorf("detail = %v, want 35 subtitle tracks and 1 kept", d.Detail)
+	}
 }
 
 // TestSubtitlesSrt is L-AUD-22 with its trap: only the text subtitles in the person's languages
@@ -173,8 +211,8 @@ func TestSubtitlesSrt(t *testing.T) {
 	if d.Detail["subtitlesExtracted"] != 2 || d.Detail["subtitlesKept"] != 2 {
 		t.Errorf("detail = %v, want two extracted and two still inside", d.Detail)
 	}
-	if d.Label != "Saving 2 subtitles as SRT files" {
-		t.Errorf("label = %q", d.Label)
+	if want := "Saving 2 subtitles as SRT files"; !sameStrings(d.Lines, []string{want}) {
+		t.Errorf("lines = %q, want %q", d.Lines, want)
 	}
 }
 
