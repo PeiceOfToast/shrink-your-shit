@@ -113,6 +113,12 @@ func (s *Server) jobLog(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]logEventJSON, 0, len(evs))
 	for _, e := range evs {
+		// The job's failed line is the History's copy of the run's own end (#1005). The processing log
+		// says the failure once, in the run's end stamped with the failed step, so this one stays out
+		// of it; History reads the same events and keeps it.
+		if e.Kind == events.KindFailed {
+			continue
+		}
 		out = append(out, logLine(e))
 	}
 	writeJSON(w, http.StatusOK, out)
