@@ -450,21 +450,32 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 	for _, e := range ends {
 		endBy[e.StepIndex] = e
 	}
+	// A step whose decision was "nothing" did no work: the page says "Nothing to do", not "Done".
+	decisions, _ := s.kindEvents(ctx, d, j.ID, events.KindDecision)
+	decisions = onAttempt(decisions, j.Attempt)
+	nothing := map[int]bool{}
+	for _, e := range decisions {
+		if e.Port == "nothing" {
+			nothing[e.StepIndex] = true
+		}
+	}
 	out := []stepJSON{}
 	for _, st := range starts {
 		step := stepJSON{Index: st.StepIndex, Name: st.StepName}
+		failed := j.FailedStep != "" && j.FailedStep == st.StepID
 		if end, ok := endBy[st.StepIndex]; ok {
 			ms := end.TS.Sub(st.TS).Milliseconds()
 			step.DurationMs = &ms
 			step.Outcome = "done"
+			if nothing[st.StepIndex] {
+				step.Outcome = "nothing"
+			}
 		} else if j.State == jobs.Running {
 			step.Outcome = "running"
-		} else if j.FailedStep != "" && j.FailedStep == st.StepName {
-			step.Outcome = "failed"
 		} else {
 			step.Outcome = "skipped"
 		}
-		if j.FailedStep != "" && j.FailedStep == st.StepName {
+		if failed {
 			step.Outcome = "failed"
 		}
 		out = append(out, step)
