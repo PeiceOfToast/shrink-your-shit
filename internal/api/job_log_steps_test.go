@@ -428,6 +428,28 @@ func TestTheRunningStepReadsTheCurrentAttemptOnly(t *testing.T) {
 	}
 }
 
+// A failure with no run end (a build error, an internal error) keeps the job's failed line in the log:
+// it is the only line that says what happened.
+func TestAFailureWithNoRunEndKeepsItsLine(t *testing.T) {
+	f := newJobsFixture(t)
+	if err := f.e.bus.Emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindFailed,
+		Level: events.LevelError, Source: "jobs", Message: "The job could not build its run."}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.bus.WaitJob(context.Background(), f.failed); err != nil {
+		t.Fatal(err)
+	}
+	var lines []logEventJSON
+	decodeInto(t, f.get(fmt.Sprintf("/api/v2/jobs/%d/events", f.failed)), &lines)
+	var messages []string
+	for _, l := range lines {
+		messages = append(messages, l.Message)
+	}
+	if !contains(messages, "The job could not build its run.") {
+		t.Errorf("log = %q; want the job's failed line, the only one it has", messages)
+	}
+}
+
 func contains(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {
