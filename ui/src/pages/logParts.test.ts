@@ -108,6 +108,13 @@ test("only queued and picked: no steps reached, so none come back", () => {
   assert.deepEqual(logsFromEvents(steps, events), []);
 });
 
+// The server marks the failed step and the steps after it: the outcomes say how far the run got.
+const failedSteps: JobStep[] = [
+  { ...steps[0], outcome: "failed" },
+  { ...steps[1], outcome: "skipped" },
+  { ...steps[2], outcome: "skipped" },
+];
+
 test("a run that failed in step 1 of 3 shows step 1 alone, with its lines after the failure (plan-time step starts)", () => {
   // The server's real order: every step_start is written at plan time; the lines carry their stepIndex.
   const events = [
@@ -121,7 +128,7 @@ test("a run that failed in step 1 of 3 shows step 1 alone, with its lines after 
     indexed(ev("note", "Check the file and try again"), 1),
     ev("run_end", "Run failed"),
   ];
-  const out = logsFromEvents(steps, events);
+  const out = logsFromEvents(failedSteps, events);
   assert.deepEqual(out.map((s) => s.name), ["Video"]);
   assert.deepEqual(out[0].lines.map((l) => l.text), ["queued", "Starting sample.mp4", "Could not read the video", "Check the file and try again", "Run failed"]);
   assert.equal(out[0].decision, "Decision one");
@@ -430,11 +437,13 @@ test("a step index no step has falls back to the sequential block; the line is n
   assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["odd index"], ["second block"]]);
 });
 
-test("job-level lines carry no index and stay in the sequence; a step index can reach a step past the sequence", () => {
+test("job-level lines stay in the sequence; an indexed line reaches its step on plan-time starts", () => {
   const events = [
     ev("queued", "queued"),
     ev("picked", "picked"),
     ev("run_start", "Starting sample.mp4"),
+    ev("step_start", ""),
+    ev("step_start", ""),
     ev("step_start", ""),
     indexed(ev("note", "video one"), 1),
     indexed(ev("note", "saved one"), 3),
@@ -442,9 +451,7 @@ test("job-level lines carry no index and stay in the sequence; a step index can 
     ev("run_end", "Done"),
   ];
   const out = logsFromEvents(steps, events);
-  // The sequence has one block, so job-level lines go to step 1 with the first block, and the indexed Save line reaches step 3.
-  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["queued", "picked", "Starting sample.mp4", "video one", "Done"], [], ["saved one"]]);
-  assert.equal(out.length, 3);
+  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["queued", "picked", "Starting sample.mp4", "video one"], [], ["saved one", "Done"]]);
 });
 
 // The job panel as text (Copy all and the .txt download). A fixture job from the mock, with the parts under test set.
@@ -509,4 +516,63 @@ test("the .txt's name is the file, the local date the job started, and log.txt",
   const local = new Date("2026-12-02T23:30:00.000Z");
   const date = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, "0")}-${String(local.getDate()).padStart(2, "0")}`;
   assert.equal(logFileName(d), `${d.job.file} · ${date} · log.txt`);
+});
+
+// The successful encode-only run in the real order: lines on step 1 only, then job-level lines that come after it.
+test("a successful encode-only run keeps all three steps; job-level lines go under Save; Video's decision stays", () => {
+  const events = [
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("decision", "Encode with Quick Sync"), 1),
+    indexed(ev("command", "ffmpeg -i in out"), 1),
+    indexed(ev("note", "encoded"), 1),
+    ev("decision", "complete: pass"),
+    ev("note", "saved to library"),
+    ev("run_end", "Done"),
+  ];
+  const okSteps: JobStep[] = [
+    { ...steps[0], outcome: "done" },
+    { ...steps[1], outcome: "nothing" },
+    { ...steps[2], outcome: "done" },
+  ];
+  const out = logsFromEvents(okSteps, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video", "Audio", "Save"]);
+  assert.equal(out[0].decision, "Encode with Quick Sync");
+  assert.equal(out[0].command, "ffmpeg -i in out");
+  assert.deepEqual(out[0].lines.map((l) => l.text), ["encoded"]);
+  assert.equal(out[2].decision, "complete: pass");
+  assert.deepEqual(out[2].lines.map((l) => l.text), ["saved to library", "Done"]);
+});
+
+// A job-level decision never overwrites the step's own decision: it becomes an info line.
+test("a job-level decision on a step that already has its own becomes an info line", () => {
+  const events = [
+    ev("step_start", ""),
+    indexed(ev("decision", "Own decision"), 1),
+    ev("decision", "Safety check passed"),
+    ev("step_end", ""),
+  ];
+  const out = logsFromEvents(steps.slice(0, 1), events);
+  assert.equal(out[0].decision, "Own decision");
+  assert.deepEqual(out[0].lines.map((l) => [l.level, l.text]), [["info", "Safety check passed"]]);
+});
+
+// A running job: the steps not started yet are 'waiting' and do not come back.
+test("a running job shows its started steps, not the waiting ones", () => {
+  const events = [
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("note", "video done"), 1),
+    indexed(ev("note", "audio going"), 2),
+  ];
+  const runningSteps: JobStep[] = [
+    { ...steps[0], outcome: "done" },
+    { ...steps[1], outcome: "running" },
+    { ...steps[2], outcome: "waiting" },
+  ];
+  const out = logsFromEvents(runningSteps, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video", "Audio"]);
+  assert.deepEqual(out[1].lines.map((l) => l.text), ["audio going"]);
 });

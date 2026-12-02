@@ -27,20 +27,21 @@ export function saveText(name: string, text: string): void {
 }
 
 // The Job log's steps, built from the job's events (GET /jobs/{id}/events). The server writes every step_start at plan
-// time, so the block a line falls in is not where it belongs. A line with a stepIndex that matches a step goes to that
-// step. When some line matches one, the run's reached steps are the furthest of those (job-level lines do not count),
-// and a line with no index goes to the block it arrives in, but never past the last reached step, so nothing is dropped.
-// When no line matches a step index (old jobs), the nth step_start..step_end block is steps[n-1], and the reached steps
-// are the blocks. Lines before the first step go at the top of step 1. step_start and step_end only mark the blocks, and
-// empty messages are skipped. No step_start gives none (the log says "Not started yet").
+// time, so a step_start only says a step was planned. The steps reached come from the server's step outcomes: up to and
+// including a step marked 'failed', else every step that got a step_start, less the trailing steps still 'waiting' (a
+// running job). A line with a stepIndex that matches a step goes to that step. A line with none goes to the block it
+// arrives in, capped at the last reached step, so nothing lands past a failure and nothing is dropped. A job-level
+// decision never overwrites a step's own decision: it becomes an info line. step_start and step_end only mark the
+// blocks, and empty messages are skipped. No reached step gives none (the log says "Not started yet").
 export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] {
   if (steps.length === 0 || !events.some((e) => e.kind === "step_start")) return [];
   const out: LogStep[] = steps.map((s) => ({ ...s, decision: "", command: null, values: [], lines: [] }));
+  const failedAt = steps.findIndex((s) => s.outcome === "failed");
+  let reached = failedAt >= 0 ? failedAt + 1 : Math.min(events.filter((e) => e.kind === "step_start").length, steps.length);
+  if (failedAt < 0) while (reached > 0 && steps[reached - 1].outcome === "waiting") reached -= 1;
+  if (reached === 0) return [];
+  const last = reached - 1;
   const posOf = (e: LogEvent) => (e.stepIndex ? out.findIndex((s) => s.index === e.stepIndex) : -1);
-  const marks = (e: LogEvent) => e.kind === "step_start" || e.kind === "step_end";
-  // The furthest step a line with a matching index went to; -1 when no line has one.
-  const furthest = Math.max(-1, ...events.filter((e) => !marks(e)).map(posOf));
-  const indexed = furthest >= 0;
   let block = -1; // becomes 0 at the first step_start
   for (const e of events) {
     if (e.kind === "step_start") {
@@ -49,11 +50,12 @@ export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] 
     }
     if (e.kind === "step_end") continue;
     const byIndex = posOf(e);
-    let at = byIndex >= 0 ? byIndex : Math.min(Math.max(block, 0), out.length - 1);
-    if (indexed && byIndex < 0) at = Math.min(at, furthest);
+    const at = Math.min(byIndex >= 0 ? byIndex : Math.max(block, 0), last);
     const step = out[at];
     if (e.kind === "decision") {
-      if (e.message) step.decision = e.message;
+      if (!e.message) continue;
+      if (byIndex >= 0 || !step.decision) step.decision = e.message;
+      else step.lines.push({ time: e.ts, level: "info", text: e.message });
       continue;
     }
     if (e.kind === "command") {
@@ -64,7 +66,7 @@ export function logsFromEvents(steps: JobStep[], events: LogEvent[]): LogStep[] 
     const level: LogLine["level"] = e.level === "warn" || e.level === "error" ? e.level : "info";
     step.lines.push({ time: e.ts, level, text: e.message });
   }
-  return out.slice(0, Math.min(indexed ? furthest + 1 : block + 1, out.length));
+  return out.slice(0, reached);
 }
 
 // The live lines the page adds. The server folds a repeated line into the newest row (its seq moves up, and its repeat says
