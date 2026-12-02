@@ -20,12 +20,12 @@ test("first run: a password, then the Dashboard; the library is added from Libra
   await page.getByRole("button", { name: "Finish", exact: true }).click();
   await page.waitForURL((u) => new URL(u).pathname === "/");
   if (LIBRARY) {
-    // A workflow, made the way a person makes one: New workflow, a starting point, Start, then Save and use it.
+    // A workflow, made the way a person makes one: New workflow, a starting point, Start (the editor opens), then Publish.
     await page.goto(`${BASE_URL}/workflows/new?api=real`);
     await page.getByRole("listbox", { name: "Starting points" }).getByRole("option").first().click();
     await page.getByRole("button", { name: "Start", exact: true }).click();
-    await page.waitForURL((u) => /\/workflows\/new\/guided/.test(new URL(u).pathname));
-    await page.getByRole("button", { name: "Save and use it", exact: true }).click();
+    await page.waitForURL((u) => /\/workflows\/new\/editor/.test(new URL(u).pathname));
+    await page.getByRole("button", { name: "Publish", exact: true }).click();
     await page.waitForURL((u) => /^\/workflows\/[^/]+$/.test(new URL(u).pathname));
 
     // The library: Libraries > Add. Adding it opens the library's panel, where the workflow is picked and saved.

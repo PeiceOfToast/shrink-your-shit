@@ -1,7 +1,7 @@
-// The workflow flow (pages 05-07): the guided answers, the editor's three fixed steps, the check and the guide.
+// The workflow flow (pages 05-07): the answers it is built from, the editor's three fixed steps, the check and the guide.
 // Shapes follow the page specs' "Data and API" sections.
 
-// One answers object, used by the guided page, a starter and the preview.
+// One answers object: a starter's answers and the preview's input.
 export type Answers = Record<string, unknown>;
 
 export type StepId = "video" | "audio" | "save";
@@ -50,7 +50,7 @@ export interface GuideField {
   key: string;
   label: string;
   type: "choice" | "number" | "yesno" | "languages" | "folder";
-  // Rare settings: the guided page puts them under "More".
+  // Rare settings, flagged for a "More" group in the guide's questions.
   more?: boolean;
   choices?: GuideChoice[];
   // false greys the whole field with why until the app can act on it (the audio languages until item 7).
@@ -99,7 +99,7 @@ export interface WorkflowLines {
   original: string;
 }
 
-// GET /workflows/{id}/answers: the answers the guided page opens on, and whether the workflow is
+// GET /workflows/{id}/answers: the answers the workflow was made from, and whether the workflow is
 // exactly what they make (id "new" is the guide's defaults, which always fit).
 export interface GuideAnswers {
   answers: Answers;

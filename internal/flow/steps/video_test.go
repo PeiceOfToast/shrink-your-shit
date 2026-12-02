@@ -86,6 +86,171 @@ func TestVideoAlreadyTarget(t *testing.T) {
 	}
 }
 
+// TestVideoHEVCOverTheSizeTargetConverts: the codec alone is not "nothing to do". A 1080p HEVC file
+// under a 720p cap converts, and the label names the target that decided it (user bug 11-29).
+func TestVideoHEVCOverTheSizeTargetConverts(t *testing.T) {
+	set := videoSettings("hevc", 3)
+	set.Size = ptr("720")
+	var p encode.Plan
+	d, err := VideoStep{}.Plan(set, flow.PlanInput{Info: probeInfo("hevc", 1920, 1080)}, &p)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if !d.Work || d.Reason != "video.convert" {
+		t.Fatalf("decision = %+v; a 1080p HEVC file under a 720p cap converts", d)
+	}
+	if d.Label != "Converting to HEVC: the picture is 1080p; the target is 720p" {
+		t.Errorf("label = %q; it must name the target that decided it", d.Label)
+	}
+	if p.Video.Codec != encode.CodecHEVC || p.Video.Scale.Height != 720 {
+		t.Errorf("video plan = %+v; want HEVC scaled to 720p", p.Video)
+	}
+}
+
+// TestVideoHEVCWithinTheSizeTargetSkips: at or below the cap the codec match is enough, and the
+// label says which target was compared.
+func TestVideoHEVCWithinTheSizeTargetSkips(t *testing.T) {
+	set := videoSettings("hevc", 3)
+	set.Size = ptr("720")
+	var p encode.Plan
+	d, err := VideoStep{}.Plan(set, flow.PlanInput{Info: probeInfo("hevc", 1280, 720)}, &p)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if d.Work || d.Reason != "video.already_target" {
+		t.Fatalf("decision = %+v; a 720p HEVC file under a 720p cap skips", d)
+	}
+	if d.Label != "Already HEVC at or below 720p" {
+		t.Errorf("label = %q; it must name the targets it compared", d.Label)
+	}
+	if p.Video.Codec != "" {
+		t.Errorf("plan video = %+v, want untouched", p.Video)
+	}
+}
+
+// TestVideoHEVCIsComparedOnEveryTarget: colour depth, frame rate and HDR are targets too. A file
+// already in the codec converts when it is over one and skips when it meets them all.
+func TestVideoHEVCIsComparedOnEveryTarget(t *testing.T) {
+	// Colour depth: 8-bit under a 10-bit target converts; 10-bit under it skips.
+	ten := videoSettings("hevc", 3)
+	ten.BitDepth = ptr(10)
+	var p encode.Plan
+	d, err := VideoStep{}.Plan(ten, flow.PlanInput{Info: probeInfo("hevc", 1920, 1080)}, &p)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if !d.Work || p.Video.BitDepth != encode.Depth10 {
+		t.Errorf("8-bit HEVC under a 10-bit target = %+v, depth %v; want a convert to 10-bit", d, p.Video.BitDepth)
+	}
+	if d.Label != "Converting to HEVC: the picture is 8-bit; the target is 10-bit" {
+		t.Errorf("label = %q", d.Label)
+	}
+	deep := probeInfo("hevc", 1920, 1080)
+	deep.Video[0].BitDepth = 10
+	if d, err = (VideoStep{}).Plan(ten, flow.PlanInput{Info: deep}, &p); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if d.Work || d.Reason != "video.already_target" || d.Label != "Already HEVC at or below 10-bit" {
+		t.Errorf("10-bit HEVC under a 10-bit target = %+v; want nothing to do", d)
+	}
+
+	// Frame rate: 60 fps under a 30 fps target converts, and the plan lowers it.
+	slow := videoSettings("hevc", 3)
+	slow.FPS = ptr(30.0)
+	fast := probeInfo("hevc", 1920, 1080)
+	fast.Video[0].FrameRate = media.Rational{Num: 60, Den: 1}
+	if d, err = (VideoStep{}).Plan(slow, flow.PlanInput{Info: fast}, &p); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if !d.Work || p.Video.FPS != 30 {
+		t.Errorf("60 fps under a 30 fps target = %+v, fps %v; want a convert to 30", d, p.Video.FPS)
+	}
+	if d.Label != "Converting to HEVC: 60 fps is over the 30 fps target" {
+		t.Errorf("label = %q", d.Label)
+	}
+
+	// HDR: an HDR10 HEVC file under Convert to SDR converts; under Leave HDR files alone it is left
+	// alone before the codec is considered.
+	hdr := probeInfo("hevc", 1920, 1080)
+	hdr.Video[0].ColorTransfer = "smpte2084"
+	tonemap := videoSettings("hevc", 3)
+	tonemap.HDR = ptr("tonemap")
+	if d, err = (VideoStep{}).Plan(tonemap, flow.PlanInput{Info: hdr}, &p); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if !d.Work || p.Video.HDR != encode.HDRTonemap {
+		t.Errorf("HDR10 HEVC under Convert to SDR = %+v, hdr %v; want a tonemapping convert", d, p.Video.HDR)
+	}
+	if d.Label != "Converting to HEVC: HDR10 is not the SDR target" {
+		t.Errorf("label = %q", d.Label)
+	}
+	leave := videoSettings("hevc", 3)
+	leave.HDR = ptr("skip")
+	if d, err = (VideoStep{}).Plan(leave, flow.PlanInput{Info: hdr}, &p); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if d.Work || d.Reason != "video.hdr_skipped" || d.Label != "Left alone: HDR10" {
+		t.Errorf("HDR10 HEVC under Leave HDR files alone = %+v; want it left alone", d)
+	}
+}
+
+// TestVideoHEVCIsComparedOnItsBitrateTarget: when the workflow sets a bitrate, a file over it
+// converts even at the right codec, resolution and frame rate; one at or below it skips.
+func TestVideoHEVCIsComparedOnItsBitrateTarget(t *testing.T) {
+	mbps, ok := flow.Ladder().LevelFor("hevc", "720", "medium")
+	if !ok {
+		t.Fatal("the ladder has no medium HEVC number for 720p")
+	}
+	set := videoSettings("hevc", 3)
+	set.Size = ptr("720")
+	set.RateControl = ptr("cbr")
+
+	over := probeInfo("hevc", 1280, 720)
+	over.Video[0].BitRate = int64(2 * mbps * 1e6)
+	var p encode.Plan
+	d, err := VideoStep{}.Plan(set, flow.PlanInput{Info: over}, &p)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if !d.Work || p.RateControl == nil || p.RateControl.AvgMbps != mbps {
+		t.Errorf("a 720p HEVC file over the bitrate = %+v, rate %+v; want a convert at the ladder's %.2f Mb/s", d, p.RateControl, mbps)
+	}
+	if !strings.Contains(d.Label, "Mb/s is over the ") || !strings.Contains(d.Label, "Mb/s target") {
+		t.Errorf("label = %q; it must name the bitrate that decided it", d.Label)
+	}
+
+	under := probeInfo("hevc", 1280, 720)
+	under.Video[0].BitRate = int64(mbps / 2 * 1e6)
+	if d, err = (VideoStep{}).Plan(set, flow.PlanInput{Info: under}, &p); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if d.Work || d.Reason != "video.already_target" {
+		t.Errorf("a 720p HEVC file at or below the bitrate = %+v; want nothing to do", d)
+	}
+	if !strings.Contains(d.Label, "Mb/s") {
+		t.Errorf("label = %q; the skipped targets must say the bitrate was compared", d.Label)
+	}
+}
+
+// TestVideoReadsTheMainStreamNotCoverArt: the decision works on the main picture. A 1080p HEVC file
+// whose cover art comes first is still over a 720p cap (the probe check for the same user bug).
+func TestVideoReadsTheMainStreamNotCoverArt(t *testing.T) {
+	info := probeInfo("hevc", 1920, 1080)
+	info.Video = append([]media.VideoTrack{
+		{Index: 0, Codec: "png", Width: 600, Height: 600, AttachedPicture: true},
+	}, info.Video...)
+	set := videoSettings("hevc", 3)
+	set.Size = ptr("720")
+	var p encode.Plan
+	d, err := VideoStep{}.Plan(set, flow.PlanInput{Info: info}, &p)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if !d.Work || d.Label != "Converting to HEVC: the picture is 1080p; the target is 720p" {
+		t.Errorf("decision = %+v; want the main 1080p picture compared, not the cover", d)
+	}
+}
+
 func TestVideoRowUsesTheUprightPicture(t *testing.T) {
 	info := probeInfo("h264", 3840, 2160)
 	info.Video[0].Rotation = 90 // upright 2160x3840: the 2160 row, not 1080
