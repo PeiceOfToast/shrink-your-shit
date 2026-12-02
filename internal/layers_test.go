@@ -22,6 +22,7 @@ var layers = map[string]int{
 	"internal/store":        0,
 	"internal/settings":     0,
 	"internal/fsx":          0,
+	"internal/sizes":        0,
 	"internal/pathmap":      0,
 	"internal/encode":       1,
 	"internal/hw":           1,
