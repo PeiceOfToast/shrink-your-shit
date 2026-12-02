@@ -443,8 +443,9 @@ func (q *Queue) finish(ctx context.Context, id int64, attempt int, leaseID strin
 		return q.emit(events.KindRetry, events.LevelWarn, id, attempt, libraryID, reason, reason)
 	case Done:
 		// The message is the line a person reads, so it is the sentence the Summary shows, not the
-		// stored outcome code; the code stays the event's reason.
-		_ = q.emit(events.KindDone, events.LevelInfo, id, attempt, libraryID, r.Outcome, doneSentence(r))
+		// stored outcome code; the code stays the event's reason. The Summary also counts the job's
+		// warning lines, so the sentence ends with that count.
+		_ = q.emit(events.KindDone, events.LevelInfo, id, attempt, libraryID, r.Outcome, doneSentence(r, q.countWarnings(ctx, id)))
 	case Skipped:
 		_ = q.emit(events.KindSkipped, events.LevelInfo, id, attempt, libraryID, r.SkipReason, r.Reason)
 	case Failed:
@@ -483,26 +484,54 @@ func attemptOutcome(r Result) string {
 }
 
 // doneSentence is a done job's log line, in the words the Summary uses (ui/src/format/job.ts): the
-// saving in percent and size, or that the bigger file was not kept. The outcome code is not a
-// sentence, so it never becomes the line.
-func doneSentence(r Result) string {
+// saving in percent and size, or that the bigger file was not kept and why, then the job's warning
+// count. The outcome code is not a sentence, so it never becomes the line.
+func doneSentence(r Result, warnings int) string {
+	warn := ""
+	if warnings > 0 {
+		word := "warnings"
+		if warnings == 1 {
+			word = "warning"
+		}
+		warn = fmt.Sprintf(" · %d %s", warnings, word)
+	}
 	switch r.Outcome {
 	case "smaller":
 		if r.SizeBefore > 0 {
 			freed := r.SizeBefore - r.SizeAfter
 			pct := int(math.Round(float64(freed) * 100 / float64(r.SizeBefore)))
-			return fmt.Sprintf("%d%% smaller · %s freed", pct, sizes.Bytes(freed))
+			return fmt.Sprintf("%d%% smaller · %s freed", pct, sizes.Bytes(freed)) + warn
 		}
-		return "Smaller"
+		return "Smaller" + warn
 	case "bigger_kept":
 		if r.SizeBefore > 0 && r.SizeAfter > r.SizeBefore {
 			grew := r.SizeAfter - r.SizeBefore
 			pct := int(math.Round(float64(grew) * 100 / float64(r.SizeBefore)))
-			return fmt.Sprintf("%d%% bigger · original kept", pct)
+			return fmt.Sprintf("%d%% bigger · original kept", pct) + warn
 		}
-		return "Original kept"
+		// A check kept the original: its reason is the part a person needs, so the line carries it.
+		if r.Reason != "" {
+			return "Original kept · " + r.Reason + warn
+		}
+		return "Original kept" + warn
 	}
-	return "Done"
+	return "Done" + warn
+}
+
+// countWarnings is how many warning lines the job has, the count the Summary shows: its countWarnings
+// reads every KindWarning event of the job. An unreadable event store counts as none.
+func (q *Queue) countWarnings(ctx context.Context, id int64) int {
+	if q.bus == nil {
+		return 0
+	}
+	// The warnings a run emits just before it ends may still be queued for the store; the count must
+	// be the page's, which reads them once they are written.
+	_ = q.bus.WaitJob(ctx, id)
+	evs, _, err := q.bus.Query(ctx, events.Filter{JobID: id, Kind: events.KindWarning}, events.Page{Limit: 500})
+	if err != nil {
+		return 0
+	}
+	return len(evs)
 }
 
 // Requeue puts a running job back to waiting. It is not a try (L-Q-5). Startup recovery and a worker that lost its
