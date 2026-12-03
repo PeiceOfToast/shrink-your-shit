@@ -243,7 +243,10 @@ func fieldProblems(def Definition, s Settings) []Problem {
 		}
 		switch field.Kind() {
 		case reflect.String:
-			if list := choiceValues(sf.Tag.Get("choices")); len(list) > 0 && !slices.Contains(list, field.String()) {
+			// An unset value takes its tag default, so it is not a problem: a workflow saved before a setting existed reads
+			// as the default (whenBigger: keep).
+			unset := field.String() == "" && sf.Tag.Get("default") != ""
+			if list := choiceValues(sf.Tag.Get("choices")); len(list) > 0 && !unset && !slices.Contains(list, field.String()) {
 				out = append(out, Problem{
 					Field: name, Code: "setting.choice",
 					Message: fmt.Sprintf("%s must be %s.", label, humanList(choiceLabels(sf.Tag.Get("choices")))),

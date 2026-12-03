@@ -273,7 +273,7 @@ export interface JobResult {
   // Bytes. While a job runs, sizeAfter is the estimate the saving text is built from.
   sizeBefore: number;
   sizeAfter: number | null;
-  outcome: "smaller" | "bigger_kept" | "failed" | "skipped" | null;
+  outcome: "smaller" | "bigger_kept" | "bigger_replaced" | "failed" | "skipped" | null;
   failedStep: string | null;
   reason: string | null;
   warnings: number;
@@ -408,6 +408,13 @@ export type WorkerState = "converting" | "idle" | "paused" | "offline";
 // The graphics card's family, as the bitrate ladder names its card offsets.
 export type GpuFamily = "qsv" | "nvenc" | "vaapi" | "amf";
 
+// One file a worker is running: its job, the file's name, and the step it has reached (null before the first step starts).
+export interface WorkerNow {
+  jobId: string;
+  file: string;
+  step: JobStepRef | null;
+}
+
 export interface Worker {
   id: string;
   name: string;
@@ -419,8 +426,8 @@ export interface Worker {
   gpu: { name: string; family: GpuFamily } | null;
   // One entry per encoder family the worker has, in preference order: the first is tried first.
   encoders: WorkerEncoder[];
-  // The latest step the running job reached; null before the job's first step starts.
-  now: { jobId: string; file: string; step: JobStepRef | null } | null;
+  // Every file the worker is running, in the order they began; [] when it runs none (idle or offline).
+  now: WorkerNow[];
   doneToday: number;
   // True while the all-workers switch is off. The worker's own state is kept, so it returns when the switch goes back on.
   pausedGlobally: boolean;

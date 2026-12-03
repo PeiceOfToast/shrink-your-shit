@@ -1,7 +1,7 @@
 import type { WorkerDetail } from "../types.ts";
 import { minsAgo } from "./clock.ts";
 
-// The three workers the status line counts ("converting 2 of 3 workers", one offline). Ids and names match the
+// The workers the status line counts (one converting, one offline, one idle and holding back). Ids and names match the
 // Dashboard's Converting now ("This computer", "NAS box") and the jobs fixtures. The NAS box address is a mock value.
 export const WORKERS: WorkerDetail[] = [
   {
@@ -13,7 +13,10 @@ export const WORKERS: WorkerDetail[] = [
     since: null,
     slots: 2,
     gpu: { name: "Intel (QSV)", family: "qsv" },
-    now: { jobId: "j1", file: "Dune.Part.Two.2024.2160p.REMUX.mkv", step: { index: 3, count: 5, name: "Converting video" } },
+    now: [
+      { jobId: "j1", file: "Dune.Part.Two.2024.2160p.REMUX.mkv", step: { index: 3, count: 5, name: "Converting video" } },
+      { jobId: "j3", file: "Oppenheimer.2023.2160p.REMUX.mkv", step: null },
+    ],
     doneToday: 9,
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
@@ -42,7 +45,7 @@ export const WORKERS: WorkerDetail[] = [
     since: null,
     slots: 1,
     gpu: null,
-    now: { jobId: "j2", file: "The.Bear.S03E04.1080p.WEB-DL.mkv", step: { index: 4, count: 5, name: "Checking the result" } },
+    now: [{ jobId: "j2", file: "The.Bear.S03E04.1080p.WEB-DL.mkv", step: { index: 4, count: 5, name: "Checking the result" } }],
     doneToday: 5,
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
@@ -70,7 +73,7 @@ export const WORKERS: WorkerDetail[] = [
     since: minsAgo(95),
     slots: 1,
     gpu: { name: "Intel UHD Graphics (QSV)", family: "qsv" },
-    now: null,
+    now: [],
     doneToday: 0,
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
@@ -93,6 +96,31 @@ export const WORKERS: WorkerDetail[] = [
       {
         family: "cpu", label: "CPU (x265)", device: null, status: "ok", reason: null,
         codecs: [{ name: "libx265", ok: true }, { name: "libx264", ok: true }, { name: "libsvtav1", ok: true }], slots: 0,
+      },
+    ],
+    libraries: [],
+    newLibraries: [],
+  },
+  {
+    // A remote worker that is on and idle, but holding back: its disk is nearly full, so it takes no file.
+    id: "garage-pc",
+    name: "Garage PC",
+    address: "10.10.2.44",
+    local: false,
+    state: "idle",
+    since: minsAgo(20),
+    slots: 1,
+    gpu: null,
+    now: [],
+    doneToday: 0,
+    pausedGlobally: false, paused: false, finishing: 0,
+    test: null,
+    holdingBack: { code: "low_disk", message: "Not taking work: 1.2 GB free on /data/work, below the 2.0 GB it keeps free." },
+    hours: null,
+    encoders: [
+      {
+        family: "cpu", label: "CPU (x265)", device: null, status: "ok", reason: null,
+        codecs: [{ name: "libx265", ok: true }, { name: "libx264", ok: true }], slots: 1,
       },
     ],
     libraries: [],

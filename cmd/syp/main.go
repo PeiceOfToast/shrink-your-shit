@@ -361,6 +361,8 @@ func run(dataDir, listen string) error {
 			return ready, ans.Inventory.CardFound(), true
 		},
 		Emit: bus,
+		// A check's status changed: the page showing the health section refetches it (live-events-api.md v4).
+		Changed: func() { bus.Changed(events.KindHealthChanged, "") },
 	})
 	doctor.Start(ctx)
 	// A detector that could not be built leaves the card answers nil, not a nil pointer behind the
@@ -422,6 +424,9 @@ func run(dataDir, listen string) error {
 	// A paired machine's lease that runs out puts its job back to waiting, even when the worker is gone and
 	// nobody is looking at a page (page 10).
 	go srv.RemoteLeasesLoop(ctx)
+	// A paired machine that goes quiet crosses to offline (and back when it says hello again): the
+	// Workers page refetches that row without the person pressing anything (live-events-api.md v4).
+	go srv.PresenceLoop(ctx)
 	fmt.Fprintln(os.Stderr, "syp serving on", ln.Addr())
 
 	var runErr error
@@ -505,6 +510,8 @@ func sweepTrashOnce(ctx context.Context, j *safety.Journal, bus *events.Bus) {
 		var rep safety.TrashSweepReport
 		rep, err = safety.SweepTrash(ctx, j, time.Now(), days)
 		if rep.Purged > 0 {
+			// The Trash page refetches the list without the purged originals (live-events-api.md v4).
+			bus.Changed(events.KindTrashChanged, "")
 			_ = bus.Emit(events.Event{Level: events.LevelInfo, Kind: events.KindWarning,
 				Source: "safety", Code: "trash.swept",
 				Message: fmt.Sprintf("%d original(s) left the trash after %d days.", rep.Purged, days)})
@@ -708,6 +715,9 @@ func workerEnv(flows *flow.Store, bus *events.Bus, db *store.DB, pick func(flow.
 	env.Replacer = flow.RealReplacer{Journal: safety.NewJournal(db)}
 	env.LoadRevision = loadRevisionFor(flows, db)
 	env.Bus = bus
+	// A replace that put an original in the trash folder: the Settings > Trash page refetches it
+	// (live-events-api.md v4).
+	env.Trashed = func() { bus.Changed(events.KindTrashChanged, "") }
 	env.Sidecars = jobs.SidecarJournal{DB: db}
 	return env
 }
@@ -717,6 +727,7 @@ func workerEnv(flows *flow.Store, bus *events.Bus, db *store.DB, pick func(flow.
 // the workflow has work for it; the reasons it is left alone are stored on the file's row. Each
 // queued job wakes the worker, so it starts before the scan has finished.
 func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, bus *events.Bus, wake func()) *library.Scanner {
+	var unplanned unplannedLog
 	return &library.Scanner{
 		Catalog: catalog,
 		Bus:     bus,
@@ -735,7 +746,10 @@ func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, 
 			if err != nil {
 				return false, "workflow_missing"
 			}
-			return flow.DecideFile(rev, info)
+			queue, reason, planErr := flow.DecideFileErr(rev, info)
+			// The reason code stays plan_failed; the Log says why, once per file, so a person can act on it.
+			unplanned.observe(bus, f.LibraryID, f.RelPath, planErr)
+			return queue, reason
 		},
 		Enqueue: func(ctx context.Context, lib library.Library, f library.File) error {
 			if lib.WorkflowID == nil {

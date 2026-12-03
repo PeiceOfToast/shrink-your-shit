@@ -89,6 +89,9 @@ type Env struct {
 	Raw io.Writer
 	// Bus receives the job's events. nil sends none.
 	Bus Emitter
+	// Trashed says a replace moved an original into the library's trash folder, or left it there after a refusal
+	// (live-events-api.md v4), so a page showing the trash refetches it. nil sends nothing, as a try wants.
+	Trashed func()
 	// SafetyLog receives one decision line per result check the safety check runs. A zero value
 	// writes nothing, which is what a test wants.
 	SafetyLog safety.Recorder

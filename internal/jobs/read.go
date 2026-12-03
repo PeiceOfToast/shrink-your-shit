@@ -151,6 +151,25 @@ func (q *Queue) Get(ctx context.Context, id int64) (Job, error) {
 	return j, err
 }
 
+// RunningAllFor returns every job a worker is running now, in the order they began, so the Workers page lists them so.
+func (q *Queue) RunningAllFor(ctx context.Context, workerID string) ([]Job, error) {
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT `+jobColumns+` FROM jobs
+		WHERE state = 'running' AND worker_id = ? ORDER BY started_at, id`, workerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
 // RunningFor returns the job a worker is on now: the one it started most recently. nil means none.
 func (q *Queue) RunningFor(ctx context.Context, workerID string) (*Job, error) {
 	j, err := scanJob(q.db.Read().QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs
@@ -325,8 +344,9 @@ type Tally struct {
 	LastDoneAt *time.Time
 	// Failed24h counts the jobs that failed in the last 24 hours by the queue's clock.
 	Failed24h int
-	// SavedBytes is the space the done-and-smaller jobs gave back: the file's size before minus the
-	// output's size. Summed over the same jobs, BeforeBytes is the size before.
+	// SavedBytes is the space the done jobs gave back, net: the file's size before minus the output's size, summed
+	// over the smaller jobs and the bigger ones replaced anyway (their negative saving counts). Summed over the same
+	// jobs, BeforeBytes is the size before.
 	SavedBytes  int64
 	BeforeBytes int64
 }
@@ -351,9 +371,9 @@ func (q *Queue) Tally(ctx context.Context, libraryID int64) (Tally, error) {
 			COALESCE(SUM(CASE WHEN state = 'skipped' THEN 1 ELSE 0 END), 0),
 			MAX(CASE WHEN state = 'done' THEN finished_at END),
 			COALESCE(SUM(CASE WHEN state = 'failed' AND finished_at >= ? THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN state = 'done' AND outcome = 'smaller' AND NOT `+safety.PutBackSQL("jobs.id")+`
+			COALESCE(SUM(CASE WHEN state = 'done' AND outcome IN ('smaller', 'bigger_replaced') AND NOT `+safety.PutBackSQL("jobs.id")+`
 				THEN COALESCE(size_before, 0) - COALESCE(size_after, 0) ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN state = 'done' AND outcome = 'smaller' AND NOT `+safety.PutBackSQL("jobs.id")+`
+			COALESCE(SUM(CASE WHEN state = 'done' AND outcome IN ('smaller', 'bigger_replaced') AND NOT `+safety.PutBackSQL("jobs.id")+`
 				THEN COALESCE(size_before, 0) ELSE 0 END), 0)
 		FROM jobs WHERE `+where, append([]any{since}, args...)...).
 		Scan(&t.Waiting, &t.Running, &t.Done, &t.Failed, &t.Skipped, &lastDone,

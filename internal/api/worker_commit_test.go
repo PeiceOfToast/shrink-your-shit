@@ -175,6 +175,39 @@ func TestStagedFinishIsCommittedByTheServer(t *testing.T) {
 	}
 }
 
+// TestStagedFinishOfABiggerReplacedRunSettlesDone: a replace-anyway run reports bigger_replaced with its staged file;
+// the server accepts it, commits it, and the job settles done with the outcome, not internal_error.
+func TestStagedFinishOfABiggerReplacedRunSettlesDone(t *testing.T) {
+	e, _, a, jobID, libPath, folder, ident := stagedSetup(t)
+	stagedPath := filepath.Join(folder, "out.mkv")
+	e.commit = func(ctx context.Context, in flow.CommitInput) flow.Result {
+		return flow.Result{Outcome: flow.OutcomeBiggerReplaced, SizeBefore: in.Size, SizeAfter: ident.Size,
+			OutputPath: filepath.Join(libPath, "one.mkv"), Message: "Replaced one.mkv"}
+	}
+	e.ready()
+	c := claimed(t, claimAs(t, e, a.Token))
+	if c.Job == nil {
+		t.Fatal("no job")
+	}
+	rec := finishAs(t, e, a.Token, remote.FinishCall{
+		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+		Result: remote.Result{Verdict: "done", Outcome: "bigger_replaced", SizeBefore: 1000, SizeAfter: ident.Size,
+			Staged: &remote.StagedRun{Folder: folder, Path: stagedPath, Name: "one.mkv", Ident: ident,
+				SizeBefore: 1000, SizeAfter: ident.Size}},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("finish = %d %s", rec.Code, rec.Body)
+	}
+	var state, outcome string
+	if err := e.db.Read().QueryRow(`SELECT state, COALESCE(outcome, '') FROM jobs WHERE id = ?`,
+		jobID).Scan(&state, &outcome); err != nil {
+		t.Fatal(err)
+	}
+	if state != "done" || outcome != "bigger_replaced" {
+		t.Errorf("the job = %s/%s; want done/bigger_replaced", state, outcome)
+	}
+}
+
 // TestACommitThatOutlastsTheLeaseStillEndsDone: a commit on a slow share runs past the 60 s the finish used to hold,
 // while the lease sweep ticks. The lease is held for the whole commit, so the sweep cannot put the job back and the
 // finish writes the commit's result: one run, one result, and the original's replacement recorded (review #1003, 1).

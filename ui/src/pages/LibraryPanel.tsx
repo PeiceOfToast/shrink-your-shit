@@ -1,7 +1,8 @@
 import { clock } from "../format/time.ts";
+import { previewSkipLines } from "../format/previewSkips.ts";
 import { useEffect, useRef, useState } from "react";
 import { navigate, Link } from "../router.tsx";
-import { api, formatCount, formatGB, type LibraryDetail, type LibraryPatch, type Watch } from "../api/index.ts";
+import { api, formatCount, formatSignedGB, type LibraryDetail, type LibraryPatch, type Watch } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { libraryStatus } from "../ui/libraryStatus.ts";
 import { useKeys } from "../ui/useKeys.ts";
@@ -173,7 +174,7 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
                   <span>waiting</span>
                 </div>
                 <div>
-                  <b>{L.savedBytes > 0 ? formatGB(L.savedBytes / 1e9) : "—"}</b>
+                  <b>{L.savedBytes !== 0 ? formatSignedGB(L.savedBytes) : "—"}</b>
                   <span>saved</span>
                 </div>
               </div>
@@ -220,6 +221,9 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
                     With this workflow: {formatCount(prev.data.wouldConvert)} of {formatCount(prev.data.total)} would be converted
                   </span>
                 )}
+                {prev.data && previewSkipLines(prev.data.skipped).map((line) => (
+                  <div className="hint" key={line}>{line}</div>
+                ))}
                 {prev.error && <span className="hint">Couldn&apos;t work out the preview: {prev.error}</span>}
                 <div className="row">
                   {form.workflowId && <Link to={`/workflows/${form.workflowId}`}>Edit this workflow</Link>}

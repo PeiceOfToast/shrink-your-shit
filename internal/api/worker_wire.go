@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 )
@@ -99,6 +100,8 @@ func (s *Server) workerJoin(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		internalError(w)
 	default:
+		// A pairing request arrived: every open pairing page refetches the list (live-events-api.md v4).
+		s.changed(rs, events.KindPairingChanged, j.ID)
 		writeJSON(w, http.StatusOK, joinWireJSON{
 			ID: j.ID, Secret: j.Secret, ExpiresAt: j.ExpiresAt.UTC().Format(time.RFC3339),
 		})
