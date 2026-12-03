@@ -183,6 +183,21 @@ func TestAPairedMachineWithNoLibrariesSaysSo(t *testing.T) {
 		t.Fatalf("a machine whose library passed = %+v; want holdingBack null", row)
 	}
 
+	// These two codes are the server's own. A hello claiming either is dropped even while the server's read says the
+	// machine takes work, so a worker cannot put a reason on its row that the server did not find.
+	sayHolding(t, e, a.Token, mustJSON(t, map[string]any{
+		"holdingBack": map[string]string{"code": holdingNoLibraries, "message": "Not taking work: a worker's own words."},
+	}))
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack != nil {
+		t.Fatalf("a hello claiming no_libraries = %+v; want holdingBack null", row)
+	}
+	sayHolding(t, e, a.Token, mustJSON(t, map[string]any{
+		"holdingBack": map[string]string{"code": holdingNoUsableLibraries, "message": "Not taking work: a worker's own words."},
+	}))
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack != nil {
+		t.Fatalf("a hello claiming no_usable_libraries = %+v; want holdingBack null", row)
+	}
+
 	// A test that fails takes the work away again, with the same sentence.
 	if rec := startPathTest(e, cookie, a.WorkerID, lib.ID); rec.Code != http.StatusOK {
 		t.Fatalf("start the folder test again = %d %s", rec.Code, rec.Body)

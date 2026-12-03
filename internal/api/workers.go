@@ -50,7 +50,7 @@ type workerJSON struct {
 
 // The codes a worker row's holdingBack carries (page 10). low_disk is the machine's own, from its hello; no_libraries
 // and no_usable_libraries are the server's, for a paired machine that has no library on its list yet and one with
-// none that has passed its folder test, and a hello's code wins over either.
+// none that has passed its folder test, and a hello's own reason wins over either.
 const (
 	holdingLowDisk           = "low_disk"
 	holdingNoLibraries       = "no_libraries"
@@ -333,11 +333,13 @@ func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk worker
 }
 
 // setHolding keeps why a paired machine takes no work now, from each hello: a hello with none clears it. Only the
-// known codes are kept, and only a sentence a page may show: a worker's words are shown to a person, so control
-// characters go and the rest is capped (L-REM-6). This is the trust boundary.
+// codes the machine itself can know are kept (low_disk; a worker adds missing_tool when it has none), never the
+// server's own no_libraries and no_usable_libraries, which a worker must not be able to claim. And only a sentence a
+// page may show: a worker's words are shown to a person, so control characters go and the rest is capped (L-REM-6).
+// This is the trust boundary.
 func (s *Server) setHolding(workerID string, h *workerHoldingBackJSON) {
 	var keep *workerHoldingBackJSON
-	if h != nil && (h.Code == holdingLowDisk || h.Code == holdingNoLibraries || h.Code == holdingNoUsableLibraries) {
+	if h != nil && h.Code == holdingLowDisk {
 		if message := holdingMessage(h.Message); message != "" {
 			keep = &workerHoldingBackJSON{Code: h.Code, Message: message}
 		}
