@@ -1,5 +1,7 @@
 import type { Attention, HistoryLine, Job, JobDetail, JobNeighbours, JobsActionDone, JobsPage, JobsParams, Language, LogEvent, Overview, ScanAllDone, Summary } from "./types.ts";
 import { ATTENTION, OVERVIEW, SUMMARY } from "./fixtures/index.ts";
+// Each overview read moves the fake progress on by one more point (capped at 99), so the converting cards move in ?api=mock.
+let progressTick = 0;
 import { JOBS } from "./fixtures/jobs.ts";
 import { jobDetail } from "./fixtures/jobDetail.ts";
 import { ApiError } from "./errors.ts";
@@ -80,7 +82,9 @@ export function getOverview(): Promise<Overview> {
     }
     // While the switch is off, only the files still finishing are converting; once they are done nothing is.
     const sw = workersSwitch();
-    const running = sw.paused ? OVERVIEW.running.slice(0, sw.finishing) : OVERVIEW.running;
+    const base = sw.paused ? OVERVIEW.running.slice(0, sw.finishing) : OVERVIEW.running;
+    progressTick += 1;
+    const running = base.map((j) => (j.progress ? { ...j, progress: { ...j.progress, pct: Math.min(99, j.progress.pct + progressTick) } } : j));
     return { ...OVERVIEW, running, libraries: currentLibraries(), workersOn: !sw.paused };
   });
 }

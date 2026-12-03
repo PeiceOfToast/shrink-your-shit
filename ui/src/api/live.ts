@@ -1,6 +1,7 @@
 // The live wiring (shell and job log). Behind the events flag: the app calls these only when isReal("events").
 import { openEvents, type EventsOptions, type Frame } from "./events.ts";
 import { refreshAll } from "./refresh.ts";
+import { parseProgressFrame, setLiveProgress } from "./progressLive.ts";
 
 type Opener = (o: EventsOptions) => () => void;
 type Schedule = (fn: () => void, ms: number) => unknown;
@@ -28,6 +29,12 @@ export function startLiveWire(opts: { reloadSummary: () => void; open?: Opener; 
   const pagesSoon = coalesce(refreshAll, REFRESH_WINDOW_MS, opts.schedule);
   return open({
     onFrame: (f: Frame) => {
+      // Live progress goes to the store the cards read; it refreshes no page (viewsFor says so too).
+      if (f.kind === "progress") {
+        const p = parseProgressFrame(f.data);
+        if (p) setLiveProgress(p);
+        return;
+      }
       if (f.kind === "summary") summarySoon();
       else if (f.kind.startsWith("job.") || f.kind.startsWith("scan.") || f.kind === "library.changed") pagesSoon();
     },

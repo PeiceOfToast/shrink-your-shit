@@ -1,5 +1,33 @@
-import type { Job, JobOriginal, JobsActionDone } from "../api/types.ts";
-import { dayOf } from "./time.ts";
+import type { Job, JobOriginal, JobsActionDone, JobStepRef } from "../api/types.ts";
+import { dayOf, timeLeft } from "./time.ts";
+
+// The converting card's pill. A job with no real percent yet says where it is in words: never "0%" while it runs.
+export function progressPill(j: { state: string; step: JobStepRef | null; progress: { pct: number } | null }): string {
+  const shown = j.progress ? Math.round(j.progress.pct) : 0;
+  if (shown > 0) return `${j.step?.name ?? "Converting"} · ${shown}%`;
+  if (j.step) return `Starting ${j.step.name}`;
+  return j.state === "waiting" ? "Waiting for a worker" : "Checking the file";
+}
+
+// "38 fps · 2.3x · 4 min left · Intel QSV": each part is left out while it is unknown; null when none is known.
+export function progressLine(
+  p: { speed?: number | null; fps?: number | null; etaMs?: number | null } | null,
+  encoder: string | null | undefined,
+): string | null {
+  const parts: string[] = [];
+  if (p?.fps != null) parts.push(`${Math.round(p.fps)} fps`);
+  if (p?.speed != null) parts.push(`${p.speed.toFixed(1)}x`);
+  const left = timeLeft(p?.etaMs ?? null);
+  if (left) parts.push(left);
+  if (encoder) parts.push(encoder);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+// The Progress column of the job list: the whole percent, or a dash until there is a real one.
+export function progressCell(p: { pct: number } | null): string {
+  const shown = p ? Math.round(p.pct) : 0;
+  return shown > 0 ? `${shown} %` : "—";
+}
 
 // Text the job list and panels build from a job's structured fields. The server sends names and numbers only.
 
