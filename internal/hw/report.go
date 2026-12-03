@@ -69,27 +69,9 @@ func CPUReport() FamilyReport {
 }
 
 // FamilyLabel is the plain name the doc gives each family. VA-API is named for the card behind it when the pass saw
-// the vendor.
+// the vendor. The words are encode.FamilyWords, the same table the encoders API reads.
 func FamilyLabel(family, vendor string) string {
-	switch family {
-	case string(encode.FamilyNVENC):
-		return "NVIDIA NVENC"
-	case string(encode.FamilyQSV):
-		return "Intel Quick Sync"
-	case string(encode.FamilyVAAPI):
-		switch vendor {
-		case vendorIntel:
-			return "Intel VA-API"
-		case vendorAMD:
-			return "AMD VA-API"
-		}
-		return "VA-API"
-	case string(encode.FamilyAMF):
-		return "AMD AMF"
-	case string(encode.FamilyCPU):
-		return "CPU (x265)"
-	}
-	return family
+	return encode.FamilyWords(encode.Family(family), vendor)
 }
 
 // hasCard says whether the pass met a card for the family: one candidate that was not answered NoDevice.

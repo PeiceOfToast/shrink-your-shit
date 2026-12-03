@@ -101,7 +101,7 @@ func TestTheFirstDetectorPassWakesTheWorkerToItsNewCount(t *testing.T) {
 		// An hour: only the pass's wake can start the file inside the test's time, not the supervisor's tick.
 		Tick: time.Hour,
 	})
-	d.WithWake(w.Wake)
+	wakeOnPass(d, w)
 	done := make(chan struct{})
 	go func() {
 		w.Run(runCtx)
