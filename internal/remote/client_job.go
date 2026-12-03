@@ -159,6 +159,18 @@ func (c *Client) call(ctx context.Context, method, url string, body []byte) (*ht
 func (c *Client) workLoop(ctx context.Context) {
 	saidDown := false
 	for {
+		// This machine does not take a job it cannot run: without ffmpeg or ffprobe every job would fail at its first
+		// step, so it claims nothing and says which tool is missing. The Workers page hears the reason on the next
+		// heartbeat, as it hears a full work folder.
+		if why := toolsHolding(); why != nil {
+			c.holding(why)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(c.claimEvery()):
+			}
+			continue
+		}
 		// This machine does not take a job it cannot hold: a no-mount job's download and staging need room in the
 		// work folder (L-REM-8). A folder that cannot be measured takes work; a job that cannot be downloaded then
 		// says so in its own words. Either way the Workers page hears the reason on the next heartbeat.
@@ -205,6 +217,16 @@ func (c *Client) workLoop(ctx context.Context) {
 		case <-time.After(c.claimEvery()):
 		}
 	}
+}
+
+// toolsHolding is why this machine can run nothing when ffmpeg or ffprobe is missing, or nil when both are there. It
+// looks through the same resolver a run does, so the folder a person gave is the folder it checks.
+func toolsHolding() *holdingWire {
+	name := media.MissingTool()
+	if name == "" {
+		return nil
+	}
+	return &holdingWire{Code: "missing_tool", Message: "Not taking work: " + name + " not found."}
 }
 
 // runOne runs one job and reports it, renewing the lease meanwhile. A job whose lease was taken back stops: the run
