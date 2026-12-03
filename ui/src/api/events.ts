@@ -58,16 +58,15 @@ export function viewsFor(kind: string, data?: unknown): string[] {
     const id = idOf(data);
     return id ? [`settings:${id}`] : [];
   }
-  // Library cards name their workflow.
   // Library cards, the Dashboard workflow column and the Jobs rows name the workflow.
   if (kind === "workflow.changed") return ["workflows", "libraries", "overview", "jobs"];
   if (kind === "notify.changed") return ["settings:notifications"];
   // No page reloads on it: AddWorker's code is minted by a POST, so a frame must not run it again (the join request
   // arrives on the open long-poll).
   if (kind === "pairing.changed") return [];
-  // The Dashboard shows the saving still in the trash.
   // A warn or error line was written: the status line's new-errors count is read again (live.ts), on every page.
   if (kind === "log.counts") return [];
+  // The Dashboard shows the saving still in the trash.
   if (kind === "trash.changed") return ["settings:trash", "overview"];
   if (kind === "resync") return ["all"];
   return [];
