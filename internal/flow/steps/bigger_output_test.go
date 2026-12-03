@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 )
 
@@ -83,5 +84,23 @@ func TestLadderBelowTheCeilingIsUntouched(t *testing.T) {
 	fast.Video[0].BitRate = 40_000_000 // 40 Mb/s: the ceiling is far above the ladder's number
 	if got := ladderPlan(t, set, fast, box).AvgMbps; !almost(got, want) {
 		t.Errorf("720p of a 40 Mb/s source = %v, want the ladder's own %v", got, want)
+	}
+}
+
+// The user's exact case: the stored stereo AAC setting (languages eng, subtitles my languages) on one 5.1 EAC3 track
+// tagged eng whose channel count and rate the probe did not report. The track must convert to stereo AAC, not copy.
+func TestStoredStereoAACConvertsAnUnmeasuredSurroundTrack(t *testing.T) {
+	set := AudioSettings{
+		Format: "aac", Channels: "stereo", AllLanguages: false, Languages: []string{"eng"},
+		Subtitles: "my_languages",
+	}
+	info := probeInfo("h264", 1920, 1080)
+	info.Audio = []media.AudioTrack{{Index: 1, Codec: "eac3", Channels: 0, BitRate: 0, Language: "eng"}}
+	var p encode.Plan
+	if _, err := (AudioStep{}).Plan(set, flow.PlanInput{Info: info}, &p); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(p.Audio) != 1 || p.Audio[0].Action != encode.StreamConvert || p.Audio[0].Codec != "aac" || p.Audio[0].Channels != 2 {
+		t.Fatalf("audio = %+v; want one track converted to stereo AAC", p.Audio)
 	}
 }
