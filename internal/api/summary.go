@@ -364,7 +364,7 @@ func (s *Server) convertingCounts(ctx context.Context, rs *Deps) (running, onlin
 		return 0, 0, err
 	}
 	for _, wk := range list {
-		if off, _ := s.workerPresence(ctx, rs, wk); off {
+		if off, _, _ := s.workerPresence(ctx, rs, wk); off {
 			continue
 		}
 		online++

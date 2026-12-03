@@ -115,12 +115,23 @@ func (s *Server) restoreTrash(w http.ResponseWriter, r *http.Request) {
 	err = safety.Restore(r.Context(), j, id)
 	switch {
 	case err == nil:
-		// The job's History shows the restore (page 03).
+		// The job's History shows the restore (page 03). The stored event carries the job's library, so the live
+		// stream's job.state frame lets the Job page refetch the library's rows too (live-events-api.md v4.1).
+		libID := ""
+		if rs.Jobs != nil {
+			if job, gerr := rs.Jobs.Get(r.Context(), row.JobID); gerr == nil && job.LibraryID != 0 {
+				libID = strconv.FormatInt(job.LibraryID, 10)
+			}
+		}
 		if rs.Events != nil {
-			_ = rs.Events.Emit(events.Event{JobID: row.JobID, Level: events.LevelInfo, Kind: events.KindRestored,
-				Source: "safety", Code: "replace.restored", Message: safety.RestoredSentence,
+			_ = rs.Events.Emit(events.Event{JobID: row.JobID, LibraryID: libID, Level: events.LevelInfo,
+				Kind: events.KindRestored, Source: "safety", Code: "replace.restored", Message: safety.RestoredSentence,
 				Data: map[string]any{"to": row.Original}})
 		}
+		// The file left the trash and came back to the library, and the summary's saved figures moved: the Trash,
+		// Library and Overview pages refetch (live-events-api.md v4.1). A nil id is the whole list.
+		s.changed(rs, events.KindTrashChanged, "")
+		s.changed(rs, events.KindSummary, "")
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 		return
 	case errors.Is(err, safety.ErrNotFound):

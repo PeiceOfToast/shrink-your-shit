@@ -20,7 +20,7 @@ const JOINER: WorkerDetail = {
   since: null,
   slots: 0,
   gpu: null,
-  now: null,
+  now: [],
   doneToday: 0,
   pausedGlobally: false,
   paused: false,
@@ -43,7 +43,7 @@ const summary = (w: WorkerDetail): Worker => ({
   slots: w.slots,
   gpu: w.gpu,
   encoders: w.encoders.map((e) => ({ ...e })),
-  now: w.now,
+  now: w.now.map((n) => ({ ...n })),
   doneToday: w.doneToday,
   pausedGlobally: globalPaused,
   paused: globalPaused || w.paused,
@@ -83,7 +83,7 @@ export function drainAllWorkers(): Promise<Worker[]> {
       finishing = 0;
       // The finishing files are done, so no worker still shows a file on the Now column.
       rows.forEach((r) => {
-        r.now = null;
+        r.now = [];
       });
       emitMockFrame("worker.changed", { id: null });
     }, FINISH_MS);

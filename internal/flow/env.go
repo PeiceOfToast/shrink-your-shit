@@ -9,6 +9,7 @@ import (
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
@@ -45,6 +46,10 @@ type Attempt struct {
 	Line    string
 	Reason  string
 	Skipped []string
+	// Slot is the place the picker took on Rungs' card family when it chose it, so the job holds that place from the
+	// pick on rather than taking one later. The encode uses it and gives it back when the card is done with it; nil
+	// means no place is held and the encode takes one, waiting if the family is full.
+	Slot *hw.Slot
 }
 
 // Env is the world a flow is planned and run against: what this worker can encode, and the
@@ -89,6 +94,9 @@ type Env struct {
 	Raw io.Writer
 	// Bus receives the job's events. nil sends none.
 	Bus Emitter
+	// Trashed says a replace moved an original into the library's trash folder, or left it there after a refusal
+	// (live-events-api.md v4), so a page showing the trash refetches it. nil sends nothing, as a try wants.
+	Trashed func()
 	// SafetyLog receives one decision line per result check the safety check runs. A zero value
 	// writes nothing, which is what a test wants.
 	SafetyLog safety.Recorder

@@ -54,7 +54,7 @@
       "id": "local",
       "local": true,
       "name": "This computer",
-      "now": null,
+      "now": [],
       "paused": false,
       "pausedGlobally": false,
       "since": null,
