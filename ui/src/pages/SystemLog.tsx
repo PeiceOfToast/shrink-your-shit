@@ -141,7 +141,7 @@ export function SystemLog() {
 
   // The log's lines arrive on its own stream, so a frame of another kind never refetches the list (a resync does).
   const log = useApi(() => api.getLog({ ...paramsFor(), limit: api.LOG_PAGE_SIZE }), [paramKey], []);
-  const sources = useApi(() => api.getLogSources(), [], []);
+  const sources = useApi(() => api.getLogSources(), [], ["libraries", "workers"]);
 
   const [older, setOlder] = useState<LogEvent[]>([]);
   // The cursor for the next older page: undefined until an older page is loaded (then the first page's nextBefore is used).
