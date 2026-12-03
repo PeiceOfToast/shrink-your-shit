@@ -141,6 +141,7 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 			`DROP TABLE IF EXISTS worker_pairing_tries`,
 			`ALTER TABLE libraries DROP COLUMN share_paused`,
 			`ALTER TABLE libraries DROP COLUMN share_down_at`,
+			`DROP TABLE IF EXISTS worker_name_counter`,
 			`PRAGMA user_version = 6`,
 		} {
 			if _, err := tx.Exec(s); err != nil {
@@ -175,8 +176,8 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 	// Connections store (#986), 17 notifications, 16 the shares' (S3-7), 15 and 14 the journal's, 13 the workers
 	// (S3-4), 12 the app settings (S2-10c), 11 the failure code (S3-6a), 10 the replace journal, 9 the subtitles
 	// change (#854).
-	if version != 22 {
-		t.Errorf("schema version after the upgrade = %d, want 22", version)
+	if version != 24 {
+		t.Errorf("schema version after the upgrade = %d, want 24", version)
 	}
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'encoder_state'`).
 		Scan(&encoderState); err != nil {
@@ -337,6 +338,7 @@ func TestAnInstallAtSchemaNineUpgradesToThirteen(t *testing.T) {
 			`DROP TABLE IF EXISTS worker_pairing_tries`,
 			`ALTER TABLE libraries DROP COLUMN share_paused`,
 			`ALTER TABLE libraries DROP COLUMN share_down_at`,
+			`DROP TABLE IF EXISTS worker_name_counter`,
 			`PRAGMA user_version = 9`,
 		} {
 			if _, err := tx.Exec(s); err != nil {
@@ -365,8 +367,8 @@ func TestAnInstallAtSchemaNineUpgradesToThirteen(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 22 {
-		t.Errorf("schema version after the upgrade = %d, want 22", version)
+	if version != 24 {
+		t.Errorf("schema version after the upgrade = %d, want 24", version)
 	}
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'replace_journal'`).
 		Scan(&journal); err != nil {
@@ -431,6 +433,7 @@ func TestAnInstallAtSchemaTwelveUpgradesToThirteen(t *testing.T) {
 			`DROP TABLE IF EXISTS worker_pairing_tries`,
 			`ALTER TABLE libraries DROP COLUMN share_paused`,
 			`ALTER TABLE libraries DROP COLUMN share_down_at`,
+			`DROP TABLE IF EXISTS worker_name_counter`,
 			`PRAGMA user_version = 12`,
 		} {
 			if _, err := tx.Exec(s); err != nil {
@@ -459,8 +462,8 @@ func TestAnInstallAtSchemaTwelveUpgradesToThirteen(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 22 {
-		t.Errorf("schema version after the upgrade = %d, want 22", version)
+	if version != 24 {
+		t.Errorf("schema version after the upgrade = %d, want 24", version)
 	}
 	var workersTable int
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'workers'`).
@@ -523,6 +526,8 @@ func TestAnInstallAtSchemaThirteenUpgradesThroughTwentyTwo(t *testing.T) {
 			`ALTER TABLE workers DROP COLUMN protocol`,
 			`ALTER TABLE libraries DROP COLUMN share_paused`,
 			`ALTER TABLE libraries DROP COLUMN share_down_at`,
+			`DROP TABLE IF EXISTS worker_name_counter`,
+			`ALTER TABLE workers DROP COLUMN hostname`,
 			`PRAGMA user_version = 13`,
 			`INSERT INTO replace_journal (job_id, original, trash, staged, final, state,
 				orig_file_id, orig_size, orig_mtime, orig_ctime, orig_hash,
@@ -561,8 +566,8 @@ func TestAnInstallAtSchemaThirteenUpgradesThroughTwentyTwo(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 22 {
-		t.Errorf("schema version after the upgrade = %d, want 22", version)
+	if version != 24 {
+		t.Errorf("schema version after the upgrade = %d, want 24", version)
 	}
 	rows, err := db.Read().Query(`SELECT job_id, kind FROM replace_journal ORDER BY job_id`)
 	if err != nil {

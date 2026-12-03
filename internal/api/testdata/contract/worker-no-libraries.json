@@ -32,11 +32,12 @@
       "code": "no_libraries",
       "message": "Not taking work: no libraries yet."
     },
+    "hostname": "Den PC",
     "hours": null,
     "id": "$DIR",
     "libraries": [],
     "local": false,
-    "name": "Den PC",
+    "name": "Worker-001",
     "newLibraries": [],
     "now": [],
     "paused": false,
