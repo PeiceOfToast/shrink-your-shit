@@ -46,7 +46,7 @@ func runMountedWith(ctx context.Context, job ClaimedJob, emit func(Event), watch
 		Size: job.Size, MTime: time.Unix(0, job.MTime).UTC(), FileID: job.FileID,
 		Flow: &f, StageOnly: true,
 	}
-	return resultOf(run(ctx, in, runEnv(emit, watch, pick, gpuSlots)))
+	return ResultOf(run(ctx, in, runEnv(emit, watch, pick, gpuSlots)))
 }
 
 // runJob is this machine's own run of a job: a job whose file it can see goes to the flow engine, and one from a
@@ -177,7 +177,7 @@ func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Even
 		Flow: &f, StageOnly: true, StageBase: dir,
 	}
 	res := c.flowRun(ctx, in, runEnv(emit, watch, c.pick(job.Family), c.gpuSlots))
-	wire := resultOf(res)
+	wire := ResultOf(res)
 	// bigger_replaced is accepted here for the day a stage-only run can report one. Today the stage-only flow returns
 	// smaller before the size rule, so this branch is not reached by a remote run (the server's commit makes that call).
 	if (res.Outcome != flow.OutcomeSmaller && res.Outcome != flow.OutcomeBiggerReplaced) || res.Staged == nil {
@@ -253,9 +253,9 @@ func plainName(s string) bool {
 	return s != "" && s == filepath.Base(s) && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
 }
 
-// resultOf is the wire result for a run on this machine. A requeue and a stop carry no verdict: the machine reports
+// ResultOf is the wire result for a run on this machine. A requeue and a stop carry no verdict: the machine reports
 // nothing for them, and the lease running out puts the file back without counting a try, as the local worker does.
-func resultOf(res flow.Result) Result {
+func ResultOf(res flow.Result) Result {
 	out := Result{
 		Code: res.Reason, FailedStep: res.FailedStep, NextAction: res.NextAction,
 		SizeBefore: res.SizeBefore, SizeAfter: res.SizeAfter, OutputPath: res.OutputPath,

@@ -27,8 +27,8 @@ func TestResultOfStoresOnlyTheDoneOutcome(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.outcome), func(t *testing.T) {
-			if got := resultOf(flow.Result{Outcome: tc.outcome}).Outcome; got != tc.want {
-				t.Errorf("resultOf(%q).Outcome = %q, want %q", tc.outcome, got, tc.want)
+			if got := ResultOf(flow.Result{Outcome: tc.outcome}).Outcome; got != tc.want {
+				t.Errorf("ResultOf(%q).Outcome = %q, want %q", tc.outcome, got, tc.want)
 			}
 		})
 	}
@@ -37,7 +37,7 @@ func TestResultOfStoresOnlyTheDoneOutcome(t *testing.T) {
 // A check that kept the original says why: the remote result carries the same reason the local worker stores, and
 // the code, so the job's decision line can show it. A size-rule keep (a new size is set) keeps no reason, as before.
 func TestResultOfBiggerKeptCarriesTheCheckReason(t *testing.T) {
-	check := resultOf(flow.Result{
+	check := ResultOf(flow.Result{
 		Outcome: flow.OutcomeBiggerKept, SizeBefore: 100, Reason: "check.quality",
 		Message: "The new file failed the quality check, so the original was kept.",
 	})
@@ -48,7 +48,7 @@ func TestResultOfBiggerKeptCarriesTheCheckReason(t *testing.T) {
 		t.Errorf("check result = %+v, want code check.quality, outcome bigger_kept, verdict done", check)
 	}
 
-	size := resultOf(flow.Result{
+	size := ResultOf(flow.Result{
 		Outcome: flow.OutcomeBiggerKept, SizeBefore: 100, SizeAfter: 120, Reason: "size.not_smaller",
 		Message: "The new file is not smaller, so the original was kept.",
 	})
