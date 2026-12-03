@@ -1226,13 +1226,12 @@ func TestQueueFilesDoesNotCountIntoARunningScan(t *testing.T) {
 func TestScanFailureAfterStartEndsItsScanEvent(t *testing.T) {
 	st := newScanTest(t)
 	st.write("a.mp4", "0123456789")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	st.onSleep = cancel // cancelled in the settle wait, after scan.start
+	// The catalog fails in the settle wait, after scan.start: a real failure, not a stop.
+	st.onSleep = func() { _ = st.db.Close() }
 
-	_, err := st.scanner.Scan(ctx, st.lib)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("scan error = %v, want context.Canceled", err)
+	_, err := st.scanner.Scan(context.Background(), st.lib)
+	if err == nil || errors.Is(err, context.Canceled) {
+		t.Fatalf("scan error = %v, want a failure that is not a cancel", err)
 	}
 	if got := len(st.events.ofKind(events.KindScanStart)); got != 1 {
 		t.Fatalf("scan.start events = %d, want 1", got)
@@ -1243,5 +1242,56 @@ func TestScanFailureAfterStartEndsItsScanEvent(t *testing.T) {
 	}
 	if ends[0].Level != events.LevelError || ends[0].Data["failed"] != true {
 		t.Errorf("scan.end = level %v data %v; want error level with failed=true", ends[0].Level, ends[0].Data)
+	}
+}
+
+// TestScanStoppedByCancelEndsItsScanEventAsAStop: a context cancel mid-decide is a stop, not a failure. The scan still
+// sends scan.end so the page refetches, at info level, with no failed flag.
+func TestScanStoppedByCancelEndsItsScanEventAsAStop(t *testing.T) {
+	st := newScanTest(t)
+	st.write("a.mp4", "0123456789")
+	st.write("b.mp4", "0123456789")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st.decide = func(File, media.Info) (bool, string) {
+		cancel() // stopped after the first file is decided, before the second
+		return true, ""
+	}
+
+	_, err := st.scanner.Scan(ctx, st.lib)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("scan error = %v, want context.Canceled", err)
+	}
+	ends := st.events.ofKind(events.KindScanEnd)
+	if len(ends) != 1 {
+		t.Fatalf("scan.end events = %d, want 1", len(ends))
+	}
+	if ends[0].Level != events.LevelInfo || ends[0].Data["failed"] != nil {
+		t.Errorf("scan.end = level %v data %v; want info level with no failed flag", ends[0].Level, ends[0].Data)
+	}
+	if want := "Scan of " + st.lib.Name + " stopped"; ends[0].Message != want {
+		t.Errorf("scan.end message = %q, want %q", ends[0].Message, want)
+	}
+}
+
+// TestScanProgressCountsAFileThatFailsToProbe: a file the probe cannot read is still decided, so the scan's progress
+// reaches its total rather than stopping short.
+func TestScanProgressCountsAFileThatFailsToProbe(t *testing.T) {
+	st := newScanTest(t)
+	st.write("a.mp4", "0123456789")
+	st.write("bad.mp4", "0123456789")
+	st.write("c.mp4", "0123456789")
+	st.prober.answers["bad.mp4"] = errors.New("unreadable header")
+	var atC ScanStatus
+	st.decide = func(f File, _ media.Info) (bool, string) {
+		if f.RelPath == "c.mp4" {
+			atC = st.scanner.Status(st.lib.ID)
+		}
+		return true, ""
+	}
+	st.run()
+	// Before c.mp4 is decided, a.mp4 and the unreadable bad.mp4 are both decided: 2 of 3.
+	if !atC.Running || atC.Total != 3 || atC.Done != 2 {
+		t.Errorf("status before deciding c.mp4 = %+v, want running with 2 of 3 done", atC)
 	}
 }
