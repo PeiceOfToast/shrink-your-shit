@@ -38,7 +38,7 @@ func emitLiveProgress(t *testing.T, f *jobsFixture, id int64) {
 	t.Helper()
 	if err := f.e.bus.Emit(events.Event{JobID: id, Kind: events.KindProgress, Level: events.LevelInfo, Source: "flow",
 		StepIndex: 1, StepName: "Encode",
-		Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "hevc_qsv"}}); err != nil {
+		Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "hevc_qsv", Steps: 3}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -139,8 +139,8 @@ func TestGlobalStreamSendsTheProgressFrame(t *testing.T) {
 		t.Errorf("progress frame = %s; want pct, speed, etaMs, fps and encoder", got.data)
 	}
 	step, _ := m["step"].(map[string]any)
-	if step == nil || step["index"] != 1.0 || step["name"] != "Encode" {
-		t.Errorf("progress frame step = %v; want index 1, name Encode", m["step"])
+	if step == nil || step["index"] != 1.0 || step["count"] != 3.0 || step["name"] != "Encode" {
+		t.Errorf("progress frame step = %v; want index 1 of 3, name Encode", m["step"])
 	}
 }
 
@@ -173,7 +173,7 @@ func ptrS(v string) *string   { return &v }
 // the UI's ProgressFrame type is checked against the real shape.
 func TestContractProgressFrameGolden(t *testing.T) {
 	e := events.Event{JobID: 42, StepIndex: 1, StepName: "Encode",
-		Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "hevc_qsv"}}
+		Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "hevc_qsv", Steps: 3}}
 	body, err := json.Marshal(progressFrameOf(e))
 	if err != nil {
 		t.Fatal(err)

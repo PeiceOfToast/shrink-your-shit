@@ -854,7 +854,7 @@ func (e *engine) progress(total time.Duration) func(media.Progress) {
 		if total > 0 && (nextLive.IsZero() || !now.Before(nextLive)) {
 			nextLive = now.Add(liveProgressEvery)
 			e.emit(events.Event{Kind: events.KindProgress, Level: events.LevelInfo,
-				Progress: liveProgressOf(p, total, e.encoder)})
+				Progress: liveProgressOf(p, total, e.encoder, len(e.decisions.Steps))})
 		}
 		if !next.IsZero() && now.Before(next) {
 			return
@@ -1362,10 +1362,10 @@ const liveProgressEvery = time.Second
 
 // liveProgressOf is one progress block as the job's live numbers: the percent of the source's length, the speed,
 // the time left at that speed, the frame rate and the encoder. A speed that is not known leaves the time left at zero.
-func liveProgressOf(p media.Progress, total time.Duration, encoder string) *events.Progress {
+func liveProgressOf(p media.Progress, total time.Duration, encoder string, steps int) *events.Progress {
 	pct := float64(p.OutTime) / float64(total) * 100
 	pct = math.Max(0, math.Min(100, pct))
-	lp := &events.Progress{Pct: pct, Speed: p.Speed, FPS: p.FPS, Encoder: encoder}
+	lp := &events.Progress{Pct: pct, Speed: p.Speed, FPS: p.FPS, Encoder: encoder, Steps: steps}
 	if remaining := total - p.OutTime; remaining > 0 && p.Speed > 0 {
 		lp.ETAms = int64(float64(remaining) / p.Speed / float64(time.Millisecond))
 	}
