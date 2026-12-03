@@ -21,6 +21,7 @@
       }
     ],
     "job": {
+      "encoder": null,
       "file": "three.mkv",
       "finishedAt": "2026-11-27T04:00:00.000Z",
       "id": "3",
