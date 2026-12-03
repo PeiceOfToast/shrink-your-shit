@@ -70,7 +70,7 @@ func (s *Server) workerJoin(w http.ResponseWriter, r *http.Request) {
 	if !workerTransport(w, r) {
 		return
 	}
-	if !s.workerVersion(w, r) {
+	if !s.workerVersion(w, r, false) {
 		return
 	}
 	var in joinBodyJSON
@@ -107,7 +107,7 @@ func (s *Server) workerJoinState(w http.ResponseWriter, r *http.Request) {
 	if !workerTransport(w, r) {
 		return
 	}
-	if !s.workerVersion(w, r) {
+	if !s.workerVersion(w, r, false) {
 		return
 	}
 	answer, err := s.remoteStore(rs).Poll(r.Context(), r.PathValue("id"), r.Header.Get("X-SYP-Join"))
@@ -148,7 +148,7 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	if !s.workerVersion(w, r) {
+	if !s.workerVersion(w, r, true) {
 		return
 	}
 	// A hello is also where the worker hears about folder tests: this machine writes its marker in the
@@ -203,7 +203,7 @@ func (s *Server) workerPathTest(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	if !s.workerVersion(w, r) {
+	if !s.workerVersion(w, r, true) {
 		return
 	}
 	var in pathTestReportJSON
@@ -285,13 +285,19 @@ func workerTransport(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // workerVersion is the wire's version gate (L-REM-2): the worker must speak this server's api level. One built
-// against another level is told which version to update to and stops for good on that answer, rather than its calls
-// being half understood. It answers 426 update_worker, as the wire's first gate does for a plain-HTTP refusal.
-func (s *Server) workerVersion(w http.ResponseWriter, r *http.Request) bool {
+// against another level is told to update and stops for good on that answer, rather than its calls being half
+// understood. It answers 426 update_worker, as the wire's first gate does for a plain-HTTP refusal. Only a call
+// whose token this server has already checked is told the version (named): join and join-state have no token yet,
+// so they answer without it, and a stranger learns only that it must update.
+func (s *Server) workerVersion(w http.ResponseWriter, r *http.Request, named bool) bool {
 	if remote.APILevel(r.Header.Get("X-SYP-Worker")) == remote.Protocol {
 		return true
 	}
-	writeError(w, http.StatusUpgradeRequired, "update_worker", "Update this worker to "+s.version+".", "", 0)
+	message := "Update this worker to the server's version."
+	if named {
+		message = "Update this worker to " + s.version + "."
+	}
+	writeError(w, http.StatusUpgradeRequired, "update_worker", message, "", 0)
 	return false
 }
 

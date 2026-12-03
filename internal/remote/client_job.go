@@ -184,7 +184,8 @@ func (c *Client) workLoop(ctx context.Context) {
 		case ctx.Err() != nil:
 			return
 		case err != nil:
-			if isRefusal(err) || errors.Is(err, ErrLeaseGone) {
+			// The version gate and a refused token end the loop: claiming again would be refused the same way.
+			if isUpdateRequired(err) || isRefusal(err) || errors.Is(err, ErrLeaseGone) {
 				return
 			}
 			if !saidDown {
@@ -240,7 +241,7 @@ func (c *Client) runOne(ctx context.Context, job ClaimedJob) {
 		case <-renew.C:
 			events := log.take()
 			if err := c.Renew(runCtx, job, events, c.watch.get()); err != nil {
-				if ctx.Err() != nil || errors.Is(err, ErrLeaseGone) || isRefusal(err) {
+				if ctx.Err() != nil || errors.Is(err, ErrLeaseGone) || isUpdateRequired(err) || isRefusal(err) {
 					report()
 					return
 				}

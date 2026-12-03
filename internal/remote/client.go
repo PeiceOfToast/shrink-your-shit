@@ -49,6 +49,14 @@ type ErrJoinRefused struct{ Message string }
 
 func (e *ErrJoinRefused) Error() string { return e.Message }
 
+// ErrUpdateRequired is the version gate's answer (L-REM-2): this worker's api level is not the one the server
+// speaks, so the server will not take its calls. The message is the server's own sentence, "Update this worker
+// to <version>." when the call carried a token and the server named its version. Nothing here is retried: the
+// worker stops claiming and stops, and the sentence is what the person sees.
+type ErrUpdateRequired struct{ Message string }
+
+func (e *ErrUpdateRequired) Error() string { return e.Message }
+
 type wireError struct {
 	Error struct {
 		Code       string `json:"code"`
@@ -158,7 +166,7 @@ func (c *Client) wait(ctx context.Context, base string, answer joinAnswer) (stat
 			saidTrouble = false
 		case ctx.Err() != nil:
 			return stateAnswer{}, ctx.Err()
-		case isRefusal(err):
+		case isUpdateRequired(err) || isRefusal(err):
 			return stateAnswer{}, err
 		default:
 			if !saidTrouble {
@@ -206,7 +214,7 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 			}
 		case ctx.Err() != nil:
 			return nil
-		case isRefusal(err):
+		case isUpdateRequired(err) || isRefusal(err):
 			return err
 		default:
 			if !saidDown {
@@ -245,6 +253,14 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 			return ErrLeaseGone
 		}
 		var we wireError
+		if res.StatusCode == http.StatusUpgradeRequired && json.Unmarshal(body, &we) == nil && we.Error.Code == "update_worker" {
+			// The version gate: asking again cannot help, so this is its own answer rather than a refusal to retry.
+			message := we.Error.Message
+			if message == "" {
+				message = "Update this worker to the server's version."
+			}
+			return &ErrUpdateRequired{Message: message}
+		}
 		if json.Unmarshal(body, &we) == nil && we.Error.Message != "" {
 			if res.StatusCode < 500 {
 				return &ErrJoinRefused{Message: we.Error.Message}
@@ -266,6 +282,12 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 func isRefusal(err error) bool {
 	var refused *ErrJoinRefused
 	return errors.As(err, &refused)
+}
+
+// isUpdateRequired says whether err is the version gate's answer: this build is not the one the server speaks.
+func isUpdateRequired(err error) bool {
+	var update *ErrUpdateRequired
+	return errors.As(err, &update)
 }
 
 func (c *Client) protocol() string {

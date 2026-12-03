@@ -66,7 +66,7 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	if !s.workerVersion(w, r) {
+	if !s.workerVersion(w, r, true) {
 		return
 	}
 	s.sweepLeases(ctx)
@@ -308,7 +308,7 @@ func (s *Server) workerRenew(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	if !s.workerVersion(w, r) {
+	if !s.workerVersion(w, r, true) {
 		return
 	}
 	var in renewWireJSON
@@ -410,7 +410,7 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	if !s.workerVersion(w, r) {
+	if !s.workerVersion(w, r, true) {
 		return
 	}
 	var in finishWireJSON
