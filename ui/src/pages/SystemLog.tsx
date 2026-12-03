@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type LogCounts, type LogEvent, type LogParams } from "../api/index.ts";
+import { useConnectionOk } from "../api/connection.ts";
 import { useApi } from "../api/useApi.ts";
 import { clock, clockPrecise } from "../format/time.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
 import { Icon } from "../ui/Icon.tsx";
-import { LEVEL_LABEL, addLiveLine, copyText, followsBottom, keptScrollTop, levelBadges, matches, olderCursorAfter, pagingCursor, repeatWhen, saveText, shownCounts, showLines, showLoadOlder, startCountReads, type LogLevelName } from "./logParts.ts";
+import { LEVEL_LABEL, addLiveLine, copyText, followsBottom, keptScrollTop, levelBadges, matches, olderCursorAfter, pagingCursor, pausedLabel, repeatWhen, saveText, shownCounts, showLines, showLoadOlder, startCountReads, type LogLevelName } from "./logParts.ts";
 
 // The System log (page 12): every app-wide event, newest last. Filters live in the URL, so a link can open a filtered log.
 const LEVELS = [
@@ -148,6 +149,11 @@ export function SystemLog() {
   const [live, setLive] = useState<LogEvent[]>([]);
   const [follow, setFollow] = useState(true);
   const [paused, setPaused] = useState(false);
+  const [newWhilePaused, setNewWhilePaused] = useState(0);
+  const connected = useConnectionOk();
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const newestRef = useRef<number | undefined>(undefined);
   const [text, setText] = useState(q);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [msg, setMsg] = useState("");
@@ -196,14 +202,24 @@ export function SystemLog() {
   }, [follow, paramKey]);
 
   // Follow: new lines arrive while the page is open. Scrolling up pauses; Follow resumes.
+  // The stream resumes after the newest line on the page, and reopens when the debug switch changes. A resync refetches the page.
   useEffect(() => {
     if (!follow) return;
-    return api.subscribeAppEvents((e) => {
-      const p = paramsFor();
-      if (matches(e, p)) setLive((l) => addLiveLine(l, e));
-    });
+    return api.subscribeAppEvents(
+      (e) => {
+        if (!matches(e, paramsFor())) return;
+        setLive((l) => addLiveLine(l, e));
+        if (pausedRef.current) setNewWhilePaused((n) => n + 1);
+      },
+      { after: newestRef.current, detail, onResync: () => log.reload() },
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [follow, paramKey]);
+  }, [follow, paramKey, detail]);
+
+  // Scrolling back to the newest line clears the count.
+  useEffect(() => {
+    if (!paused) setNewWhilePaused(0);
+  }, [paused]);
 
   const base = log.data?.items ?? [];
   const loaded = [...older, ...base];
@@ -214,6 +230,7 @@ export function SystemLog() {
   // Follow scrolls to the newest line when a new line arrives at the bottom. Older lines prepended by Load older are not new
   // lines at the bottom, so they do not move the view.
   const newestSeq = items[items.length - 1]?.seq;
+  newestRef.current = newestSeq;
   const seen = useRef<{ newest: number | undefined; on: boolean }>({ newest: undefined, on: false });
   useEffect(() => {
     const go = followsBottom(seen.current.newest, newestSeq, follow, paused, seen.current.on);
@@ -325,8 +342,9 @@ export function SystemLog() {
           <button type="button" className="btn ghost sm syslog-filters-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}>
             Filters
           </button>
+          {follow && <span className="syslog-live" role="status">{connected ? "Live" : "Reconnecting…"}</span>}
           <button type="button" aria-pressed={follow} className={`btn sm ${follow ? "" : "ghost"}`} onClick={followClick}>
-            {!follow ? "Follow" : paused ? "Paused · jump to newest" : "Following"}
+            {!follow ? "Follow" : paused ? pausedLabel(newWhilePaused) : "Following"}
           </button>
           <button type="button" className="btn ghost sm" onClick={download} disabled={!log.data}>
             Download
