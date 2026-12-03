@@ -1,6 +1,7 @@
 package steps
 
 import (
+	"math"
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
@@ -122,5 +123,27 @@ func TestAskedSampleRateUnknownOnTheTrackConverts(t *testing.T) {
 	entry, _, convert := trackPlan(AudioSettings{Format: "aac", Channels: "source", SampleRate: &rate}, "aac", track)
 	if !convert || entry.Action != encode.StreamConvert {
 		t.Fatalf("plan = %+v (convert %v); want the track converted to 44.1 kHz", entry, convert)
+	}
+}
+
+// A rotated phone clip to a 720 preset: the picture the encoder is given is the upright 1080x1920 fitted to 720 high, not
+// the stored 1920x1080 at 720 high (which read as 44 % of the pixels and aimed about three times too high).
+func TestOutputShareFollowsTheRotatedPicture(t *testing.T) {
+	phone := media.VideoTrack{Width: 1920, Height: 1080, Rotation: 90}
+	box := encode.Scale{Height: 720}
+	w, h := encode.OutputSize(phone, box)
+	want := float64(w*h) / float64(1920*1080)
+	if got := outputShare(phone, box); math.Abs(got-want) > 1e-9 || got > 0.2 {
+		t.Fatalf("share = %v; want %v for the %dx%d picture the encoder is given", got, want, w, h)
+	}
+}
+
+// A custom 1280x1000 box on a 1920x1080 landscape source: the picture is 1280x720 (the box fits the width), so its share
+// is 0.444, not the 0.857 that the box's height alone would give.
+func TestOutputShareOfACustomBoxIsTheRealPicture(t *testing.T) {
+	land := media.VideoTrack{Width: 1920, Height: 1080}
+	got := outputShare(land, encode.Scale{Width: 1280, Height: 1000})
+	if want := 1280.0 * 720 / (1920 * 1080); math.Abs(got-want) > 0.001 {
+		t.Fatalf("share = %v; want %v for the 1280x720 picture", got, want)
 	}
 }
