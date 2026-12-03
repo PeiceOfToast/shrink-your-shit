@@ -56,3 +56,27 @@ func saveSettingsForTest(t *testing.T, f Flow) map[string]any {
 	t.Fatal("no file.save step")
 	return nil
 }
+
+// whenBigger keep writes the same workflow file as no whenBigger at all: the guide writes the key only for replace
+// anyway, so the two answers are one file.
+func TestGuidedWhenBiggerKeepIsTheSameFileAsAbsent(t *testing.T) {
+	absent := MergeAnswers(Answers{"original": "replace"}, DefaultAnswers())
+	delete(absent, "whenBigger")
+	keep := MergeAnswers(Answers{"original": "replace", "whenBigger": "keep"}, DefaultAnswers())
+	fAbsent, problems := FromAnswers(absent, DefaultAnswers())
+	if len(problems) > 0 {
+		t.Fatalf("absent: problems %+v", problems)
+	}
+	fKeep, problems := FromAnswers(keep, DefaultAnswers())
+	if len(problems) > 0 {
+		t.Fatalf("keep: problems %+v", problems)
+	}
+	if len(fAbsent.Steps) != len(fKeep.Steps) {
+		t.Fatalf("step counts differ: %d vs %d", len(fAbsent.Steps), len(fKeep.Steps))
+	}
+	for i := range fAbsent.Steps {
+		if string(fAbsent.Steps[i].Settings) != string(fKeep.Steps[i].Settings) {
+			t.Errorf("step %s settings differ:\n absent %s\n keep   %s", fAbsent.Steps[i].ID, fAbsent.Steps[i].Settings, fKeep.Steps[i].Settings)
+		}
+	}
+}
