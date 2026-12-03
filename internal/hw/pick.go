@@ -21,9 +21,6 @@ type Need struct {
 	// tone map, and no bit-depth change. Whether the full pipeline is offered also waits on the card
 	// probe's decode and scale (L-HW-11).
 	FullOK bool
-	// Bitrate is true when the plan carries a set bitrate. The card families' bitrate flags are not
-	// part of this stage (L-HW-10 is quality-only), so no card can take such a job.
-	Bitrate bool
 	// Paused reports when a card family is paused after repeated failures (pause.go), and until when.
 	// A paused family is passed over like a card that cannot take the job, and the next card is tried.
 	Paused func(family encode.Family) (until time.Time, paused bool)
@@ -63,14 +60,9 @@ func ProductName(f encode.Family) string {
 // probe wrote for the encoders it found (L-HW-9). A card rung is offered only for a test the card
 // passed: its codec's test encode, its ten-bit encode when the output is ten-bit, its HDR probe when
 // the source's mastering data must survive, and, for the full pipeline, a decode and scale that both
-// passed (L-HW-11). A job with a set bitrate is never offered a card rung: that is what the processor
-// is for until the card families' bitrate flags arrive (L-HW-10).
+// passed (L-HW-11). A set bitrate is offered to the cards too: their encoders take it as their own rate flags
+// (L-HW-10); a family with no build path is refused by Build and the next rung takes the file.
 func Pick(inv Inventory, devices []DeviceRecord, need Need) Attempt {
-	if need.Bitrate {
-		// L-HW-10 is quality-only for now: the card encoders cannot follow a set bitrate, and the
-		// processor honours the number the person chose.
-		return Attempt{Reason: "a set bitrate isn't built for the graphics card yet"}
-	}
 	var failed, skipped []string
 	for _, d := range devices {
 		if d.Codec != string(need.Codec) {

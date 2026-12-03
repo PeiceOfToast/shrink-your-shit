@@ -31,10 +31,6 @@ type Want struct {
 	// FullOK is true when nothing in the plan needs the processor's frames: no frame-rate change,
 	// no tone map, no bit-depth change.
 	FullOK bool
-	// Bitrate is true when the plan carries a set bitrate rather than a quality slider. The card
-	// encoders cannot follow one yet (L-HW-10 is quality-only), so such a job converts on the
-	// processor.
-	Bitrate bool
 	// Family, when set, restricts the card picker to that encoder family: the worker's order chose it
 	// (the encoders API doc), so a card lower in the list does not take the job.
 	Family encode.Family
