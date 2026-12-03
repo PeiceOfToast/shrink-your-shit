@@ -6,7 +6,7 @@ import { useApi } from "../api/useApi.ts";
 import { JobRow } from "./Jobs.tsx";
 import { disablesEncoderTest, testFinished, waitUntil } from "./encoderTest.ts";
 import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.tsx";
-import { codecLabel, formEncoders, statusWords, totalSlots } from "../format/encoders.ts";
+import { codecLabel, countedTotal, formEncoders, statusWords } from "../format/encoders.ts";
 
 // One worker's page (pages/10-workers.md, the worker panel). Changed fields only go to the server on Save.
 
@@ -286,7 +286,7 @@ export function WorkerPage({ id }: { id: string }) {
           {w.local && (
             <div className="field">
               <span className="lbl">Files at once</span>
-              <span className="tnum" role="status">{totalSlots(form.encoders)}</span>
+              <span className="tnum" role="status">{countedTotal(form.encoders, w.encoders)}</span>
               <div className="hint">The total of the encoders below. It changes with them.</div>
             </div>
           )}
@@ -349,6 +349,9 @@ export function WorkerPage({ id }: { id: string }) {
                               <span aria-hidden="true">{st.icon}</span> {st.text}
                             </span>
                           </div>
+                          {enc.status === "untested" && row.slots > 0 && (
+                            <div className="hint xs">Not tested yet: it gets no files until a test passes.</div>
+                          )}
                           {enc.codecs.length > 0 && (
                             <div className="hint xs">{enc.codecs.map((c) => `${codecLabel(c.name)} ${c.ok ? "✓" : "✗"}`).join(" · ")}</div>
                           )}

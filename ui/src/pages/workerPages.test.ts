@@ -29,6 +29,13 @@ test("the encoders section: a failing family's files stepper is disabled, with i
   assert.match(page, /aria-label=\{`Move \$\{enc\.label\} down`\}/);
 });
 
+test("the encoders section: an untested family with slots says it gets no files, and the total counts only tested families", () => {
+  const page = src("./WorkerPage.tsx");
+  assert.match(page, /Not tested yet: it gets no files until a test passes\./);
+  assert.match(page, /enc\.status === "untested" && row\.slots > 0/);
+  assert.match(page, /countedTotal\(form\.encoders, w\.encoders\)/);
+});
+
 test("the encoders section: waiting words with no controls before the worker reports, a one-line note for remote workers, a total only on this computer", () => {
   const page = src("./WorkerPage.tsx");
   assert.match(page, /Waiting for this worker to report its encoders\./);

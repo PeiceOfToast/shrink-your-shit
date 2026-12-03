@@ -20,13 +20,27 @@ test("a new order and slots are kept; Files at once is the sum; the list order i
       { family: "qsv", slots: 2 },
       { family: "cpu", slots: 0 },
       { family: "nvenc", slots: 0 },
+      { family: "amf", slots: 0 },
     ],
   });
-  assert.deepEqual(w.encoders.map((e) => e.family), ["qsv", "cpu", "nvenc"]);
+  assert.deepEqual(w.encoders.map((e) => e.family), ["qsv", "cpu", "nvenc", "amf"]);
   assert.equal(w.encoders[0].slots, 2);
   assert.equal(w.slots, 2);
   const again = await getWorker("office-pc");
-  assert.deepEqual(again.encoders.map((e) => e.family), ["qsv", "cpu", "nvenc"]);
+  assert.deepEqual(again.encoders.map((e) => e.family), ["qsv", "cpu", "nvenc", "amf"]);
+});
+
+test("an untested family takes its slots, which are kept, but leaves them out of the files at once", async () => {
+  const w = await patchWorker("office-pc", {
+    encoders: [
+      { family: "qsv", slots: 1 },
+      { family: "cpu", slots: 0 },
+      { family: "nvenc", slots: 0 },
+      { family: "amf", slots: 2 },
+    ],
+  });
+  assert.equal(w.encoders.find((e) => e.family === "amf")?.slots, 2);
+  assert.equal(w.slots, 1);
 });
 
 test("a family the worker does not have is invalid_encoder on its family field", async () => {
@@ -60,6 +74,7 @@ test("slots on a failing family are encoder_not_working on that row's slots", as
         { family: "nvenc", slots: 1 },
         { family: "qsv", slots: 1 },
         { family: "cpu", slots: 0 },
+        { family: "amf", slots: 0 },
       ],
     }),
   );

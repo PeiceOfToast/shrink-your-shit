@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { WorkerEncoder } from "../api/types.ts";
-import { codecLabel, effectiveSlots, encoderSummary, filesAtOnce, formEncoders, statusWords, totalSlots } from "./encoders.ts";
+import { codecLabel, countedSlots, countedTotal, effectiveSlots, encoderSummary, filesAtOnce, formEncoders, statusWords } from "./encoders.ts";
 
 const enc = (family: WorkerEncoder["family"], slots: number, status: WorkerEncoder["status"] = "ok"): WorkerEncoder => ({
   family,
@@ -26,9 +26,22 @@ test("the list says Off when every family is at 0, and Not reported yet before t
   assert.equal(encoderSummary([]), "Not reported yet");
 });
 
-test("the total is the sum of the slots", () => {
-  assert.equal(totalSlots([enc("nvenc", 2), enc("qsv", 1), enc("cpu", 0)]), 3);
-  assert.equal(totalSlots([]), 0);
+test("the page's total counts only families whose test passed: failing and untested count 0", () => {
+  const encs = [enc("nvenc", 2, "failing"), enc("qsv", 1), enc("amf", 2, "untested"), enc("cpu", 0)];
+  const rows = formEncoders(encs); // failing goes to 0 in the form; untested keeps its 2
+  assert.deepEqual(rows.map((r) => r.slots), [0, 1, 2, 0]);
+  assert.equal(countedTotal(rows, encs), 1);
+  assert.equal(countedTotal([], []), 0);
+});
+
+test("an untested family keeps its saved slots in the form but counts 0 in the summary, the total and the list", () => {
+  const untested = enc("amf", 2, "untested");
+  assert.equal(effectiveSlots(untested), 2);
+  assert.equal(countedSlots(untested), 0);
+  assert.equal(encoderSummary([untested, enc("qsv", 1)]), "QSV 1");
+  assert.equal(encoderSummary([untested]), "Off");
+  assert.equal(filesAtOnce({ local: true, encoders: [untested, enc("qsv", 1)] }), 1);
+  assert.equal(filesAtOnce({ local: false, encoders: [untested] }), 0);
 });
 
 test("a remote worker shows 1 file at once when any family has slots, 0 when all are off; this computer keeps the sum", () => {
@@ -38,7 +51,7 @@ test("a remote worker shows 1 file at once when any family has slots, 0 when all
   assert.equal(filesAtOnce({ local: false, encoders: [enc("cpu", 0)] }), 0);
 });
 
-test("a failing family counts as 0 everywhere: its effective slots, the form's start, the summary, the total and the list", () => {
+test("a failing family counts as 0 everywhere: its effective slots, the form's start, the summary and the list", () => {
   const failing = { ...enc("nvenc", 2, "failing"), reason: "Driver too old." };
   assert.equal(effectiveSlots(failing), 0);
   assert.equal(effectiveSlots(enc("qsv", 1)), 1);
