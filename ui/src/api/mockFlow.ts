@@ -1,5 +1,6 @@
 // Workflow flow calls for the mock (pages 06 and 07): the guide, the answers, the three-step flow, the check,
 // the recommended bitrates, saves, publish and the try. A session's edits live in memory, as the app's do.
+import { emitMockFrame } from "./mockEvents.ts";
 import type { Answers, BitrateLadder, Flow, FlowCheck, FlowProblem, FlowStep, GuideDoc, GuidePreview, StepDefinition, StepId, TryLine, WorkflowDraft, WorkflowLines } from "./flowTypes.ts";
 import { STEP_DEFINITIONS } from "./fixtures/stepDefinitions.ts";
 import { ApiError } from "./errors.ts";
@@ -625,6 +626,7 @@ export function publishFlow(id: string, flow: Flow): Promise<{ rev: number; publ
     d.fitsGuided = false;
     d.rev += 1;
     updateWorkflowRow(id, { state: "published", problemCount: 0, name: flow.name.trim() || peekWorkflowRow(id)!.name, description: flow.description, fitsGuided: false });
+    emitMockFrame("workflow.changed", { id });
     return { rev: d.rev, published: true as const };
   });
 }

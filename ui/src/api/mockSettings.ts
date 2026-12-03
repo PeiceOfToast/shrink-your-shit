@@ -1,4 +1,5 @@
 // Settings for the mock (pages/11-settings.md "Data and API"). Writes change in-memory copies, so a session behaves like the app.
+import { emitMockFrame } from "./mockEvents.ts";
 import type {
   BackupItem,
   BackupList,
@@ -133,6 +134,9 @@ export function patchSettings(patch: SettingsPatch): Promise<SettingsData> {
     }
     validate(next);
     settings = next;
+    Object.entries(patch).forEach(([group, values]) => {
+      if (values !== undefined) emitMockFrame("settings.changed", { id: SECTION_OF[group] });
+    });
     return clone(settings);
   });
 }
@@ -163,6 +167,9 @@ let integrations: Integration[] = [
     failingSince: hoursAgo(5),
   },
 ];
+
+// The Settings section each patch group belongs to (the frame's id).
+const SECTION_OF: Record<string, string> = { general: "general", appearance: "appearance", processing: "processing", logs: "processing", backupKeep: "backup" };
 
 const KINDS = ["sonarr", "radarr", "plex", "jellyfin"];
 const URL_RE = /^https?:\/\/[^\s/]+/;
@@ -296,6 +303,7 @@ export function patchNotifications(patch: { summary?: Partial<Notifications["sum
       throw new ApiError("invalid_setting", "Use a time like 08:00.", "summary.at");
     }
     notifications = { ...notifications, summary, linkBase: patch.linkBase !== undefined ? patch.linkBase : notifications.linkBase };
+    emitMockFrame("notify.changed", { id: null });
     return clone(notifications);
   });
 }
@@ -320,6 +328,7 @@ export function createTarget(input: { name?: string; kind: "webhook" | "discord"
       failingSince: null,
     };
     notifications = { ...notifications, targets: [...notifications.targets, t] };
+    emitMockFrame("notify.changed", { id: t.id });
     return clone(t);
   });
 }
@@ -331,6 +340,7 @@ export function patchTarget(id: string, patch: { name?: string; enabled?: boolea
     checkEvents(patch.events);
     const next = { ...cur, ...patch };
     notifications = { ...notifications, targets: notifications.targets.map((t) => (t.id === id ? next : t)) };
+    emitMockFrame("notify.changed", { id });
     return clone(next);
   });
 }
@@ -339,6 +349,7 @@ export function deleteTarget(id: string): Promise<void> {
   return respond(() => {
     if (!notifications.targets.some((t) => t.id === id)) throw new ApiError("not_found", "That target doesn't exist any more.");
     notifications = { ...notifications, targets: notifications.targets.filter((t) => t.id !== id) };
+    emitMockFrame("notify.changed", { id });
   });
 }
 
@@ -372,6 +383,7 @@ export function createBackup(): Promise<BackupItem> {
   return respond(() => {
     const b: BackupItem = { id: `bk-${Date.now().toString(36)}`, name: "Backup 26 Nov, 23:30", createdAt: "2026-11-26T23:30:00Z", reason: "manual", appVersion: "0.9.4", sizeBytes: 412_500 };
     backups = [b, ...backups];
+    emitMockFrame("settings.changed", { id: "backup" });
     return clone(b);
   });
 }
@@ -379,6 +391,7 @@ export function createBackup(): Promise<BackupItem> {
 export function deleteBackup(id: string): Promise<void> {
   return respond(() => {
     backups = backups.filter((b) => b.id !== id);
+    emitMockFrame("settings.changed", { id: "backup" });
   });
 }
 

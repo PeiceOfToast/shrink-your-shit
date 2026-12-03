@@ -68,7 +68,7 @@ export function Jobs() {
   const { query } = useLocation();
   const raw = query.get("state");
   const state = (TABS.find((t) => t.key === raw)?.key ?? "all") as JobState | "all";
-  const page = useApi(() => api.getJobs({ state }), [state]);
+  const page = useApi(() => api.getJobs({ state }), [state], ["jobs"]);
   const counts = page.data?.counts;
   // The panel's ‹ › walk and Close keep this list's filter.
   const filter = state === "all" ? "" : `?state=${state}`;

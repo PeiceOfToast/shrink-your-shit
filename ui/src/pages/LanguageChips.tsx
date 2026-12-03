@@ -25,7 +25,7 @@ export function LanguageChips({
   offerSpecial?: boolean;
   "aria-describedby"?: string;
 }) {
-  const all = useApi(() => api.getLanguages(), []);
+  const all = useApi(() => api.getLanguages(), [], []);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const picked = value.map(normalizeLanguage);

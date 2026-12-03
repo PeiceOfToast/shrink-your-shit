@@ -1,4 +1,5 @@
 // Workflow list calls for the mock (page 04 "Data and API"). Rows are an in-memory copy, so a session behaves like the app.
+import { emitMockFrame } from "./mockEvents.ts";
 import type { WorkflowRow } from "./types.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, isFreshInstall, respond } from "./mockState.ts";
@@ -73,6 +74,7 @@ export function deleteWorkflow(id: string): Promise<{ ok: true } | { ok: false; 
     const users = usedBy(id);
     if (users.length > 0) return { ok: false as const, code: "in_use" as const, usedBy: users };
     rows = rows.filter((r) => r.id !== id);
+    emitMockFrame("workflow.changed", { id });
     return { ok: true as const };
   });
 }

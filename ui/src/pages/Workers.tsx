@@ -55,7 +55,7 @@ export function Workers() {
   const { query } = useLocation();
   const adding = query.get("add") === "1";
   // Reload when Add worker opens or closes, so a joined worker shows at once.
-  const list = useApi(() => api.getWorkers(), [adding]);
+  const list = useApi(() => api.getWorkers(), [adding], ["workers"]);
   // The all-workers switch changes every worker's paused-for-all line, so the list reads again when it changes.
   useEffect(() => onSummaryChanged(list.reload), [list.reload]);
   const data = list.data;
