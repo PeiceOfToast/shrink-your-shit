@@ -12,3 +12,7 @@ test("a scan shows its whole percent, with a no-break space before the %", () =>
 test("a scan with no percent yet says only Scanning, never 0 %", () => {
   assert.equal(libraryStatus(scanning({})).label, "Scanning");
 });
+
+test("a scan at 0% says only Scanning, the same as no percent yet", () => {
+  assert.equal(libraryStatus(scanning({ scanPct: 0 })).label, "Scanning");
+});
