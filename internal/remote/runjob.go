@@ -181,16 +181,20 @@ func plainName(s string) bool {
 // nothing for them, and the lease running out puts the file back without counting a try, as the local worker does.
 func resultOf(res flow.Result) Result {
 	out := Result{
-		Outcome: string(res.Outcome), Code: res.Reason, FailedStep: res.FailedStep, NextAction: res.NextAction,
+		Code: res.Reason, FailedStep: res.FailedStep, NextAction: res.NextAction,
 		SizeBefore: res.SizeBefore, SizeAfter: res.SizeAfter, OutputPath: res.OutputPath,
 	}
+	// Only a done run has an outcome, as the local worker stores it (worker/settle.go): the flow code of a skip,
+	// a failure or a stop stays out of jobs.outcome, and the job's state names it.
 	switch res.Outcome {
 	case flow.OutcomeSmaller:
+		out.Outcome = string(res.Outcome)
 		out.Verdict = string(jobs.VerdictDone)
 		if res.Staged != nil {
 			out.Staged = stagedWire(res.Staged)
 		}
 	case flow.OutcomeBiggerKept:
+		out.Outcome = string(res.Outcome)
 		out.Verdict = string(jobs.VerdictDone)
 	case flow.OutcomeSkip:
 		out.Verdict, out.SkipReason, out.Reason = string(jobs.VerdictSkip), res.Reason, res.Message
@@ -233,7 +237,7 @@ func (f flowEmitter) Emit(e events.Event) error {
 		f(Event{
 			TS: e.TS, Level: string(e.Level), Kind: string(e.Kind), Code: e.Code, Message: e.Message,
 			StepID: e.StepID, StepType: e.StepType, StepName: e.StepName, StepIndex: e.StepIndex,
-			DurationMS: e.DurationMS,
+			Port: e.Port, PortLabel: e.PortLabel, DurationMS: e.DurationMS,
 		})
 	}
 	return nil

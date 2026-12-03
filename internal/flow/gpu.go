@@ -49,10 +49,13 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 	useGpu, ifFails := gpuChoice(d)
 	// ifGpuFails is about a card that could not do the file; with useGpu off there is no card in
 	// the attempt to stop.
-	stop := useGpu && ifFails == "stop"
+	// A video nothing re-encodes (the step found it already in the target) is copied: no encoder is looked up, no card
+	// is asked, and the stop setting has nothing to refuse.
+	encoding := plan.Video.Codec != "" && plan.Video.Codec != encode.CodecCopy
+	stop := encoding && useGpu && ifFails == "stop"
 
 	var card Attempt
-	picked := useGpu && e.env.Pick != nil
+	picked := encoding && useGpu && e.env.Pick != nil
 	if picked {
 		got, err := e.env.Pick(want)
 		if err != nil {
@@ -135,17 +138,23 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		}
 	}
 
-	rungs := append([]encode.Rung(nil), card.Rungs...)
-	// The processor rung ends the ladder, unless the step stops first or the picker named it.
-	if !stop && !namesProcessor(rungs) {
-		cpu, err := processorRung(want.Codec)
-		if err != nil {
-			return fatal("encoder.unavailable", err.Error(), "", NextEncoder)
+	var rungs []encode.Rung
+	if encoding {
+		rungs = append(rungs, card.Rungs...)
+		// The processor rung ends the ladder, unless the step stops first or the picker named it.
+		if !stop && !namesProcessor(rungs) {
+			cpu, err := processorRung(want.Codec)
+			if err != nil {
+				return fatal("encoder.unavailable", err.Error(), "", NextEncoder)
+			}
+			rungs = append(rungs, cpu)
 		}
-		rungs = append(rungs, cpu)
+	} else {
+		// Copying the video: Build writes -c:v copy, so the rung names no encoder.
+		rungs = []encode.Rung{{Family: encode.FamilyCPU, Decode: encode.DecodeSoftware}}
 	}
 	// A processor-only run says so once, when its ladder is settled.
-	if note := encodingNote(rungs); note != "" {
+	if note := encodingNote(rungs); encoding && note != "" {
 		e.note(note)
 	}
 
@@ -200,7 +209,7 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		argv[len(argv)-1] = staged.Path
 		e.command(argv)
 
-		run, err = e.env.Media.Run(ctx, argv, e.progress())
+		run, err = e.env.Media.Run(ctx, argv, e.progress(info.Format.Duration))
 		e.writeRaw(run)
 		if res := ctxStop(ctx); res.Outcome != "" {
 			return res
@@ -231,13 +240,35 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 			}
 		}
 		return Result{
-			Outcome: OutcomeFatal, Reason: "encode.failed", Message: err.Error(),
+			Outcome: OutcomeFatal, Reason: "encode.failed",
+			Message: encoderStoppedSentence(e.encodeOwner(d), run.ExitCode), RawMessage: err.Error(),
 			FailedStep: e.encodeOwner(d), NextAction: NextRetryLog, KeyLines: run.KeyLines,
 		}
 	}
 	// The ladder always ends in a rung that returns; this is only reachable if every rung was
 	// skipped by Build, which leaves nothing that could convert the file.
 	return fatal("encoder.unavailable", "no encoder could convert this file", e.encodeOwner(d), NextEncoder)
+}
+
+// encoderStoppedSentence is the failure card's sentence when the encoder exited with an error: the
+// tool's own words stay in the log (Result.RawMessage), this is what the person reads.
+func encoderStoppedSentence(step string, exit int) string {
+	word := "file"
+	switch step {
+	case "video":
+		word = "video"
+	case "audio":
+		word = "audio"
+	}
+	if exit < 0 {
+		// A negative exit is Go's ExitCode for a process killed by a signal (an OOM kill, SIGKILL):
+		// the encoder did run, and stopped without an exit code of its own.
+		return "The " + word + " encoder stopped unexpectedly (killed)."
+	}
+	if exit == 0 {
+		return "The " + word + " encoder did not run."
+	}
+	return fmt.Sprintf("The %s encoder stopped unexpectedly (ffmpeg exit %d).", word, exit)
 }
 
 // namesProcessor says whether the rungs already end on the processor, so a picker's own processor

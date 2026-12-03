@@ -60,8 +60,12 @@ func TestPicturePassesAMatchingEncode(t *testing.T) {
 	src, out := comparedPair(20 * time.Second)
 	m := &fake.Media{Captures: []fake.CaptureScript{ssimScript("0.991", "n:1 Y:0.99 U:0.99 V:0.99 All:0.991 (18.2)")}}
 	v, err := pictureCheck(context.Background(), m, src, out, WantedVideo{Compare: true, Width: 320, Height: 180})
-	if v != nil || err != nil {
+	if err != nil || v == nil || !v.OK {
 		t.Fatalf("verdict = %+v, %v; want the pictures to match", v, err)
+	}
+	// A pass carries the score it measured, so the job log can show the number.
+	if scores := strings.Join(v.Detail, " "); !strings.Contains(scores, "0.991") || !strings.Contains(scores, "0.93 required") {
+		t.Errorf("detail = %v; want the measured score and the floor", v.Detail)
 	}
 	argv := strings.Join(m.CaptureArgvs()[0], " ")
 	for _, want := range []string{"ssim=stats_file=-", "trim=start=0.000:duration=20.000", "setpts=PTS-(0.000000)/TB", "-f null -"} {
@@ -145,7 +149,7 @@ func TestSSIMAlignsTheNewFileByTheEncodersStartDelay(t *testing.T) {
 		ssimScript("0.990"), // the third
 	}}
 	v, err := pictureCheck(context.Background(), m, src, out, WantedVideo{Compare: true, Width: 320, Height: 180})
-	if v != nil || err != nil {
+	if err != nil || v == nil || !v.OK {
 		t.Fatalf("verdict = %+v, %v; want the one-frame-early alignment to pass", v, err)
 	}
 	argvs := m.CaptureArgvs()
@@ -171,8 +175,12 @@ func TestSSIMAlignsTheNewFileByTheEncodersStartDelay(t *testing.T) {
 func TestSSIMUsesTheMeanWhenNoFrameLinesArrive(t *testing.T) {
 	src, out := comparedPair(20 * time.Second)
 	m := &fake.Media{Captures: []fake.CaptureScript{ssimScript("0.960")}}
-	if v, err := pictureCheck(context.Background(), m, src, out, WantedVideo{Compare: true, Width: 320, Height: 180}); v != nil || err != nil {
+	v, err := pictureCheck(context.Background(), m, src, out, WantedVideo{Compare: true, Width: 320, Height: 180})
+	if err != nil || v == nil || !v.OK {
 		t.Fatalf("verdict = %+v, %v; want a mean-only pass", v, err)
+	}
+	if !strings.Contains(strings.Join(v.Detail, " "), "0.960") {
+		t.Errorf("detail = %v; want the mean it measured", v.Detail)
 	}
 }
 

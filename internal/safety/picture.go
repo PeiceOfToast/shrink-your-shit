@@ -119,7 +119,18 @@ func pictureCheck(ctx context.Context, c media.Capturer, src, out media.Info, wa
 			return &v, nil
 		}
 	}
-	return nil, nil
+	// A pass still says its number: the scores are what the log needs to show the check did its
+	// work and how close the picture came to the floor.
+	return &Verdict{OK: true, Detail: []string{scoresLine(done)}}, nil
+}
+
+// scoresLine is the places compared and each mean score, with the floor they had to clear.
+func scoresLine(done []placeScore) string {
+	measured := make([]string, 0, len(done))
+	for _, p := range done {
+		measured = append(measured, fmt.Sprintf("%s %.3f", clock(p.at), p.score))
+	}
+	return strings.Join(measured, ", ") + fmt.Sprintf(" (%.2f required)", MinMeanSSIM)
 }
 
 // pictureShape compares the probe's picture size and colour description with what the plan writes:
@@ -204,11 +215,7 @@ func pictureDetail(segs []segment, done []placeScore, frames []frameScore, fps f
 		lines = append(lines, fmt.Sprintf("Check: picture comparison (SSIM) at %d places, %d s each: %s",
 			len(segs), int(segs[0].length), strings.Join(at, ", ")))
 	}
-	var measured []string
-	for _, p := range done {
-		measured = append(measured, fmt.Sprintf("%s %.3f", clock(p.at), p.score))
-	}
-	scores := strings.Join(measured, ", ") + fmt.Sprintf(" (%.2f required)", MinMeanSSIM)
+	scores := scoresLine(done)
 	if rest := segs[len(done):]; len(rest) > 0 {
 		var na []string
 		for _, s := range rest {

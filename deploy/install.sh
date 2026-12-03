@@ -2,7 +2,7 @@
 # shrink-your-shit installer for Debian 12, Debian 13 and Ubuntu 24.04 (amd64 and arm64), with systemd.
 #
 #   wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
-#   (as a user without root: wget -qO- <the same URL> | sudo sh)
+#   (as a user without root, or with sudo: wget -qO- <the same URL> | sudo sh)
 #
 # SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt and syp-linux-<arch>. Each download is checked against
 # checksums.txt before it is put in place. ffmpeg 8 is the pinned BtbN static build below; the distro ffmpeg is
@@ -256,6 +256,11 @@ if has_gpu intel; then
   offer intel-media-va-driver
   offer intel-media-va-driver-non-free
   offer libmfx1
+  # Debian 12 and 13 keep the Intel driver and the oneVPL runtime for Quick Sync in their main sections (L-HW-21).
+  if [ "${ID:-}" = debian ] && { [ "${VERSION_ID:-}" = 12 ] || [ "${VERSION_ID:-}" = 13 ]; }; then
+    offer libvpl2
+    offer libmfx-gen1.2
+  fi
 fi
 if has_gpu intel || has_gpu amd; then
   offer mesa-va-drivers
@@ -283,21 +288,13 @@ if [ -n "$gpu_pkgs" ]; then
     fi
   done
 elif [ -z "$gpu_vendors" ]; then
-  say "note: no Intel, AMD or NVIDIA display device was found; syp will use the processor."
+  say "note: no Intel, AMD or NVIDIA display device was found; syp will use the processor. A graphics card added later needs this install command run again."
 else
   say "note: no GPU helper packages are offered by this system's enabled sources; syp will use the processor for the card."
 fi
 
 # The notes a person can act on, per vendor. Nothing here installs or enables anything beyond the helpers above:
 # the script never edits apt sources and never installs an NVIDIA driver (L-INST-8).
-if has_gpu intel && [ "${ID:-}" = debian ] && [ "${VERSION_ID:-}" = 13 ] && ! dpkg -s intel-media-va-driver-non-free >/dev/null 2>&1; then
-  say "note: GPU encoding on Intel needs the non-free Intel media driver (intel-media-va-driver-non-free), and"
-  say "      Debian 13 offers it only in its non-free section. To enable it:"
-  say "  1. add non-free to your apt sources (Debian 13: the Components: line of /etc/apt/sources.list.d/debian.sources;"
-  say "     older layout: the deb line in /etc/apt/sources.list)"
-  say "  2. run: sudo apt-get update && sudo apt-get install intel-media-va-driver-non-free"
-  say "      Until then syp converts with the processor."
-fi
 if has_gpu intel && [ "${ID:-}" = debian ] && [ "${VERSION_ID:-}" = 13 ]; then
   if gen="$(intel_generation)" && [ "$gen" -lt 11 ]; then
     say "note: this Intel chip is older than Tiger Lake, and Debian 13 has no Quick Sync runtime for it; syp uses the"

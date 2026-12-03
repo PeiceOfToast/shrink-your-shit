@@ -179,7 +179,7 @@ test("a guided save after an editor save is refused with changed_since", async (
   await assert.rejects(putAnswers(made.id, { ...DEFAULT_ANSWERS, quality: 6 }, 1), (e: ApiError) => e.code === "changed_since");
 });
 
-// Each try line's text starts with its step's name; the editor and Guided show the text alone.
+// Each try line's text starts with its step's name; the editor shows the text alone.
 test("each try line starts with its step name", async () => {
   const flow = answersToFlow(DEFAULT_ANSWERS, META);
   const { lines } = await tryFlow(flow, "clip.mp4");

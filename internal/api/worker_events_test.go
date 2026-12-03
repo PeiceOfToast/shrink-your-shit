@@ -137,9 +137,14 @@ func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 		Events: []remote.Event{
 			// The second step starts first in the log: steps are paired by their index, and listed in start order.
 			{TS: t0.Add(40 * time.Second), Kind: "step_start", StepIndex: 1, StepName: "Audio", StepType: "copy"},
-			{TS: t0.Add(45 * time.Second), Kind: "step_end", StepIndex: 1, StepName: "Audio", StepType: "copy"},
+			{TS: t0.Add(45 * time.Second), Kind: "step_end", StepIndex: 1, StepName: "Audio", StepType: "copy", DurationMS: 5000},
 			{TS: t0, Kind: "step_start", StepIndex: 0, StepName: "Encode", StepType: "encode"},
-			{TS: t0.Add(30 * time.Second), Kind: "step_end", StepIndex: 0, StepName: "Encode", StepType: "encode"},
+			// The ends are written together when the run finishes, so each end's time is the run's last moment:
+			// the end says how long its own step worked.
+			{TS: t0.Add(45 * time.Second), Kind: "step_end", StepIndex: 0, StepName: "Encode", StepType: "encode", DurationMS: 30000},
+			// The Audio step decided to do nothing: the page says so instead of calling it done.
+			{TS: t0.Add(42 * time.Second), Kind: "decision", StepIndex: 1, StepName: "Audio", Port: "nothing",
+				Message: "Copying the sound"},
 			{TS: t0.Add(45 * time.Second), Kind: "decision", Message: "Saved one.mkv"},
 		},
 	})
@@ -158,15 +163,53 @@ func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 		t.Fatalf("the job's steps = %+v; want the run's two, so the Log tab has steps to lay out", detail.Steps)
 	}
 	for i, want := range []struct {
-		name string
-		ms   int64
+		name    string
+		outcome string
+		ms      int64
 	}{
-		{"Audio", 5000},
-		{"Encode", 30000},
+		{"Audio", "nothing", 5000},
+		{"Encode", "done", 30000},
 	} {
 		got := detail.Steps[i]
-		if got.Name != want.name || got.Outcome != "done" || got.DurationMs == nil || *got.DurationMs != want.ms {
-			t.Errorf("step %d = %+v; want %s done in %d ms from the worker's own times", i, got, want.name, want.ms)
+		if got.Name != want.name || got.Outcome != want.outcome || got.DurationMs == nil || *got.DurationMs != want.ms {
+			t.Errorf("step %d = %+v; want %s %s in %d ms from the worker's own times", i, got, want.name, want.outcome, want.ms)
 		}
+	}
+}
+
+// A failed save: the page's steps say Save failed, the steps before it stay done, and the failure names the step by its
+// display name ("Save"), not its id.
+func TestAFailedSaveShowsSaveFailedAndTheEarlierStepsDone(t *testing.T) {
+	e, cookie, a, jobID := eventsSetup(t)
+	c := claimed(t, claimAs(t, e, a.Token))
+	t0 := e.clock.Now().Add(-10 * time.Minute)
+	finishAs(t, e, a.Token, remote.FinishCall{
+		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+		Result: remote.Result{Verdict: "fail", Reason: "The new file could not be placed.", FailedStep: "save", Code: "replace.record_unsettled"},
+		Events: []remote.Event{
+			{TS: t0, Kind: "step_start", StepIndex: 0, StepName: "Encode", StepID: "video", StepType: "encode"},
+			{TS: t0.Add(30 * time.Second), Kind: "step_end", Level: "info", StepIndex: 0, StepName: "Encode", StepID: "video", StepType: "encode"},
+			{TS: t0.Add(31 * time.Second), Kind: "step_start", StepIndex: 1, StepName: "Save", StepID: "save", StepType: "file.save"},
+			{TS: t0.Add(40 * time.Second), Kind: "step_end", Level: "error", Message: "The new file could not be placed.", StepIndex: 1, StepName: "Save", StepID: "save", StepType: "file.save"},
+		},
+	})
+	if err := e.closeBus(); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.do(http.MethodGet, "/api/v2/jobs/"+strconv.FormatInt(jobID, 10), "",
+		map[string]string{"Cookie": cookie.String()}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("job detail = %d %s", rec.Code, rec.Body)
+	}
+	var detail jobDetailJSON
+	decodeInto(t, rec, &detail)
+	if len(detail.Steps) != 2 {
+		t.Fatalf("steps = %+v, want the two the run had", detail.Steps)
+	}
+	if detail.Steps[0].Outcome != "done" || detail.Steps[1].Outcome != "failed" {
+		t.Errorf("steps = %+v, want Encode done and Save failed", detail.Steps)
+	}
+	if detail.Failure == nil || detail.Failure.Step != "Save" {
+		t.Errorf("failure = %+v, want the failed step named by its display name, Save", detail.Failure)
 	}
 }

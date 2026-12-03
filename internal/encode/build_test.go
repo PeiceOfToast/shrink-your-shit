@@ -652,3 +652,15 @@ func TestFrameRateIsWrittenAsAsked(t *testing.T) {
 		}
 	}
 }
+
+// A plan that names no video codec (the step found the video already in the target) copies the video: Build writes
+// -c:v copy and asks for no encoder, rather than refusing the empty codec.
+func TestBuildCopiesAVideoWithNoCodecPlanned(t *testing.T) {
+	plan := basePlan("")
+	plan.Video.CRF = nil
+	plan.Video.Preset = ""
+	res := buildOK(t, plan, baseInfo(), Rung{})
+	if v, _ := flagValue(res.Argv, "-c:v:0"); v != "copy" {
+		t.Errorf("video codec = %q, want copy", v)
+	}
+}

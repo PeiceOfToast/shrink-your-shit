@@ -3,12 +3,12 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 // Goldens for the job routes, from the live answers of the fixture. The UI's contract check compares each body
@@ -23,10 +23,8 @@ func TestContractGoldensForJobs(t *testing.T) {
 		return out
 	}
 	// The log commits on the sink's flush, so wait until the done job's lines are stored before writing its golden.
-	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if strings.Contains(f.get(fmt.Sprintf("/api/v2/jobs/%d/events", f.done)).Body.String(), `"kind"`) {
-			break
-		}
+	if err := f.e.bus.WaitJob(context.Background(), f.done); err != nil {
+		t.Fatal(err)
 	}
 	writeGolden(t, "jobs-list", "JobsPage", http.MethodGet, "/api/v2/jobs", scrub(f.get("/api/v2/jobs")))
 	writeGolden(t, "job-get", "JobDetail", http.MethodGet, fmt.Sprintf("/api/v2/jobs/%d", f.done),
