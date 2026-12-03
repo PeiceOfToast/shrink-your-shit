@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/system"
 )
 
@@ -65,6 +66,8 @@ func (s *Server) postAccessPassword(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// Every other session ended: the access section's page refetches (live-events-api.md v4).
+	s.changed(rs, events.KindSettingsChanged, "access")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -107,5 +110,7 @@ func (s *Server) postAccessTokenRotate(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// The token and every other session changed: the access section's page refetches (live-events-api.md v4).
+	s.changed(rs, events.KindSettingsChanged, "access")
 	writeJSON(w, http.StatusOK, map[string]string{"token": token})
 }

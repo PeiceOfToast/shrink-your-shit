@@ -29,7 +29,7 @@ func (s *Server) testWorkerPath(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if offline, _ := s.workerPresence(ctx, rs, wk); offline {
+	if offline, _, _ := s.workerPresence(ctx, rs, wk); offline {
 		writeError(w, http.StatusConflict, "worker_offline",
 			"This worker is offline, so its folder can't be checked.", "", 0)
 		return

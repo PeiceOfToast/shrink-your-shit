@@ -75,6 +75,9 @@ type Sources struct {
 	Cards func() (ready []string, found, tested bool)
 	// Emit writes a status change to the system log; nil says nothing.
 	Emit Emitter
+	// Changed says a pass changed a check's status, so a page showing the health section refetches it; nil says
+	// nothing.
+	Changed func()
 }
 
 // Emitter is the event bus as the doctor uses it.
@@ -198,7 +201,9 @@ func (d *Doctor) run(ctx context.Context, withLibs bool) Result {
 	}
 	d.mu.Unlock()
 
-	d.say(was, res, ran)
+	if d.say(was, res, ran) && d.src.Changed != nil {
+		d.src.Changed()
+	}
 	return res
 }
 
@@ -347,24 +352,26 @@ func (d *Doctor) libraryCheck(lib Library) Check {
 	return c
 }
 
-// say writes one event per check whose status changed since the last run. The first run says only what is worth a
-// look: a working check, or one that is simply not there, needs no line at start.
-func (d *Doctor) say(was Result, now Result, ran bool) {
-	if d.src.Emit == nil {
-		return
-	}
+// say writes one event per check whose status changed since the last run, and reports whether any check's status
+// changed. The first run says only what is worth a look: a working check, or one that is simply not there, needs no
+// line at start.
+func (d *Doctor) say(was Result, now Result, ran bool) bool {
 	prev := map[string]Status{}
 	if ran {
 		for _, c := range was.Checks {
 			prev[c.ID] = c.Status
 		}
 	}
+	changed := false
 	for _, c := range now.Checks {
 		old, had := prev[c.ID]
 		if had && old == c.Status {
 			continue
 		}
-		if !had && (c.Status == OK || c.Status == Absent) {
+		if had {
+			changed = true
+		}
+		if d.src.Emit == nil || (!had && (c.Status == OK || c.Status == Absent)) {
 			continue
 		}
 		ev := events.Event{Source: "health", Kind: events.KindNote, Level: events.LevelInfo,
@@ -378,6 +385,7 @@ func (d *Doctor) say(was Result, now Result, ran bool) {
 		}
 		_ = d.src.Emit.Emit(ev)
 	}
+	return changed
 }
 
 // badCheck is a check with a problem and what the person can do about it.
