@@ -667,7 +667,11 @@ func (s *Server) detail(ctx context.Context, rs *Deps, d *jobDeps, j jobs.Job) (
 	if j.OutputPath != "" && head.FinishedAt != nil {
 		out.WrittenAt = head.FinishedAt
 	}
-	out.Original = s.originalOf(ctx, rs, j)
+	orig, err := s.originalOf(ctx, rs, j)
+	if err != nil {
+		return jobDetailJSON{}, err
+	}
+	out.Original = orig
 	if j.State == jobs.Failed {
 		// actionLabel is the failure button's short text, not the next-step sentence, which the page shows
 		// as its own line. The three replace failures are refused a retry (S3-6a), so they get no button:
@@ -685,23 +689,26 @@ func (s *Server) detail(ctx context.Context, rs *Deps, d *jobDeps, j jobs.Job) (
 // the job is the record: a settled swap left the original in the trash, until = when the sweep removes it (the trash
 // time plus the same keep-days it uses), and a purge took it away. A job with no row never replaced its original:
 // kept because bigger, skipped, or written elsewhere. A job that has not finished yet says only that. A failed
-// journal read says no more than the row does.
-func (s *Server) originalOf(ctx context.Context, rs *Deps, j jobs.Job) originalJSON {
+// journal read is an error: the page shows its error state rather than claiming the original is intact.
+func (s *Server) originalOf(ctx context.Context, rs *Deps, j jobs.Job) (originalJSON, error) {
 	out := originalJSON{Action: "not_yet"}
 	if !j.State.Finished() {
-		return out
+		return out, nil
 	}
 	out.Action = "not_touched"
 	if j.PutBack {
 		out.Action = "restored"
-		return out
+		return out, nil
 	}
 	if rs == nil || rs.DB == nil {
-		return out
+		return out, nil
 	}
 	last, updated, ok, err := safety.ForJob(ctx, rs.DB, j.ID)
-	if err != nil || !ok {
-		return out
+	if err != nil {
+		return originalJSON{}, err
+	}
+	if !ok {
+		return out, nil
 	}
 	switch last.State {
 	case safety.StateDone:
@@ -711,7 +718,7 @@ func (s *Server) originalOf(ctx context.Context, rs *Deps, j jobs.Job) originalJ
 	case safety.StatePurged:
 		out.Action = "deleted"
 	}
-	return out
+	return out, nil
 }
 
 // workerOf is the worker that ran a job's latest attempt. The job row clears its worker when it finishes, so the
