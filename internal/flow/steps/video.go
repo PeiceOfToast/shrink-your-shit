@@ -408,17 +408,37 @@ func bitDepthAsked(set VideoSettings) encode.BitDepth {
 	}
 }
 
-// sourceMbps is the source video's own rate, from its stream or, when the container does not say
-// (Matroska often does not), the file's overall rate. Zero when neither is known.
+// sourceMbps is the source video's own rate: its stream's, or, when the container does not say (Matroska often does
+// not), the file's overall rate less what its audio takes. The overall rate carries the audio and subtitles, so
+// using it whole as the picture's rate lets a target land above what the pictures had, and the output grows. An audio
+// track with no rate of its own is counted at what its codec usually takes (640 kbps when the codec is unknown).
+// Zero when neither is known.
 func sourceMbps(info media.Info, main media.VideoTrack) float64 {
-	bps := main.BitRate
-	if bps <= 0 {
-		bps = info.Format.BitRate
+	if main.BitRate > 0 {
+		return float64(main.BitRate) / 1e6
 	}
-	if bps <= 0 {
+	total := info.Format.BitRate
+	if total <= 0 {
 		return 0
 	}
-	return float64(bps) / 1e6
+	video := total
+	for _, a := range info.Audio {
+		bps := a.BitRate
+		if bps <= 0 {
+			kbps := encode.AutoBitrate(a.Codec, a.Channels)
+			if kbps == 0 {
+				kbps = encode.MaxAudioKbps
+			}
+			bps = int64(kbps) * 1000
+		}
+		video -= bps
+	}
+	// The picture always keeps a sliver of rate: the lowest rate the workflow accepts.
+	const floor = 100_000
+	if video < floor {
+		video = floor
+	}
+	return float64(video) / 1e6
 }
 
 // Validate checks what the tags cannot: an encoder no worker has, and the two card fields when

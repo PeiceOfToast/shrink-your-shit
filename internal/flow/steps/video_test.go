@@ -448,11 +448,16 @@ func TestVideoNeverAsksForMoreThanTheSource(t *testing.T) {
 		t.Errorf("capped = %v/%v, want 2/2 (the source's rate)", rate.AvgMbps, rate.MaxMbps)
 	}
 
-	// A container that does not name the stream's rate still gives the file's overall rate.
+	// A container that does not name the stream's rate gives the file's overall rate less its audio: the overall rate
+	// carries the audio, so the picture's share is what is left (3 Mb/s less a 256 kb/s track is 2.744).
 	info.Video[0].BitRate = 0
 	info.Format.BitRate = 3_000_000
-	if rate := ladderPlan(t, set, info, encode.Scale{}); !almost(rate.AvgMbps, 3) {
-		t.Errorf("format rate cap = %v, want 3", rate.AvgMbps)
+	for i := range info.Audio {
+		info.Audio[i].BitRate = 256_000
+	}
+	want := 3 - 0.256*float64(len(info.Audio))
+	if rate := ladderPlan(t, set, info, encode.Scale{}); !almost(rate.AvgMbps, want) {
+		t.Errorf("format rate cap = %v, want %v (the overall rate less each audio track)", rate.AvgMbps, want)
 	}
 }
 
