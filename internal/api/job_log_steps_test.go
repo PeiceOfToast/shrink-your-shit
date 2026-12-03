@@ -510,6 +510,48 @@ func TestTheJobDetailHistoryLeavesOutAnEmptyRunEnd(t *testing.T) {
 	}
 }
 
+// A run that failed in Video never began Audio: its plan-time "nothing" (copy the sound as is) is not
+// something it did. A step after the failed one is skipped, whatever its decision said.
+func TestAStepAfterTheFailedOneIsSkipped(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	emit := func(ev events.Event) {
+		ev.JobID = j.ID
+		ev.Attempt = j.Attempt
+		if err := f.e.bus.Emit(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, s := range []struct{ id, name, port string }{{"video", "Video", "work"}, {"audio", "Audio", "nothing"}, {"save", "Save", "work"}} {
+		emit(events.Event{Kind: events.KindStepStart, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Message: fmt.Sprintf("%d. %s", i+1, s.name)})
+		emit(events.Event{Kind: events.KindDecision, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Port: s.port, Message: s.name + "'s part"})
+	}
+	emit(events.Event{Kind: events.KindStepEnd, Level: events.LevelError, StepID: "video", StepName: "Video",
+		StepIndex: 1, Message: "1. Video"})
+	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{
+		Verdict: jobs.VerdictFail, Reason: "encode.failed", FailedStep: "video",
+	}); err != nil {
+		t.Fatalf("finish failed: %v", err)
+	}
+	if err := f.e.closeBus(); err != nil {
+		t.Fatal(err)
+	}
+
+	var detail jobDetailJSON
+	decodeInto(t, f.get(fmt.Sprintf("/api/v2/jobs/%d", j.ID)), &detail)
+	for i, want := range []string{"failed", "skipped", "skipped"} {
+		if got := detail.Steps[i].Outcome; got != want {
+			t.Errorf("step %d (%s) = %q; want %q", i+1, detail.Steps[i].Name, got, want)
+		}
+	}
+}
+
 func contains(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {

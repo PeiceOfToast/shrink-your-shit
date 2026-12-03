@@ -510,6 +510,17 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 			running = ref.Index
 		}
 	}
+	// A step after the one the run failed in never began: whatever its plan-time decision said, it did
+	// not do that, so it is skipped rather than "nothing".
+	failedIndex := 0
+	if j.FailedStep != "" {
+		for _, st := range starts {
+			if st.StepID == j.FailedStep {
+				failedIndex = st.StepIndex
+				break
+			}
+		}
+	}
 	out := []stepJSON{}
 	for _, st := range starts {
 		if running > 0 && st.StepIndex > running {
@@ -544,6 +555,9 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 		} else if j.FailedStep != "" && j.FailedStep == st.StepID {
 			// The run failed at this step (matched by its id, the name the engine stores in failed_step).
 			step.Outcome = "failed"
+		} else if failedIndex > 0 && st.StepIndex > failedIndex {
+			// The run failed before this step began; it never did its decision.
+			step.Outcome = "skipped"
 		} else if nothing[st.StepIndex] {
 			// The step decided it had nothing to do, and the run ended before any step began.
 			step.Outcome = "nothing"
