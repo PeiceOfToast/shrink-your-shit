@@ -57,3 +57,14 @@ func TestTenBitToEightStaysOffTheCardAndNVENCStaysHybrid(t *testing.T) {
 		t.Errorf("nvenc 8 to 10 full pipeline: error = %v, want refused (NVENC is hybrid)", err)
 	}
 }
+
+// NVENC is hybrid: its encoder takes frames the processor decoded, so an eight-bit source written as ten-bit is refused
+// on the card's full rung and still converts on the hybrid rung.
+func TestNVENCRefusesEightToTenOnTheCard(t *testing.T) {
+	plan := basePlan(CodecHEVC)
+	plan.Video.BitDepth = Depth10
+	if _, err := Build(plan, baseInfo(), fullRung(FamilyNVENC, CodecHEVC, "")); !errors.Is(err, ErrRungNotBuilt) {
+		t.Errorf("nvenc full rung 8 to 10: error = %v, want ErrRungNotBuilt", err)
+	}
+	buildOK(t, plan, baseInfo(), cardRung(FamilyNVENC, CodecHEVC, ""))
+}
