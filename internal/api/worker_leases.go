@@ -79,7 +79,9 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 	taken := make(map[int64]remote.WorkerLibrary, len(libs))
 	ids := make([]int64, 0, len(libs))
 	for _, l := range libs {
-		if l.Test.State != remote.TestOK {
+		// A library the machine does not see (no folder of its own) has no folder test to pass: its jobs come
+		// over the wire, so the transfer itself proves the machine can run them.
+		if l.WorkerPath != "" && l.Test.State != remote.TestOK {
 			continue
 		}
 		taken[l.LibraryID] = l
@@ -121,29 +123,38 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	writeJSON(w, http.StatusOK, claimWireJSON{Job: &claimedJobWireJSON{
+	answer := &claimedJobWireJSON{
 		ID: strconv.FormatInt(job.ID, 10), Attempt: job.Attempt,
 		LeaseID: opts.LeaseID, LeaseUntil: opts.LeaseUntil.UTC().Format(time.RFC3339),
-		Path: run.path,
+		Path: run.path, Name: run.name,
 		Library: claimedLibraryJSON{
 			ID: strconv.FormatInt(l.LibraryID, 10), Name: l.Name,
 			ServerPath: l.ServerPath, WorkerPath: l.WorkerPath, Mode: l.Mode,
 		},
 		Size: run.size, MTime: run.mtime, FileID: run.fileID,
 		Workflow: remote.ClaimedWorkflow{ID: job.WorkflowID, Revision: run.rev, Flow: run.flow},
-	}})
+	}
+	if run.noMount {
+		answer.Transfer = &remote.Transfer{
+			File:   remote.TransferFile(answer.ID, answer.Attempt, answer.LeaseID),
+			Upload: remote.TransferUpload(answer.ID, answer.Attempt, answer.LeaseID),
+		}
+	}
+	writeJSON(w, http.StatusOK, claimWireJSON{Job: answer})
 }
 
 // claimRun is what the machine has no database for: the source in its own folders, the scan's record of the file,
 // and the published revision's flow. A job the machine could never run answers errClaimCannotRun, which says in one
-// sentence why.
+// sentence why. A no-mount library gives the machine no path: the source and the result travel over the wire.
 type claimRun struct {
-	path   string
-	size   int64
-	mtime  int64
-	fileID string
-	rev    int
-	flow   flow.Flow
+	path    string
+	name    string
+	noMount bool
+	size    int64
+	mtime   int64
+	fileID  string
+	rev     int
+	flow    flow.Flow
 }
 
 var errClaimCannotRun = errors.New("this job cannot run on a paired machine")
@@ -164,10 +175,18 @@ func (s *Server) claimRun(ctx context.Context, rs *Deps, job *jobs.Job, l remote
 		return claimRun{}, err
 	}
 	source := filepath.Join(lib.Path, filepath.FromSlash(f.RelPath))
+	run := claimRun{name: filepath.Base(source), size: f.Size, mtime: f.MTime.UnixNano(), fileID: f.FileID}
 
-	path, ok := pathmap.FromOurs(source, []pathmap.Mapping{{TheirPath: l.WorkerPath, OurPath: l.ServerPath}})
-	if !ok {
-		return claimRun{}, fmt.Errorf("%w: the library's folder is not the one this machine maps", errClaimCannotRun)
+	// A library with no folder on that machine moves the bytes over the wire: there is no path to translate, and
+	// the claim carries the two calls that do it instead.
+	if l.WorkerPath != "" {
+		path, ok := pathmap.FromOurs(source, []pathmap.Mapping{{TheirPath: l.WorkerPath, OurPath: l.ServerPath}})
+		if !ok {
+			return claimRun{}, fmt.Errorf("%w: the library's folder is not the one this machine maps", errClaimCannotRun)
+		}
+		run.path = path
+	} else {
+		run.noMount = true
 	}
 	wf, err := rs.Workflows.Get(ctx, job.WorkflowID)
 	if errors.Is(err, flow.ErrNotFound) {
@@ -193,10 +212,9 @@ func (s *Server) claimRun(ctx context.Context, rs *Deps, job *jobs.Job, l remote
 		return claimRun{}, err
 	}
 	// The same "my languages" rule a local run resolves before it plans (page 06).
-	fl := flow.ResolveMyLanguages(r.Flow, settings.Languages(ctx, rs.DB))
-	return claimRun{
-		path: path, size: f.Size, mtime: f.MTime.UnixNano(), fileID: f.FileID, rev: rev, flow: fl,
-	}, nil
+	run.rev = rev
+	run.flow = flow.ResolveMyLanguages(r.Flow, settings.Languages(ctx, rs.DB))
+	return run, nil
 }
 
 // failClaim ends a job the machine can never run, with the local worker's build-failure words. A write that fails
@@ -275,6 +293,10 @@ func (s *Server) workerRenew(w http.ResponseWriter, r *http.Request) {
 // longer than it (review #1003 re-review).
 const commitTimeout = remote.CommitTimeout
 
+// uploadCommitTimeout bounds a no-mount commit. The server re-runs the whole result check on the uploaded file,
+// reading it through and decoding it, so this commit can take far longer than moving a file on a shared folder.
+const uploadCommitTimeout = remote.UploadCommitTimeout
+
 // recordWait bounds writing a commit's result after the commit returns. It is created then, on its own, so a commit
 // that used its whole bound still gets to record what it did: one bound for both left that result unrecorded and the
 // job running under a lease it had already spent (review rw3b).
@@ -338,6 +360,7 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	// A staged report is checked before the fence and the log: a report that does not describe a staging folder in
 	// the job's library gains no lines and does not hold the job any longer, and it is answered as a bad request.
 	var ci flow.CommitInput
+	uploadFolder := ""
 	staged := in.Result.Staged != nil
 	if staged {
 		if in.Result.Verdict != string(jobs.VerdictDone) || in.Result.Outcome != string(flow.OutcomeSmaller) {
@@ -354,7 +377,7 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 			internalError(w)
 			return
 		}
-		if ci, err = s.commitInput(ctx, rs, wk.ID, job, *in.Result.Staged); err != nil {
+		if ci, uploadFolder, err = s.commitInput(ctx, rs, wk.ID, job, in.LeaseID, *in.Result.Staged); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error(), "staged", 0)
 			return
 		}
@@ -363,10 +386,14 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	// no lines. A commit runs under this lease and may take its whole bound, and its result is written afterwards on
 	// a bound of its own, so the lease is renewed to outlast both: a lease that ran out mid-commit would let the
 	// sweep put the job back while the commit was placing its file, and the finish would then be refused
-	// (lease_gone) after the original had already been replaced.
-	hold := remote.LeaseFor + s.recordBound()
+	// (lease_gone) after the original had already been replaced. A no-mount commit re-checks the uploaded file,
+	// which can take much longer than a move, so it gets that longer bound.
+	hold, bound := remote.LeaseFor+s.recordBound(), s.commitBound()
 	if staged {
 		hold += s.commitBound()
+		if ci.NoMount {
+			hold, bound = remote.LeaseFor+uploadCommitTimeout+s.recordBound(), uploadCommitTimeout
+		}
 	}
 	until := rs.now().Add(hold)
 	if err := rs.Jobs.RenewLease(ctx, jobID, attempt, in.LeaseID, until); err != nil {
@@ -387,8 +414,9 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	if staged {
 		// The commit moves files under a journal: a dropped connection must not abandon it halfway, so it runs on
 		// the server's own context to its own end, on its own bound. The bound keeps a share that stopped answering
-		// from holding the finish for ever.
-		commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(ctx), s.commitBound())
+		// from holding the finish for ever; a no-mount commit also checks the uploaded file, so it gets the longer
+		// one.
+		commitCtx, cancelCommit := context.WithTimeout(context.WithoutCancel(ctx), bound)
 		committed := rs.Commit(commitCtx, ci)
 		cancelCommit()
 		jr, end := worker.Settle(committed, false)
@@ -430,22 +458,64 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// A no-mount job's parts wait on this server's disk until the finish settles. Whatever the result was, they go
+	// now: a partial or failed upload must not stay beside the library. A staged report's folder was the commit's
+	// to remove already; removing it again is harmless.
+	if uploadFolder == "" && !staged {
+		uploadFolder = s.noMountFolder(ctx, rs, wk.ID, jobID, in.LeaseID)
+	}
+	if uploadFolder != "" {
+		_ = os.RemoveAll(uploadFolder)
+	}
 	writeJSON(w, http.StatusOK, struct {
 		OK bool `json:"ok"`
 	}{true})
 }
 
-// commitInput maps a stage-only run's report back into this server's own folders and checks it describes a staging
-// folder in the job's library, and nothing else. The machine's report decides what is committed only as far as
-// these checks allow; the file itself is read again by Commit (proposal §3, mounted).
-func (s *Server) commitInput(ctx context.Context, rs *Deps, workerID string, job jobs.Job, w remote.StagedRun) (flow.CommitInput, error) {
+// noMountFolder is the folder a no-mount job's parts wait in on this server, or "" when this machine sees the
+// library's disk, no longer maps it, or the row cannot be read. A finish sweeps it once the result is settled.
+func (s *Server) noMountFolder(ctx context.Context, rs *Deps, workerID string, jobID int64, lease string) string {
+	job, err := rs.Jobs.Get(ctx, jobID)
+	if err != nil {
+		return ""
+	}
 	lib, err := rs.Catalog.GetLibrary(ctx, job.LibraryID)
 	if err != nil {
-		return flow.CommitInput{}, errors.New("The job's library is no longer there, so nothing was committed.")
+		return ""
 	}
 	libs, err := s.remoteStore(rs).Libraries(ctx, workerID)
 	if err != nil {
-		return flow.CommitInput{}, errors.New("This machine's library folders could not be read, so nothing was committed.")
+		return ""
+	}
+	for _, l := range libs {
+		if l.LibraryID != job.LibraryID {
+			continue
+		}
+		if strings.TrimSpace(l.WorkerPath) != "" {
+			return ""
+		}
+		f, err := rs.Catalog.File(ctx, job.FileID)
+		if err != nil {
+			return ""
+		}
+		return transferFolder(filepath.Join(lib.Path, filepath.FromSlash(f.RelPath)), job.ID, lease)
+	}
+	return ""
+}
+
+// commitInput maps a stage-only run's report back into this server's own folders and checks it describes a staging
+// folder in the job's library, and nothing else. The machine's report decides what is committed only as far as
+// these checks allow; the file itself is read again by Commit (proposal §3). A machine whose mapping has no folder
+// does not see the library's disk: its parts came over the wire into the one folder the server chose for this job
+// and lease, which this returns so the finish can sweep it (§3, "No mount").
+func (s *Server) commitInput(ctx context.Context, rs *Deps, workerID string, job jobs.Job, lease string, w remote.StagedRun) (flow.CommitInput, string, error) {
+	lib, err := rs.Catalog.GetLibrary(ctx, job.LibraryID)
+	if err != nil {
+		return flow.CommitInput{}, "", errors.New("The job's library is no longer there, so nothing was committed.")
+	}
+	libs, err := s.remoteStore(rs).Libraries(ctx, workerID)
+	if err != nil {
+		return flow.CommitInput{}, "", errors.New("This machine's library folders could not be read, so nothing was committed.")
 	}
 	var mapping pathmap.Mapping
 	found := false
@@ -457,39 +527,58 @@ func (s *Server) commitInput(ctx context.Context, rs *Deps, workerID string, job
 		}
 	}
 	if !found {
-		return flow.CommitInput{}, errors.New("This machine no longer maps the job's library, so nothing was committed.")
-	}
-	if w.Name == "" || w.Name != filepath.Base(w.Name) || strings.ContainsAny(w.Name, `/\`) {
-		return flow.CommitInput{}, errors.New("The staged file's name is not a file name, so nothing was committed.")
-	}
-	folder, ok := pathmap.ToOurs(w.Folder, []pathmap.Mapping{mapping})
-	if !ok || !fsx.Inside(folder, lib.Path) || !safety.JobStaging(filepath.Base(folder), job.ID) {
-		return flow.CommitInput{}, errors.New("The staged file is not in this job's staging folder in its library, so nothing was committed.")
-	}
-	stagedPath := filepath.Join(folder, "out"+filepath.Ext(w.Name))
-	if w.Path != "" {
-		p, ok := pathmap.ToOurs(w.Path, []pathmap.Mapping{mapping})
-		if !ok || p != stagedPath {
-			return flow.CommitInput{}, errors.New("The staged file is not where the run puts one, so nothing was committed.")
-		}
-	}
-	// The commit renames this file into place: a link would be the link that was placed, pointing wherever the
-	// machine chose, so only the run's own regular file is taken. A file that is not there is left to Commit, which
-	// re-identifies it and answers in its own words.
-	if info, err := os.Lstat(stagedPath); err == nil && !info.Mode().IsRegular() {
-		return flow.CommitInput{}, errors.New("The staged file is a link, not the run's own file, so nothing was committed.")
-	}
-	if !fsx.Inside(filepath.Join(filepath.Dir(folder), w.Name), lib.Path) {
-		return flow.CommitInput{}, errors.New("The new file would go outside the job's library, so nothing was committed.")
-	}
-	for _, part := range w.Sidecars {
-		if strings.ContainsAny(part.Part, `/\`) || part.Part == ".." {
-			return flow.CommitInput{}, errors.New("A subtitle name is not a name, so nothing was committed.")
-		}
+		return flow.CommitInput{}, "", errors.New("This machine no longer maps the job's library, so nothing was committed.")
 	}
 	f, err := rs.Catalog.File(ctx, job.FileID)
 	if err != nil {
-		return flow.CommitInput{}, errors.New("The job's file is no longer in its library, so nothing was committed.")
+		return flow.CommitInput{}, "", errors.New("The job's file is no longer in its library, so nothing was committed.")
+	}
+	source := filepath.Join(lib.Path, filepath.FromSlash(f.RelPath))
+	if w.Name == "" || w.Name != filepath.Base(w.Name) || strings.ContainsAny(w.Name, `/\`) {
+		return flow.CommitInput{}, "", errors.New("The staged file's name is not a file name, so nothing was committed.")
+	}
+	// No folder on this machine's mapping is the no-mount library: the parts came over the wire, into the one
+	// staging folder the server chose for this job and lease (proposal §3, "No mount"). A mounted report names its
+	// own folder, and it must be a staging folder in the job's library.
+	noMount := mapping.TheirPath == ""
+	var folder, stagedPath string
+	if noMount {
+		if w.Folder != "" || w.Path != "" {
+			return flow.CommitInput{}, "", errors.New("This machine does not see the library, so its report cannot name a folder.")
+		}
+		folder = transferFolder(source, job.ID, lease)
+		stagedPath = filepath.Join(folder, "out"+filepath.Ext(source))
+	} else {
+		var ok bool
+		folder, ok = pathmap.ToOurs(w.Folder, []pathmap.Mapping{mapping})
+		if !ok || !fsx.Inside(folder, lib.Path) || !safety.JobStaging(filepath.Base(folder), job.ID) {
+			return flow.CommitInput{}, "", errors.New("The staged file is not in this job's staging folder in its library, so nothing was committed.")
+		}
+		stagedPath = filepath.Join(folder, "out"+filepath.Ext(w.Name))
+		if w.Path != "" {
+			p, ok := pathmap.ToOurs(w.Path, []pathmap.Mapping{mapping})
+			if !ok || p != stagedPath {
+				return flow.CommitInput{}, "", errors.New("The staged file is not where the run puts one, so nothing was committed.")
+			}
+		}
+	}
+	// The commit renames this file into place: a link would be the link that was placed, pointing wherever the
+	// machine chose, so only a regular file is taken. A file that is not there is left to Commit, which re-identifies
+	// it and answers in its own words.
+	if info, err := os.Lstat(stagedPath); err == nil && !info.Mode().IsRegular() {
+		return flow.CommitInput{}, "", errors.New("The staged file is a link, not the run's own file, so nothing was committed.")
+	}
+	if !fsx.Inside(filepath.Join(filepath.Dir(folder), w.Name), lib.Path) {
+		return flow.CommitInput{}, "", errors.New("The new file would go outside the job's library, so nothing was committed.")
+	}
+	for _, part := range w.Sidecars {
+		if strings.ContainsAny(part.Part, `/\`) || part.Part == ".." {
+			return flow.CommitInput{}, "", errors.New("A subtitle name is not a name, so nothing was committed.")
+		}
+	}
+	uploadFolder := ""
+	if noMount {
+		uploadFolder = folder
 	}
 	rev := job.WorkflowRev
 	if rev == 0 {
@@ -501,7 +590,7 @@ func (s *Server) commitInput(ctx context.Context, rs *Deps, workerID string, job
 		RunInput: flow.RunInput{
 			JobID: job.ID, Attempt: job.Attempt, LibraryID: strconv.FormatInt(job.LibraryID, 10), WorkerID: workerID,
 			WorkflowID: job.WorkflowID, Revision: rev,
-			LibraryRoot: lib.Path, Source: filepath.Join(lib.Path, filepath.FromSlash(f.RelPath)),
+			LibraryRoot: lib.Path, Source: source,
 			OnShare: lib.ShareID != nil, SharePoint: lib.SharePoint,
 			Size: f.Size, MTime: f.MTime, FileID: f.FileID,
 		},
@@ -509,7 +598,8 @@ func (s *Server) commitInput(ctx context.Context, rs *Deps, workerID string, job
 			Folder: folder, Path: stagedPath, Name: w.Name,
 			Ident: w.Ident, Sidecars: stagedParts(w.Sidecars), SizeBefore: w.SizeBefore, SizeAfter: w.SizeAfter,
 		},
-	}, nil
+		NoMount: noMount,
+	}, uploadFolder, nil
 }
 
 // stagedParts is the report's subtitles as the commit takes them.
@@ -621,14 +711,22 @@ func (s *Server) sweepLeases(ctx context.Context) {
 	if rs == nil || rs.Jobs == nil {
 		return
 	}
-	n, err := rs.Jobs.ExpireLeases(ctx, rs.now(), leaseLostWhy)
-	if err != nil || n == 0 {
+	expired, err := rs.Jobs.ExpireLeases(ctx, rs.now(), leaseLostWhy)
+	if err != nil || len(expired) == 0 {
 		return
+	}
+	// A no-mount worker uploads into a folder beside the job's source, named for the lease. A worker that vanished
+	// never says finish, so whatever it sent waits there until this sweep removes it.
+	for _, e := range expired {
+		if e.Path == "" || !remote.IsLeaseID(e.LeaseID) {
+			continue
+		}
+		_ = os.RemoveAll(transferFolder(e.Path, e.ID, e.LeaseID))
 	}
 	if rs.Events != nil {
 		_ = rs.Events.Emit(events.Event{
 			Level: events.LevelWarn, Kind: events.KindWarning, Source: "workers",
-			Code: "worker.lease_expired", Message: leaseExpiredMessage(n),
+			Code: "worker.lease_expired", Message: leaseExpiredMessage(len(expired)),
 		})
 	}
 }
