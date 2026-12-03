@@ -151,6 +151,25 @@ func (q *Queue) Get(ctx context.Context, id int64) (Job, error) {
 	return j, err
 }
 
+// RunningAllFor returns every job a worker is running now, in the order they began, so the Workers page lists them so.
+func (q *Queue) RunningAllFor(ctx context.Context, workerID string) ([]Job, error) {
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT `+jobColumns+` FROM jobs
+		WHERE state = 'running' AND worker_id = ? ORDER BY started_at, id`, workerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Job
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, rows.Err()
+}
+
 // RunningFor returns the job a worker is on now: the one it started most recently. nil means none.
 func (q *Queue) RunningFor(ctx context.Context, workerID string) (*Job, error) {
 	j, err := scanJob(q.db.Read().QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs
