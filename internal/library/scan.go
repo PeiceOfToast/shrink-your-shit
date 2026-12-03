@@ -213,11 +213,32 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 	}
 	byPath := make(map[string]File, len(rows))
 	byID := make(map[string]File, len(rows))
+	byKey := make(map[string]File, len(rows))
 	for _, row := range rows {
 		byPath[row.RelPath] = row
 		if row.FileID != "" {
 			byID[row.FileID] = row
+			if key := fsx.FileKey(row.FileID); key != "" {
+				byKey[key] = row // two rows on one inode keep the later; the fallback checks size and mtime too
+			}
 		}
+	}
+	// follow finds the row a file moved from. The library can have been mounted again since the
+	// row was written, and a network mount gets a new device number each time: a full-id miss
+	// falls back to the inode, but only while size and mtime still agree, since a rename changes
+	// neither and a file that was also rewritten is not the row's file.
+	follow := func(f scanFile) (File, bool) {
+		if f.fileID == "" {
+			return File{}, false
+		}
+		if row, ok := byID[f.fileID]; ok {
+			return row, true
+		}
+		row, ok := byKey[fsx.FileKey(f.fileID)]
+		if !ok || row.Size != f.size || !row.MTime.Equal(f.mtime) {
+			return File{}, false
+		}
+		return row, true
 	}
 	renamed := make(map[int64]bool) // catalog rows whose path a rename moved
 
@@ -226,7 +247,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 		if f.refuse != "" {
 			// A guard refused it: record the reason on its row, follow a rename, and stop there.
 			// A file the walk could not stat has no new facts to store and keeps its old row.
-			if moved, ok := byID[f.fileID]; ok && f.fileID != "" && moved.RelPath != f.rel {
+			if moved, ok := follow(f); ok && moved.RelPath != f.rel {
 				renamed[moved.ID] = true
 				if err := s.renameRow(ctx, moved.ID, f.rel); err != nil {
 					return res, err
@@ -244,7 +265,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 		if !ok {
 			// Settle follows the file, not the path (L-SCAN-2): a renamed file keeps its row and
 			// its state instead of restarting as new.
-			if moved, ok := byID[f.fileID]; ok && f.fileID != "" {
+			if moved, ok := follow(f); ok {
 				renamed[moved.ID] = true
 				if err := s.renameRow(ctx, moved.ID, f.rel); err != nil {
 					return res, err
@@ -260,7 +281,9 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 			candidates = append(candidates, f)
 			continue
 		}
-		moved := row.State == Gone || row.Size != f.size || !row.MTime.Equal(f.mtime) || row.FileID != f.fileID
+		// A new device number is a new mount of the same files, not a change: the file is compared
+		// by inode, with this scan's size and mtime.
+		moved := row.State == Gone || row.Size != f.size || !row.MTime.Equal(f.mtime) || !fsx.SameFileID(row.FileID, f.fileID)
 		// A still_changing row is taken to the second look again even when nothing moved: its state
 		// is the promise that the next scan checks whether it settled (L-SCAN-2). Only a file whose
 		// facts moved is counted as changed.

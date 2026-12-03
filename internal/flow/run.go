@@ -553,7 +553,10 @@ func (e *engine) recheck(ctx context.Context) Result {
 		if err != nil {
 			return fatal("file.unreadable", fmt.Sprintf("Cannot identify %s: %v", src, err), "", NextFileReadable)
 		}
-		if id != e.in.FileID {
+		// A network mount gets a new device number every time it is mounted, so the id's device
+		// part is not compared: the same inode is the same file. The size and mtime below are the
+		// rest of the record, and a replacement has another inode.
+		if !fsx.SameFileID(id, e.in.FileID) {
 			return skip("file.changed", "The file was replaced since it was scanned.")
 		}
 	}
