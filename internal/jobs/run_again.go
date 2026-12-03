@@ -65,3 +65,11 @@ func (q *Queue) RunAgain(ctx context.Context, id int64, rev int) error {
 	}
 	return q.emit(events.KindQueued, events.LevelInfo, id, attempt, libraryID, "run_again", "queued to run again")
 }
+
+// pinOrNil is the workflow_rev a job takes: the revision when one was published (rev > 0), else NULL (unpinned).
+func pinOrNil(rev int) any {
+	if rev <= 0 {
+		return nil
+	}
+	return rev
+}

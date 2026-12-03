@@ -18,9 +18,9 @@ func jobRev(t *testing.T, env *testEnv, id int64) sql.NullInt64 {
 	return r
 }
 
-// TestRetryKeepsTheRevisionTheJobWasQueuedWith: a retry runs the same flow the job was queued with, not whatever
-// revision the workflow has now.
-func TestRetryKeepsTheRevisionTheJobWasQueuedWith(t *testing.T) {
+// TestRetryPinsTheRevisionItIsGiven: a manual retry takes the revision the caller read as published when the person
+// pressed Retry (here 2), not the one the job was queued with (3).
+func TestRetryPinsTheRevisionItIsGiven(t *testing.T) {
 	ctx := context.Background()
 	env := newEnv(t)
 	env.addLibrary(t, 1, false)
@@ -33,11 +33,11 @@ func TestRetryKeepsTheRevisionTheJobWasQueuedWith(t *testing.T) {
 	if err := env.q.Finish(ctx, id, job.Attempt, Result{Verdict: VerdictFail, Reason: "bad input", FailedStep: "encode"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.q.Retry(ctx, id); err != nil {
+	if err := env.q.Retry(ctx, id, 2); err != nil {
 		t.Fatal(err)
 	}
-	if r := jobRev(t, env, id); !r.Valid || r.Int64 != 3 {
-		t.Fatalf("after a retry the job is pinned to %v; want revision 3, the one it was queued with", r)
+	if r := jobRev(t, env, id); !r.Valid || r.Int64 != 2 {
+		t.Fatalf("after a retry the job is pinned to %v; want revision 2, the published one given", r)
 	}
 }
 
