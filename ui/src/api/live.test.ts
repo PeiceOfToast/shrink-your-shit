@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { coalesce, startJobWire, startLiveWire } from "./live.ts";
+import { liveProgress, resetLiveProgress } from "./progressLive.ts";
 import { onRefresh } from "./refresh.ts";
 import type { EventsOptions, Frame } from "./events.ts";
 
@@ -121,4 +122,28 @@ test("coalesce: calls in a window run once, and a call after the run schedules a
   soon();
   s.flush();
   assert.equal(n, 2);
+});
+
+test("a progress frame goes to the live progress store and refreshes no page", () => {
+  resetLiveProgress();
+  const { made, open } = opener();
+  let refreshes = 0;
+  let summaries = 0;
+  const off = onRefresh(() => {
+    refreshes += 1;
+  });
+  const stop = startLiveWire({
+    reloadSummary: () => {
+      summaries += 1;
+    },
+    open,
+    schedule: () => {},
+  });
+  made.opts!.onFrame({ seq: 9, kind: "progress", data: { jobId: "j1", step: null, pct: 42, speed: 2.3, etaMs: null, fps: 38, encoder: "Intel QSV" } });
+  assert.equal(liveProgress("j1")?.pct, 42);
+  assert.equal(refreshes, 0);
+  assert.equal(summaries, 0);
+  off();
+  stop();
+  resetLiveProgress();
 });
