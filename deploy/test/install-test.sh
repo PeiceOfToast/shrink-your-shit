@@ -62,7 +62,8 @@ BASE=http://$IP:8484
 JAR=$WORK/cookies.txt
 FAILURES=0
 CREATED=0
-CT_HOSTNAME="syp-test-r1-11-$SAFE_TPL"
+# One hostname per vmid: two test CTs that share a hostname would both join as the same machine name.
+CT_HOSTNAME="syp-test-$VMID"
 
 say() { printf '%s\n' "$*" | tee -a "$LOG_TMP"; }
 pass() { say "PASS  $*"; }
