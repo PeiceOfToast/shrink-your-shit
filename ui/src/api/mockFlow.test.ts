@@ -12,6 +12,16 @@ test("a flow from the guided answers has no failure rule or variables", () => {
   assert.equal("variables" in flow, false);
 });
 
+test("the suffix is kept only for a file saved next to its original", () => {
+  const suffixOf = (original: string) => {
+    const save = withAnswers({ original: original as Answers["original"] }).steps.find((s) => s.id === "save");
+    return save?.settings.nameSuffix;
+  };
+  assert.equal(suffixOf("next_to_original"), "shrunk");
+  assert.equal(suffixOf("one_folder"), "");
+  assert.equal(suffixOf("beside_library"), "");
+});
+
 test("the guide has no if-it-fails part", async () => {
   const guide = await getGuide();
   assert.equal(guide.parts.some((p) => p.id === "if_fails"), false);
