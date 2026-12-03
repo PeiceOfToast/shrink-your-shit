@@ -64,7 +64,7 @@ func TestJobRowNamesTheWorker(t *testing.T) {
 		Worker string `json:"worker"`
 	}
 	decodeInto(t, rec, &out)
-	if out.Worker != "Den PC" {
-		t.Errorf("job worker = %q, want the worker's name Den PC", out.Worker)
+	if out.Worker != "Worker-001" {
+		t.Errorf("job worker = %q, want the worker's server name Worker-001", out.Worker)
 	}
 }

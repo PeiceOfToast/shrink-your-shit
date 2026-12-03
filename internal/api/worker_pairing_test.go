@@ -222,14 +222,14 @@ func TestPairingEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &row); err != nil {
 		t.Fatal(err)
 	}
-	if row.Name != "Den PC" || row.Local || row.Address != "10.0.0.1" || row.State != "offline" || row.Since != nil {
+	if row.Name != "Worker-001" || row.Hostname != "Den PC" || row.Local || row.Address != "10.0.0.1" || row.State != "offline" || row.Since != nil {
 		t.Fatalf("allowed row = %+v", row)
 	}
 	writeGolden(t, "worker-allow", "Worker", http.MethodPost, "/api/v2/workers/join-requests/{id}/allow", rec, row.ID)
 
 	// The machine's poll collects its token, and its hello makes it online.
 	a := collectedToken(t, e, j)
-	if a.State != "allowed" || a.WorkerID != row.ID || a.Name != "Den PC" || a.Token == "" || a.API != remote.Protocol {
+	if a.State != "allowed" || a.WorkerID != row.ID || a.Name != "Worker-001" || a.Token == "" || a.API != remote.Protocol {
 		t.Fatalf("the allowed answer = %+v", a)
 	}
 	helloAt := e.clock.Now().UTC().Format(time.RFC3339)
@@ -243,7 +243,7 @@ func TestPairingEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &hello); err != nil {
 		t.Fatal(err)
 	}
-	if hello.WorkerID != row.ID || hello.Name != "Den PC" ||
+	if hello.WorkerID != row.ID || hello.Name != "Worker-001" ||
 		hello.HeartbeatSeconds != int(remote.HeartbeatEvery.Seconds()) ||
 		hello.OfflineAfterSeconds != int(remote.OfflineAfter.Seconds()) {
 		t.Fatalf("hello answer = %+v", hello)

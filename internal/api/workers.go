@@ -31,6 +31,7 @@ import (
 type workerJSON struct {
 	ID       string              `json:"id"`
 	Name     string              `json:"name"`
+	Hostname string              `json:"hostname"`
 	Address  string              `json:"address"`
 	Local    bool                `json:"local"`
 	State    string              `json:"state"`
@@ -244,7 +245,7 @@ func (s *Server) testWorkerCapabilities(w http.ResponseWriter, r *http.Request) 
 func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (workerJSON, error) {
 	fams := s.workerFamilies(rs, wk)
 	row := workerJSON{
-		ID: wk.ID, Name: wk.Name, Address: wk.Address, Local: wk.Local,
+		ID: wk.ID, Name: wk.Name, Hostname: wk.Hostname, Address: wk.Address, Local: wk.Local,
 		State: "idle", Slots: workers.SumSlots(fams), GPU: workerGPUOf(fams), Encoders: encodersJSON(fams),
 		Now: []workerNow{},
 	}
