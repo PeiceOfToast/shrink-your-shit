@@ -63,20 +63,25 @@ func TestAWorkerFromAnotherBuildIsToldToUpdate(t *testing.T) {
 		t.Fatalf("an untokened join state was handed the server's version: %s", seen)
 	}
 
-	// A paired worker's hello and claim: the same refusal, after its token proves it is the worker it says.
+	// A paired worker's every call: the same refusal, after its token proves it is the worker it says. The lease
+	// calls and the transfer carry no real job here: the gate answers before either is read.
 	a := pairWorker(t, e, cookie, "Den PC")
-	for _, call := range []struct{ path, body string }{
-		{"/api/worker/v2/hello", ""},
-		{"/api/worker/v2/claim", ""},
+	for _, call := range []struct{ method, path, body string }{
+		{http.MethodPost, "/api/worker/v2/hello", ""},
+		{http.MethodPost, "/api/worker/v2/claim", ""},
+		{http.MethodPost, "/api/worker/v2/renew", `{}`},
+		{http.MethodPost, "/api/worker/v2/finish", `{}`},
+		{http.MethodGet, "/api/worker/v2/file/1/1/lease", ""},
+		{http.MethodHead, "/api/worker/v2/upload/1/1/lease", ""},
 	} {
 		headers := oldBuild(remote.Protocol + 1)
 		headers["Authorization"] = "Bearer " + a.Token
-		rec := e.do(http.MethodPost, call.path, call.body, headers, false)
+		rec := e.do(call.method, call.path, call.body, headers, false)
 		if rec.Code != http.StatusUpgradeRequired {
-			t.Fatalf("%s from another build = %d %s", call.path, rec.Code, rec.Body)
+			t.Fatalf("%s %s from another build = %d %s", call.method, call.path, rec.Code, rec.Body)
 		}
 		if code, message, _ := errorBody(t, rec); code != "update_worker" || message != "Update this worker to test-version." {
-			t.Fatalf("%s from another build = %q %q; want the update refusal", call.path, code, message)
+			t.Fatalf("%s %s from another build = %q %q; want the update refusal", call.method, call.path, code, message)
 		}
 	}
 
