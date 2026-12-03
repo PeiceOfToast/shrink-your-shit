@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 )
 
@@ -127,7 +128,17 @@ func (s *Server) retryJob(ctx context.Context, d *jobDeps, j jobs.Job) (code, me
 	if msg, refused := jobs.RetryRefused(j.FailureCode); refused {
 		return "not_retryable", msg
 	}
-	err := d.queue.Retry(ctx, j.ID)
+	// A manual retry runs the workflow as published when the person pressed Retry, so the job pins that revision.
+	rev := 0
+	wf, err := d.flows.Get(ctx, j.WorkflowID)
+	switch {
+	case err == nil:
+		rev = wf.CurrentRev
+	case errors.Is(err, flow.ErrNotFound):
+	default:
+		return "internal", "Something went wrong."
+	}
+	err = d.queue.Retry(ctx, j.ID, rev)
 	var notRetryable *jobs.ErrNotRetryable
 	var busy *jobs.ErrFileBusy
 	var changed *jobs.ErrChangedSince
