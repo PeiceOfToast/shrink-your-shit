@@ -35,7 +35,13 @@ func cardAnswer(t *testing.T, hevc []string, failures map[string]string) hw.Answ
 		devs = append(devs, hw.DeviceRecord{Candidate: c, Decode: true, Scale: true, Encode10: true,
 			Decode10: true, HDRSurvives: true})
 	}
-	for family, reason := range failures {
+	// In the card's own order, the order of hevc, so a test that reads the first reason gets the same answer on
+	// every run: ranging the map made the fixture's verdict order random.
+	for _, family := range hevc {
+		reason, failed := failures[family]
+		if !failed {
+			continue
+		}
 		inv.Verdicts = append(inv.Verdicts, hw.Verdict{
 			Candidate: hw.Candidate{Encoder: "av1_" + family, Family: encode.Family(family), Codec: "av1",
 				Device: "/dev/dri/renderD128"},
@@ -108,5 +114,39 @@ func TestCardPickerFallsBackToTheCardsOwnReason(t *testing.T) {
 	}
 	if !strings.Contains(got.Reason, "no AV1") || strings.Contains(got.Reason, "NVIDIA") {
 		t.Errorf("reason = %q; want the first working family's reason, not the last family tried", got.Reason)
+	}
+}
+
+// Every family off means no card rung: the card's own order must not hand the job one the person turned off, so
+// the processor converts it (and the worker's live count of 0 keeps the job from being claimed at all).
+func TestCardPickerTakesNoRungFromAnOffFamily(t *testing.T) {
+	fams := []workers.Family{fam("qsv", hw.FamilyOK, 0), fam("cpu", hw.FamilyOK, 0)}
+	got, err := pickerOf(cardAnswer(t, []string{"qsv"}, nil), fams)(flow.Want{Codec: encode.CodecHEVC})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Rungs) != 0 {
+		t.Fatalf("pick = %+v; want no card rung with every family off, not the qsv family the person turned off", got)
+	}
+}
+
+// A failing family gets nothing even when it is the only one with slots: the card's own order still has its
+// encoder, but the fallback must not give the job a rung on that family.
+func TestCardPickerTakesNoRungFromAFailingFamily(t *testing.T) {
+	// The failing family's HEVC test failed, but its h264 encoder still works: the card's own order can still
+	// offer h264_nvenc, and the person's list is what keeps the job off it.
+	c := hw.Candidate{Encoder: "h264_nvenc", Family: encode.FamilyNVENC, Codec: "h264", Device: "/dev/dri/renderD128"}
+	answer := hw.Answer{
+		Inventory: hw.Inventory{Verdicts: []hw.Verdict{{Candidate: c, Available: true}}},
+		Devices: []hw.DeviceRecord{{Candidate: c, Decode: true, Scale: true, Encode10: true,
+			Decode10: true, HDRSurvives: true}},
+	}
+	fams := []workers.Family{fam("nvenc", hw.FamilyFailing, 1), fam("cpu", hw.FamilyOK, 0)}
+	got, err := pickerOf(answer, fams)(flow.Want{Codec: encode.CodecH264})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Rungs) != 0 {
+		t.Fatalf("pick = %+v; want no card rung on the failing NVIDIA family", got)
 	}
 }

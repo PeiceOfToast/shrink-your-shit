@@ -613,9 +613,11 @@ func cardPicker(current func() (hw.Answer, bool), paused func(encode.Family) (ti
 				}
 			}
 		}
-		// No family in the person's list can take this job: the card's own order answers, so the job still gets
-		// every reason the log can give for the processor taking it.
-		return flow.PickFromAnswer(ans, asked, paused), nil
+		// No family in the person's list can take this job: the card's own order answers, but only with its reason.
+		// A rung names a family the person turned off, or one whose test failed, and those get no job whatever
+		// their slots (the encoders API doc); the processor converts the file and the log keeps the card's reason.
+		got := flow.PickFromAnswer(ans, asked, paused)
+		return flow.Attempt{Reason: got.Reason}, nil
 	}
 }
 
