@@ -66,6 +66,12 @@ func afterMediaProbe() media.Info {
 	}
 }
 
+// withBitRate is a probe with the container's overall bitrate in bits per second.
+func withBitRate(info media.Info, bps int64) media.Info {
+	info.Format.BitRate = bps
+	return info
+}
+
 // TestJobDetailShowsBeforeAndAfterMedia: page 05's Before and after table, from the real probe summaries of the
 // job's own attempt. The rows and their order are the mock's (ui/src/api/fixtures/jobDetail.ts).
 func TestJobDetailShowsBeforeAndAfterMedia(t *testing.T) {
@@ -136,6 +142,59 @@ func TestJobMediaWithoutAnAfterSide(t *testing.T) {
 		d := mediaDetail(t, f, f.done)
 		if len(d.Media) != 0 {
 			t.Fatalf("media = %#v; want []", d.Media)
+		}
+	})
+}
+
+// bitrateRowOf is the job page's Bitrate row, and whether the table has one.
+func bitrateRowOf(rows []mediaRowJSON) (mediaRowJSON, bool) {
+	for _, r := range rows {
+		if r.Group == "General" && r.Field == "Bitrate" {
+			return r, true
+		}
+	}
+	return mediaRowJSON{}, false
+}
+
+// TestJobMediaBitrateRow: the file's bitrate sits in General after Size, as a text row formatted by the server. It is
+// left out when the original has no bitrate, and is changed only when the shown values differ.
+func TestJobMediaBitrateRow(t *testing.T) {
+	t.Run("both known and different", func(t *testing.T) {
+		f := newJobsFixture(t)
+		emitProbe(t, f, f.done, 1, "before", withBitRate(beforeMediaProbe(), 8_200_000))
+		emitProbe(t, f, f.done, 1, "after", withBitRate(afterMediaProbe(), 950_000))
+		d := mediaDetail(t, f, f.done)
+		if len(d.Media) < 3 || d.Media[2].Field != "Bitrate" {
+			t.Fatalf("media = %#v; want the Bitrate row third, after Size", d.Media)
+		}
+		want := mediaRowJSON{Group: "General", Field: "Bitrate", Before: "8.2 Mb/s", After: "950 kb/s", Changed: true}
+		if d.Media[2] != want {
+			t.Fatalf("bitrate row = %#v, want %#v", d.Media[2], want)
+		}
+	})
+	t.Run("both known, same shown value", func(t *testing.T) {
+		f := newJobsFixture(t)
+		emitProbe(t, f, f.done, 1, "before", withBitRate(beforeMediaProbe(), 8_200_000))
+		emitProbe(t, f, f.done, 1, "after", withBitRate(afterMediaProbe(), 8_249_000))
+		r, ok := bitrateRowOf(mediaDetail(t, f, f.done).Media)
+		if !ok || r.Before != "8.2 Mb/s" || r.After != "8.2 Mb/s" || r.Changed {
+			t.Fatalf("bitrate row = %#v (present %v); want 8.2 Mb/s on both sides, unchanged", r, ok)
+		}
+	})
+	t.Run("no after yet", func(t *testing.T) {
+		f := newJobsFixture(t)
+		emitProbe(t, f, f.failed, 1, "before", withBitRate(beforeMediaProbe(), 8_200_000))
+		r, ok := bitrateRowOf(mediaDetail(t, f, f.failed).Media)
+		if !ok || r.Before != "8.2 Mb/s" || r.After != nil || r.Changed {
+			t.Fatalf("bitrate row = %#v (present %v); want before only", r, ok)
+		}
+	})
+	t.Run("unknown before: no row", func(t *testing.T) {
+		f := newJobsFixture(t)
+		emitProbe(t, f, f.done, 1, "before", beforeMediaProbe())
+		emitProbe(t, f, f.done, 1, "after", withBitRate(afterMediaProbe(), 950_000))
+		if r, ok := bitrateRowOf(mediaDetail(t, f, f.done).Media); ok {
+			t.Fatalf("bitrate row = %#v; want none when the original has no bitrate", r)
 		}
 	})
 }
