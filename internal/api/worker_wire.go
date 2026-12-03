@@ -72,6 +72,9 @@ func (s *Server) workerJoin(w http.ResponseWriter, r *http.Request) {
 	if !workerTransport(w, r) {
 		return
 	}
+	if !s.workerVersion(w, r, false) {
+		return
+	}
 	var in joinBodyJSON
 	if !decode(w, r, &in) {
 		return
@@ -106,6 +109,9 @@ func (s *Server) workerJoinState(w http.ResponseWriter, r *http.Request) {
 	if !workerTransport(w, r) {
 		return
 	}
+	if !s.workerVersion(w, r, false) {
+		return
+	}
 	answer, err := s.remoteStore(rs).Poll(r.Context(), r.PathValue("id"), r.Header.Get("X-SYP-Join"))
 	switch {
 	case errors.Is(err, remote.ErrJoinNotFound):
@@ -124,7 +130,15 @@ func (s *Server) workerJoinState(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// workerHello is the heartbeat: the token names the worker, and the time and protocol are kept.
+// helloBodyJSON is the heartbeat's optional body: why this machine takes no work now (or none when it does), and the
+// encoder families its detector found.
+type helloBodyJSON struct {
+	HoldingBack *workerHoldingBackJSON `json:"holdingBack"`
+	Encoders    []hw.FamilyReport      `json:"encoders,omitempty"`
+}
+
+// workerHello is the heartbeat: the token names the worker, and the time and protocol are kept. Its optional body
+// says why the machine takes no work now; every hello sets it, so a later one with none clears it.
 func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	if !workerTransport(w, r) {
@@ -144,12 +158,17 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	// The heartbeat carries what the machine's detector found, so the worker page lists its encoder families as it
-	// lists this computer's (the encoders API doc). A worker that sends no body keeps the report the server has.
-	var in remote.HelloCall
+	if !s.workerVersion(w, r, true) {
+		return
+	}
+	// The heartbeat carries two things: why this machine takes no work now (every hello sets it, so a later one with
+	// none clears it), and what its detector found, so the worker page lists its encoder families as it lists this
+	// computer's (the encoders API doc). A worker that sends no body keeps the report the server has.
+	var in helloBodyJSON
 	if !decodeOptional(w, r, &in) {
 		return
 	}
+	s.setHolding(wk.ID, in.HoldingBack)
 	if in.Encoders != nil {
 		if err := s.workerStore(rs).SetReport(r.Context(), wk.ID, cleanReports(in.Encoders)); err != nil {
 			internalError(w)
@@ -256,6 +275,9 @@ func (s *Server) workerPathTest(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	if !s.workerVersion(w, r, true) {
+		return
+	}
 	var in pathTestReportJSON
 	if !decode(w, r, &in) {
 		return
@@ -331,6 +353,23 @@ func workerTransport(w http.ResponseWriter, r *http.Request) bool {
 	}
 	writeError(w, http.StatusForbidden, "https_required",
 		"This computer only takes workers from its own network over plain HTTP. Use an HTTPS address from anywhere else.", "", 0)
+	return false
+}
+
+// workerVersion is the wire's version gate (L-REM-2): the worker must speak this server's api level. One built
+// against another level is told to update and stops for good on that answer, rather than its calls being half
+// understood. It answers 426 update_worker, as the wire's first gate does for a plain-HTTP refusal. Only a call
+// whose token this server has already checked is told the version (named): join and join-state have no token yet,
+// so they answer without it, and a stranger learns only that it must update.
+func (s *Server) workerVersion(w http.ResponseWriter, r *http.Request, named bool) bool {
+	if remote.APILevel(r.Header.Get("X-SYP-Worker")) == remote.Protocol {
+		return true
+	}
+	message := "Update this worker to the server's version."
+	if named {
+		message = "Update this worker to " + s.version + "."
+	}
+	writeError(w, http.StatusUpgradeRequired, "update_worker", message, "", 0)
 	return false
 }
 

@@ -56,7 +56,7 @@ func TestSweepWorkTakesOnlyLeaseFolders(t *testing.T) {
 }
 
 // TestAMachineWithNoRoomTakesNoJob: under DefaultMinFree the machine claims nothing and says so once; with the room
-// there it claims again.
+// there it claims again. The reason it gives is also what the Workers page hears on the next heartbeat.
 func TestAMachineWithNoRoomTakesNoJob(t *testing.T) {
 	old := freeBytes
 	t.Cleanup(func() { freeBytes = old })
@@ -84,8 +84,11 @@ func TestAMachineWithNoRoomTakesNoJob(t *testing.T) {
 	if n := claims.Load(); n != 0 {
 		t.Fatalf("%d claims with no room in the work folder; want none", n)
 	}
-	if n := strings.Count(out.String(), "less than 2 GiB free"); n != 1 {
+	if n := strings.Count(out.String(), "Not taking work: 2.1 GB free on "+c.WorkDir+", below the 2.1 GB it keeps free."); n != 1 {
 		t.Fatalf("the low-room line was said %d times; want once: %s", n, out)
+	}
+	if why := c.holdingBack(); why == nil || why.Code != "low_disk" {
+		t.Fatalf("the machine's reason while short of room = %+v; want low_disk", why)
 	}
 
 	free = DefaultMinFree
@@ -94,5 +97,11 @@ func TestAMachineWithNoRoomTakesNoJob(t *testing.T) {
 	cancel()
 	if claims.Load() == 0 {
 		t.Fatal("no claim once the work folder had room again")
+	}
+	if why := c.holdingBack(); why != nil {
+		t.Fatalf("the machine's reason once it has room = %+v; want none", why)
+	}
+	if n := strings.Count(out.String(), "taking work again"); n != 1 {
+		t.Fatalf("the resume line was said %d times; want once: %s", n, out)
 	}
 }

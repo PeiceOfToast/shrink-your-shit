@@ -26,6 +26,7 @@ const JOINER: WorkerDetail = {
   paused: false,
   finishing: 0,
   test: null,
+  holdingBack: null,
   hours: null,
   encoders: [],
   libraries: [],
@@ -48,6 +49,7 @@ const summary = (w: WorkerDetail): Worker => ({
   paused: globalPaused || w.paused,
   finishing: 0,
   test: w.test,
+  holdingBack: w.holdingBack,
 });
 
 function copy(w: WorkerDetail): WorkerDetail {

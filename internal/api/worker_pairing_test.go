@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,11 @@ import (
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 )
+
+// joinHeader is the api level a joining worker sends: the one this server speaks.
+func joinHeader() map[string]string {
+	return map[string]string{"X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}
+}
 
 // doFrom is e.do from another address, optionally over TLS.
 func doFrom(e *env, from, method, path, body string, headers map[string]string, secure bool) *httptest.ResponseRecorder {
@@ -57,7 +63,7 @@ func joinAs(t *testing.T, e *env, code, name string) joinWireJSON {
 	t.Helper()
 	rec := e.do(http.MethodPost, "/api/worker/v2/join",
 		mustJSON(t, map[string]string{"code": code, "name": name}),
-		map[string]string{"X-SYP-Worker": "test; api=1"}, false)
+		map[string]string{"X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}, false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("join = %d %s", rec.Code, rec.Body)
 	}
@@ -86,7 +92,7 @@ func allowRequest(t *testing.T, e *env, cookie *http.Cookie, id string) workerJS
 func collectedToken(t *testing.T, e *env, j joinWireJSON) joinStateWireJSON {
 	t.Helper()
 	rec := e.do(http.MethodGet, "/api/worker/v2/join/"+j.ID, "",
-		map[string]string{"X-SYP-Join": j.Secret}, false)
+		map[string]string{"X-SYP-Join": j.Secret, "X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}, false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("poll = %d %s", rec.Code, rec.Body)
 	}
@@ -279,7 +285,7 @@ func TestPairingEndToEnd(t *testing.T) {
 		t.Fatalf("the removed worker is still listed: %+v", gone)
 	}
 	// Its token is gone with it.
-	rec = e.do(http.MethodPost, "/api/worker/v2/hello", "", map[string]string{"Authorization": "Bearer " + a.Token}, false)
+	rec = e.do(http.MethodPost, "/api/worker/v2/hello", "", workerAuth(a.Token), false)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("hello after remove = %d %s", rec.Code, rec.Body)
 	}
@@ -297,7 +303,7 @@ func TestDenyEndsTheJoin(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("deny = %d %s", rec.Code, rec.Body)
 	}
-	rec = e.do(http.MethodGet, "/api/worker/v2/join/"+j.ID, "", map[string]string{"X-SYP-Join": j.Secret}, false)
+	rec = e.do(http.MethodGet, "/api/worker/v2/join/"+j.ID, "", map[string]string{"X-SYP-Join": j.Secret, "X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}, false)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("poll after deny = %d %s", rec.Code, rec.Body)
 	}
@@ -325,7 +331,8 @@ func TestPairingRefusals(t *testing.T) {
 	cookie := e.setup()
 	joinWrong := func(from, code string, secure bool) *httptest.ResponseRecorder {
 		return doFrom(e, from, http.MethodPost, "/api/worker/v2/join",
-			mustJSON(t, map[string]string{"code": code, "name": "Den PC"}), nil, secure)
+			mustJSON(t, map[string]string{"code": code, "name": "Den PC"}),
+			map[string]string{"X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}, secure)
 	}
 
 	// A wrong code answers the same sentence an expired one gets, after the failure wait.
@@ -385,7 +392,7 @@ func TestExpiredJoinAnswersGone(t *testing.T) {
 
 	e.clock.Advance(remote.JoinTTL)
 	rec := e.do(http.MethodGet, "/api/worker/v2/join/"+j.ID, "",
-		map[string]string{"X-SYP-Join": j.Secret}, false)
+		map[string]string{"X-SYP-Join": j.Secret, "X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}, false)
 	if rec.Code != http.StatusGone {
 		t.Fatalf("poll past the request's time = %d %s", rec.Code, rec.Body)
 	}
@@ -436,7 +443,7 @@ func TestWorkerWireTransport(t *testing.T) {
 		t.Fatalf("a proxied transport waited %v; nothing was read", sleeps)
 	}
 	// Without the header, loopback is this network: the code is what answers, after its wait.
-	rec = doFrom(e, "127.0.0.1:5555", http.MethodPost, "/api/worker/v2/join", body, nil, false)
+	rec = doFrom(e, "127.0.0.1:5555", http.MethodPost, "/api/worker/v2/join", body, joinHeader(), false)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("loopback join = %d %s", rec.Code, rec.Body)
 	}
@@ -445,7 +452,7 @@ func TestWorkerWireTransport(t *testing.T) {
 	}
 
 	// TLS is a proxy's termination, so it may come from anywhere: the code is then what refuses it.
-	rec = doFrom(e, "203.0.113.5:4444", http.MethodPost, "/api/worker/v2/join", body, nil, true)
+	rec = doFrom(e, "203.0.113.5:4444", http.MethodPost, "/api/worker/v2/join", body, joinHeader(), true)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("TLS join from outside = %d %s", rec.Code, rec.Body)
 	}
