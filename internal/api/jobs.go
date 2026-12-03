@@ -489,31 +489,31 @@ func derefInt(p *int64) int64 {
 	return *p
 }
 
-// jobDetailJSON is GET /jobs/{id} as types.ts shapes JobDetail. What the events and the job row do not yet give is
-// empty and says so in the handoff: logs and media are [] (no decision or probe rows are read yet), and timeLeftMs
-// is null (no live progress is emitted yet).
+// jobDetailJSON is GET /jobs/{id} as types.ts shapes JobDetail. logs is [] until the page builds it from the events
+// (jobevents.go), and timeLeftMs is null (no live progress is emitted yet). media comes from the job's probe events
+// (jobmedia.go).
 type jobDetailJSON struct {
-	Job             jobJSON       `json:"job"`
-	Path            string        `json:"path"`
-	Workflow        string        `json:"workflow"`
-	Worker          string        `json:"worker"`
-	Attempt         int           `json:"attempt"`
-	StartedAt       *string       `json:"startedAt"`
-	TookMs          *int64        `json:"tookMs"`
-	SizeBeforeBytes int64         `json:"sizeBeforeBytes"`
-	SizeAfterBytes  *int64        `json:"sizeAfterBytes"`
-	FinishedAt      *string       `json:"finishedAt"`
-	WrittenAt       *string       `json:"writtenAt"`
-	OutputPath      *string       `json:"outputPath"`
-	TimeLeftMs      *int64        `json:"timeLeftMs"`
-	Original        originalJSON  `json:"original"`
-	PutBack         *putBackJSON  `json:"putBack"`
-	Failure         *failureJSON  `json:"failure"`
-	SkipReason      *string       `json:"skipReason"`
-	Steps           []stepJSON    `json:"steps"`
-	Logs            []any         `json:"logs"`
-	Media           []any         `json:"media"`
-	History         []historyJSON `json:"history"`
+	Job             jobJSON        `json:"job"`
+	Path            string         `json:"path"`
+	Workflow        string         `json:"workflow"`
+	Worker          string         `json:"worker"`
+	Attempt         int            `json:"attempt"`
+	StartedAt       *string        `json:"startedAt"`
+	TookMs          *int64         `json:"tookMs"`
+	SizeBeforeBytes int64          `json:"sizeBeforeBytes"`
+	SizeAfterBytes  *int64         `json:"sizeAfterBytes"`
+	FinishedAt      *string        `json:"finishedAt"`
+	WrittenAt       *string        `json:"writtenAt"`
+	OutputPath      *string        `json:"outputPath"`
+	TimeLeftMs      *int64         `json:"timeLeftMs"`
+	Original        originalJSON   `json:"original"`
+	PutBack         *putBackJSON   `json:"putBack"`
+	Failure         *failureJSON   `json:"failure"`
+	SkipReason      *string        `json:"skipReason"`
+	Steps           []stepJSON     `json:"steps"`
+	Logs            []any          `json:"logs"`
+	Media           []mediaRowJSON `json:"media"`
+	History         []historyJSON  `json:"history"`
 }
 
 type originalJSON struct {
@@ -659,7 +659,7 @@ func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJ
 		Job: head, Path: j.Path, Workflow: head.Workflow, Worker: head.Worker, Attempt: j.Attempt,
 		StartedAt: head.StartedAt, TookMs: head.TookMs, SizeBeforeBytes: s.sizeBeforeOf(ctx, d, j),
 		SizeAfterBytes: j.SizeAfter, FinishedAt: head.FinishedAt, OutputPath: nonEmpty(j.OutputPath),
-		SkipReason: nonEmpty(j.SkipReason), Steps: s.steps(ctx, d, j), Logs: []any{}, Media: []any{}, History: hist,
+		SkipReason: nonEmpty(j.SkipReason), Steps: s.steps(ctx, d, j), Logs: []any{}, Media: mediaRowsOf(evs, j.Attempt), History: hist,
 		PutBack: head.PutBack,
 	}
 	// The new file is written when the job finishes with an output. The time is the finish time: no separate
