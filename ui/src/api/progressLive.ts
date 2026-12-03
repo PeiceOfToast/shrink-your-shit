@@ -1,23 +1,34 @@
 // The live progress frames (kind "progress" on the global stream): the latest per running job. The shell's stream fills
 // it, and a converting card reads its job's latest frame over the overview's copy. Only the last frame is kept.
-import type { ProgressFrame } from "./types.ts";
+import type { JobStepRef, ProgressFrame } from "./types.ts";
 
 const latest = new Map<string, ProgressFrame>();
 const subs = new Set<() => void>();
 
-// The frame's data, checked: a job id and a finite pct. Anything else is dropped (null), not shown.
+const finiteOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const stringOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const stepOrNull = (v: unknown): JobStepRef | null => {
+  if (!v || typeof v !== "object") return null;
+  const s = v as Partial<JobStepRef>;
+  if (finiteOrNull(s.index) === null || finiteOrNull(s.count) === null || typeof s.name !== "string") return null;
+  return { index: s.index!, count: s.count!, name: s.name };
+};
+
+// The frame's data, checked: a job id and a finite pct are required (else the frame is dropped). Any other field that is
+// not the right kind becomes null for that field alone, so a bad speed never reaches the screen's arithmetic.
 export function parseProgressFrame(data: unknown): ProgressFrame | null {
   if (!data || typeof data !== "object") return null;
-  const d = data as Partial<ProgressFrame>;
-  if (typeof d.jobId !== "string" || typeof d.pct !== "number" || !Number.isFinite(d.pct)) return null;
+  const d = data as Record<string, unknown>;
+  const pct = finiteOrNull(d.pct);
+  if (typeof d.jobId !== "string" || pct === null) return null;
   return {
     jobId: d.jobId,
-    step: d.step ?? null,
-    pct: d.pct,
-    speed: d.speed ?? null,
-    etaMs: d.etaMs ?? null,
-    fps: d.fps ?? null,
-    encoder: d.encoder ?? null,
+    step: stepOrNull(d.step),
+    pct,
+    speed: finiteOrNull(d.speed),
+    etaMs: finiteOrNull(d.etaMs),
+    fps: finiteOrNull(d.fps),
+    encoder: stringOrNull(d.encoder),
   };
 }
 
