@@ -31,6 +31,7 @@ import (
 type workerJSON struct {
 	ID       string              `json:"id"`
 	Name     string              `json:"name"`
+	Hostname string              `json:"hostname"`
 	Address  string              `json:"address"`
 	Local    bool                `json:"local"`
 	State    string              `json:"state"`
@@ -244,7 +245,7 @@ func (s *Server) testWorkerCapabilities(w http.ResponseWriter, r *http.Request) 
 func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (workerJSON, error) {
 	fams := s.workerFamilies(rs, wk)
 	row := workerJSON{
-		ID: wk.ID, Name: wk.Name, Address: wk.Address, Local: wk.Local,
+		ID: wk.ID, Name: wk.Name, Hostname: wk.Hostname, Address: wk.Address, Local: wk.Local,
 		State: "idle", Slots: workers.SumSlots(fams), GPU: workerGPUOf(fams), Encoders: encodersJSON(fams),
 		Now: []workerNow{},
 	}
@@ -295,11 +296,12 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 }
 
 // setHolding keeps why a paired machine takes no work now, from each hello: a hello with none clears it. Only the
-// known codes are kept, and only a sentence a page may show: a worker's words are shown to a person, so control
-// characters go and the rest is capped (L-REM-6). This is the trust boundary.
+// known codes are kept (low_disk from the machine's own disk, and missing_tool from a machine without ffmpeg or
+// ffprobe), and only a sentence a page may show: a worker's words are shown to a person, so control characters go and
+// the rest is capped (L-REM-6). This is the trust boundary.
 func (s *Server) setHolding(workerID string, h *workerHoldingBackJSON) {
 	var keep *workerHoldingBackJSON
-	if h != nil && h.Code == "low_disk" {
+	if h != nil && (h.Code == "low_disk" || h.Code == "missing_tool") {
 		if message := holdingMessage(h.Message); message != "" {
 			keep = &workerHoldingBackJSON{Code: h.Code, Message: message}
 		}

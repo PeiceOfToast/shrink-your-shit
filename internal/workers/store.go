@@ -72,10 +72,13 @@ func minutes(hhmm string) (int, error) {
 // Worker is one worker's stored settings. The live parts (its state, the job it is on, its card)
 // belong to the api and the hardware detector, not here.
 type Worker struct {
-	ID      string
-	Name    string
-	Address string
-	Local   bool
+	ID   string
+	Name string
+	// Hostname is the name the machine's computer gave itself when it joined; the Workers page shows it
+	// beside Name. Empty for this computer's own worker.
+	Hostname string
+	Address  string
+	Local    bool
 	// Slots is the files this worker runs at once.
 	Slots int
 	// GPUSlots is how many jobs may encode on its graphics card at once; 0 means none.
@@ -118,7 +121,7 @@ func Open(db *store.DB) *Store { return &Store{db: db} }
 // List returns every worker, local first.
 func (s *Store) List(ctx context.Context) ([]Worker, error) {
 	rows, err := s.db.Read().QueryContext(ctx, `
-		SELECT id, name, address, local, slots, gpu_slots, hours_from, hours_to, primary_encoder,
+		SELECT id, name, hostname, address, local, slots, gpu_slots, hours_from, hours_to, primary_encoder,
 			encoders, reported_encoders
 		FROM workers ORDER BY local DESC, id`)
 	if err != nil {
@@ -139,7 +142,7 @@ func (s *Store) List(ctx context.Context) ([]Worker, error) {
 // Get returns worker id.
 func (s *Store) Get(ctx context.Context, id string) (Worker, error) {
 	w, err := scanWorker(s.db.Read().QueryRowContext(ctx, `
-		SELECT id, name, address, local, slots, gpu_slots, hours_from, hours_to, primary_encoder,
+		SELECT id, name, hostname, address, local, slots, gpu_slots, hours_from, hours_to, primary_encoder,
 			encoders, reported_encoders
 		FROM workers WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -153,7 +156,7 @@ func scanWorker(r interface{ Scan(...any) error }) (Worker, error) {
 	var w Worker
 	var local int
 	var from, to, enc, setting, reports sql.NullString
-	if err := r.Scan(&w.ID, &w.Name, &w.Address, &local, &w.Slots, &w.GPUSlots, &from, &to, &enc, &setting, &reports); err != nil {
+	if err := r.Scan(&w.ID, &w.Name, &w.Hostname, &w.Address, &local, &w.Slots, &w.GPUSlots, &from, &to, &enc, &setting, &reports); err != nil {
 		return Worker{}, err
 	}
 	w.Local = local != 0

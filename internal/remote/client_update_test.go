@@ -62,9 +62,11 @@ func TestAWorkerAtTheVersionGateStopsSayingHelloOnce(t *testing.T) {
 // TestAWorkerAtTheVersionGateStopsClaiming: a claim refused by the gate ends the claim loop at once, so a
 // mismatched build does not keep asking for work it cannot run.
 func TestAWorkerAtTheVersionGateStopsClaiming(t *testing.T) {
-	// The loop asks the work folder for room before it claims. Give it room here: on a nearly full host disk the
-	// loop stays in its low-disk branch and never reaches the gate, which would fail this test for the disk rather
-	// than for the gate. TestAMachineWithNoRoomTakesNoJob keeps the low-disk refusal covered.
+	// The loop checks for its tools and asks the work folder for room before it claims. Give both here: on a machine
+	// without ffmpeg, or with a nearly full disk, the loop stays in its holding branch and never reaches the gate,
+	// which would fail this test for the wrong reason. The tool and room refusals have their own tests
+	// (TestAMachineWithoutTheToolsTakesNoJob, TestAMachineWithNoRoomTakesNoJob).
+	withTools(t)
 	old := freeBytes
 	t.Cleanup(func() { freeBytes = old })
 	freeBytes = func(string) (uint64, error) { return DefaultMinFree, nil }
