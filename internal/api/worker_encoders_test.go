@@ -126,3 +126,28 @@ func TestAFullFamilyGetsOneLease(t *testing.T) {
 		t.Fatalf("the second claim gave job %s while qsv's one place was taken; want none", c.Job.ID)
 	}
 }
+
+// TestHelloDropsAFamilyTheServerDoesNotKnow: a paired machine's list is its own words, so a family this build does
+// not have is left out of the page rather than shown.
+func TestHelloDropsAFamilyTheServerDoesNotKnow(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	body := mustJSON(t, map[string]any{"encoders": []map[string]any{
+		{"family": "qsv", "label": "Intel Quick Sync", "status": "ok", "codecs": []map[string]any{}},
+		{"family": "gpu9000", "label": "Something Else", "status": "ok", "codecs": []map[string]any{}},
+	}})
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
+		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+	}
+	d := workerDetailOf(t, e, cookie, a.WorkerID)
+	for _, enc := range d.Encoders {
+		if enc.Family == "gpu9000" {
+			t.Fatalf("the page lists a family this build does not know: %+v", d.Encoders)
+		}
+	}
+	if len(d.Encoders) != 2 || d.Encoders[0].Family != "qsv" {
+		t.Fatalf("the page's encoders = %+v, want qsv then the processor", d.Encoders)
+	}
+}

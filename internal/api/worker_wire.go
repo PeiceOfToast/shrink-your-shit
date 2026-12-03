@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 )
 
@@ -149,7 +151,7 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Encoders != nil {
-		if err := s.workerStore(rs).SetReport(r.Context(), wk.ID, in.Encoders); err != nil {
+		if err := s.workerStore(rs).SetReport(r.Context(), wk.ID, cleanReports(in.Encoders)); err != nil {
 			internalError(w)
 			return
 		}
@@ -181,6 +183,27 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, answer)
+}
+
+// cleanReports keeps what the server can show: the families this build knows, with a status the page understands.
+// The report is a paired machine's own words on the wire, so anything else is dropped rather than listed.
+func cleanReports(in []hw.FamilyReport) []hw.FamilyReport {
+	out := make([]hw.FamilyReport, 0, len(in))
+	for _, r := range in {
+		switch r.Family {
+		case string(encode.FamilyNVENC), string(encode.FamilyQSV), string(encode.FamilyVAAPI),
+			string(encode.FamilyAMF), string(encode.FamilyCPU):
+		default:
+			continue
+		}
+		switch r.Status {
+		case hw.FamilyOK, hw.FamilyFailing, hw.FamilyUntested:
+		default:
+			r.Status = hw.FamilyUntested
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // workerPathTest is the worker's answer to a folder test. For read_write this machine also checks for
