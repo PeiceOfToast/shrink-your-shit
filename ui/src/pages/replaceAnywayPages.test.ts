@@ -16,6 +16,12 @@ test("the Bars draw a negative day as no bar, with its label as the tooltip", ()
   assert.match(read("../ui/Bars.tsx"), /<title>\{negativeLabel \? negativeLabel\(first\) : ""\}<\/title>/);
 });
 
+test("the library panel's saved figure prints a negative as an increase, like the Libraries list", () => {
+  const src = read("./LibraryPanel.tsx");
+  assert.match(src, /L\.savedBytes !== 0 \? formatSignedGB\(L\.savedBytes\) : "—"/);
+  assert.doesNotMatch(src, /L\.savedBytes > 0/);
+});
+
 test("the job page's bar is full and neutral for a replaced-bigger file", () => {
   const src = read("./JobDetail.tsx");
   assert.match(src, /const replacedBigger = d\.job\.result\.outcome === "bigger_replaced";/);

@@ -1,7 +1,7 @@
 import { clock } from "../format/time.ts";
 import { useEffect, useRef, useState } from "react";
 import { navigate, Link } from "../router.tsx";
-import { api, formatCount, formatGB, type LibraryDetail, type LibraryPatch, type Watch } from "../api/index.ts";
+import { api, formatCount, formatSignedGB, type LibraryDetail, type LibraryPatch, type Watch } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { libraryStatus } from "../ui/libraryStatus.ts";
 import { useKeys } from "../ui/useKeys.ts";
@@ -173,7 +173,7 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
                   <span>waiting</span>
                 </div>
                 <div>
-                  <b>{L.savedBytes > 0 ? formatGB(L.savedBytes / 1e9) : "—"}</b>
+                  <b>{L.savedBytes !== 0 ? formatSignedGB(L.savedBytes) : "—"}</b>
                   <span>saved</span>
                 </div>
               </div>
