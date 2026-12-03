@@ -5,6 +5,7 @@ package remote
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,6 +23,11 @@ import (
 // commits what it leaves. Nothing here places, renames or replaces anything, so a paired machine cannot touch an
 // original (L-REM-3).
 func RunJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
+	return runMounted(ctx, job, emit, nil)
+}
+
+// runMounted is RunJob with the running encode's position going to watch, when it is not nil.
+func runMounted(ctx context.Context, job ClaimedJob, emit func(Event), watch *progressWatch) Result {
 	id, ok := jobIDOf(job)
 	if !ok {
 		return cannotRead
@@ -34,16 +40,17 @@ func RunJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
 		Size: job.Size, MTime: time.Unix(0, job.MTime).UTC(), FileID: job.FileID,
 		Flow: &f, StageOnly: true,
 	}
-	return resultOf(flow.Run(ctx, in, runEnv(emit)))
+	return resultOf(flow.Run(ctx, in, runEnv(emit, watch)))
 }
 
 // runJob is this machine's own run of a job: a job whose file it can see goes to the flow engine, and one from a
-// library it does not see comes over the wire first.
+// library it does not see comes over the wire first. The running encode's position goes to the watch the renew
+// carries.
 func (c *Client) runJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
 	if noMount(job) {
-		return c.runTransfer(ctx, job, emit)
+		return c.runTransfer(ctx, job, emit, &c.watch)
 	}
-	return RunJob(ctx, job, emit)
+	return runMounted(ctx, job, emit, &c.watch)
 }
 
 // FlowRunFunc runs a stage-only flow on this machine: the engine, or a test's own.
@@ -60,14 +67,26 @@ func jobIDOf(job ClaimedJob) (int64, bool) {
 }
 
 // runEnv is the flow engine's surroundings on a paired machine: the real media tools and safety code, and the job's
-// log carried by emit.
-func runEnv(emit func(Event)) flow.Env {
-	return flow.Env{
-		Media:  media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture},
+// log carried by emit. With a watch, each encode's position is reported while that encode runs, and cleared when it
+// ends.
+func runEnv(emit func(Event), watch *progressWatch) flow.Env {
+	funcs := media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture}
+	env := flow.Env{
+		Media:  funcs,
 		Safety: flow.RealSafety{},
 		Bus:    emitter(emit),
 		Now:    time.Now, Sleep: time.Sleep,
 	}
+	if watch != nil {
+		env.Progress = watch.block
+		env.Media = media.MediaFuncs{ProbeFunc: media.Probe, CaptureFunc: media.Capture,
+			RunFunc: func(ctx context.Context, argv []string, onProgress func(media.Progress)) (media.Result, error) {
+				res, err := media.Run(ctx, argv, onProgress)
+				watch.clear()
+				return res, err
+			}}
+	}
+	return env
 }
 
 // noMount says whether a claimed job's file is not on this machine's disks: the claim carries the two calls that
@@ -77,7 +96,7 @@ func noMount(job ClaimedJob) bool { return job.Transfer != nil && job.Path == ""
 // runTransfer is a no-mount job on this machine: the original comes over the wire into the lease's work folder, the
 // flow runs there, and what it made goes back the same way for the server to check and commit. The report names the
 // file only: a machine that does not see the library names no folder in it (proposal §3, "No mount").
-func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
+func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Event), watch *progressWatch) Result {
 	id, ok := jobIDOf(job)
 	if !ok {
 		return cannotRead
@@ -98,8 +117,9 @@ func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Even
 	source := filepath.Join(dir, job.Name)
 	if err := c.download(ctx, job, source); err != nil {
 		// A stop or a lost lease: nothing is reported and the lease puts the job back. A server that did not
-		// answer is the same: the work is still the queue's.
-		return Result{}
+		// answer is the same: the work is still the queue's. A refusal that will not change is reported as a
+		// failure, so the job ends instead of going round for ever (review2-rw4, item 1).
+		return transferResult(job, err, "download", emit)
 	}
 	st, err := os.Stat(source)
 	if err != nil {
@@ -115,7 +135,7 @@ func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Even
 		LibraryRoot: dir, Source: source, Size: st.Size(),
 		Flow: &f, StageOnly: true, StageBase: dir,
 	}
-	res := c.flowRun(ctx, in, runEnv(emit))
+	res := c.flowRun(ctx, in, runEnv(emit, watch))
 	wire := resultOf(res)
 	if res.Outcome != flow.OutcomeSmaller || res.Staged == nil {
 		return wire
@@ -123,11 +143,11 @@ func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Even
 	// The file first, then its subtitles: the server checks each part the plan names, and an upload that does not
 	// get there leaves the job to its lease.
 	if err := c.uploadPart(ctx, job, res.Staged.Path, "video", 0); err != nil {
-		return uploadResult(job, err, emit)
+		return transferResult(job, err, "upload", emit)
 	}
 	for k := range res.Staged.Sidecars {
 		if err := c.uploadPart(ctx, job, sidecarPath(res.Staged, k), "sub", k); err != nil {
-			return uploadResult(job, err, emit)
+			return transferResult(job, err, "upload", emit)
 		}
 	}
 	// What goes back is the name the server's commit places and the parts to check; the folders are this
@@ -153,10 +173,12 @@ func sidecarPath(staged *flow.StagedRun, k int) string {
 	return encode.StagedSidecar(staged.Folder, k)
 }
 
-// uploadResult is what a run reports when a part did not get to the server. A part past the room kept for it is a
-// result that is not smaller, so the original is kept and the job ends; a lease that went, or a server that did not
-// answer, is not reported, and the lease puts the job back.
-func uploadResult(job ClaimedJob, err error, emit func(Event)) Result {
+// transferResult is what a run reports when a part did not get to the server, or the original did not come down.
+// A part past the room kept for it is a result that is not smaller, so the original is kept and the job ends; a lease
+// that went, or a server that did not answer, is not reported, and the lease puts the job back. A refusal that will
+// not change (a permanent 4xx: the server will answer the same on every try) fails the job with a stored code, so it
+// ends rather than requeueing for ever (review2-rw4, item 1).
+func transferResult(job ClaimedJob, err error, kind string, emit func(Event)) Result {
 	var refused *transferError
 	switch {
 	case errors.As(err, &refused) && refused.Code == "too_large":
@@ -167,8 +189,19 @@ func uploadResult(job ClaimedJob, err error, emit func(Event)) Result {
 			Code: "upload.too_large", Reason: refused.Message, SizeBefore: job.Size}
 	case errors.Is(err, ErrLeaseGone):
 		return Result{}
+	case errors.As(err, &refused) && refused.permanent():
+		return Result{Verdict: string(jobs.VerdictFail), Code: kind + ".refused",
+			Reason: refusedSentence(refused, kind), FailedStep: "worker"}
 	}
 	return Result{}
+}
+
+// refusedSentence is a permanent refusal in the person's words: the server's own when it gave one.
+func refusedSentence(e *transferError, kind string) string {
+	if e.Message != "" {
+		return e.Message
+	}
+	return fmt.Sprintf("The server refused the %s (%d).", kind, e.Status)
 }
 
 // plainName says whether s is a plain file name: a downloaded original is laid out by its name alone, so anything

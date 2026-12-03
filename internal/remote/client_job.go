@@ -12,6 +12,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 )
 
 // The job half of a paired machine: ask for a job, keep its lease alive while the run goes, and report the result.
@@ -30,6 +32,39 @@ const ClaimEvery = 5 * time.Second
 // to the queue when its lease runs out, and no try is counted. nil uses RunJob, the flow engine.
 type Runner func(ctx context.Context, job ClaimedJob, emit func(Event)) Result
 
+// progressWatch is the position of the encode that is running now, as the flow engine reports it: the run's
+// goroutine writes it and the renew reads it. It is cleared when an encode ends, and the renew then carries no
+// progress, so the stall watch never judges a run that is not converting — a long upload is not a frozen encode.
+type progressWatch struct {
+	mu sync.Mutex
+	p  *Progress
+}
+
+// block is one of the flow engine's progress blocks: the encode's position so far.
+func (w *progressWatch) block(mp media.Progress) {
+	w.mu.Lock()
+	w.p = &Progress{OutTimeUs: mp.OutTime.Microseconds(), Size: mp.TotalSize}
+	w.mu.Unlock()
+}
+
+// clear marks the encode ended: between encodes there is no position to report.
+func (w *progressWatch) clear() {
+	w.mu.Lock()
+	w.p = nil
+	w.mu.Unlock()
+}
+
+// get is the position the next renew carries, or nil.
+func (w *progressWatch) get() *Progress {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.p == nil {
+		return nil
+	}
+	p := *w.p
+	return &p
+}
+
 // Claim asks the server for the next job this machine may run. A nil job means there is none for it now.
 func (c *Client) Claim(ctx context.Context) (*ClaimedJob, error) {
 	base, err := baseURL(c.Address)
@@ -47,14 +82,14 @@ func (c *Client) Claim(ctx context.Context) (*ClaimedJob, error) {
 	return answer.Job, nil
 }
 
-// Renew extends the lease and carries what the run has said since the last call. ErrLeaseGone means the job went
-// back to the queue: the run must stop.
-func (c *Client) Renew(ctx context.Context, job ClaimedJob, events []Event) error {
+// Renew extends the lease and carries what the run has said since the last call, and where the encode has got to
+// (nil when it is not encoding). ErrLeaseGone means the job went back to the queue: the run must stop.
+func (c *Client) Renew(ctx context.Context, job ClaimedJob, events []Event, progress *Progress) error {
 	base, err := baseURL(c.Address)
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(RenewCall{ID: job.ID, Attempt: job.Attempt, LeaseID: job.LeaseID, Events: events})
+	body, err := json.Marshal(RenewCall{ID: job.ID, Attempt: job.Attempt, LeaseID: job.LeaseID, Events: events, Progress: progress})
 	if err != nil {
 		return err
 	}
@@ -204,7 +239,7 @@ func (c *Client) runOne(ctx context.Context, job ClaimedJob) {
 			return
 		case <-renew.C:
 			events := log.take()
-			if err := c.Renew(runCtx, job, events); err != nil {
+			if err := c.Renew(runCtx, job, events, c.watch.get()); err != nil {
 				if ctx.Err() != nil || errors.Is(err, ErrLeaseGone) || isRefusal(err) {
 					report()
 					return

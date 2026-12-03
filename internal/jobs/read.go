@@ -138,6 +138,26 @@ func (q *Queue) RunningFor(ctx context.Context, workerID string) (*Job, error) {
 	return &j, nil
 }
 
+// RunningIDsFor returns every job a worker is on now, in id order: a worker with more than one slot may run more
+// than one file at once, and Stop now puts each of them back.
+func (q *Queue) RunningIDsFor(ctx context.Context, workerID string) ([]int64, error) {
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT id FROM jobs
+		WHERE state = 'running' AND worker_id = ? ORDER BY id`, workerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // DoneSince counts the jobs a worker finished successfully since a moment: the Workers page's "Done
 // today". The row clears its worker when it finishes, so the last attempt is the record of who ran it.
 func (q *Queue) DoneSince(ctx context.Context, workerID string, since time.Time) (int, error) {

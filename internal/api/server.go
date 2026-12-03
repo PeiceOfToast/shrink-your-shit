@@ -183,6 +183,9 @@ type Server struct {
 	// takes the package constants; a test sets them short to run a commit to its own bound.
 	commitTimeout time.Duration
 	recordWait    time.Duration
+	// progMu guards prog: the position each lease's run last reported, for the stall watch (L-REM-5).
+	progMu sync.Mutex
+	prog   map[string]leaseProgress
 }
 
 // New makes a server that answers 503 starting until Ready is called.

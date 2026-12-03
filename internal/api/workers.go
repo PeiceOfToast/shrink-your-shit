@@ -213,7 +213,10 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 		ID: wk.ID, Name: wk.Name, Address: wk.Address, Local: wk.Local,
 		State: "idle", Slots: wk.Slots, GPUSlots: wk.GPUSlots,
 	}
-	ps := pauseState(rs, wk.Local)
+	ps, err := s.pauseState(ctx, rs, wk)
+	if err != nil {
+		return workerJSON{}, err
+	}
 	row.Paused, row.PausedGlobally, row.Finishing = ps.Paused, ps.PausedGlobally, ps.Finishing
 	gpu, _ := s.workerCard(rs, wk)
 	row.GPU = gpu
