@@ -183,3 +183,69 @@ func TestMigrationAddsEncoderSettingsToExistingWorkers(t *testing.T) {
 	remote := Resolve(EncoderSetting{Legacy: &LegacyEncoders{Slots: 4}}, nil, 4)
 	sameShape(t, remote, "cpu:4:ok")
 }
+
+// migrateRow runs migration 21 over one worker row inserted by insert, and returns that row's stored setting.
+func migrateRow(t *testing.T, insert string) sql.NullString {
+	t.Helper()
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := db.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE workers (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			address TEXT NOT NULL DEFAULT '',
+			local INTEGER NOT NULL DEFAULT 0,
+			slots INTEGER NOT NULL DEFAULT 1,
+			gpu_slots INTEGER NOT NULL DEFAULT 1,
+			hours_from TEXT,
+			hours_to TEXT,
+			primary_encoder TEXT
+		)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(insert)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Tx(ctx, addWorkerEncoders); err != nil {
+		t.Fatal(err)
+	}
+	var enc sql.NullString
+	if err := db.Read().QueryRow(`SELECT encoders FROM workers WHERE id = 'w'`).Scan(&enc); err != nil {
+		t.Fatal(err)
+	}
+	return enc
+}
+
+// The skip rule's files-at-once clause: a row whose files at once changed, with no primary and one gpu slot, keeps its
+// legacy setting, so its count is what the person set (the default is 1 when app_settings is absent).
+func TestMigrationKeepsLegacyWhenOnlyFilesAtOnceChanged(t *testing.T) {
+	enc := migrateRow(t, `INSERT INTO workers(id, name, address, local, slots, gpu_slots, primary_encoder)
+		VALUES ('w', 'Changed', '', 0, 3, 1, NULL)`)
+	var set EncoderSetting
+	if !enc.Valid || json.Unmarshal([]byte(enc.String), &set) != nil || set.Legacy == nil {
+		t.Fatalf("encoders = %q; want a legacy setting, since files at once is not the default", enc.String)
+	}
+	if set.Legacy.Slots != 3 || set.Legacy.GPUSlots != 1 || set.Legacy.Primary != "" {
+		t.Errorf("legacy = %+v; want slots 3, gpu 1, no primary", set.Legacy)
+	}
+}
+
+// The skip rule's primary clause: a chosen primary encoder keeps its legacy setting even with the gpu and files-at-once
+// counts at their defaults, so the family it named still goes first.
+func TestMigrationKeepsLegacyPrimaryWithDefaultCounts(t *testing.T) {
+	enc := migrateRow(t, `INSERT INTO workers(id, name, address, local, slots, gpu_slots, primary_encoder)
+		VALUES ('w', 'Primary', '', 0, 1, 1, 'h264_qsv')`)
+	var set EncoderSetting
+	if !enc.Valid || json.Unmarshal([]byte(enc.String), &set) != nil || set.Legacy == nil {
+		t.Fatalf("encoders = %q; want a legacy setting, since a primary encoder was chosen", enc.String)
+	}
+	if set.Legacy.Primary != "qsv" || set.Legacy.GPUSlots != 1 || set.Legacy.Slots != 1 {
+		t.Errorf("legacy = %+v; want primary qsv with the default counts", set.Legacy)
+	}
+}
