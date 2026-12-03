@@ -77,8 +77,8 @@ type finishedRow struct {
 	putBack bool
 }
 
-// savedOf is what a finished job freed: the source minus its output, never below zero (a job whose output came out
-// bigger frees nothing, so such jobs add 0 to every saving).
+// savedOf is what a finished job freed: the source minus its output. A job whose output came out bigger frees nothing,
+// except a result replaced on purpose (bigger_replaced), whose negative saving counts in every total.
 func savedOf(row finishedRow) int64 {
 	if !row.hasSizes {
 		return 0

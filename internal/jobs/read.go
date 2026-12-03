@@ -305,8 +305,9 @@ type Tally struct {
 	LastDoneAt *time.Time
 	// Failed24h counts the jobs that failed in the last 24 hours by the queue's clock.
 	Failed24h int
-	// SavedBytes is the space the done-and-smaller jobs gave back: the file's size before minus the
-	// output's size. Summed over the same jobs, BeforeBytes is the size before.
+	// SavedBytes is the space the done jobs gave back, net: the file's size before minus the output's size, summed
+	// over the smaller jobs and the bigger ones replaced anyway (their negative saving counts). Summed over the same
+	// jobs, BeforeBytes is the size before.
 	SavedBytes  int64
 	BeforeBytes int64
 }
