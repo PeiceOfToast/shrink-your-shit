@@ -53,17 +53,27 @@ func TestAWorkerWithNoSavedListRunsTheSumThePageShows(t *testing.T) {
 	}
 }
 
-// TestAMigratedRowsLegacySettingFollowsThePage: the built-in row migration 21 wrote carries a legacy setting, and its
-// one file at once stands even with two working cards (the legacy meaning: one card family, the rest of the files on
-// the processor). The worker still agrees with the page.
+// TestAMigratedRowsLegacySettingFollowsThePage: a worker whose old settings were changed keeps a legacy setting from
+// migration 21, and its one file at once stands even with two working cards (the legacy meaning: one card family, the
+// rest of the files on the processor). The worker still agrees with the page. A fresh install's built-in row is at the
+// defaults and has no legacy setting (TestFreshInstallTakesTheNewWorkerDefaults), so this test gives the row the
+// setting a changed row would have.
 func TestAMigratedRowsLegacySettingFollowsThePage(t *testing.T) {
 	wk := openWorkerStore(t)
-	local, err := wk.Get(context.Background(), workers.LocalID)
+	ctx := context.Background()
+	local, err := wk.Get(ctx, workers.LocalID)
 	if err != nil {
 		t.Fatal(err)
 	}
+	local.Encoders = workers.EncoderSetting{Legacy: &workers.LegacyEncoders{Primary: "qsv", GPUSlots: 1, Slots: 1}}
+	if err := wk.Save(ctx, local); err != nil {
+		t.Fatal(err)
+	}
+	if local, err = wk.Get(ctx, workers.LocalID); err != nil {
+		t.Fatal(err)
+	}
 	if local.Encoders.Legacy == nil {
-		t.Fatalf("the migrated row has no legacy setting (%+v); this test is the migrated case", local.Encoders)
+		t.Fatalf("the row has no legacy setting after Save (%+v)", local.Encoders)
 	}
 	reports := twoCards()
 	page := workers.SumSlots(workers.Resolve(local.Encoders, reports, local.Slots))
