@@ -21,8 +21,7 @@ import (
 // sayHello is the worker's heartbeat, and the folder tests this machine hands it.
 func sayHello(t *testing.T, e *env, token string) helloWireJSON {
 	t.Helper()
-	rec := e.do(http.MethodPost, "/api/worker/v2/hello", "",
-		map[string]string{"Authorization": "Bearer " + token}, false)
+	rec := e.do(http.MethodPost, "/api/worker/v2/hello", "", workerAuth(token), false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
 	}
@@ -45,8 +44,7 @@ func startPathTest(e *env, cookie *http.Cookie, workerID string, libraryID int64
 func reportPathTest(e *env, token, id string, ok bool, message string) *httptest.ResponseRecorder {
 	e.t.Helper()
 	return e.do(http.MethodPost, "/api/worker/v2/path-test",
-		mustJSON(e.t, map[string]any{"id": id, "ok": ok, "message": message}),
-		map[string]string{"Authorization": "Bearer " + token}, false)
+		mustJSON(e.t, map[string]any{"id": id, "ok": ok, "message": message}), workerAuth(token), false)
 }
 
 // workerDetailOf reads a worker's page.

@@ -142,6 +142,9 @@ func (s *Server) transferJob(w http.ResponseWriter, r *http.Request, rs *Deps) (
 		internalError(w)
 		return jobs.Job{}, "", 0, false
 	}
+	if !s.workerVersion(w, r) {
+		return jobs.Job{}, "", 0, false
+	}
 	attempt, _ := strconv.Atoi(r.PathValue("attempt"))
 	jobID, attempt, ok := leaseTarget(w, r.PathValue("id"), attempt, r.PathValue("lease"))
 	if !ok {

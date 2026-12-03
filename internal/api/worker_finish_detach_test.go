@@ -67,6 +67,7 @@ func TestAFinishOutlastingTheWorkersCallStillEndsDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+a.Token)
+	req.Header.Set("X-SYP-Worker", workerAuth(a.Token)["X-SYP-Worker"])
 	if _, err := client.Do(req); err == nil {
 		t.Fatal("a finish answered while its commit was still running")
 	}

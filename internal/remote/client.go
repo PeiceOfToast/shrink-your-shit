@@ -39,6 +39,8 @@ type Client struct {
 
 	// token is the bearer token the server minted at Allow; every job call carries it.
 	token string
+	// watch is where the run has got to, written by the run and carried by the renew (the stall watch, L-REM-5).
+	watch progressWatch
 }
 
 // ErrJoinRefused is a join the server would not take: a wrong or expired code, a refusal, or a

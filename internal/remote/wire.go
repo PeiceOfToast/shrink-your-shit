@@ -4,11 +4,26 @@ package remote
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
+
+// APILevel is the api number in a worker's X-SYP-Worker line, "<version>; api=<n>". A line that names none, or
+// names one that is not a number, is 0: a build this wire cannot take (L-REM-2).
+func APILevel(line string) int {
+	for _, part := range strings.Split(line, ";") {
+		key, value, ok := strings.Cut(strings.TrimSpace(part), "=")
+		if !ok || key != "api" {
+			continue
+		}
+		n, _ := strconv.Atoi(strings.TrimSpace(value))
+		return n
+	}
+	return 0
+}
 
 // The lease wire's shapes (/api/worker/v2/claim, renew, finish), defined once for both ends: the server writes the
 // claim and reads the other two, and a paired machine reads it the same way (L-REM-3).
@@ -76,15 +91,29 @@ type ClaimedWorkflow struct {
 	Flow     flow.Flow `json:"flow"`
 }
 
-// RenewCall is a renew: which job and lease, what the run has to say, and how far it has got. Progress is accepted
-// and not read yet: the stall watch that needs it is PR 5.
+// RenewCall is a renew: which job and lease, what the run has to say, and how far it has got. A renew with no
+// Progress is a run that is not encoding (between rungs, or between files); the stall watch judges only a run that
+// says where it is.
 type RenewCall struct {
-	ID       string  `json:"id"`
-	Attempt  int     `json:"attempt"`
-	LeaseID  string  `json:"leaseId"`
-	Events   []Event `json:"events,omitempty"`
-	Progress any     `json:"progress,omitempty"`
+	ID       string    `json:"id"`
+	Attempt  int       `json:"attempt"`
+	LeaseID  string    `json:"leaseId"`
+	Events   []Event   `json:"events,omitempty"`
+	Progress *Progress `json:"progress,omitempty"`
 }
+
+// Progress is where an encode has got to, as the flow engine reports it: the output's position and its size so far.
+// The stall watch reads it: a run whose position does not move for StallAfter is frozen, and the server stops it
+// and puts the job back (L-REM-5).
+type Progress struct {
+	OutTimeUs int64 `json:"outTimeUs"`
+	Size      int64 `json:"size"`
+}
+
+// StallAfter is how long a run may hold one progress position before the server takes it for frozen. The old worker
+// judged a silent encode after ten minutes; the worker now cites the position every renew (10 s), so the watch sees
+// the same run under the same patience.
+const StallAfter = 10 * time.Minute
 
 // RenewAnswer is the renewed lease's expiry.
 type RenewAnswer struct {
