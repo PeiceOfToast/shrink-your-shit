@@ -28,6 +28,7 @@
     ],
     "finishing": 0,
     "gpu": null,
+    "holdingBack": null,
     "id": "$DIR",
     "local": false,
     "name": "Den PC",
