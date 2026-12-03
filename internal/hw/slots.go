@@ -8,65 +8,72 @@ import (
 	"sync"
 )
 
-// ErrNoGraphicsSlots is a job asking for a place on a card the person gave no places to (the graphics slots
-// are 0). The job goes to the processor and says why.
+// ErrNoGraphicsSlots is a job asking for a place on a card family the person gave no places to (its slots are 0).
+// The job goes to the processor and says why.
 var ErrNoGraphicsSlots = errors.New("graphics slots are set to 0")
 
-// The graphics card converts one file at a time unless the person lets it take more (Workers page, graphics
-// slots). The count is one for the whole process: every slot and every built-in worker shares this computer's
-// card, so it is the card that is limited, not a slot (L-HW-8).
+// The card's places are counted per encoder family (the encoders API doc): NVENC's two places and QSV's one are
+// separate, so a QSV job does not wait behind two NVENC jobs. The counts are one for the whole process: every slot
+// and every built-in worker shares this computer's cards, so it is the card that is limited, not a slot (L-HW-8).
 var slots = struct {
 	sync.Mutex
-	running int
-	freed   chan struct{} // closed and replaced when a place comes free
-}{freed: make(chan struct{})}
+	running map[string]int
+	freed   map[string]chan struct{} // closed and replaced when a place on that family comes free
+}{running: map[string]int{}, freed: map[string]chan struct{}{}}
 
-// Running is how many jobs encode on the graphics card now. A job waiting for a place is not counted.
-func Running() int {
+// Running is how many jobs encode on family now. A job waiting for a place is not counted.
+func Running(family string) int {
 	slots.Lock()
 	defer slots.Unlock()
-	return slots.running
+	return slots.running[family]
 }
 
-// Slot is a place on the graphics card while a job encodes with it. Give it back as soon as the card's encode
-// ends: a job the processor finishes does not hold a place. Release may be called more than once (L-HW-8).
+// Slot is a place on a card family while a job encodes with it. Give it back as soon as that card's encode ends: a
+// job the processor finishes does not hold a place. Release may be called more than once (L-HW-8).
 type Slot struct {
-	once sync.Once
+	once   sync.Once
+	family string
 }
 
-// Release gives the place back, waking every job waiting for one. Calling it twice is harmless.
+// Release gives the place back, waking every job waiting for one on the same family. Calling it twice is harmless.
 func (s *Slot) Release() {
 	s.once.Do(func() {
 		slots.Lock()
-		slots.running--
-		close(slots.freed)
-		slots.freed = make(chan struct{})
+		slots.running[s.family]--
+		if freed := slots.freed[s.family]; freed != nil {
+			close(freed)
+		}
+		slots.freed[s.family] = make(chan struct{})
 		slots.Unlock()
 	})
 }
 
-// TakeSlot waits while the card's places are all in use and then takes one. limit is the worker's graphics
-// slots: 0 means no card encode at all, which reports ErrNoGraphicsSlots so the caller can put the job on the
-// processor and say why; a negative limit means no limit is set (the card takes every job, still counted). The
-// error is the job being stopped while it waited.
-func TakeSlot(ctx context.Context, limit int) (*Slot, error) {
+// TakeSlot waits while the family's places are all in use and then takes one. limit is the family's slots: 0 means
+// no encode on it at all, which reports ErrNoGraphicsSlots so the caller can put the job on the processor and say
+// why; a negative limit means no limit is set (the family takes every job, still counted). The error is the job
+// being stopped while it waited.
+func TakeSlot(ctx context.Context, family string, limit int) (*Slot, error) {
 	if limit == 0 {
 		return nil, ErrNoGraphicsSlots
 	}
 	if limit < 0 {
 		slots.Lock()
-		slots.running++
+		slots.running[family]++
 		slots.Unlock()
-		return &Slot{}, nil
+		return &Slot{family: family}, nil
 	}
 	for {
 		slots.Lock()
-		if slots.running < limit {
-			slots.running++
+		if slots.running[family] < limit {
+			slots.running[family]++
 			slots.Unlock()
-			return &Slot{}, nil
+			return &Slot{family: family}, nil
 		}
-		freed := slots.freed
+		freed := slots.freed[family]
+		if freed == nil {
+			freed = make(chan struct{})
+			slots.freed[family] = freed
+		}
 		slots.Unlock()
 		select {
 		case <-ctx.Done():
