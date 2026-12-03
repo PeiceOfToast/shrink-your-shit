@@ -723,15 +723,23 @@ func (s *Server) originalOf(ctx context.Context, rs *Deps, j jobs.Job) (original
 
 // workerOf is the worker that ran a job's latest attempt. The job row clears its worker when it finishes, so the
 // attempt is the record; the row's own worker is the fallback while nothing is recorded.
+// The worker a job ran on, by the name the Workers page shows (the row's worker is a name, never the raw id). A job no
+// worker has taken is "".
 func (s *Server) workerOf(ctx context.Context, d *jobDeps, j jobs.Job) string {
-	attempts, err := d.queue.Attempts(ctx, j.ID)
-	if err != nil || len(attempts) == 0 {
-		return j.WorkerID
+	id := j.WorkerID
+	if attempts, err := d.queue.Attempts(ctx, j.ID); err == nil && len(attempts) > 0 {
+		if w := attempts[len(attempts)-1].WorkerID; w != "" {
+			id = w
+		}
 	}
-	if w := attempts[len(attempts)-1].WorkerID; w != "" {
-		return w
+	if id == "" {
+		return ""
 	}
-	return j.WorkerID
+	rs := s.ready.Load()
+	if rs == nil {
+		return ""
+	}
+	return s.workerName(ctx, rs, id)
 }
 
 // onAttempt keeps the events of one attempt, in their order.
