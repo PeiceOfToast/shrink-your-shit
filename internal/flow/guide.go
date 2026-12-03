@@ -80,6 +80,7 @@ func DefaultAnswers() Answers {
 		"includeDolbyVision":  false,
 		"original":            "next_to_original",
 		"folder":              "",
+		"whenBigger":          "keep",
 	}
 }
 
@@ -181,6 +182,10 @@ func guideTable() GuideDoc {
 						{Value: "beside_library", Label: "A folder beside the library", Available: false, Why: FolderWhy},
 					}},
 					{Key: "folder", Label: "Folder", Type: "folder"},
+					{Key: "whenBigger", Label: "When the new file is bigger", Type: "choice", Choices: []GuideChoice{
+						{Value: "keep", Label: "Keep the original", Available: true},
+						{Value: "replace", Label: "Replace anyway", Available: true},
+					}},
 				},
 			},
 		},

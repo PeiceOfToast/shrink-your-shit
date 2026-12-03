@@ -1,0 +1,14 @@
+{
+  "body": {
+    "failedStep": null,
+    "outcome": "bigger_replaced",
+    "reason": "Replaced; the new file is 200 B bigger (you chose to replace anyway).",
+    "sizeAfter": 1200,
+    "sizeBefore": 1000,
+    "warnings": 0
+  },
+  "method": "GET",
+  "path": "/api/v2/jobs/1",
+  "status": 200,
+  "type": "JobResult"
+}

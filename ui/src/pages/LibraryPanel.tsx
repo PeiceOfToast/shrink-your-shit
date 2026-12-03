@@ -1,7 +1,7 @@
 import { clock } from "../format/time.ts";
 import { useEffect, useRef, useState } from "react";
 import { navigate, Link } from "../router.tsx";
-import { api, formatCount, formatGB, type LibraryDetail, type LibraryPatch, type Watch } from "../api/index.ts";
+import { api, formatCount, formatSignedGB, type LibraryDetail, type LibraryPatch, type Watch } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { libraryStatus } from "../ui/libraryStatus.ts";
 import { useKeys } from "../ui/useKeys.ts";
@@ -23,8 +23,8 @@ function toForm(l: LibraryDetail): Form {
 }
 
 export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => void }) {
-  const lib = useApi(() => api.getLibrary(id), [id]);
-  const wfs = useApi(() => api.listWorkflows(), []);
+  const lib = useApi(() => api.getLibrary(id), [id], ["libraries"]);
+  const wfs = useApi(() => api.listWorkflows(), [], ["workflows"]);
   const [form, setForm] = useState<Form | null>(null);
   const [saved, setSaved] = useState<Form | null>(null);
   const [browsing, setBrowsing] = useState(false);
@@ -38,8 +38,8 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
   const wfId = form?.workflowId ?? "";
   // The chosen workflow's three lines and its preview for this library.
   // The workflow's three lines come from its flow (GET /workflows/{id}); the block shows only when the server sends them.
-  const sum = useApi(() => (wfId ? api.getFlow(wfId) : Promise.resolve(null)), [wfId]);
-  const prev = useApi(() => (wfId ? api.getPreview(id, wfId) : Promise.resolve(null)), [wfId, id]);
+  const sum = useApi(() => (wfId ? api.getFlow(wfId) : Promise.resolve(null)), [wfId], ["workflows"]);
+  const prev = useApi(() => (wfId ? api.getPreview(id, wfId) : Promise.resolve(null)), [wfId, id], ["libraries"]);
 
   useEffect(() => {
     if (lib.data) {
@@ -173,7 +173,7 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
                   <span>waiting</span>
                 </div>
                 <div>
-                  <b>{L.savedBytes > 0 ? formatGB(L.savedBytes / 1e9) : "—"}</b>
+                  <b>{L.savedBytes !== 0 ? formatSignedGB(L.savedBytes) : "—"}</b>
                   <span>saved</span>
                 </div>
               </div>

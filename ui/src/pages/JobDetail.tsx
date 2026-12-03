@@ -1,12 +1,14 @@
-import { jobActionText, jobResultText, jobResultTone, originalText, sizeText } from "../format/job.ts";
-import { clock, clockPrecise, duration, timeLeft } from "../format/time.ts";
+import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, putBackSizesText, sizeBar, sizeText } from "../format/job.ts";
+import { clock, clockPrecise, dayClock, duration, timeLeft } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { formatPct } from "../api/format.ts";
 import { api, isReal, startJobWire, type Job, type JobDetail as Detail, type LogLine, type LogStep, type MediaRow, type StepOutcome } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { useKeys } from "../ui/useKeys.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
 import { PILL } from "./Jobs.tsx";
+import { OnDiskSection } from "./OnDiskSection.tsx";
 import { LEVEL_LABEL, copyText, logFileName, logText, logsFromEvents, saveText } from "./logParts.ts";
 
 // Media rows: text as is; durations (ms) and sizes (bytes) formatted here.
@@ -59,8 +61,8 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
     const job = await api.getJob(id);
     if (!isReal("events")) return job;
     return { ...job, logs: logsFromEvents(job.steps, await api.getJobEvents(id, job.attempt)) };
-  }, [id]);
-  const nb = useApi(() => api.getJobNeighbours(id, listState ?? "all"), [id, listState]);
+  }, [id], ["jobs"]);
+  const nb = useApi(() => api.getJobNeighbours(id, listState ?? "all"), [id, listState], ["jobs"]);
   // The tab the reader picked stays put while ‹ › walks the list. Until they pick one, failed and running jobs open on Log.
   const [picked, setPicked] = useState<Tab | null>(null);
   // A "log" link on Steps opens the Log tab scrolled to that step.
@@ -145,6 +147,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
 
   const job: Job | undefined = d?.job;
   const state = job?.state;
+  const shownPct = job?.progress ? pctShown(job.progress.pct) : 0;
 
   // Live log, behind the events flag: while the Log tab is open and the job runs, each log line reloads the job.
   const liveLog = isReal("events") && tab === "log" && (state === "running" || state === "waiting");
@@ -171,7 +174,9 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
               <span className={`pill ${PILL[job.state].cls}`}>{PILL[job.state].label}</span>
               <span className={`sm ${jobResultTone(job)}`}>{jobResultText(job)}</span>
               {job.state === "running" && d && (
-                <span className="muted sm tnum">{job.progress?.pct ?? 0}% · {timeLeft(d.timeLeftMs) ?? "—"}</span>
+                <span className="muted sm tnum">
+                  {shownPct > 0 ? `${formatPct(shownPct)} · ${timeLeft(d.timeLeftMs) ?? "—"}` : progressPill(job)}
+                </span>
               )}
             </span>
           )}
@@ -282,7 +287,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
               {tab === "summary" && <SummaryTab d={d} busy={busy} onRetry={() => jobAct("retry", "Queued to try again.")} />}
               {tab === "log" && <LogTab d={d} focus={focusStep} />}
               {tab === "steps" && <StepsTab d={d} onOpenLog={openLog} />}
-              {tab === "before" && <BeforeTab rows={d.media} />}
+              {tab === "before" && <BeforeTab rows={d.media} putBack={d.putBack} />}
               {tab === "history" && <HistoryTab d={d} />}
             </>
           )}
@@ -303,7 +308,9 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
 
 function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: () => void }) {
   // The track is the original size; the fill is how much the new file takes of it.
-  const ratio = d.sizeAfterBytes != null ? Math.max(0, Math.min(1, d.sizeAfterBytes / d.sizeBeforeBytes)) : 0;
+  // One bar for the two outcomes with no saving (put back, and a file replaced although bigger): full and neutral.
+  const replacedBigger = d.job.result.outcome === "bigger_replaced";
+  const bar = sizeBar(d.sizeBeforeBytes, d.sizeAfterBytes, d.putBack != null, d.job.result.outcome === "bigger_replaced");
   return (
     <>
       {d.failure && (
@@ -329,9 +336,12 @@ function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: (
             <Fact label="Workflow" value={<Link to="/workflows">{d.workflow}</Link>} />
           </div>
           <div className="jd-bar-wrap">
-            <span className="sm tnum">{sizeText(d.sizeBeforeBytes)} → {d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "—"}</span>
-            <div className="jd-bar" role="img" aria-label={`Size ${sizeText(d.sizeBeforeBytes)} before, ${d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "not yet"} after`}>
-              <span style={{ width: `${ratio * 100}%` }} />
+            <span className="sm tnum">
+              {d.putBack ? putBackSizesText(d.sizeBeforeBytes, d.sizeAfterBytes) : `${sizeText(d.sizeBeforeBytes)} → ${d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "—"}`}
+              {!d.putBack && replacedBigger && d.sizeAfterBytes != null ? `, ${sizeText(d.sizeAfterBytes - d.sizeBeforeBytes)} bigger` : ""}
+            </span>
+            <div className={`jd-bar${bar.undone ? " undone" : ""}`} role="img" aria-label={bar.label}>
+              <span style={{ width: `${bar.ratio * 100}%` }} />
             </div>
           </div>
         </section>
@@ -349,12 +359,14 @@ function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: (
         <section className="card">
           <h3>Result</h3>
           <div>
-            <Fact label="Written to" value={d.outputPath ?? "—"} />
+            <Fact label="Written to" value={d.outputPath ? (d.putBack ? `${d.outputPath} (removed by put back)` : d.outputPath) : "—"} />
             <Fact label="Written at" value={d.writtenAt ? clock(d.writtenAt) : "—"} />
             <Fact label="Original" value={originalText(d.original)} />
           </div>
         </section>
       </div>
+
+      <OnDiskSection jobId={d.job.id} replaced={d.original.action !== "not_touched" && d.original.action !== "not_yet"} />
 
       <section className="card" style={{ padding: 0 }}>
         <table className="tbl">
@@ -576,10 +588,13 @@ function StepsTab({ d, onOpenLog }: { d: Detail; onOpenLog: (index: number) => v
   );
 }
 
-function BeforeTab({ rows }: { rows: MediaRow[] }) {
+function BeforeTab({ rows, putBack }: { rows: MediaRow[]; putBack: { at: string } | null }) {
   const [changed, setChanged] = useState(false);
   return (
     <>
+      {putBack && (
+        <p className="calm sm">Put back {dayClock(putBack.at)}: the original is in place again, so none of these changes are on disk now.</p>
+      )}
       <label className="sm"><input type="checkbox" checked={changed} onChange={(e) => setChanged(e.target.checked)} /> Changes only</label>
       <table className="tbl">
         <thead>
@@ -599,6 +614,15 @@ function BeforeTab({ rows }: { rows: MediaRow[] }) {
               </tr>
               {rs.map((r) => {
                 const hit = r.changed && r.after !== null;
+                // A put-back job's Size reads as undone, in one cell: was X → Y, undone (the list's words).
+                if (putBack && r.field === "Size" && r.kind === "bytes") {
+                  return (
+                    <tr key={r.field}>
+                      <td>{r.field}</td>
+                      <td colSpan={2}>{putBackSizesText(Number(r.before), r.after == null ? null : Number(r.after))}</td>
+                    </tr>
+                  );
+                }
                 return (
                   <tr key={r.field} className={hit ? "jd-changed" : undefined}>
                     <td>

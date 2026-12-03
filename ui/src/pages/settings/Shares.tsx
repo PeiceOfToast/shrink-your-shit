@@ -6,7 +6,7 @@ import { LoadState, errText } from "./parts.tsx";
 // Settings > Network shares (page 09): each saved share, Connected or Not connected, with Try again and Remove.
 // Removing a share never touches files on it. A share a library uses is refused, and the page names the library.
 export function Shares() {
-  const list = useApi(() => api.getShares(), []);
+  const list = useApi(() => api.getShares(), [], ["settings:shares"]);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<{ id: string; text: string } | null>(null);
 

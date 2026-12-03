@@ -39,9 +39,9 @@ func openSystemFile(dir string, o Options) (*systemFile, error) {
 
 func (s *systemFile) name() string { return "system file" }
 
-// accepts takes app events and job warnings and errors. Progress never goes to a file.
+// accepts takes app events and job warnings and errors. Progress and the live changed frames never go to a file.
 func (s *systemFile) accepts(e Event) bool {
-	if e.Kind == KindProgress {
+	if e.Kind == KindProgress || changedKinds[e.Kind] {
 		return false
 	}
 	return e.JobID == 0 || e.Level == LevelWarn || e.Level == LevelError

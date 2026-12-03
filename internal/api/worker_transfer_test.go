@@ -52,7 +52,7 @@ func newNomountCase(t *testing.T, content string) *nomountCase {
 
 // transfer sends one worker call with its token and the given headers.
 func (c *nomountCase) transfer(method, path, body string, headers map[string]string) (int, http.Header, string) {
-	h := map[string]string{"Authorization": "Bearer " + c.a.Token}
+	h := workerAuth(c.a.Token)
 	for k, v := range headers {
 		h[k] = v
 	}

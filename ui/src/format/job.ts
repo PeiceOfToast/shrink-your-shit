@@ -59,9 +59,38 @@ export function jobStepText(job: Job): string {
   return job.state === "waiting" ? "Waiting for a worker" : "—";
 }
 
+// The line for a job whose swap was put back: the original is in place, and no saving is counted for the job.
+export const PUT_BACK_TEXT = "Put back: the original is in place, the converted file was removed";
+
+// "was 1.3 GB → 340 MB, undone": the sizes a put-back job keeps, shown as undone (they are not a saving).
+export function putBackSizesText(before: number, after: number | null): string {
+  return `was ${sizeText(before)} → ${after != null ? sizeText(after) : "—"}, undone`;
+}
+
+// The job page's size bar: the share of the original that the new file takes. A put-back job has no saving, so its bar
+// is full and neutral and its label says the sizes are undone (never a green "smaller" bar).
+export function sizeBar(before: number, after: number | null, putBack: boolean, replacedBigger = false): { ratio: number; label: string; undone: boolean } {
+  if (putBack) {
+    return { ratio: 1, undone: true, label: `Put back: was ${sizeText(before)}, ${after != null ? sizeText(after) : "—"} undone` };
+  }
+  if (replacedBigger) {
+    // A replace-anyway job kept a bigger file: no saving, so the same full neutral bar, labelled with the growth.
+    return { ratio: 1, undone: true, label: after != null ? `Replaced: the new file is ${sizeText(after - before)} bigger` : "Replaced: the new file is bigger" };
+  }
+  const ratio = after != null && before > 0 ? Math.max(0, Math.min(1, after / before)) : 0;
+  return { ratio, undone: false, label: `Size ${sizeText(before)} before, ${after != null ? sizeText(after) : "not yet"} after` };
+}
+
+// The job line for a file replaced although it came out bigger (the user chose it). Calm, and it names the real growth.
+export function replacedBiggerText(before: number, after: number | null): string {
+  if (after == null) return "Replaced (you chose to replace anyway)";
+  return `Replaced; the new file is ${sizeText(after - before)} bigger (you chose to replace anyway)`;
+}
+
 // "41% smaller · 5.9 GB freed", "8% bigger · original kept", "about 18 GB saving" while running,
 // the one-line reason for a failure. "—" when there is nothing to say yet.
 export function jobResultText(job: Job): string {
+  if (job.putBack) return PUT_BACK_TEXT;
   const r = job.result;
   const warn = r.warnings > 0 ? ` · ${r.warnings} warning${r.warnings === 1 ? "" : "s"}` : "";
   switch (r.outcome) {
@@ -79,6 +108,8 @@ export function jobResultText(job: Job): string {
       // A check kept the original: say so, then the reason (the user can tell nothing was converted).
       return r.reason ? `Original kept · ${r.reason}${warn}` : `Original kept${warn}`;
     }
+    case "bigger_replaced":
+      return replacedBiggerText(r.sizeBefore, r.sizeAfter);
     case "skipped":
       return `${r.reason ?? "Skipped"}${warn}`;
     case "failed":
@@ -92,6 +123,7 @@ export function jobResultText(job: Job): string {
 }
 
 export function jobResultTone(job: Job): "ok" | "bad" | "" {
+  if (job.putBack) return "";
   return job.result.outcome === "smaller" ? "ok" : job.result.outcome === "failed" || job.state === "failed" ? "bad" : "";
 }
 
@@ -113,7 +145,7 @@ export function originalText(o: JobOriginal): string {
     case "deleted":
       return "Deleted";
     case "restored":
-      return "Put back; the converted file was removed";
+      return PUT_BACK_TEXT;
     default: {
       const unknown: never = o.action;
       throw new Error(`Unknown original action: ${unknown}`);

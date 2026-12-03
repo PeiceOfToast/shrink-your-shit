@@ -64,15 +64,15 @@ func TestSummaryDue(t *testing.T) {
 	}
 }
 
-// TestSummaryText is L-NOT-49: the batch line, one decimal of GB as 1e9 bytes, and a batch that grew
-// says 0.0 GB smaller.
+// TestSummaryText is L-NOT-49: the batch line, one decimal of GB as 1e9 bytes, and a batch that came out
+// net bigger (a replace-anyway result) says GB bigger.
 func TestSummaryText(t *testing.T) {
 	got := summaryMessage(digestCounts{converted: 4, saved: 2_500_000_000, waiting: 1, failed: 2}, testNow, nil).Text
 	if want := "4 converted, 2.5 GB smaller, 1 waiting to be freed, 2 failed."; got != want {
 		t.Errorf("text = %q, want %q", got, want)
 	}
 	got = summaryMessage(digestCounts{converted: 2, saved: -500_000_000}, testNow, nil).Text
-	if want := "2 converted, 0.0 GB smaller, 0 waiting to be freed, 0 failed."; got != want {
+	if want := "2 converted, 0.5 GB bigger, 0 waiting to be freed, 0 failed."; got != want {
 		t.Errorf("a grown batch = %q, want %q", got, want)
 	}
 }
@@ -463,4 +463,66 @@ func sampleHash(content []byte) string {
 		h.Write(content[off : off+n])
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// TestDigestLeavesAPutBackSavingOutOfTheSummary: a job whose swap was put back still counts as converted, but its
+// saving is not in the summary's "smaller" figure, because the converted copy is gone.
+func TestDigestLeavesAPutBackSavingOutOfTheSummary(t *testing.T) {
+	s, db := newStore(t)
+	ctx := context.Background()
+	target := &fakeTarget{}
+	srv := httptest.NewServer(target)
+	defer srv.Close()
+	create(t, s, NewTarget{Kind: KindWebhook, URL: srv.URL + "/hook/tok4n", Events: []string{"batch.done"}})
+	if _, _, err := s.SaveSettings(ctx, &Summary{Mode: "drained", At: "09:00"}, nil, false); err != nil {
+		t.Fatalf("save the summary setting: %v", err)
+	}
+	clock := testNow
+	d := &Digest{Store: s, DB: db,
+		Sender: &Sender{Client: srv.Client(), Waits: []time.Duration{0, 0}},
+		Now:    func() time.Time { return clock }}
+	if err := d.Tick(ctx); err != nil {
+		t.Fatalf("first tick: %v", err)
+	}
+	smaller := addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(time.Minute))
+	trashOriginal(t, db, smaller, filepath.Join(t.TempDir(), "x.mkv"))
+	// The swap was put back: its latest journal row is rolled_back.
+	j := safety.NewJournal(db)
+	rowID, err := j.Begin(ctx, safety.Row{JobID: smaller, Original: "/lib/x.mkv", Trash: "/trash/x.mkv",
+		Staged: "/lib/x.staged.mkv", Final: "/lib/x.mkv", State: safety.StateMoving})
+	if err != nil {
+		t.Fatalf("journal row: %v", err)
+	}
+	if err := j.SetState(ctx, rowID, safety.StateRolledBack); err != nil {
+		t.Fatalf("put back: %v", err)
+	}
+	clock = clock.Add(2 * time.Minute)
+	if err := d.Tick(ctx); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	got := target.requests()
+	if len(got) != 1 {
+		t.Fatalf("%d messages, want exactly one summary", len(got))
+	}
+	if msg := got[0].body.Message; strings.Contains(msg, "1.5 GB smaller") || !strings.Contains(msg, "1 converted") {
+		t.Errorf("message = %q; want one converted and no saving from the put-back job", msg)
+	}
+}
+
+// TestDigestNetsASavedAndAReplacedBiggerResult: a smaller job (1.5 GB saved) and a bigger one the workflow replaced
+// anyway (0.2 GB more) give a net 1.3 GB smaller. A batch of only replaced-anyway jobs says it grew.
+func TestDigestNetsASavedAndAReplacedBiggerResult(t *testing.T) {
+	s, db := newStore(t)
+	ctx := context.Background()
+	clock := testNow
+	d := &Digest{Store: s, DB: db, Now: func() time.Time { return clock }}
+	addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(time.Minute))
+	addEndedJob(t, db, jobs.Done, "bigger_replaced", 1_000_000_000, 1_200_000_000, clock.Add(2*time.Minute))
+	c, err := d.batchOf(ctx, clock.Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if got := summaryMessage(c, clock, nil).Text; !strings.Contains(got, "1.3 GB smaller") {
+		t.Errorf("net message = %q; want 1.3 GB smaller", got)
+	}
 }

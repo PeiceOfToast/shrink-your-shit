@@ -313,7 +313,7 @@ func TestRetryReusesRowAndNextClaimIsAttemptTwo(t *testing.T) {
 	if err := env.q.Finish(ctx, id, job.Attempt, Result{Verdict: VerdictFail, Reason: "bad input", FailedStep: "encode"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.q.Retry(ctx, id); err != nil {
+	if err := env.q.Retry(ctx, id, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := env.q.Get(ctx, id)
@@ -368,7 +368,7 @@ func TestSkipDoesNotRetry(t *testing.T) {
 	if err := env.q.Finish(ctx, id, job.Attempt, Result{Verdict: VerdictSkip, SkipReason: "x", Reason: "y"}); err != nil {
 		t.Fatal(err)
 	}
-	err := env.q.Retry(ctx, id)
+	err := env.q.Retry(ctx, id, 0)
 	var ce *ErrChangedSince
 	if !errors.As(err, &ce) || ce.State != Skipped {
 		t.Fatalf("retry of skip = %v, want ErrChangedSince in skipped", err)
@@ -522,7 +522,7 @@ func TestRetryRefusedWhileFileOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := env.enqueue(t, 1, 1)
-	err := env.q.Retry(ctx, id)
+	err := env.q.Retry(ctx, id, 0)
 	var busy *ErrFileBusy
 	if !errors.As(err, &busy) || busy.JobID != other {
 		t.Fatalf("retry = %v, want ErrFileBusy for %d", err, other)

@@ -1,6 +1,6 @@
 import { ago } from "../format/time.ts";
 import { navigate, useLocation } from "../router.tsx";
-import { api, formatCount, formatGB, formatPct, type Library } from "../api/index.ts";
+import { api, formatCount, formatPct, formatSignedGB, type Library } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { libraryStatus } from "../ui/libraryStatus.ts";
 import { AddLibrary } from "./AddLibrary.tsx";
@@ -22,7 +22,7 @@ function LibraryRow({ l }: { l: Library }) {
       <td className="num tnum" data-l="Files">{formatCount(l.files)}</td>
       <td className="num tnum" data-l="Waiting">{formatCount(l.waiting)}</td>
       <td className="num tnum" data-l="Saved">
-        {l.savedBytes > 0 ? `${formatGB(l.savedBytes / 1e9)} · ${formatPct(l.savedPct)}` : "—"}
+        {l.savedBytes !== 0 ? `${formatSignedGB(l.savedBytes)} · ${formatPct(l.savedPct)}` : "—"}
       </td>
       <td data-l="Last scan">{l.lastScan ? ago(l.lastScan.at) : "Never"}</td>
       <td>
@@ -36,7 +36,7 @@ export function Libraries({ selected }: { selected?: string }) {
   const { query } = useLocation();
   const adding = query.get("add") === "1";
   // Reload when the panel or the add form opens or closes, so a library added or removed shows at once.
-  const libs = useApi(() => api.getLibraries(), [selected, adding]);
+  const libs = useApi(() => api.getLibraries(), [selected, adding], ["libraries"]);
 
   return (
     <>

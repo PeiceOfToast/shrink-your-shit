@@ -16,6 +16,7 @@
         "id": "3",
         "library": "Clips",
         "progress": null,
+        "putBack": null,
         "queuedAt": "2026-11-27T04:00:00.000Z",
         "result": {
           "failedStep": null,
@@ -39,6 +40,7 @@
         "id": "2",
         "library": "Clips",
         "progress": null,
+        "putBack": null,
         "queuedAt": "2026-11-27T04:00:00.000Z",
         "result": {
           "failedStep": "encode",
@@ -62,6 +64,7 @@
         "id": "1",
         "library": "Clips",
         "progress": null,
+        "putBack": null,
         "queuedAt": "2026-11-27T04:00:00.000Z",
         "result": {
           "failedStep": null,

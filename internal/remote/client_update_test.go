@@ -1,0 +1,101 @@
+// Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.
+
+package remote
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// The version gate on the worker's side (remote workers PR 5, L-REM-2): the server answers 426 update_worker
+// with its sentence, and the worker stops rather than asking again. The message is the server's own, so a call
+// from a paired worker says "Update this worker to <version>." once and the person sees it.
+
+// updateGate answers every call with the version gate's 426.
+func updateGate(t *testing.T, message string, calls *int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(calls, 1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUpgradeRequired)
+		io.WriteString(w, `{"error":{"code":"update_worker","message":"`+message+`"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestAWorkerAtTheVersionGateStopsSayingHelloOnce: a hello refused by the gate is the worker's own answer,
+// carrying the server's sentence with the version, not a refusal that is retried on the next beat.
+func TestAWorkerAtTheVersionGateStopsSayingHelloOnce(t *testing.T) {
+	var hellos int32
+	srv := updateGate(t, "Update this worker to 1.2.3.", &hellos)
+	c := &Client{Address: srv.URL, HeartbeatEvery: 5 * time.Millisecond, Out: io.Discard}
+
+	type answer struct{ err error }
+	done := make(chan answer, 1)
+	go func() { done <- answer{c.heartbeat(context.Background(), srv.URL, "token")} }()
+	var err error
+	select {
+	case a := <-done:
+		err = a.err
+	case <-time.After(5 * time.Second):
+		t.Fatal("the heartbeat kept retrying after the version gate refused it")
+	}
+	var update *ErrUpdateRequired
+	if !errors.As(err, &update) {
+		t.Fatalf("a gate refusal = %v; want ErrUpdateRequired", err)
+	}
+	if update.Message != "Update this worker to 1.2.3." {
+		t.Fatalf("the worker's message = %q; want the server's sentence with the version", update.Message)
+	}
+	if n := atomic.LoadInt32(&hellos); n != 1 {
+		t.Fatalf("%d hellos; a worker told to update must not ask again", n)
+	}
+}
+
+// TestAWorkerAtTheVersionGateStopsClaiming: a claim refused by the gate ends the claim loop at once, so a
+// mismatched build does not keep asking for work it cannot run.
+func TestAWorkerAtTheVersionGateStopsClaiming(t *testing.T) {
+	var claims int32
+	srv := updateGate(t, "Update this worker to 1.2.3.", &claims)
+	c := &Client{Address: srv.URL, WorkDir: t.TempDir(), ClaimEvery: 5 * time.Millisecond, Out: io.Discard}
+	c.token = "token"
+
+	done := make(chan struct{})
+	go func() {
+		c.workLoop(context.Background())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the claim loop kept asking after the version gate refused it")
+	}
+	if n := atomic.LoadInt32(&claims); n != 1 {
+		t.Fatalf("%d claims; a worker told to update must not ask again", n)
+	}
+}
+
+// TestTheWireAnswersThatAreRetried: a transfer's 408 and 429 are the server saying try later, and a 409 is the
+// wire's own race; none of them is permanent. Every other 4xx is the server's answer for good.
+func TestTheWireAnswersThatAreRetried(t *testing.T) {
+	for _, status := range []int{http.StatusRequestTimeout, http.StatusConflict, http.StatusTooManyRequests} {
+		if (&transferError{Status: status}).permanent() {
+			t.Errorf("a %d transfer answer is treated as permanent; it is retried", status)
+		}
+	}
+	for _, status := range []int{http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound} {
+		if !(&transferError{Status: status}).permanent() {
+			t.Errorf("a %d transfer answer is retried; the server will answer it the same way", status)
+		}
+	}
+	if (&transferError{Status: http.StatusBadRequest, Code: "too_large"}).permanent() {
+		t.Error("a part past its room is treated as permanent; it has its own answer")
+	}
+}
