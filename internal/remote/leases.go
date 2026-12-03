@@ -24,6 +24,20 @@ const RenewEvery = 10 * time.Second
 // server's lease folders carry (L-REM-3).
 const LeaseIDLen = 24
 
+// IsLeaseID says whether s is one of NewLeaseID's: 24 lowercase hex digits and nothing else. A lease id names
+// folders on both sides, so anything else must never reach a path.
+func IsLeaseID(s string) bool {
+	if len(s) != LeaseIDLen {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 // NewLeaseID is a lease's id: 24 random hex digits. It names the lease folders a run may leave on
 // both sides, so it is also what those folders are found by when the lease ends.
 func NewLeaseID() string {

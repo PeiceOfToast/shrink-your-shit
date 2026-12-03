@@ -609,35 +609,43 @@ func (q *Queue) requeue(ctx context.Context, id int64, why string, fence *leaseF
 	return q.emit(events.KindRequeued, events.LevelInfo, id, attempt, libraryID, why, why)
 }
 
+// ExpiredLease is one job a sweep put back: its row, and the lease that lapsed. The lease names the folder a
+// no-mount worker's parts wait in beside the job's source, so the sweep can remove what a vanished worker left.
+type ExpiredLease struct {
+	ID      int64
+	Path    string
+	LeaseID string
+}
+
 // ExpireLeases puts every running job whose lease has run out back to waiting, exactly once: each requeue is
 // guarded on the lease that lapsed, so two sweeps (a ticker and a worker's call) cannot move the same job twice,
 // and a renew that lands first keeps it running. The attempt row is closed requeued and no try is counted
-// (L-Q-5): the worker vanished, the file did nothing wrong. It answers how many jobs moved, for the one line the
-// log carries.
-func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) (int, error) {
-	rows, err := q.db.Read().QueryContext(ctx, `SELECT id FROM jobs
+// (L-Q-5): the worker vanished, the file did nothing wrong. It answers the jobs that moved, for the one line the
+// log carries and for the upload folders they may have left.
+func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) ([]ExpiredLease, error) {
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT id, COALESCE(path, ''), lease_id FROM jobs
 		WHERE state = ? AND lease_id IS NOT NULL AND lease_until <= ? ORDER BY id`, string(Running), ms(now))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	var ids []int64
+	var expired []ExpiredLease
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var e ExpiredLease
+		if err := rows.Scan(&e.ID, &e.Path, &e.LeaseID); err != nil {
 			rows.Close()
-			return 0, err
+			return nil, err
 		}
-		ids = append(ids, id)
+		expired = append(expired, e)
 	}
 	if err := rows.Close(); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	moved := 0
-	for _, id := range ids {
-		err := q.requeue(ctx, id, why, &leaseFence{until: now})
+	moved := make([]ExpiredLease, 0, len(expired))
+	for _, e := range expired {
+		err := q.requeue(ctx, e.ID, why, &leaseFence{until: now})
 		var changed *ErrChangedSince
 		if errors.As(err, &changed) {
 			continue // renewed, or already moved by another sweep
@@ -645,7 +653,7 @@ func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) (in
 		if err != nil {
 			return moved, err
 		}
-		moved++
+		moved = append(moved, e)
 	}
 	return moved, nil
 }
