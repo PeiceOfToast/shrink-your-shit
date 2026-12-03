@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
@@ -48,6 +49,9 @@ type helloWireJSON struct {
 	// FamilySlots is the places per card family this worker has, as the Workers page shows them: the worker gives each
 	// card family that many jobs at once. Absent means one place per card family (the worker's own default).
 	FamilySlots map[string]int `json:"familySlots,omitempty"`
+	// Test asks the machine to run the encoder test the page started; only a build whose hello said it can test
+	// is ever asked.
+	Test *remote.TestAsk `json:"test,omitempty"`
 }
 
 // pathTestWireJSON is one folder test the worker is asked to check: where the folder is on that
@@ -100,6 +104,8 @@ func (s *Server) workerJoin(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		internalError(w)
 	default:
+		// A pairing request arrived: every open pairing page refetches the list (live-events-api.md v4).
+		s.changed(rs, events.KindPairingChanged, j.ID)
 		writeJSON(w, http.StatusOK, joinWireJSON{
 			ID: j.ID, Secret: j.Secret, ExpiresAt: j.ExpiresAt.UTC().Format(time.RFC3339),
 		})
@@ -139,6 +145,9 @@ func (s *Server) workerJoinState(w http.ResponseWriter, r *http.Request) {
 type helloBodyJSON struct {
 	HoldingBack *workerHoldingBackJSON `json:"holdingBack"`
 	Encoders    []hw.FamilyReport      `json:"encoders,omitempty"`
+	// CanTest says this build understands a hello answer's test ask. Every hello carries it, so a machine that goes
+	// back to an older build stops being asked.
+	CanTest bool `json:"canTest,omitempty"`
 }
 
 // workerHello is the heartbeat: the token names the worker, and the time and protocol are kept. Its optional body
@@ -173,6 +182,7 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setHolding(wk.ID, in.HoldingBack)
+	s.setCanTest(wk.ID, in.CanTest)
 	if in.Encoders != nil {
 		if err := s.workerStore(rs).SetReport(r.Context(), wk.ID, cleanReports(in.Encoders)); err != nil {
 			internalError(w)
@@ -200,6 +210,9 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	answer.FamilySlots = familySlotsWire(s.workerFamilies(rs, stored))
+	if runID, ok := s.runningRemoteTest(wk.ID); ok {
+		answer.Test = &remote.TestAsk{RunID: runID}
+	}
 	for _, p := range pending {
 		if err := os.WriteFile(filepath.Join(p.ServerPath, remote.ProbeName(p.ID)), []byte(remote.ProbeContent), 0o644); err != nil {
 			message := "This computer can't write " + p.ServerPath + "."

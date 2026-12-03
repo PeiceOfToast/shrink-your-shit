@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	encode "github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
@@ -28,16 +29,17 @@ import (
 // workerJSON is one row of the Workers table, as types.ts shapes Worker. The live parts (state, now,
 // doneToday) come from the queue; the settings from the workers store.
 type workerJSON struct {
-	ID             string                 `json:"id"`
-	Name           string                 `json:"name"`
-	Address        string                 `json:"address"`
-	Local          bool                   `json:"local"`
-	State          string                 `json:"state"`
-	Since          *string                `json:"since"`
-	Slots          int                    `json:"slots"`
-	GPU            *workerGPU             `json:"gpu"`
-	Encoders       []workerEncoderJSON    `json:"encoders"`
-	Now            *workerNow             `json:"now"`
+	ID       string              `json:"id"`
+	Name     string              `json:"name"`
+	Address  string              `json:"address"`
+	Local    bool                `json:"local"`
+	State    string              `json:"state"`
+	Since    *string             `json:"since"`
+	Slots    int                 `json:"slots"`
+	GPU      *workerGPU          `json:"gpu"`
+	Encoders []workerEncoderJSON `json:"encoders"`
+	// Now is every file the worker is running, in the order they began; [] when it is running none (idle or offline).
+	Now            []workerNow            `json:"now"`
 	DoneToday      int                    `json:"doneToday"`
 	Paused         bool                   `json:"paused"`
 	PausedGlobally bool                   `json:"pausedGlobally"`
@@ -199,9 +201,10 @@ func (s *Server) findWorker(w http.ResponseWriter, r *http.Request, rs *Deps) (w
 	return wk, true
 }
 
-// testWorkerCapabilities re-runs the encoder pass for this computer's worker (page 10's Test the encoders). The
-// pass runs in the background and the page watches the probe events; one run at a time, so a click while one is
-// going gets that run's id rather than a second pass. Only this computer's encoders can be tested here.
+// testWorkerCapabilities re-runs the encoder pass for a worker (page 10's Test the encoders). The pass runs in the
+// background and the page watches the probe events; one run at a time, so a click while one is going gets that
+// run's id rather than a second pass. This computer's pass runs here; a paired machine's runs there, and a machine
+// whose hello did not say it can test is told to update rather than left waiting on a run it cannot run.
 func (s *Server) testWorkerCapabilities(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	wk, ok := s.findWorker(w, r, rs)
@@ -209,8 +212,19 @@ func (s *Server) testWorkerCapabilities(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !wk.Local {
-		writeError(w, http.StatusConflict, "worker_offline",
-			"This worker isn't connected to this computer, so its encoders can't be tested from here.", "", 0)
+		if offline, _, _ := s.workerPresence(r.Context(), rs, wk); offline {
+			writeError(w, http.StatusConflict, "worker_offline",
+				"This worker isn't connected to this computer, so its encoders can't be tested from here.", "", 0)
+			return
+		}
+		// A machine that is here but whose build cannot run the test is told to update, rather than handed a run
+		// it cannot hear about.
+		if !s.canTestOf(wk.ID) {
+			writeError(w, http.StatusUpgradeRequired, "update_worker",
+				"Update this worker to "+s.version+".", "", 0)
+			return
+		}
+		writeJSON(w, http.StatusOK, workerTestJSON{RunID: s.startRemoteTest(wk.ID, rs.now())})
 		return
 	}
 	if rs.Cards == nil {
@@ -232,30 +246,33 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 	row := workerJSON{
 		ID: wk.ID, Name: wk.Name, Address: wk.Address, Local: wk.Local,
 		State: "idle", Slots: workers.SumSlots(fams), GPU: workerGPUOf(fams), Encoders: encodersJSON(fams),
+		Now: []workerNow{},
 	}
 	ps, err := s.pauseState(ctx, rs, wk)
 	if err != nil {
 		return workerJSON{}, err
 	}
 	row.Paused, row.PausedGlobally, row.Finishing = ps.Paused, ps.PausedGlobally, ps.Finishing
-	row.Test = workerTest(rs, wk)
-	running, err := rs.Jobs.RunningFor(ctx, wk.ID)
+	running, err := rs.Jobs.RunningAllFor(ctx, wk.ID)
 	if err != nil {
 		return workerJSON{}, err
 	}
-	if running != nil {
+	for _, j := range running {
+		j := j
+		row.Now = append(row.Now, workerNow{
+			JobID: strconv.FormatInt(j.ID, 10),
+			File:  filepath.Base(j.Path),
+			Step:  latestStepOf(ctx, rs.Events, rs.Workflows, j),
+		})
+	}
+	if len(row.Now) > 0 {
 		row.State = "converting"
-		row.Now = &workerNow{
-			JobID: strconv.FormatInt(running.ID, 10),
-			File:  filepath.Base(running.Path),
-			Step:  latestStepOf(ctx, rs.Events, rs.Workflows, *running),
-		}
 	}
 	// A paired machine with no hello for a minute is offline, with the time it was last heard from
 	// (page 10). This computer is never offline.
-	if offline, since := s.workerPresence(ctx, rs, wk); offline {
+	if offline, since, _ := s.workerPresence(ctx, rs, wk); offline {
 		row.State = "offline"
-		row.Now = nil
+		row.Now = []workerNow{}
 		row.Since = since
 	}
 	// Why a paired machine takes no work is live like its state: gone when it is offline, and this computer never
@@ -263,6 +280,12 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 	if !wk.Local && row.State != "offline" {
 		row.HoldingBack = s.holdingOf(wk.ID)
 	}
+	// A run the page is waiting on ends when its machine goes away: there is no presence loop to say so, and the
+	// row's own read is what keeps the page from waiting on a run that will never post again.
+	if !wk.Local && row.State == "offline" {
+		s.endRemoteTest(wk.ID, "", rs.now())
+	}
+	row.Test = s.workerTest(rs, wk)
 	done, err := rs.Jobs.DoneSince(ctx, wk.ID, startOfDay(rs.now()))
 	if err != nil {
 		return workerJSON{}, err
@@ -320,10 +343,17 @@ func holdingMessage(s string) string {
 	return s
 }
 
-// workerTest is where this computer's latest encoder test stands, or nil before the first run. A remote worker's
-// encoders are not tested here, so its item never carries one.
-func workerTest(rs *Deps, wk workers.Worker) *workerTestStateJSON {
-	if !wk.Local || rs.Cards == nil {
+// workerTest is where a worker's latest encoder test stands, or nil before the first run: this computer's from its
+// detector, a paired machine's from the run the server is waiting on.
+func (s *Server) workerTest(rs *Deps, wk workers.Worker) *workerTestStateJSON {
+	if !wk.Local {
+		st, ok := s.remoteTestState(wk.ID)
+		if !ok {
+			return nil
+		}
+		return st
+	}
+	if rs.Cards == nil {
 		return nil
 	}
 	st, ok := rs.Cards.Test()
@@ -353,7 +383,7 @@ func (s *Server) workerDetail(ctx context.Context, rs *Deps, wk workers.Worker) 
 	}
 	// The page is where a person looks while a worker is away: a test that ran its minute out is
 	// ended here, so it does not sit pending until the worker comes back.
-	offline, _ := s.workerPresence(ctx, rs, wk)
+	offline, _, _ := s.workerPresence(ctx, rs, wk)
 	s.sweepPathTests(ctx, rs, wk.ID, !offline)
 	libs, err := s.remoteStore(rs).Libraries(ctx, wk.ID)
 	if err != nil {
@@ -529,6 +559,9 @@ func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// The hours, the encoder order and the slots are saved: every page showing this worker refetches it
+	// (live-events-api.md v4).
+	s.changed(rs, events.KindWorkerChanged, wk.ID)
 	// The hours or the files at once may have opened work the worker was holding: let every idle
 	// slot look now rather than at its next tick.
 	if rs.Wake != nil {

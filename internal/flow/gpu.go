@@ -107,6 +107,9 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		}
 		if limit == 0 {
 			e.warn("The " + hw.ProductName(family) + " slots are set to 0, so the processor does the encoding")
+			if card.Slot != nil {
+				card.Slot.Release()
+			}
 			card = Attempt{}
 			if stop {
 				return Result{
@@ -116,15 +119,21 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 				}
 			}
 		} else {
-			if limit > 0 && hw.Running(string(family)) >= limit {
-				e.warn(fmt.Sprintf("waiting for a %s slot (%d of %d in use)", hw.ProductName(family), hw.Running(string(family)), limit))
-			}
-			slot, err := hw.TakeSlot(ctx, string(family), limit)
-			if err != nil {
-				if res := ctxStop(ctx); res.Outcome != "" {
-					return res
+			// The picker took the place with the choice of family, so the job already holds it; otherwise the job waits
+			// for one here (the family was full when it was picked).
+			slot := card.Slot
+			if slot == nil {
+				if limit > 0 && hw.Running(string(family)) >= limit {
+					e.warn(fmt.Sprintf("waiting for a %s slot (%d of %d in use)", hw.ProductName(family), hw.Running(string(family)), limit))
 				}
-				return fatal("encode.slot_failed", err.Error(), e.encodeOwner(d), NextRetryLog)
+				var err error
+				slot, err = hw.TakeSlot(ctx, string(family), limit)
+				if err != nil {
+					if res := ctxStop(ctx); res.Outcome != "" {
+						return res
+					}
+					return fatal("encode.slot_failed", err.Error(), e.encodeOwner(d), NextRetryLog)
+				}
 			}
 			giveBack = slot.Release
 			// The picker's line describes what the card will do, so it is said once the place is held: a job
@@ -138,6 +147,9 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 				}
 			}()
 		}
+	} else if card.Slot != nil {
+		// A held place on no card rung is never used: give it back.
+		card.Slot.Release()
 	}
 
 	var rungs []encode.Rung

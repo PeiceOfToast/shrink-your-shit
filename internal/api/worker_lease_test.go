@@ -321,7 +321,7 @@ func TestExpiredLeaseGoesBackOnceWithOneWarning(t *testing.T) {
 	}
 	warn := nextLeaseEvent(t, warnings, events.KindWarning)
 	if warn.Code != "worker.lease_expired" || warn.Level != events.LevelWarn ||
-		warn.Message != "1 file went back to the queue: its worker stopped answering." || warn.JobID != 0 {
+		warn.Message != "Den PC: 1 file went back to the queue: its worker stopped answering." || warn.JobID != 0 {
 		t.Errorf("the warn line = %+v", warn)
 	}
 

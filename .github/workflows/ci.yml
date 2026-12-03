@@ -48,8 +48,9 @@ jobs:
 
   go:
     runs-on: ubuntu-latest
-    # Unit tests (-race) take ~9 min and the real-ffmpeg tests follow; 10 cancelled #1000 mid-run (11-29).
-    timeout-minutes: 20
+    # Unit tests (-race) take ~9 min and the real-ffmpeg tests follow; 10 cancelled #1000 mid-run (11-29). internal/api
+    # under -race then approached Go's 10-minute package bound (12-03), so the package bound is 20m and the job 30.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -74,7 +75,22 @@ jobs:
         run: go vet ./...
 
       - name: Test
-        run: go test -race ./...
+        run: go test -race -timeout 20m ./...
+
+      # writeGolden rewrites internal/api/testdata/contract from the live answer instead of comparing it, so a server
+      # change whose author does not commit the regenerated goldens passes here; the ui job only checks the goldens on
+      # its own checkout. Fail where the drift is made, and print the diff.
+      - name: Contract goldens are committed
+        run: |
+          git diff --exit-code -- internal/api/testdata/contract || {
+            echo "The API's answers changed: regenerate and commit the goldens (go test ./internal/api)."
+            exit 1
+          }
+          new=$(git ls-files --others --exclude-standard -- internal/api/testdata/contract)
+          test -z "$new" || {
+            echo "A new golden is uncommitted: regenerate and commit the goldens ($new)."
+            exit 1
+          }
 
       # The bind-mount test makes a real mount, which needs a user and mount namespace (S2-10a). Ubuntu 24.04 restricts
       # unprivileged user namespaces through AppArmor, so the runner lifts that restriction first. In CI the test must
