@@ -579,12 +579,7 @@ func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJ
 	if err != nil {
 		return jobDetailJSON{}, err
 	}
-	hist := []historyJSON{}
-	for _, e := range evs {
-		if historyKinds[e.Kind] && e.Level != events.LevelDebug {
-			hist = append(hist, historyJSON{Time: timeJSON2(e.TS), Level: string(e.Level), Text: e.Message})
-		}
-	}
+	hist := historyFrom(evs)
 	done := j.State == jobs.Done
 	out := jobDetailJSON{
 		Job: head, Path: j.Path, Workflow: head.Workflow, Worker: head.Worker, Attempt: j.Attempt,

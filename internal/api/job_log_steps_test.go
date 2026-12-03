@@ -480,6 +480,36 @@ func TestTheHistoryLeavesOutAnEmptyRunEnd(t *testing.T) {
 	}
 }
 
+// The Job page's History tab and its .txt read the detail endpoint's history, not /history, so the
+// detail builder leaves the empty run end out too.
+func TestTheJobDetailHistoryLeavesOutAnEmptyRunEnd(t *testing.T) {
+	f := newJobsFixture(t)
+	emit := func(e events.Event) {
+		t.Helper()
+		if err := f.e.bus.Emit(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindRunEnd, Level: events.LevelInfo})
+	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindDone, Level: events.LevelInfo,
+		Message: "Original kept · shorter than the original"})
+	if err := f.e.bus.WaitJob(context.Background(), f.failed); err != nil {
+		t.Fatal(err)
+	}
+	var detail jobDetailJSON
+	decodeInto(t, f.get(fmt.Sprintf("/api/v2/jobs/%d", f.failed)), &detail)
+	var texts []string
+	for _, h := range detail.History {
+		texts = append(texts, h.Text)
+	}
+	if contains(texts, "") {
+		t.Errorf("detail history = %q; want no blank row", texts)
+	}
+	if !contains(texts, "Original kept · shorter than the original") {
+		t.Errorf("detail history = %q; want the done line kept", texts)
+	}
+}
+
 func contains(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {

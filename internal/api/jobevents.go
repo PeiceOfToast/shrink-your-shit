@@ -151,6 +151,13 @@ func (s *Server) jobHistory(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	writeJSON(w, http.StatusOK, historyFrom(evs))
+}
+
+// historyFrom builds the lifecycle lines a job's History shows, oldest first: the historyKinds events,
+// without debug lines or lines that say nothing — a run end emptied to keep the reason said once would
+// otherwise be a blank row. Both the history route and the detail page's history read this.
+func historyFrom(evs []events.Event) []historyJSON {
 	out := []historyJSON{}
 	for _, e := range evs {
 		if !historyKinds[e.Kind] || e.Level == events.LevelDebug || e.Message == "" {
@@ -158,7 +165,7 @@ func (s *Server) jobHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, historyJSON{Time: timeJSON2(e.TS), Level: string(e.Level), Text: e.Message})
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 // logKind is the log kind a stored event shows as. The outcome kinds have no place in types.ts LogKind, so a
