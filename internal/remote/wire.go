@@ -7,11 +7,18 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
 
 // The lease wire's shapes (/api/worker/v2/claim, renew, finish), defined once for both ends: the server writes the
 // claim and reads the other two, and a paired machine reads it the same way (L-REM-3).
+
+// HelloCall is a hello's body: what this machine's detector found, one entry per encoder family (the encoders API
+// doc). An older worker sends no body, and the server keeps the report it already has.
+type HelloCall struct {
+	Encoders []hw.FamilyReport `json:"encoders,omitempty"`
+}
 
 // ClaimAnswer is the claim's answer: the job this machine may run, or null when there is none for it. A gate the
 // worker cannot see (a pause, its hours, its libraries) is an empty answer rather than an error: the same call asks
@@ -39,6 +46,9 @@ type ClaimedJob struct {
 	MTime      int64           `json:"mtime"` // unix nanoseconds
 	FileID     string          `json:"fileId"`
 	Workflow   ClaimedWorkflow `json:"workflow"`
+	// Family is the encoder family the server gave this job a place on (the encoders API doc): the worker uses that
+	// family's encoder when its tests allow, and "cpu" means the processor. Empty from a server that predates it.
+	Family string `json:"family,omitempty"`
 }
 
 // Transfer is a no-mount job's two calls: File answers the original's bytes (a GET that resumes with Range),

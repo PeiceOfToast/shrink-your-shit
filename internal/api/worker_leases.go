@@ -23,6 +23,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
 // The lease wire (/api/worker/v2/claim, renew, finish): a paired machine asks for a job, holds it under a lease
@@ -98,9 +99,29 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 			opts.Order = jobs.OrderNewest
 		}
 	}
+	// The family this job gets a place on (the encoders API doc): the first working family in the person's order
+	// with a free slot, counted from the family each of this worker's running claims recorded. A worker whose
+	// families are all off or full takes no job now, rather than a family the person gave no places to.
+	wkRow, err := s.workerStore(rs).Get(ctx, wk.ID)
+	if err != nil {
+		internalError(w)
+		return
+	}
+	running, err := rs.Jobs.RunningRungs(ctx, wk.ID)
+	if err != nil {
+		internalError(w)
+		return
+	}
+	fams := workers.Resolve(wkRow.Encoders, wkRow.Report, wkRow.Slots)
+	family, ok := workers.PickFamily(fams, running, "")
+	if !ok {
+		writeJSON(w, http.StatusOK, claimWireJSON{})
+		return
+	}
 	now := rs.now()
 	opts.LeaseID = remote.NewLeaseID()
 	opts.LeaseUntil = now.Add(remote.LeaseFor)
+	opts.Rung = family
 	job, err := rs.Jobs.Claim(ctx, wk.ID, opts)
 	if err != nil {
 		internalError(w)
@@ -133,6 +154,7 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 		},
 		Size: run.size, MTime: run.mtime, FileID: run.fileID,
 		Workflow: remote.ClaimedWorkflow{ID: job.WorkflowID, Revision: run.rev, Flow: run.flow},
+		Family:   family,
 	}
 	if run.noMount {
 		answer.Transfer = &remote.Transfer{

@@ -132,6 +132,9 @@ type ClaimOptions struct {
 	Libraries  []int64
 	LeaseID    string
 	LeaseUntil time.Time
+	// Rung is the encoder family the claim was given: a paired machine's leases are handed out per family slot
+	// (the encoders API doc), and the attempt records it so the next claim counts that family's running jobs.
+	Rung string
 }
 
 // orderBy is the ORDER BY for a claim. top always comes first. Size ordering reads files.size through the job's
@@ -190,8 +193,8 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 				return err
 			}
 			_, err := tx.Exec(
-				`INSERT INTO job_attempts (job_id, attempt, worker_id, started_at) VALUES (?, ?, ?, ?)`,
-				id, attempt, workerID, ms(now))
+				`INSERT INTO job_attempts (job_id, attempt, worker_id, rung, started_at) VALUES (?, ?, ?, ?, ?)`,
+				id, attempt, workerID, opts.Rung, ms(now))
 			return err
 		})
 		var changed *ErrChangedSince
@@ -213,6 +216,29 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 		return &job, nil
 	}
 	return nil, fmt.Errorf("jobs: claim lost %d races in a row", claimRaces)
+}
+
+// RunningRungs is how many jobs this worker is running on each encoder family, from the family each claim
+// recorded on its attempt. A worker that predates the family on the lease (or the built-in one) counts under "".
+func (q *Queue) RunningRungs(ctx context.Context, workerID string) (map[string]int, error) {
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT a.rung, COUNT(*) FROM job_attempts a
+		JOIN jobs j ON j.id = a.job_id
+		WHERE a.worker_id = ? AND a.finished_at IS NULL AND j.state = 'running'
+		GROUP BY a.rung`, workerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	running := map[string]int{}
+	for rows.Next() {
+		var family string
+		var n int
+		if err := rows.Scan(&family, &n); err != nil {
+			return nil, err
+		}
+		running[family] = n
+	}
+	return running, rows.Err()
 }
 
 // RenewLease extends the lease id holds on the running job's attempt. It answers ErrLeaseGone when the job is no
