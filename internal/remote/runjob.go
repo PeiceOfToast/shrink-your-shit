@@ -272,6 +272,12 @@ func resultOf(res flow.Result) Result {
 	case flow.OutcomeBiggerKept:
 		out.Outcome = string(res.Outcome)
 		out.Verdict = string(jobs.VerdictDone)
+		// A check or subtitle that kept the original (no new size) says why in its message, which is the reason the
+		// local worker stores (worker/settle.go) and the job's decision line shows. A size-rule keep has a size and
+		// keeps its reason out of the record, as before.
+		if res.SizeAfter == 0 {
+			out.Reason = res.Message
+		}
 	case flow.OutcomeSkip:
 		out.Verdict, out.SkipReason, out.Reason = string(jobs.VerdictSkip), res.Reason, res.Message
 	case flow.OutcomeMayPass:
