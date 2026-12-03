@@ -421,7 +421,8 @@ export function WorkerPage({ id }: { id: string }) {
             // Once a path is typed but not saved, "Save to test this path" replaces the old reason (it no longer holds).
             const untestedNote = row.ticked && t.state === "untested" && t.message && !waitingForSave;
             // A ticked library with no folder goes by transfer: the default for a worker that has no share to read.
-            const sendFiles = row.ticked && !row.workerPath.trim();
+            // Only when the server gave no reason of its own: its no-folder sentence already says files go by transfer.
+            const sendFiles = row.ticked && !row.workerPath.trim() && !untestedNote;
             return (
               <div className="librow" key={l.id}>
                 <label className="librow-name">
