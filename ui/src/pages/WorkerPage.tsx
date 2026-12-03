@@ -96,11 +96,17 @@ export function WorkerPage({ id }: { id: string }) {
 
   // "Add a library" (Workers) and the join prompt land here: the libraries section is in view.
   const wantsLibraries = query.get("libraries") === "1";
-  // Once per arrival: w is a new object on every reload (a live frame, a save), and the query stays in the URL.
+  // Once per arrival, after the cards above it have loaded (on a phone the jobs list arriving later pushed the card
+  // below the fold). w is a new object on every reload and the query stays in the URL, so scrolledFor keeps it to one.
   const wId = w?.id;
+  const scrolledFor = useRef<string | null>(null);
+  // Loaded or failed: a jobs list that can't load must not stop the scroll.
+  const pageReady = !!wId && !libs.loading && !jobs.loading;
   useEffect(() => {
-    if (wId && wantsLibraries) document.getElementById("w-libraries")?.scrollIntoView();
-  }, [wId, wantsLibraries]);
+    if (!wantsLibraries || !pageReady || scrolledFor.current === wId) return;
+    scrolledFor.current = wId!;
+    document.getElementById("w-libraries")?.scrollIntoView();
+  }, [wId, wantsLibraries, pageReady]);
 
   const run = async (fn: () => Promise<unknown>, after?: () => void) => {
     setBusy(true);
