@@ -28,6 +28,7 @@ export const DEFAULT_ANSWERS: Answers = {
   includeDolbyVision: false,
   original: "next_to_original",
   folder: "",
+  nameSuffix: "shrunk",
   whenBigger: "keep",
 };
 
@@ -311,7 +312,8 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
         where,
         whenBigger: a.whenBigger ?? "keep",
         folder: where === "folder" ? String(a.folder ?? "") : null,
-        nameSuffix: "",
+        // The suffix only names a file saved next to its original; in a folder or beside the library it is "".
+        nameSuffix: original === "next_to_original" ? (a.nameSuffix ?? "") : "",
         container: a.fileType ?? "mkv",
       }),
     ],
