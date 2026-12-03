@@ -30,6 +30,7 @@ type pageLibrary struct {
 	Paused   bool    `json:"paused"`
 	Status   string  `json:"status"`
 	NextScan *string `json:"nextScanAt"`
+	ScanPct  *int    `json:"scanPct"`
 	Workflow *struct{ ID, Name string }
 }
 
