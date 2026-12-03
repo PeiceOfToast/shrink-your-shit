@@ -13,10 +13,10 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 )
 
-// TestManualRetryClearsThePinnedRevision: a person pressing Retry runs the workflow as published now, so the retry
-// clears the revision the job was queued with (lead, 11-28). An automatic retry keeps it: the job continues the run
-// it started.
-func TestManualRetryClearsThePinnedRevision(t *testing.T) {
+// TestManualRetryPinsThePublishedRevision: a person pressing Retry runs the workflow as published at that moment, so the
+// job takes the published revision (2), not the draft (3) and not the revision it was queued with (1). An automatic
+// retry keeps the queued revision: the job continues the run it started.
+func TestManualRetryPinsThePublishedRevision(t *testing.T) {
 	ctx := context.Background()
 	env := newEnv(t)
 	env.addLibrary(t, 1, false)
@@ -26,12 +26,12 @@ func TestManualRetryClearsThePinnedRevision(t *testing.T) {
 	if err := env.q.Finish(ctx, manual, job.Attempt, Result{Verdict: VerdictFail, Reason: "bad input"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.q.Retry(ctx, manual); err != nil {
+	if err := env.q.Retry(ctx, manual, 2); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := env.q.Get(ctx, manual)
-	if got.WorkflowRev != 0 {
-		t.Fatalf("manual retry kept revision %d; want the published one", got.WorkflowRev)
+	if got.WorkflowRev != 2 {
+		t.Fatalf("manual retry pinned revision %d; want 2, the published one at press time", got.WorkflowRev)
 	}
 
 	auto := env.enqueue(t, 2, 1)
@@ -110,7 +110,7 @@ func TestCancelKeepsTopAndRetryClearsIt(t *testing.T) {
 	if _, err := env.q.Cancel(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.q.Retry(ctx, id); err != nil {
+	if err := env.q.Retry(ctx, id, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := env.q.Get(ctx, id)
@@ -136,7 +136,7 @@ func TestFailureCodeIsKeptAndCleared(t *testing.T) {
 	if got.FailureCode != "encode.failed" {
 		t.Fatalf("failure code = %q, want encode.failed", got.FailureCode)
 	}
-	if err := env.q.Retry(ctx, id); err != nil {
+	if err := env.q.Retry(ctx, id, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := env.q.Get(ctx, id); got.FailureCode != "" || got.NextAction != "" {
@@ -159,7 +159,7 @@ func TestRetryRefusedForTheReplaceFailures(t *testing.T) {
 		if !refused || want == "" {
 			t.Fatalf("%s is not in the refusal table", code)
 		}
-		err := env.q.Retry(ctx, id)
+		err := env.q.Retry(ctx, id, 0)
 		var notRetryable *ErrNotRetryable
 		if !errors.As(err, &notRetryable) || notRetryable.Message != want {
 			t.Fatalf("retry of %s = %v, want ErrNotRetryable %q", code, err, want)
@@ -174,7 +174,7 @@ func TestRetryRefusedForTheReplaceFailures(t *testing.T) {
 	if err := env.q.Finish(ctx, id, job.Attempt, Result{Verdict: VerdictFail, Reason: "an old failure"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.q.Retry(ctx, id); err != nil {
+	if err := env.q.Retry(ctx, id, 0); err != nil {
 		t.Fatalf("retry with no code: %v", err)
 	}
 }
@@ -215,7 +215,7 @@ func TestRetryClearsTheOldOutputDetails(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := env.q.Retry(ctx, id); err != nil {
+	if err := env.q.Retry(ctx, id, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := env.q.Get(ctx, id)
@@ -400,7 +400,7 @@ func TestRetryRefusedForARemovedLibrary(t *testing.T) {
 	env.exec(t, `DELETE FROM libraries WHERE id = ?`, 1)
 
 	for _, id := range []int64{failed, cancelledID} {
-		err := env.q.Retry(ctx, id)
+		err := env.q.Retry(ctx, id, 0)
 		var refused *ErrNotRetryable
 		if !errors.As(err, &refused) || !strings.Contains(refused.Message, "removed") {
 			t.Fatalf("retry %d = %v, want a plain refusal saying the library was removed", id, err)
