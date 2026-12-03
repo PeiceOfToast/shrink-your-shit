@@ -5,11 +5,11 @@ import { respond } from "./mockState.ts";
 import type { TrashItem } from "./types.ts";
 
 let items: TrashItem[] = [
-  { id: "t-media", file: "media.mkv", library: "Movies", trashedAt: "2026-11-27T02:00:00Z", daysLeft: 7 },
-  { id: "t-gone", file: "The.Bear.S03E01.mkv", library: "TV Shows", trashedAt: "2026-11-26T20:10:00Z", daysLeft: 6 },
-  { id: "t-changed", file: "Dune.2024.mkv", library: "Movies", trashedAt: "2026-11-26T09:30:00Z", daysLeft: 6 },
-  { id: "t-taken", file: "Holiday.mkv", library: "Home videos", trashedAt: "2026-11-25T18:45:00Z", daysLeft: 5 },
-  { id: "t-old", file: "Old.Show.S01E02.mkv", library: "TV Shows", trashedAt: "2026-11-21T08:00:00Z", daysLeft: 1 },
+  { id: "t-media", file: "media.mkv", library: "Movies", trashedAt: "2026-11-27T02:00:00Z", daysLeft: 7, jobId: null, beforeBytes: null, afterBytes: null, convertedAt: null },
+  { id: "t-gone", file: "The.Bear.S03E01.mkv", library: "TV Shows", trashedAt: "2026-11-26T20:10:00Z", daysLeft: 6, jobId: null, beforeBytes: null, afterBytes: null, convertedAt: null },
+  { id: "t-changed", file: "Dune.2024.mkv", library: "Movies", trashedAt: "2026-11-26T09:30:00Z", daysLeft: 6, jobId: null, beforeBytes: null, afterBytes: null, convertedAt: null },
+  { id: "t-taken", file: "Holiday.mkv", library: "Home videos", trashedAt: "2026-11-25T18:45:00Z", daysLeft: 5, jobId: null, beforeBytes: null, afterBytes: null, convertedAt: null },
+  { id: "t-old", file: "Old.Show.S01E02.mkv", library: "TV Shows", trashedAt: "2026-11-21T08:00:00Z", daysLeft: 1, jobId: null, beforeBytes: null, afterBytes: null, convertedAt: null },
 ];
 
 // The sample items for the three refusals. Each one answers with its code and sentence.

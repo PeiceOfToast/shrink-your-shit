@@ -73,6 +73,8 @@ type finishedRow struct {
 	before     int64
 	after      int64
 	hasSizes   bool
+	// putBack is a job whose swap was put back: its original is in place again, so it saved nothing now.
+	putBack bool
 }
 
 // savedOf is what a finished job freed: the source minus its output, never below zero (a job whose output came out
@@ -137,7 +139,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 			out.Converted.Total++
 			dayDone[day]++
 		}
-		if row.state == "done" && row.outcome == "smaller" {
+		if row.state == "done" && row.outcome == "smaller" && !row.putBack {
 			saved := savedOf(row)
 			out.Freed.TotalBytes += saved
 			if day == todayStr {
@@ -149,7 +151,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 			switch row.state {
 			case "done":
 				c.done++
-				if row.outcome == "smaller" {
+				if row.outcome == "smaller" && !row.putBack {
 					c.freed += savedOf(row)
 				}
 			case "skipped":
@@ -158,7 +160,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 				c.failed++
 			}
 		}
-		if row.state == "done" && row.finishedMS >= weekStart {
+		if row.state == "done" && row.finishedMS >= weekStart && !row.putBack {
 			weekBefore += row.before
 			weekSaved += savedOf(row)
 			weekMS += row.finishedMS - row.startedMS
@@ -311,7 +313,8 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 // finishedRows reads every finished job the overview counts: done, skipped and failed.
 func finishedRows(ctx context.Context, db *store.DB) ([]finishedRow, error) {
 	rs, err := db.Read().QueryContext(ctx, `SELECT file_id, state, COALESCE(outcome, ''), COALESCE(started_at, finished_at),
-		finished_at, size_before, size_after FROM jobs WHERE finished_at IS NOT NULL AND state IN ('done', 'skipped', 'failed')`)
+		finished_at, size_before, size_after, `+safety.PutBackSQL("jobs.id")+` FROM jobs
+		WHERE finished_at IS NOT NULL AND state IN ('done', 'skipped', 'failed')`)
 	if err != nil {
 		return nil, err
 	}
@@ -320,9 +323,11 @@ func finishedRows(ctx context.Context, db *store.DB) ([]finishedRow, error) {
 	for rs.Next() {
 		var r finishedRow
 		var before, after sql.NullInt64
-		if err := rs.Scan(&r.fileID, &r.state, &r.outcome, &r.startedMS, &r.finishedMS, &before, &after); err != nil {
+		var putBack int
+		if err := rs.Scan(&r.fileID, &r.state, &r.outcome, &r.startedMS, &r.finishedMS, &before, &after, &putBack); err != nil {
 			return nil, err
 		}
+		r.putBack = putBack == 1
 		r.before, r.after = before.Int64, after.Int64
 		r.hasSizes = before.Valid && after.Valid
 		out = append(out, r)
