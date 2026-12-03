@@ -149,3 +149,26 @@ func TestCommitReplaceAnywayReplacesABiggerStagedFile(t *testing.T) {
 		t.Errorf("the swap was not asked for; replace anyway must swap the staged file in")
 	}
 }
+
+// Replace anyway does not skip the output checks: a result the checks refuse is left alone, bigger or not, and nothing
+// is swapped in.
+func TestRunReplaceAnywayStillRefusesAFailedOutputCheck(t *testing.T) {
+	root, src, info := libraryFile(t, "tiny.mkv", "h264")
+	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in := runInput(t, root, src)
+	in.Size = 1
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: false, Code: "check.too_short", Message: "too short"}}
+	env := newEnv(m, sf, &recorder{}, setWhenBigger(t, starterFlow(t)), nil)
+	rp := &fakeReplacer{}
+	env.Replacer = rp
+	res := flow.Run(context.Background(), in, env)
+	if res.Outcome == flow.OutcomeBiggerReplaced {
+		t.Fatalf("result = %+v; a refused check must not be replaced", res)
+	}
+	if rp.called {
+		t.Errorf("the swap was asked for although the output check refused")
+	}
+}
