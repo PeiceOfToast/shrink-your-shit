@@ -197,6 +197,7 @@ func TestPageSevenFields(t *testing.T) {
 		// 3 Save the result.
 		{"file.save", "container", "segmented", "basic", ""},
 		{"file.save", "where", "segmented", "basic", ""},
+		{"file.save", "whenBigger", "segmented", "basic", ""},
 		{"file.save", "folder", "text", "basic", ""},
 		{"file.save", "nameSuffix", "text", "basic", ""},
 	}

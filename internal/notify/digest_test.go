@@ -508,3 +508,21 @@ func TestDigestLeavesAPutBackSavingOutOfTheSummary(t *testing.T) {
 		t.Errorf("message = %q; want one converted and no saving from the put-back job", msg)
 	}
 }
+
+// TestDigestNetsASavedAndAReplacedBiggerResult: a smaller job (1.5 GB saved) and a bigger one the workflow replaced
+// anyway (0.2 GB more) give a net 1.3 GB smaller. A batch of only replaced-anyway jobs says it grew.
+func TestDigestNetsASavedAndAReplacedBiggerResult(t *testing.T) {
+	s, db := newStore(t)
+	ctx := context.Background()
+	clock := testNow
+	d := &Digest{Store: s, DB: db, Now: func() time.Time { return clock }}
+	addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(time.Minute))
+	addEndedJob(t, db, jobs.Done, "bigger_replaced", 1_000_000_000, 1_200_000_000, clock.Add(2*time.Minute))
+	c, err := d.batchOf(ctx, clock.Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if got := summaryMessage(c, clock, nil).Text; !strings.Contains(got, "1.3 GB smaller") {
+		t.Errorf("net message = %q; want 1.3 GB smaller", got)
+	}
+}

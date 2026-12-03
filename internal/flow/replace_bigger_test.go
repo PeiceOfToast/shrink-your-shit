@@ -5,6 +5,7 @@ package flow_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -68,5 +69,83 @@ func TestCommitReplaceKeepsTheOriginalWhenTheStagedFileIsBigger(t *testing.T) {
 	}
 	if server.placedTo != "" {
 		t.Errorf("placed %q although the staged file was bigger; replace must not swap it in", server.placedTo)
+	}
+}
+
+// setWhenBigger makes the save step replace even a bigger result (whenBigger = replace), with where = replace.
+func setWhenBigger(t *testing.T, f flow.Flow) flow.Flow {
+	t.Helper()
+	f = setReplace(t, f)
+	for i, ref := range f.Steps {
+		if ref.Type != "file.save" {
+			continue
+		}
+		var s map[string]any
+		if err := json.Unmarshal(ref.Settings, &s); err != nil {
+			t.Fatal(err)
+		}
+		s["whenBigger"] = "replace"
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Steps[i].Settings = b
+	}
+	return f
+}
+
+// Replace anyway: the same bigger result that is kept above is replaced, and its outcome says so.
+func TestRunReplaceAnywayReplacesABiggerResult(t *testing.T) {
+	root, src, info := libraryFile(t, "tiny.mkv", "h264")
+	if err := os.WriteFile(src, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	in := runInput(t, root, src)
+	in.Size = 1 // the encoded result is larger than this one-byte original
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	env := newEnv(m, sf, &recorder{}, setWhenBigger(t, starterFlow(t)), nil)
+	rp := &fakeReplacer{}
+	env.Replacer = rp
+	res := flow.Run(context.Background(), in, env)
+	if res.Outcome != flow.OutcomeBiggerReplaced {
+		t.Fatalf("result = %+v; want bigger_replaced", res)
+	}
+	if !rp.called {
+		t.Errorf("the swap was not asked for; replace anyway must swap the bigger result in")
+	}
+}
+
+func TestCommitReplaceAnywayReplacesABiggerStagedFile(t *testing.T) {
+	root, src, _ := libraryFile(t, "clip.mkv", "h264")
+	stagedFolder, err := os.MkdirTemp(root, ".out.*.syp-tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagedPath := filepath.Join(stagedFolder, "out.mkv")
+	if err := os.WriteFile(stagedPath, bytes.Repeat([]byte("x"), 1000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ident, err := safety.Identify(stagedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(src) // 600 bytes: the staged file is bigger
+	server := &fakeSafety{}
+	env := newEnv(&fake.Media{}, server, &recorder{}, setWhenBigger(t, copyFlow(t)), nil)
+	rp := &fakeReplacer{}
+	env.Replacer = rp
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged: flow.StagedRun{
+			Folder: stagedFolder, Path: stagedPath, Name: "clip-shrunk.mkv", Ident: ident,
+			SizeBefore: st.Size(), SizeAfter: ident.Size,
+		},
+	}, env)
+	if res.Outcome != flow.OutcomeBiggerReplaced {
+		t.Fatalf("commit = %q (%s); want bigger_replaced", res.Outcome, res.Reason)
+	}
+	if !rp.called {
+		t.Errorf("the swap was not asked for; replace anyway must swap the staged file in")
 	}
 }
