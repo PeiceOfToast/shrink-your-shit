@@ -132,8 +132,6 @@ func (s *Server) postBackup(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	// A backup run finished: the backup section's page refetches its list (live-events-api.md v4).
-	s.changed(rs, events.KindSettingsChanged, "backup")
 	keep, err := s.keepCount(r, rs)
 	if err != nil {
 		internalError(w)
@@ -143,6 +141,9 @@ func (s *Server) postBackup(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// A backup run finished and its prune is done: the backup section's page refetches the list it will see, so it
+	// never shows the older copies this request removed (live-events-api.md v4).
+	s.changed(rs, events.KindSettingsChanged, "backup")
 	writeJSON(w, http.StatusCreated, backupItemOf(b))
 }
 

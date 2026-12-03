@@ -254,7 +254,7 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 	}
 	// A paired machine with no hello for a minute is offline, with the time it was last heard from
 	// (page 10). This computer is never offline.
-	if offline, since := s.workerPresence(ctx, rs, wk); offline {
+	if offline, since, _ := s.workerPresence(ctx, rs, wk); offline {
 		row.State = "offline"
 		row.Now = nil
 		row.Since = since
@@ -354,7 +354,7 @@ func (s *Server) workerDetail(ctx context.Context, rs *Deps, wk workers.Worker) 
 	}
 	// The page is where a person looks while a worker is away: a test that ran its minute out is
 	// ended here, so it does not sit pending until the worker comes back.
-	offline, _ := s.workerPresence(ctx, rs, wk)
+	offline, _, _ := s.workerPresence(ctx, rs, wk)
 	s.sweepPathTests(ctx, rs, wk.ID, !offline)
 	libs, err := s.remoteStore(rs).Libraries(ctx, wk.ID)
 	if err != nil {

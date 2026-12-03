@@ -47,7 +47,11 @@ func (s *Server) lookAtPresence(ctx context.Context, offline map[string]bool) {
 		if wk.Local {
 			continue
 		}
-		down, _ := s.workerPresence(ctx, rs, wk)
+		down, _, known := s.workerPresence(ctx, rs, wk)
+		if !known {
+			// A failed read says nothing about the machine: leave it where it last stood, with no frame.
+			continue
+		}
 		was, seen := offline[wk.ID]
 		offline[wk.ID] = down
 		if !seen || was == down {
