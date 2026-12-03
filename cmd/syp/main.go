@@ -264,8 +264,10 @@ func run(dataDir, listen string) error {
 	env.ShareDown = func(ctx context.Context, point string) bool {
 		return library.ShareDownWithin(ctx, point, library.ShareProbeTimeout)
 	}
+	reports := func() []hw.FamilyReport { return reportsOf(cards) }
+	startSlots := configuredSlots(local, reports())
 	wk := worker.New(worker.Config{
-		Slots: configuredSlots(local), SlotsNow: liveSlots(workerStore, configuredSlots(local)),
+		Slots: startSlots, SlotsNow: liveSlots(workerStore, reports, startSlots),
 		WorkerID: local.ID, DataDir: dataDir, Bus: bus, DB: db,
 		MayClaim:   mayClaim(workerStore),
 		SharePause: catalog,
@@ -562,13 +564,7 @@ func localFamilies(store *workers.Store, cards *hw.Detector) ([]workers.Family, 
 	if err != nil {
 		return nil, err
 	}
-	var reports []hw.FamilyReport
-	if cards != nil {
-		if ans, ok := cards.Current(); ok {
-			reports = hw.Reports(ans.Inventory)
-		}
-	}
-	return workers.Resolve(w.Encoders, reports, w.Slots), nil
+	return workers.Resolve(w.Encoders, reportsOf(cards), w.Slots), nil
 }
 
 // cardPicker answers a job from the detector's last finished pass and the worker's encoder order: the first family
@@ -640,31 +636,37 @@ func familySlots(store *workers.Store, cards *hw.Detector) func(encode.Family) i
 	}
 }
 
-// configuredSlots is how many jobs the built-in worker runs at once: the sum of its encoder slots, which is the
-// Workers page's read-only slots. A person's own list is the sum of what they set; a worker from before per-family
-// settings keeps its files at once, which its card and processor slots add up to.
-func configuredSlots(w workers.Worker) int {
-	if len(w.Encoders.Custom) == 0 {
-		return w.Slots
+// configuredSlots is how many jobs the built-in worker runs at once: the number the Workers page shows, the sum of
+// its families' slots resolved from the same saved setting and the same detector pass the page reads. A person's own
+// list is the sum of what they set; a worker from before per-family settings keeps its legacy files at once; and a
+// worker with neither takes the doc's defaults, which is what a default install with two working card families runs.
+func configuredSlots(w workers.Worker, reports []hw.FamilyReport) int {
+	return workers.SumSlots(workers.Resolve(w.Encoders, reports, w.Slots))
+}
+
+// reportsOf is the card detector's families as the page resolves them: the last finished pass, or none before it
+// finishes, when the page lists the processor alone.
+func reportsOf(cards *hw.Detector) []hw.FamilyReport {
+	if cards == nil {
+		return nil
 	}
-	n := 0
-	for _, e := range w.Encoders.Custom {
-		n += e.Slots
+	if ans, ok := cards.Current(); ok {
+		return hw.Reports(ans.Inventory)
 	}
-	return n
+	return nil
 }
 
 // liveSlots is configuredSlots read as the running worker looks at its count, so a saved encoder change takes effect
 // without a restart (the review of the encoders server half). A read that fails keeps the last count: the schedule
 // was working a moment ago, and the database's problem is already said in the job log.
-func liveSlots(store *workers.Store, start int) func() int {
+func liveSlots(store *workers.Store, reports func() []hw.FamilyReport, start int) func() int {
 	last := start
 	return func() int {
 		w, err := store.Get(context.Background(), workers.LocalID)
 		if err != nil {
 			return last
 		}
-		last = configuredSlots(w)
+		last = configuredSlots(w, reports())
 		return last
 	}
 }
