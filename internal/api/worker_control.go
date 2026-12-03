@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
@@ -44,6 +45,7 @@ func (s *Server) pauseWorker(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	s.changed(rs, events.KindWorkerChanged, wk.ID)
 	s.writeWorkerRow(w, r, rs, wk)
 }
 
@@ -67,6 +69,7 @@ func (s *Server) resumeWorker(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	s.changed(rs, events.KindWorkerChanged, wk.ID)
 	s.writeWorkerRow(w, r, rs, wk)
 }
 
@@ -142,6 +145,8 @@ func (s *Server) allWorkers(w http.ResponseWriter, r *http.Request, pause bool) 
 	}
 	out := make([]workerJSON, 0, len(list))
 	for _, wk := range list {
+		// Every worker's row moved: pause for all is one change per worker (live-events-api.md v4).
+		s.changed(rs, events.KindWorkerChanged, wk.ID)
 		row, err := s.workerRow(ctx, rs, wk)
 		if err != nil {
 			internalError(w)
