@@ -18,14 +18,13 @@ import (
 // card that cannot take the job.
 func PickFromAnswer(ans hw.Answer, want Want, paused func(encode.Family) (time.Time, bool)) Attempt {
 	got := hw.Pick(ans.Inventory, ans.Devices, hw.Need{
-		Codec:   want.Codec,
-		TenBit:  want.TenBit,
-		HDR:     want.HDR,
-		Scales:  want.Scales,
-		FullOK:  want.FullOK,
-		Bitrate: want.Bitrate,
-		Family:  want.Family,
-		Paused:  paused,
+		Codec:  want.Codec,
+		TenBit: want.TenBit,
+		HDR:    want.HDR,
+		Scales: want.Scales,
+		FullOK: want.FullOK,
+		Family: want.Family,
+		Paused: paused,
 	})
 	return Attempt{Rungs: got.Rungs, Line: got.Line, Reason: got.Reason, Skipped: got.Skipped}
 }
