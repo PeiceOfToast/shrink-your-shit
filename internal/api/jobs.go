@@ -53,6 +53,12 @@ var shownFilter = map[string]string{
 }
 
 // jobJSON is a job as types.ts shapes it (the list item and the head of the detail).
+// putBackJSON is a job whose swap was put back: the original is in place again and the converted copy is gone. At is
+// when the copy left (RFC 3339), or the job's finish time when the journal has no time for it.
+type putBackJSON struct {
+	At string `json:"at"`
+}
+
 type jobJSON struct {
 	ID       string       `json:"id"`
 	State    string       `json:"state"`
@@ -70,6 +76,8 @@ type jobJSON struct {
 	FinishedAt *string       `json:"finishedAt"`
 	TookMs     *int64        `json:"tookMs"`
 	Result     resultJSON    `json:"result"`
+	// PutBack is null unless the job's swap was put back (its state stays done; the UI shows its sizes as undone).
+	PutBack *putBackJSON `json:"putBack"`
 }
 
 type stepRefJSON struct {
@@ -142,6 +150,17 @@ func (s *Server) view(ctx context.Context, d *jobDeps, j jobs.Job) jobJSON {
 	v := jobJSON{
 		ID: strconv.FormatInt(j.ID, 10), State: jobState(j.State), File: filepath.Base(j.Path),
 		Worker: s.workerOf(ctx, d, j), Result: resultJSON{Warnings: 0},
+	}
+	if j.PutBack {
+		at := j.PutBackAt
+		if at == nil {
+			at = j.FinishedAt
+		}
+		pb := &putBackJSON{}
+		if at != nil {
+			pb.At = at.UTC().Format(time.RFC3339)
+		}
+		v.PutBack = pb
 	}
 	if lib, err := d.libraries.GetLibrary(ctx, j.LibraryID); err == nil {
 		v.Library = lib.Name
@@ -488,6 +507,7 @@ type jobDetailJSON struct {
 	OutputPath      *string       `json:"outputPath"`
 	TimeLeftMs      *int64        `json:"timeLeftMs"`
 	Original        originalJSON  `json:"original"`
+	PutBack         *putBackJSON  `json:"putBack"`
 	Failure         *failureJSON  `json:"failure"`
 	SkipReason      *string       `json:"skipReason"`
 	Steps           []stepJSON    `json:"steps"`
@@ -640,6 +660,7 @@ func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJ
 		StartedAt: head.StartedAt, TookMs: head.TookMs, SizeBeforeBytes: s.sizeBeforeOf(ctx, d, j),
 		SizeAfterBytes: j.SizeAfter, FinishedAt: head.FinishedAt, OutputPath: nonEmpty(j.OutputPath),
 		SkipReason: nonEmpty(j.SkipReason), Steps: s.steps(ctx, d, j), Logs: []any{}, Media: []any{}, History: hist,
+		PutBack: head.PutBack,
 	}
 	// The new file is written when the job finishes with an output. The time is the finish time: no separate
 	// write time is recorded yet.
@@ -649,6 +670,9 @@ func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJ
 	out.Original = originalJSON{Action: "not_yet"}
 	if done {
 		out.Original.Action = "not_touched"
+	}
+	if j.PutBack {
+		out.Original.Action = "restored"
 	}
 	if j.State == jobs.Failed {
 		// actionLabel is the failure button's short text, not the next-step sentence, which the page shows

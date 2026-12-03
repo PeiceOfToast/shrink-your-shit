@@ -464,3 +464,47 @@ func sampleHash(content []byte) string {
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
+
+// TestDigestLeavesAPutBackSavingOutOfTheSummary: a job whose swap was put back still counts as converted, but its
+// saving is not in the summary's "smaller" figure, because the converted copy is gone.
+func TestDigestLeavesAPutBackSavingOutOfTheSummary(t *testing.T) {
+	s, db := newStore(t)
+	ctx := context.Background()
+	target := &fakeTarget{}
+	srv := httptest.NewServer(target)
+	defer srv.Close()
+	create(t, s, NewTarget{Kind: KindWebhook, URL: srv.URL + "/hook/tok4n", Events: []string{"batch.done"}})
+	if _, _, err := s.SaveSettings(ctx, &Summary{Mode: "drained", At: "09:00"}, nil, false); err != nil {
+		t.Fatalf("save the summary setting: %v", err)
+	}
+	clock := testNow
+	d := &Digest{Store: s, DB: db,
+		Sender: &Sender{Client: srv.Client(), Waits: []time.Duration{0, 0}},
+		Now:    func() time.Time { return clock }}
+	if err := d.Tick(ctx); err != nil {
+		t.Fatalf("first tick: %v", err)
+	}
+	smaller := addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(time.Minute))
+	trashOriginal(t, db, smaller, filepath.Join(t.TempDir(), "x.mkv"))
+	// The swap was put back: its latest journal row is rolled_back.
+	j := safety.NewJournal(db)
+	rowID, err := j.Begin(ctx, safety.Row{JobID: smaller, Original: "/lib/x.mkv", Trash: "/trash/x.mkv",
+		Staged: "/lib/x.staged.mkv", Final: "/lib/x.mkv", State: safety.StateMoving})
+	if err != nil {
+		t.Fatalf("journal row: %v", err)
+	}
+	if err := j.SetState(ctx, rowID, safety.StateRolledBack); err != nil {
+		t.Fatalf("put back: %v", err)
+	}
+	clock = clock.Add(2 * time.Minute)
+	if err := d.Tick(ctx); err != nil {
+		t.Fatalf("tick: %v", err)
+	}
+	got := target.requests()
+	if len(got) != 1 {
+		t.Fatalf("%d messages, want exactly one summary", len(got))
+	}
+	if msg := got[0].body.Message; strings.Contains(msg, "1.5 GB smaller") || !strings.Contains(msg, "1 converted") {
+		t.Errorf("message = %q; want one converted and no saving from the put-back job", msg)
+	}
+}
