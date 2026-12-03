@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -718,6 +717,7 @@ func workerEnv(flows *flow.Store, bus *events.Bus, db *store.DB, pick func(flow.
 // the workflow has work for it; the reasons it is left alone are stored on the file's row. Each
 // queued job wakes the worker, so it starts before the scan has finished.
 func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, bus *events.Bus, wake func()) *library.Scanner {
+	var unplanned unplannedLog
 	return &library.Scanner{
 		Catalog: catalog,
 		Bus:     bus,
@@ -737,12 +737,8 @@ func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, 
 				return false, "workflow_missing"
 			}
 			queue, reason, planErr := flow.DecideFileErr(rev, info)
-			if planErr != nil {
-				// The reason code stays plan_failed; the Log says why, so a person can act on it.
-				_ = bus.Emit(events.Event{Source: "library", Level: events.LevelWarn, Kind: events.KindWarning,
-					Message:   fmt.Sprintf("Left %s alone: the workflow could not plan it: %v", f.RelPath, planErr),
-					LibraryID: strconv.FormatInt(f.LibraryID, 10)})
-			}
+			// The reason code stays plan_failed; the Log says why, once per file, so a person can act on it.
+			unplanned.observe(bus, f.LibraryID, f.RelPath, planErr)
 			return queue, reason
 		},
 		Enqueue: func(ctx context.Context, lib library.Library, f library.File) error {
