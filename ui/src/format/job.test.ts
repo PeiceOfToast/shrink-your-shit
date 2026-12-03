@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { jobActionText, jobHint, jobResultText, jobResultTone, jobStepText, originalText, sizeText } from "./job.ts";
 import { dayOf } from "./time.ts";
 import type { Job, JobResult } from "../api/types.ts";
@@ -35,10 +36,26 @@ const job = (over: Partial<Job> = {}): Job => ({
 
 const converting = { index: 3, count: 5, name: "Converting video" };
 
-test("sizeText: one decimal under 10 GB, whole GB above", () => {
+// The one size rule (the server's): base 1000, one decimal, half up; the unit chosen on the rounded value.
+test("sizeText: the one size rule at each threshold", () => {
+  assert.equal(sizeText(0), "0 B");
+  assert.equal(sizeText(999), "999 B");
+  assert.equal(sizeText(1000), "1.0 KB");
+  assert.equal(sizeText(1050), "1.1 KB", "1.05 KB rounds half up to 1.1");
+  assert.equal(sizeText(999_949), "999.9 KB");
+  assert.equal(sizeText(999_950), "1.0 MB", "999.95 KB rounds to 1000.0 KB, so it reads 1.0 MB");
+  assert.equal(sizeText(1_000_000), "1.0 MB");
+  assert.equal(sizeText(1_250_000), "1.3 MB", "1.25 MB rounds half up to 1.3");
+  assert.equal(sizeText(999_949_999), "999.9 MB");
+  assert.equal(sizeText(999_999_999), "1.0 GB", "999.999999 MB rounds to 1000.0 MB, so it reads 1.0 GB");
+  assert.equal(sizeText(1 * GB), "1.0 GB");
   assert.equal(sizeText(5.9 * GB), "5.9 GB");
-  assert.equal(sizeText(0.5 * GB), "0.5 GB");
-  assert.equal(sizeText(18.4 * GB), "18 GB");
+  assert.equal(sizeText(18.4 * GB), "18.4 GB", "one decimal above 10 GB too");
+});
+
+test("a 20 MB clip freeing 15 MB reads '15.0 MB freed'", () => {
+  const clip = job({ result: result({ sizeBefore: 20_000_000, sizeAfter: 5_000_000, outcome: "smaller" }) });
+  assert.equal(jobResultText(clip), "75% smaller · 15.0 MB freed");
 });
 
 test("jobStepText: the step, or the waiting and empty cases", () => {
@@ -67,7 +84,7 @@ test("jobResultText: failure shows its reason, or Failed without one", () => {
 
 test("jobResultText: a running job estimates the saving, or shows a dash", () => {
   const estimating = job({ state: "running", result: result({ sizeBefore: 22 * GB, sizeAfter: 4.5 * GB }) });
-  assert.equal(jobResultText(estimating), "about 18 GB saving");
+  assert.equal(jobResultText(estimating), "about 17.5 GB saving");
   assert.equal(jobResultText(job({ state: "running", result: result() })), "—");
 });
 
@@ -79,7 +96,7 @@ test("jobResultTone: ok when smaller, bad when failed, plain otherwise", () => {
 
 test("jobHint: the step, then the estimate while running", () => {
   const running = job({ state: "running", step: converting, result: result({ sizeBefore: 22 * GB, sizeAfter: 4.5 * GB }) });
-  assert.equal(jobHint(running), "Converting video · step 3 of 5 · about 18 GB saving");
+  assert.equal(jobHint(running), "Converting video · step 3 of 5 · about 17.5 GB saving");
   const done = job({ state: "done", step: converting, result: result({ sizeAfter: 5.9 * GB, outcome: "smaller" }) });
   assert.equal(jobHint(done), "Converting video · step 3 of 5");
 });
@@ -146,3 +163,17 @@ test("jobResultText: a running job with no estimate yet shows a dash, not its re
   assert.equal(jobResultText(job({ state: "running", result: result({ sizeAfter: null, outcome: null, reason: "try 1 of 3 failed" }) })), "—");
 });
 
+// The Job page's Summary bar prints the job's sizes with sizeText, so a MB job reads "9.6 MB → 2.7 MB" (not "0.0 GB").
+test("the Job page's Summary bar and media sizes use sizeText, not formatGB", () => {
+  assert.equal(sizeText(9.6e6), "9.6 MB");
+  assert.equal(sizeText(2.7e6), "2.7 MB");
+  const page = readFileSync(new URL("../pages/JobDetail.tsx", import.meta.url), "utf8");
+  assert.match(page, /\{sizeText\(d\.sizeBeforeBytes\)\} → \{d\.sizeAfterBytes != null \? sizeText\(d\.sizeAfterBytes\) : "—"\}/);
+  assert.doesNotMatch(page, /formatGB/, "JobDetail no longer uses formatGB for job sizes");
+});
+
+// The Job page's loader passes the job's attempt, so the events request asks for the current attempt only (?attempt=N).
+test("JobDetail passes the job's attempt to getJobEvents", () => {
+  const page = readFileSync(new URL("../pages/JobDetail.tsx", import.meta.url), "utf8");
+  assert.match(page, /api\.getJobEvents\(id, job\.attempt\)/);
+});

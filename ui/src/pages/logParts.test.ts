@@ -115,6 +115,38 @@ const failedSteps: JobStep[] = [
   { ...steps[2], outcome: "skipped" },
 ];
 
+// The server's shape after the workshop change: an unstarted step is left out of the list, so a running job lists only
+// Video while the events still carry the plan-time Audio and Save decisions.
+test("QA job6, running with only Video listed: Video alone, no Audio or Save decision", () => {
+  const onlyVideo: JobStep[] = [{ ...steps[0], outcome: "running" }];
+  const out = logsFromEvents(onlyVideo, qaStart());
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.equal(out[0].decision, "Converting to HEVC (the file is H.264)");
+  assert.ok(!JSON.stringify(out).includes("Audio copied as is"));
+  assert.ok(!JSON.stringify(out).includes("Saving next"));
+});
+
+// A retried job: the server returns only the current attempt's events (?attempt=N), so attempt 1's step ends and lines are
+// never sent. Attempt 2 shows its own lines, and Video alone while it runs.
+test("a retried job, attempt 2 only: its own lines show, Video alone while it runs, no attempt 1 lines", () => {
+  const attempt2 = [
+    ev("run_start", "Retry 2 of Long.Kill.2026.mkv"),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("decision", "Converting to HEVC (the file is H.264)"), 1),
+    indexed(ev("decision", "Audio copied as is"), 2),
+    indexed(ev("decision", "Saving next to the original as MKV"), 3),
+    indexed(ev("note", "Encoding on the processor (libx265)."), 1),
+  ];
+  const onlyVideo: JobStep[] = [{ ...steps[0], outcome: "running" }];
+  const out = logsFromEvents(onlyVideo, attempt2);
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.deepEqual(out[0].lines.map((l) => l.text), ["Retry 2 of Long.Kill.2026.mkv", "Encoding on the processor (libx265)."]);
+  assert.equal(out[0].decision, "Converting to HEVC (the file is H.264)");
+  assert.ok(!JSON.stringify(out).includes("Audio copied"));
+});
+
 test("a run that failed in step 1 of 3 shows step 1 alone, with its lines after the failure (plan-time step starts)", () => {
   // The server's real order: every step_start is written at plan time; the lines carry their stepIndex.
   const events = [
@@ -132,6 +164,46 @@ test("a run that failed in step 1 of 3 shows step 1 alone, with its lines after 
   assert.deepEqual(out.map((s) => s.name), ["Video"]);
   assert.deepEqual(out[0].lines.map((l) => l.text), ["queued", "Starting sample.mp4", "Could not read the video", "Check the file and try again", "Run failed"]);
   assert.equal(out[0].decision, "Decision one");
+});
+
+test("a numbered line for a step the failure never reached stays out of the step blocks (Save under a failed Video)", () => {
+  // The live finding: the save decision is numbered for step 3 and arrives at the job's start; the run failed in Video.
+  const events = [
+    ev("queued", "queued"),
+    ev("run_start", "Starting sample.mp4"),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    indexed(ev("decision", "Decision one"), 1),
+    indexed(ev("decision", "Saving next to the original as MKV"), 3),
+    indexed(ev("error", "Could not read the video", "error"), 1),
+    ev("run_end", "Run failed"),
+  ];
+  const out = logsFromEvents(failedSteps, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.equal(out[0].decision, "Decision one", "the unreached save decision does not take Video's decision slot");
+  assert.deepEqual(out[0].lines.map((l) => l.text), ["queued", "Starting sample.mp4", "Could not read the video", "Run failed"]);
+});
+
+test("a running job whose steps 1 and 2 have ended keeps the numbered line on step 3 (the step running now)", () => {
+  const runningSteps: JobStep[] = [
+    { ...steps[0], outcome: "done" },
+    { ...steps[1], outcome: "done" },
+    { ...steps[2], outcome: "running" },
+  ];
+  const events = [
+    ev("run_start", "Starting sample.mp4"),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_start", ""),
+    ev("step_end", ""),
+    ev("step_end", ""),
+    indexed(ev("decision", "Decision one"), 1),
+    indexed(ev("decision", "Saving next to the original as MKV"), 3),
+  ];
+  const out = logsFromEvents(runningSteps, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video", "Audio", "Save"]);
+  assert.equal(out[2].decision, "Saving next to the original as MKV");
 });
 
 test("a full run with lines on steps 1 and 3 reaches all three steps (step 2 has no lines of its own)", () => {
@@ -431,10 +503,10 @@ test("a line with no step index keeps the sequential rule (the block it arrives 
   assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["one"], ["two"]]);
 });
 
-test("a step index no step has falls back to the sequential block; the line is never dropped", () => {
+test("a numbered line for a step that is not listed stays out of the blocks; it does not fall into the block it arrives in", () => {
   const events = [ev("step_start", ""), indexed(ev("note", "odd index"), 9), ev("step_end", ""), ev("step_start", ""), ev("note", "second block")];
   const out = logsFromEvents(steps, events);
-  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [["odd index"], ["second block"]]);
+  assert.deepEqual(out.map((s) => s.lines.map((l) => l.text)), [[], ["second block"]]);
 });
 
 test("job-level lines stay in the sequence; an indexed line reaches its step on plan-time starts", () => {
@@ -506,9 +578,9 @@ test("took is in words: 0 s, seconds under a minute, minutes and seconds, and a 
   assert.equal(tookText(null), "—");
 });
 
-test("the size line: GB to two decimals, MB below a gigabyte, and the percent smaller", async () => {
+test("the size line: the one size rule (one decimal), and the percent smaller", async () => {
   const text = logText(await detailWith({ sizeBeforeBytes: 1.42e9, sizeAfterBytes: 310e6 }));
-  assert.ok(text.includes("Size:       1.42 GB → 310 MB (78% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
+  assert.ok(text.includes("Size:       1.4 GB → 310.0 MB (78% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
 });
 
 test("the .txt's name is ASCII: <file>-<local date started>-log.txt (a '·' name downloads as 'download')", async () => {
@@ -565,6 +637,7 @@ test("a running job shows its started steps, not the waiting ones", () => {
     ev("step_start", ""),
     ev("step_start", ""),
     ev("step_start", ""),
+    ev("step_end", ""),
     indexed(ev("note", "video done"), 1),
     indexed(ev("note", "audio going"), 2),
   ];
@@ -602,7 +675,7 @@ test("a job-level decision placed before the step's own decision moves into the 
   assert.ok(out[2].lines[0].time < out[2].lines[1].time, "the moved line keeps its own time, first");
 });
 
-// A running job: the server marks every started step 'running'. The reached steps are up to the furthest indexed line.
+// A running job: the server marks every started step 'running'. The reached steps are up to the step running now (the first without a step_end).
 const running: JobStep[] = [
   { ...steps[0], outcome: "running" },
   { ...steps[1], outcome: "running" },
@@ -616,20 +689,80 @@ test("a running job with indexed lines on step 1 only shows step 1", () => {
   assert.deepEqual(out[0].lines.map((l) => l.text), ["video going"]);
 });
 
-test("a running job with indexed lines on steps 1 and 2 shows steps 1 and 2", () => {
+test("a running job with step 1 ended and indexed lines on steps 1 and 2 shows steps 1 and 2", () => {
   const events = [
     ev("step_start", ""),
     ev("step_start", ""),
     ev("step_start", ""),
+    ev("step_end", ""),
     indexed(ev("note", "video done"), 1),
     indexed(ev("note", "audio going"), 2),
   ];
   assert.deepEqual(logsFromEvents(running, events).map((s) => s.name), ["Video", "Audio"]);
 });
 
-test("a running job with no indexed line keeps today's block rule (every started step)", () => {
-  const events = [ev("step_start", ""), ev("step_start", ""), ev("step_start", ""), ev("note", "plain")];
+test("a running job with steps 1 and 2 ended shows all three steps, the third running", () => {
+  const events = [ev("step_start", ""), ev("step_start", ""), ev("step_start", ""), ev("step_end", ""), ev("step_end", ""), ev("note", "plain")];
   assert.deepEqual(logsFromEvents(running, events).map((s) => s.name), ["Video", "Audio", "Save"]);
+});
+
+// The QA job (job6, live, Video running): every step_start and each plan-time decision is written at the job's start.
+// The step running now is the first without a step_end, so Audio and Save do not show while Video runs.
+const qaStart = (): LogEvent[] => [
+  ev("run_start", "Starting Long.Kill.2026.mkv"),
+  ev("probe", "H.264 1280×720, 300 s"),
+  ev("step_start", ""),
+  indexed(ev("decision", "Converting to HEVC (the file is H.264)"), 1),
+  ev("step_start", ""),
+  indexed(ev("decision", "Audio copied as is"), 2),
+  ev("step_start", ""),
+  indexed(ev("decision", "Saving next to the original as MKV"), 3),
+];
+
+test("QA job6, running at seq 10: only Video shows, with its decision; the plan-time Audio and Save stay out", () => {
+  const out = logsFromEvents(running, qaStart());
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.equal(out[0].decision, "Converting to HEVC (the file is H.264)");
+  assert.ok(!out.some((s) => s.decision === "Audio copied as is" || s.decision === "Saving next to the original as MKV"));
+});
+
+test("QA job6, running at seq 14: Video's warning, note, command and note are its lines; Audio and Save stay out", () => {
+  const events = [
+    ...qaStart(),
+    indexed(ev("warning", "Converting on the processor: no Intel card.", "warn"), 1),
+    indexed(ev("note", "Encoding on the processor (libx265)."), 1),
+    indexed(ev("command", "ffmpeg -y -nostdin -progress pipe:1 -nostats -loglevel error"), 1),
+    indexed(ev("note", "Encoded 0% (0:00:00), 3.2 KB, 0.1x"), 1),
+  ];
+  const out = logsFromEvents(running, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.equal(out[0].command, "ffmpeg -y -nostdin -progress pipe:1 -nostats -loglevel error");
+  assert.deepEqual(out[0].lines.map((l) => [l.level, l.text]), [
+    ["info", "Starting Long.Kill.2026.mkv"],
+    ["info", "H.264 1280×720, 300 s"],
+    ["warn", "Converting on the processor: no Intel card."],
+    ["info", "Encoding on the processor (libx265)."],
+    ["info", "Encoded 0% (0:00:00), 3.2 KB, 0.1x"],
+  ]);
+});
+
+test("QA job6: Video's step_end arrives while Audio runs: Video and Audio show, Save stays out", () => {
+  const out = logsFromEvents(running, [...qaStart(), ev("step_end", "")]);
+  assert.deepEqual(out.map((s) => s.name), ["Video", "Audio"]);
+  assert.equal(out[1].decision, "Audio copied as is");
+});
+
+test("QA job6, failed in Video: Video only, with its own decision and the failure; no Save line anywhere", () => {
+  const events = [
+    ...qaStart(),
+    ev("step_end", ""),
+    indexed(ev("error", "ffmpeg exited with code 255: encoded 189 frames", "error"), 1),
+    ev("run_end", "Run failed"),
+  ];
+  const out = logsFromEvents(failedSteps, events);
+  assert.deepEqual(out.map((s) => s.name), ["Video"]);
+  assert.equal(out[0].decision, "Converting to HEVC (the file is H.264)");
+  assert.ok(!JSON.stringify(out).includes("Saving next"));
 });
 
 // QA defects on the .txt (qa-1012-662f124.md), each pinned.
@@ -656,7 +789,7 @@ test("the Result header: the state's word when the outcome is null; Running only
 
 test("a size under 1 MB prints in KB", async () => {
   const text = logText(await detailWith({ sizeBeforeBytes: 512000, sizeAfterBytes: 300000 }));
-  assert.ok(text.includes("Size:       512 KB → 300 KB (41% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
+  assert.ok(text.includes("Size:       512.0 KB → 300.0 KB (41% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
 });
 
 test("Failed at: names the step by its number when a step's name matches the failure's step", async () => {
@@ -693,9 +826,9 @@ test("a server code we do not name reads the job's state word", async () => {
 
 test("the size unit is chosen on the rounded value: 999,999 B is 1 MB, 999,999,999 B is 1.00 GB", async () => {
   const small = logText(await detailWith({ sizeBeforeBytes: 999999, sizeAfterBytes: null }));
-  assert.ok(small.includes("Size:       1 MB → —"), small.split("\n").find((l) => l.startsWith("Size:")));
+  assert.ok(small.includes("Size:       1.0 MB → —"), small.split("\n").find((l) => l.startsWith("Size:")));
   const big = logText(await detailWith({ sizeBeforeBytes: 999999999, sizeAfterBytes: null }));
-  assert.ok(big.includes("Size:       1.00 GB → —"), big.split("\n").find((l) => l.startsWith("Size:")));
+  assert.ok(big.includes("Size:       1.0 GB → —"), big.split("\n").find((l) => l.startsWith("Size:")));
 });
 
 // Take 6: a non-ASCII file name folds to ASCII in the .txt's name (a non-ASCII name downloads as "download").

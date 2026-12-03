@@ -18,7 +18,7 @@ export type SetupInput = {
 };
 
 const STARTERS: Starter[] = [
-  { id: "shrink-videos", kind: "video", name: "Shrink videos", line: "Answer a few plain questions. The steps are set for you, and you can open them in the editor later.", icon: "flow", guided: true },
+  { id: "shrink-videos", kind: "video", name: "Shrink videos", line: "Converts each video to a smaller HEVC file and checks every result before it is kept.", icon: "flow", guided: true },
 ];
 
 // Finishing setup ends the forced "First run" state for the rest of the session (the switcher can set it again).
