@@ -308,7 +308,8 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
 
 function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: () => void }) {
   // The track is the original size; the fill is how much the new file takes of it.
-  const bar = sizeBar(d.sizeBeforeBytes, d.sizeAfterBytes, d.putBack != null);
+  // One bar for the two outcomes with no saving (put back, and a file replaced although bigger): full and neutral.
+  const bar = sizeBar(d.sizeBeforeBytes, d.sizeAfterBytes, d.putBack != null, d.job.result.outcome === "bigger_replaced");
   return (
     <>
       {d.failure && (
