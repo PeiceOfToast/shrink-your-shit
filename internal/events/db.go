@@ -106,8 +106,8 @@ func newDBSink(db *store.DB, bus *Bus) *dbSink {
 
 func (s *dbSink) name() string { return "db" }
 
-// accepts takes everything but progress, which is for live subscribers only.
-func (s *dbSink) accepts(e Event) bool { return e.Kind != KindProgress }
+// accepts takes everything but progress and the live changed frames, which are for live subscribers only.
+func (s *dbSink) accepts(e Event) bool { return e.Kind != KindProgress && !changedKinds[e.Kind] }
 
 func (s *dbSink) write(e Event) error {
 	s.mu.Lock()
@@ -172,6 +172,9 @@ func (s *dbSink) flushLocked() error {
 	})
 	if err != nil && s.err == nil {
 		s.err = fmt.Errorf("write %d events: %w", len(rows), err)
+	}
+	if err == nil {
+		s.bus.linesCommitted(rows)
 	}
 	s.bus.committed(rows)
 	return err

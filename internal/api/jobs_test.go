@@ -568,7 +568,7 @@ func TestJobDetailStepsAreTheLatestAttemptOnly(t *testing.T) {
 
 	// Retry the failed job and claim it again: the second claim is attempt 2.
 	ctx := context.Background()
-	if err := f.q.Retry(ctx, f.failed); err != nil {
+	if err := f.q.Retry(ctx, f.failed, 0); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})

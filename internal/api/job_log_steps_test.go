@@ -298,7 +298,7 @@ func TestTheJobLogCanBeReadForOneAttempt(t *testing.T) {
 	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindStepEnd, Level: events.LevelError, StepIndex: 1, StepName: "Video", Message: "first step end"})
 
 	ctx := context.Background()
-	if err := f.q.Retry(ctx, f.failed); err != nil {
+	if err := f.q.Retry(ctx, f.failed, 0); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
@@ -400,7 +400,7 @@ func TestTheRunningStepReadsTheCurrentAttemptOnly(t *testing.T) {
 	emit(events.Event{JobID: f.failed, Attempt: 1, Kind: events.KindError, Level: events.LevelError,
 		StepID: "save", StepName: "Save", StepIndex: 3, Message: "run ffmpeg: signal: killed"})
 
-	if err := f.q.Retry(ctx, f.failed); err != nil {
+	if err := f.q.Retry(ctx, f.failed, 0); err != nil {
 		t.Fatalf("retry: %v", err)
 	}
 	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
