@@ -4,11 +4,13 @@ package api
 
 import (
 	"net/http"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 )
 
@@ -211,5 +213,94 @@ func TestAFailedSaveShowsSaveFailedAndTheEarlierStepsDone(t *testing.T) {
 	}
 	if detail.Failure == nil || detail.Failure.Step != "Save" {
 		t.Errorf("failure = %+v, want the failed step named by its display name, Save", detail.Failure)
+	}
+}
+
+// TestARemoteJobsMediaTableMatchesALocalOnes: a machine's probe lines carry the side and file summary a local run's
+// do, and the server keeps them, so the job page's Before and after table reads the same for a remote job as for one
+// run here. The wire half (a probe line keeping its data across JSON) is TestAProbeLinesDataCrossesTheWire in
+// internal/remote.
+func TestARemoteJobsMediaTableMatchesALocalOnes(t *testing.T) {
+	f := newJobsFixture(t)
+	emitProbe(t, f, f.done, 1, "before", beforeMediaProbe())
+	emitProbe(t, f, f.done, 1, "after", afterMediaProbe())
+	local := mediaDetail(t, f, f.done).Media
+	if len(local) == 0 {
+		t.Fatal("the local job has no table; there is nothing to compare")
+	}
+
+	e, cookie, a, jobID := eventsSetup(t)
+	c := claimed(t, claimAs(t, e, a.Token))
+	rec := finishAs(t, e, a.Token, remote.FinishCall{
+		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+		Result: remote.Result{Verdict: "done", Outcome: "smaller", SizeBefore: 1000, SizeAfter: 400},
+		Events: []remote.Event{
+			{Level: "info", Kind: "probe", Message: "H.264, AC-3",
+				Data: map[string]any{"side": "before", "tracks": media.Summarize(beforeMediaProbe())}},
+			{Level: "info", Kind: "probe", Message: "HEVC, AC-3",
+				Data: map[string]any{"side": "after", "tracks": media.Summarize(afterMediaProbe())}},
+		},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("finish = %d %s", rec.Code, rec.Body)
+	}
+	if err := e.closeBus(); err != nil {
+		t.Fatal(err)
+	}
+	rec = e.do(http.MethodGet, "/api/v2/jobs/"+strconv.FormatInt(jobID, 10), "",
+		map[string]string{"Cookie": cookie.String()}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("job detail = %d %s", rec.Code, rec.Body)
+	}
+	var d jobDetailJSON
+	decodeInto(t, rec, &d)
+	if !reflect.DeepEqual(d.Media, local) {
+		t.Fatalf("the remote job's media =\n%#v\nwant the local job's\n%#v", d.Media, local)
+	}
+}
+
+// TestARemoteLineThatIsNotAProbeKeepsNoData: a probe's data is the only data the server needs, for the job page's
+// Before and after table. A line of any other kind posted with data is stored without it: the worker's own data stays
+// on its machine.
+func TestARemoteLineThatIsNotAProbeKeepsNoData(t *testing.T) {
+	e, _, a, jobID := eventsSetup(t)
+	c := claimed(t, claimAs(t, e, a.Token))
+	rec := finishAs(t, e, a.Token, remote.FinishCall{
+		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+		Result: remote.Result{Verdict: "done", Outcome: "smaller", SizeBefore: 1000, SizeAfter: 400},
+		Events: []remote.Event{
+			{Level: "info", Kind: "probe", Message: "H.264, AC-3",
+				Data: map[string]any{"side": "before", "tracks": media.Summarize(beforeMediaProbe())}},
+			{Level: "info", Kind: "note", Message: "a note carrying data",
+				Data: map[string]any{"kept": "on the worker"}},
+		},
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("finish = %d %s", rec.Code, rec.Body)
+	}
+	if err := e.closeBus(); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.db.Read().Query(`SELECT kind, data FROM events WHERE job_id = ? AND source = 'worker'`, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	data := map[string]string{}
+	for rows.Next() {
+		var kind, d string
+		if err := rows.Scan(&kind, &d); err != nil {
+			t.Fatal(err)
+		}
+		data[kind] = d
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if probe := data["probe"]; probe == "" {
+		t.Fatal("the probe line was stored without its data; the table is built from it")
+	}
+	if note := data["note"]; note != "" {
+		t.Fatalf("a note was stored with data %q; only a probe's data is kept", note)
 	}
 }
