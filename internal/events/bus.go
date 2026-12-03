@@ -292,6 +292,14 @@ func (b *Bus) Closed() bool {
 	return b.closed
 }
 
+// SubscriberCount is how many live subscriptions the bus holds. A stream that has ended must leave none behind, so
+// a long-lived server does not collect a subscription per reconnect that ever came back.
+func (b *Bus) SubscriberCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.subs)
+}
+
 // Close stops the bus and flushes every sink. It returns the first sink error, or ctx's error if the flush ran out of time.
 func (b *Bus) Close(ctx context.Context) error {
 	b.mu.Lock()
