@@ -29,6 +29,11 @@ func RunJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
 // runMounted is RunJob with the running encode's position going to watch when it is not nil, and with pick as the card
 // picker for the family the lease named.
 func runMounted(ctx context.Context, job ClaimedJob, emit func(Event), watch *progressWatch, pick func(flow.Want) (flow.Attempt, error)) Result {
+	return runMountedWith(ctx, job, emit, watch, pick, flow.Run)
+}
+
+// runMountedWith runs a mounted job's flow through run: the engine, or a test's own that sees the env the job is given.
+func runMountedWith(ctx context.Context, job ClaimedJob, emit func(Event), watch *progressWatch, pick func(flow.Want) (flow.Attempt, error), run FlowRunFunc) Result {
 	id, ok := jobIDOf(job)
 	if !ok {
 		return cannotRead
@@ -41,7 +46,7 @@ func runMounted(ctx context.Context, job ClaimedJob, emit func(Event), watch *pr
 		Size: job.Size, MTime: time.Unix(0, job.MTime).UTC(), FileID: job.FileID,
 		Flow: &f, StageOnly: true,
 	}
-	return resultOf(flow.Run(ctx, in, runEnv(emit, watch, pick)))
+	return resultOf(run(ctx, in, runEnv(emit, watch, pick)))
 }
 
 // runJob is this machine's own run of a job: a job whose file it can see goes to the flow engine, and one from a
@@ -51,7 +56,7 @@ func (c *Client) runJob(ctx context.Context, job ClaimedJob, emit func(Event)) R
 	if noMount(job) {
 		return c.runTransfer(ctx, job, emit, &c.watch)
 	}
-	return runMounted(ctx, job, emit, &c.watch, c.pick(job.Family))
+	return runMountedWith(ctx, job, emit, &c.watch, c.pick(job.Family), c.flowRun)
 }
 
 // pick is the engine's card picker for the family the lease named (the encoders API doc): the rungs that family's

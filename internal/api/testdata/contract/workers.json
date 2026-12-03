@@ -50,7 +50,6 @@
         "family": "qsv",
         "name": "Intel Quick Sync (hevc_qsv)"
       },
-      "gpuSlots": 0,
       "holdingBack": null,
       "id": "local",
       "local": true,
