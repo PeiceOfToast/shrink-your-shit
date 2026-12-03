@@ -161,7 +161,7 @@ func (c *Client) Run(ctx context.Context) error {
 	} else if err := SweepWork(work); err != nil {
 		fmt.Fprintf(out, "join: the work folder %s could not be cleaned (%v)\n", work, err)
 	}
-	fmt.Fprintf(out, "join: asking %s to join as %s\n", base, name)
+	fmt.Fprintf(out, "join: asking %s to join (this computer's hostname is %s)\n", base, name)
 	answer, err := c.ask(ctx, base, name)
 	if err != nil {
 		return err

@@ -86,6 +86,7 @@ func TestMigrationLeavesADefaultWorkerWithoutALegacySetting(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE workers (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
+			hostname TEXT NOT NULL DEFAULT '',
 			address TEXT NOT NULL DEFAULT '',
 			local INTEGER NOT NULL DEFAULT 0,
 			slots INTEGER NOT NULL DEFAULT 1,
@@ -134,6 +135,7 @@ func TestMigrationAddsEncoderSettingsToExistingWorkers(t *testing.T) {
 		if _, err := tx.Exec(`CREATE TABLE workers (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
+			hostname TEXT NOT NULL DEFAULT '',
 			address TEXT NOT NULL DEFAULT '',
 			local INTEGER NOT NULL DEFAULT 0,
 			slots INTEGER NOT NULL DEFAULT 1,
@@ -197,6 +199,7 @@ func migrateRow(t *testing.T, insert string) sql.NullString {
 		if _, err := tx.Exec(`CREATE TABLE workers (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
+			hostname TEXT NOT NULL DEFAULT '',
 			address TEXT NOT NULL DEFAULT '',
 			local INTEGER NOT NULL DEFAULT 0,
 			slots INTEGER NOT NULL DEFAULT 1,

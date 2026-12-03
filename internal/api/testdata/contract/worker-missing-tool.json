@@ -32,11 +32,12 @@
       "code": "missing_tool",
       "message": "Not taking work: ffprobe not found."
     },
+    "hostname": "Den PC",
     "hours": null,
     "id": "$DIR",
     "libraries": [],
     "local": false,
-    "name": "Den PC",
+    "name": "Worker-001",
     "newLibraries": [],
     "now": [],
     "paused": false,
