@@ -316,6 +316,8 @@ func TestContractKindMapsTheLifecycle(t *testing.T) {
 		events.KindProbe: "probe",
 		// A folder test on a paired machine ends (page 10): the worker's page hears it by this name.
 		events.KindWorkerPathTest: "worker.path_test",
+		// A test run changed a worker's encoder families (the encoders API doc).
+		events.KindWorkerEncoders: "worker.encoders",
 	}
 	for k, name := range want {
 		if got, ok := contractKind(k); !ok || got != name {

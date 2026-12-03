@@ -5,6 +5,7 @@ package hw
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -182,10 +183,39 @@ func (d *Detector) pass(ctx context.Context, runID, workerID string) {
 		return
 	}
 	d.mu.Lock()
-	d.cur, d.has, d.running, d.runID = Answer{Inventory: inv, Devices: devices}, true, false, ""
+	prev, had := d.cur, d.has
+	next := Answer{Inventory: inv, Devices: devices}
+	d.cur, d.has, d.running, d.runID = next, true, false, ""
 	d.finishTestLocked(runID)
 	d.mu.Unlock()
 	d.report(inv)
+	// A test the person asked for that changed the families is said on the app's stream, so an open Workers page
+	// re-reads the worker (the encoders API doc). A startup pass changes no page that was already open.
+	if runID != "" && familyStatesChanged(prev, had, next) {
+		d.encodersChanged(workerID)
+	}
+}
+
+// familyStatesChanged says whether a finished pass changed what the page lists: a family appeared or went, or its
+// status, reason, device or codecs changed.
+func familyStatesChanged(prev Answer, had bool, next Answer) bool {
+	if !had {
+		return true
+	}
+	return !reflect.DeepEqual(Reports(prev.Inventory), Reports(next.Inventory))
+}
+
+// encodersChanged tells an open page that the worker's families changed.
+func (d *Detector) encodersChanged(workerID string) {
+	if d.bus == nil {
+		return
+	}
+	_ = d.bus.Emit(events.Event{
+		Kind: events.KindWorkerEncoders, Level: events.LevelInfo, Source: "hw",
+		Code: "encoders.changed", WorkerID: workerID,
+		Message: "The encoders this worker found changed.",
+		Data:    map[string]any{"workerId": workerID},
+	})
 }
 
 // probe is one encoder's result as page 10's probe event: the log line in words, with the run's id and the finding in
