@@ -6,6 +6,7 @@ import { AddWorker } from "./AddWorker.tsx";
 import { StatePill } from "./workerParts.tsx";
 import { encoderSummary, filesAtOnce } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
+import { workerWhere } from "../format/workerWhere.ts";
 import { nowColumn, phoneNowText } from "../format/workerNow.ts";
 
 // Built from pages/10-workers.md. A row click opens the worker's page; ?add=1 opens Add worker.
@@ -13,7 +14,7 @@ import { nowColumn, phoneNowText } from "../format/workerNow.ts";
 
 function WorkerRow({ w }: { w: Worker }) {
   const open = () => navigate(`/workers/${w.id}`);
-  const where = w.local ? "this computer" : w.address;
+  const where = workerWhere(w);
   const hold = holdingBackLine(w.holdingBack);
   const nowCol = nowColumn(w.now);
   return (
