@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { WorkerEncoder } from "../api/types.ts";
-import { codecLabel, encoderSummary, filesAtOnce, statusWords, totalSlots } from "./encoders.ts";
+import { codecLabel, effectiveSlots, encoderSummary, filesAtOnce, formEncoders, statusWords, totalSlots } from "./encoders.ts";
 
 const enc = (family: WorkerEncoder["family"], slots: number, status: WorkerEncoder["status"] = "ok"): WorkerEncoder => ({
   family,
@@ -32,9 +32,26 @@ test("the total is the sum of the slots", () => {
 });
 
 test("a remote worker shows 1 file at once when any family has slots, 0 when all are off; this computer keeps the sum", () => {
-  assert.equal(filesAtOnce({ local: true, slots: 3 }), 3);
-  assert.equal(filesAtOnce({ local: false, slots: 3 }), 1);
-  assert.equal(filesAtOnce({ local: false, slots: 0 }), 0);
+  const three = [enc("nvenc", 2), enc("qsv", 1), enc("cpu", 0)];
+  assert.equal(filesAtOnce({ local: true, encoders: three }), 3);
+  assert.equal(filesAtOnce({ local: false, encoders: three }), 1);
+  assert.equal(filesAtOnce({ local: false, encoders: [enc("cpu", 0)] }), 0);
+});
+
+test("a failing family counts as 0 everywhere: its effective slots, the form's start, the summary, the total and the list", () => {
+  const failing = { ...enc("nvenc", 2, "failing"), reason: "Driver too old." };
+  assert.equal(effectiveSlots(failing), 0);
+  assert.equal(effectiveSlots(enc("qsv", 1)), 1);
+  // The form starts each row at its effective slots, so the stepper and Save send 0 for the failing family.
+  assert.deepEqual(formEncoders([failing, enc("qsv", 1)]), [
+    { family: "nvenc", slots: 0 },
+    { family: "qsv", slots: 1 },
+  ]);
+  assert.equal(encoderSummary([failing, enc("qsv", 1), enc("cpu", 0)]), "QSV 1");
+  assert.equal(encoderSummary([failing, enc("cpu", 0)]), "Off");
+  assert.equal(filesAtOnce({ local: true, encoders: [failing, enc("qsv", 1)] }), 1);
+  assert.equal(filesAtOnce({ local: false, encoders: [failing, enc("qsv", 1)] }), 1);
+  assert.equal(filesAtOnce({ local: false, encoders: [failing] }), 0);
 });
 
 test("codec names read as HEVC, H.264 and AV1 whatever the family", () => {

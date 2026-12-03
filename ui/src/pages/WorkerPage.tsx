@@ -6,7 +6,7 @@ import { useApi } from "../api/useApi.ts";
 import { JobRow } from "./Jobs.tsx";
 import { disablesEncoderTest, testFinished, waitUntil } from "./encoderTest.ts";
 import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.tsx";
-import { codecLabel, statusWords, totalSlots } from "../format/encoders.ts";
+import { codecLabel, formEncoders, statusWords, totalSlots } from "../format/encoders.ts";
 
 // One worker's page (pages/10-workers.md, the worker panel). Changed fields only go to the server on Save.
 
@@ -28,7 +28,7 @@ const settingsOf = (w: WorkerDetail): Settings => ({
   anyTime: w.hours === null,
   from: w.hours?.from ?? "09:00",
   to: w.hours?.to ?? "17:00",
-  encoders: w.encoders.map((e) => ({ family: e.family, slots: e.slots })),
+  encoders: formEncoders(w.encoders),
 });
 
 // The worker's own settings: a refusal of one of these is shown under its field.
