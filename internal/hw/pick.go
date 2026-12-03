@@ -21,9 +21,6 @@ type Need struct {
 	// tone map, and no bit-depth change. Whether the full pipeline is offered also waits on the card
 	// probe's decode and scale (L-HW-11).
 	FullOK bool
-	// Bitrate is true when the plan carries a set bitrate. The card families' bitrate flags are not
-	// part of this stage (L-HW-10 is quality-only), so no card can take such a job.
-	Bitrate bool
 	// Paused reports when a card family is paused after repeated failures (pause.go), and until when.
 	// A paused family is passed over like a card that cannot take the job, and the next card is tried.
 	Paused func(family encode.Family) (until time.Time, paused bool)
