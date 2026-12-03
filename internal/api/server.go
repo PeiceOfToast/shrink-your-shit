@@ -177,12 +177,21 @@ type Server struct {
 	// beforeRestore is called in an apply after the early running-jobs check and before the restore. nil in production;
 	// a test sets it to start a job in that gap.
 	beforeRestore func()
+	// beforeStopRequeue is called before each Stop now requeue. nil in production; a test sets it to finish the
+	// job in that gap, which is the race the requeue tolerance is for.
+	beforeStopRequeue func()
 	// keepCountErr, when set, is what the keep count read answers in a test; nil in production.
 	keepCountErr error
 	// commitTimeout and recordWait shorten the bounds a finish's commit and the recording of its result get. Zero
 	// takes the package constants; a test sets them short to run a commit to its own bound.
 	commitTimeout time.Duration
 	recordWait    time.Duration
+	// progMu guards prog: the position each lease's run last reported, for the stall watch (L-REM-5).
+	progMu sync.Mutex
+	prog   map[string]leaseProgress
+	// holdsMu guards holds: why each paired machine takes no work now, from its last hello (page 10).
+	holdsMu sync.Mutex
+	holds   map[string]workerHoldingBackJSON
 }
 
 // New makes a server that answers 503 starting until Ready is called.
@@ -201,6 +210,7 @@ func New(version string) *Server {
 	// Run again (S3-6b): a done or skipped job converts the file at its path again, on the same row.
 	s.mux.HandleFunc("POST /api/v2/jobs/{id}/convert-again", s.convertAgain)
 	s.mux.HandleFunc("GET /api/v2/jobs/{id}/neighbours", s.neighbours)
+	s.mux.HandleFunc("GET /api/v2/jobs/{id}/on-disk", s.onDisk)
 	s.mux.HandleFunc("GET /api/v2/jobs/{id}/events", s.jobLog)
 	s.mux.HandleFunc("GET /api/v2/jobs/{id}/history", s.jobHistory)
 	// The Workers page (S3-4): the built-in worker's list row and its settings.
@@ -299,6 +309,7 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/v2/access/token", s.getAccessToken)
 	s.mux.HandleFunc("POST /api/v2/access/token/rotate", s.postAccessTokenRotate)
 	s.mux.HandleFunc("GET /api/v2/log", s.getLog)
+	s.mux.HandleFunc("GET /api/v2/log/stream", s.logStream)
 	s.mux.HandleFunc("GET /api/v2/log/sources", s.getLogSources)
 	s.mux.HandleFunc("GET /api/v2/log/download", s.logDownload)
 	s.mux.HandleFunc("POST /api/v2/log/seen", s.postLogSeen)

@@ -230,8 +230,15 @@ export interface Job {
   finishedAt: string | null;
   tookMs: number | null;
   result: JobResult;
+  // Set when the job's swap was put back: the original is in place again and the converted file is gone. State stays
+  // "done"; result keeps its sizes, which the UI shows as undone. at is RFC 3339 UTC. null otherwise.
+  putBack: JobPutBack | null;
   // Converting-now card (dashboard) only.
   tileLines?: string[];
+}
+
+export interface JobPutBack {
+  at: string;
 }
 
 export interface JobStepRef {
@@ -266,7 +273,7 @@ export interface JobResult {
   // Bytes. While a job runs, sizeAfter is the estimate the saving text is built from.
   sizeBefore: number;
   sizeAfter: number | null;
-  outcome: "smaller" | "bigger_kept" | "failed" | "skipped" | null;
+  outcome: "smaller" | "bigger_kept" | "bigger_replaced" | "failed" | "skipped" | null;
   failedStep: string | null;
   reason: string | null;
   warnings: number;
@@ -385,6 +392,8 @@ export interface JobDetail {
   // Shown on the head while a job runs; milliseconds left.
   timeLeftMs: number | null;
   original: JobOriginal;
+  // Same as job.putBack.
+  putBack: JobPutBack | null;
   failure: { step: string; reason: string; nextAction: string; actionLabel: string } | null;
   skipReason: string | null;
   steps: JobStep[];
@@ -422,6 +431,14 @@ export interface Worker {
   // The latest encoder test this page asked for (POST .../capabilities/test): null before the first one. Poll until
   // runId is the one POST answered and running is false; finishedAt is then an RFC 3339 time.
   test: { runId: string; running: boolean; finishedAt: string | null } | null;
+  // Why a paired worker takes no new work right now (e.g. low_disk); null when it takes work, for this computer and while
+  // offline. Refreshed on each heartbeat. message is plain text.
+  holdingBack: WorkerHoldingBack | null;
+}
+
+export interface WorkerHoldingBack {
+  code: string;
+  message: string;
 }
 
 // POST /workers/{id}/pause. finish true lets the running files end; false (Stop now) stops them, and their jobs go
@@ -505,6 +522,32 @@ export interface TrashItem {
   library: string;
   trashedAt: string;
   daysLeft: number;
+  // From the replace journal, for the put-back confirm; all null for an item with no journal row.
+  jobId: number | null;
+  // The original coming back, and the converted file that put back deletes.
+  beforeBytes: number | null;
+  afterBytes: number | null;
+  // RFC 3339 UTC: when the job finished.
+  convertedAt: string | null;
+}
+
+// GET /api/v2/jobs/{id}/on-disk: what is at the job's final path right now, re-probed on each request.
+// matches compares size + modified time with the journal: result = the converted file, original = the original
+// (put back), changed = something else, missing = no file. 409 not_replace for a job that didn't replace a file.
+export interface OnDisk {
+  checkedAt: string;
+  path: string;
+  exists: boolean;
+  sizeBytes: number | null;
+  modifiedAt: string | null;
+  video: OnDiskVideo | null;
+  matches: "result" | "original" | "changed" | "missing";
+}
+
+export interface OnDiskVideo {
+  codec: string;
+  width: number;
+  height: number;
 }
 
 // One setting for the install, applied in every browser that signs in. accent null = the default green.

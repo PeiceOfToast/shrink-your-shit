@@ -319,7 +319,7 @@ func (q *Queue) nextCandidate(ctx context.Context, opts ClaimOptions, order stri
 // Result is what a worker reports when an attempt ends.
 type Result struct {
 	Verdict Verdict
-	// Outcome is set for done: "smaller" or "bigger_kept".
+	// Outcome is set for done: "smaller", "bigger_kept", or "bigger_replaced" (a bigger result replaced on purpose).
 	Outcome string
 	// SkipReason is a short code for a skip; Reason is the sentence the person reads.
 	SkipReason string
@@ -485,8 +485,8 @@ func (q *Queue) finish(ctx context.Context, id int64, attempt int, leaseID strin
 func (r Result) validate() error {
 	switch r.Verdict {
 	case VerdictDone:
-		if r.Outcome != "smaller" && r.Outcome != "bigger_kept" {
-			return fmt.Errorf("jobs: done needs outcome smaller or bigger_kept, got %q", r.Outcome)
+		if r.Outcome != "smaller" && r.Outcome != "bigger_kept" && r.Outcome != "bigger_replaced" {
+			return fmt.Errorf("jobs: done needs outcome smaller, bigger_kept or bigger_replaced, got %q", r.Outcome)
 		}
 	case VerdictSkip:
 		if r.SkipReason == "" || r.Reason == "" {
@@ -529,6 +529,13 @@ func doneSentence(r Result, warnings int) string {
 			return fmt.Sprintf("%d%% smaller · %s freed", pct, sizes.Bytes(freed)) + warn
 		}
 		return "Smaller" + warn
+	case "bigger_replaced":
+		if r.SizeBefore > 0 && r.SizeAfter > r.SizeBefore {
+			grew := r.SizeAfter - r.SizeBefore
+			pct := int(math.Round(float64(grew) * 100 / float64(r.SizeBefore)))
+			return fmt.Sprintf("%d%% bigger · replaced anyway", pct) + warn
+		}
+		return "Replaced anyway" + warn
 	case "bigger_kept":
 		if r.SizeBefore > 0 && r.SizeAfter > r.SizeBefore {
 			grew := r.SizeAfter - r.SizeBefore
@@ -793,10 +800,12 @@ func (q *Queue) CancelledWaitingHistory(cancelled []CancelledWaiting, libraryID 
 // next claim makes a new attempt row. It is refused while the file has another open job, and for the failures a
 // retry cannot help (see retryRefused).
 //
-// A manual retry runs the workflow as it is published now, not the revision the job was queued with: a person
-// who fixed the workflow and pressed Retry expects the fix to be used (S3-6a). The automatic retries behind the
-// five and thirty minute waits keep the revision the job was queued with.
-func (q *Queue) Retry(ctx context.Context, id int64) error {
+// A manual retry pins the workflow's revision published when the person pressed Retry (rev, passed by the handler;
+// 0 leaves the job unpinned, as a workflow with none published does). A person who fixed the workflow and pressed
+// Retry expects the fix to be used (S3-6a), and a retry that kept the queued revision would repeat the broken
+// workflow. The automatic retries behind the five and thirty minute waits keep the revision the job was queued with;
+// they do not come through here.
+func (q *Queue) Retry(ctx context.Context, id int64, rev int) error {
 	var libraryID int64
 	var attempt int
 	err := q.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -837,7 +846,8 @@ func (q *Queue) Retry(ctx context.Context, id int64) error {
 			// while the new attempt has not written one (L-Q-3).
 			set: `, tries = 0, next_try_at = NULL, finished_at = NULL, outcome = NULL,
 				failed_step = NULL, failure_code = NULL, reason = NULL, next_action = NULL, skip_reason = NULL,
-				output_path = NULL, size_before = NULL, size_after = NULL, workflow_rev = NULL, top = 0`,
+				output_path = NULL, size_before = NULL, size_after = NULL, workflow_rev = ?, top = 0`,
+			args: []any{pinOrNil(rev)},
 		})
 	})
 	if err != nil {
@@ -928,6 +938,9 @@ func (q *Queue) emit(kind events.Kind, level events.Level, id int64, attempt int
 	if q.bus == nil {
 		return nil
 	}
+	// Every transition passes here after its commit, so it is also where the shell's counts move (live-events-api.md
+	// v3): the summary frame asks the page to refetch them.
+	q.bus.Changed(events.KindSummary, "")
 	return q.bus.Emit(events.Event{
 		JobID:     id,
 		Attempt:   attempt,

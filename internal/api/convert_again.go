@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 )
 
@@ -24,7 +25,28 @@ func (s *Server) convertAgain(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "job_not_found", "That job doesn't exist.", "", 0)
 		return
 	}
-	err := d.queue.RunAgain(r.Context(), id)
+	// The run uses the workflow as published now, so the job pins that revision. A workflow with none published
+	// (or one that is gone) leaves the job unpinned.
+	j, err := d.queue.Get(r.Context(), id)
+	if errors.Is(err, jobs.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "job_not_found", "That job doesn't exist.", "", 0)
+		return
+	}
+	if err != nil {
+		internalError(w)
+		return
+	}
+	rev := 0
+	wf, err := d.flows.Get(r.Context(), j.WorkflowID)
+	switch {
+	case err == nil:
+		rev = wf.CurrentRev
+	case errors.Is(err, flow.ErrNotFound):
+	default:
+		internalError(w)
+		return
+	}
+	err = d.queue.RunAgain(r.Context(), id, rev)
 	var notRunnable *jobs.ErrNotRunnable
 	var busy *jobs.ErrFileBusy
 	switch {
@@ -45,7 +67,7 @@ func (s *Server) convertAgain(w http.ResponseWriter, r *http.Request) {
 	if rs.Wake != nil {
 		rs.Wake()
 	}
-	j, err := d.queue.Get(r.Context(), id)
+	j, err = d.queue.Get(r.Context(), id)
 	if err != nil {
 		internalError(w)
 		return

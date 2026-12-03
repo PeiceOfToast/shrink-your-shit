@@ -1,6 +1,6 @@
 // Shared by the Job log (page 03) and the System log (page 12): the level words, copying and saving text.
 import type { Job, JobDetail, JobState, JobStep, LogCounts, LogEvent, LogLine, LogPage, LogParams, LogStep, StepOutcome } from "../api/types.ts";
-import { originalText, sizeText } from "../format/job.ts";
+import { PUT_BACK_TEXT, originalText, putBackSizesText, sizeText } from "../format/job.ts";
 import { clock } from "../format/time.ts";
 
 export type LogLevelName = "info" | "warn" | "error" | "detail";
@@ -113,8 +113,11 @@ export function addLiveLine(lines: LogEvent[], e: LogEvent): LogEvent[] {
 
 // What the page shows: the loaded lines, with the live lines folded in (a fold of a loaded line replaces it).
 // A reload already has the live lines it was taken after, so a live line whose seq the page has is not added again.
+// Oldest first by seq: after a resync the page's reloaded lines and the live lines since it opened interleave otherwise
+// (a fold row carries its newest seq, so the sort is safe).
 export function showLines(loaded: LogEvent[], live: LogEvent[]): LogEvent[] {
-  return live.reduce((acc, e) => (acc.some((l) => l.seq === e.seq) ? acc : addLiveLine(acc, e)), loaded);
+  const merged = live.reduce((acc, e) => (acc.some((l) => l.seq === e.seq) ? acc : addLiveLine(acc, e)), loaded);
+  return [...merged].sort((a, b) => a.seq - b.seq);
 }
 
 // The level badges: the server's counts for this filter. The live lines are not added to them: a count the server gave
@@ -143,6 +146,12 @@ export function showLoadOlder(hasMore: boolean, shownCount: number): boolean {
 // turned on (or un-paused): the newest line may not have changed then, but the view must still go to it.
 export function followsBottom(prevNewest: number | undefined, newest: number | undefined, follow: boolean, paused: boolean, wasOn: boolean): boolean {
   return follow && !paused && (newest !== prevNewest || !wasOn);
+}
+
+// The Follow button while paused: how many lines arrived since the page was scrolled up.
+export function pausedLabel(newLines: number): string {
+  if (newLines <= 0) return "Paused · jump to newest";
+  return `Paused · ${newLines} new ${newLines === 1 ? "line" : "lines"}`;
 }
 
 // The scrollTop that keeps the same distance from the bottom after lines are added above.
@@ -215,7 +224,7 @@ const localDate = (iso: string) => {
 const NO_TIME = "--:--:--.---";
 const LEVEL3: Record<LogLine["level"], string> = { info: "INFO", detail: "INFO", warn: "WARN", error: "ERROR" };
 const STEP_WORD: Record<StepOutcome, string> = { done: "Done", nothing: "Nothing to do", failed: "Failed", running: "Running", skipped: "Skipped", waiting: "Waiting" };
-const RESULT_WORD: Record<string, string> = { smaller: "Smaller", bigger_kept: "Bigger, original kept", failed: "Failed", skipped: "Skipped", skip: "Skipped" };
+const RESULT_WORD: Record<string, string> = { smaller: "Smaller", bigger_kept: "Bigger, original kept", bigger_replaced: "Replaced, bigger (you chose to replace anyway)", failed: "Failed", skipped: "Skipped", skip: "Skipped" };
 const STATE_WORD: Record<JobState, string> = { waiting: "Waiting", running: "Running", done: "Done", failed: "Failed", skipped: "Skipped", cancelled: "Cancelled" };
 // A line whose text is exactly a result code reads as its word (the code is never printed as a line).
 const shownText = (text: string) => (Object.prototype.hasOwnProperty.call(RESULT_WORD, text) ? RESULT_WORD[text] : text);
@@ -230,6 +239,7 @@ export function tookText(ms: number | null): string {
 
 // The outcome's word when the server's code is one we name; otherwise the job's state's word (Running only while it runs).
 function resultText(job: Job): string {
+  if (job.putBack) return PUT_BACK_TEXT;
   const code = job.result.outcome;
   const word = (code != null && Object.prototype.hasOwnProperty.call(RESULT_WORD, code) ? RESULT_WORD[code] : undefined) ?? STATE_WORD[job.state];
   const n = job.result.warnings;
@@ -239,6 +249,7 @@ function resultText(job: Job): string {
 function sizesText(d: JobDetail): string {
   const before = d.sizeBeforeBytes;
   const after = d.sizeAfterBytes;
+  if (d.putBack) return putBackSizesText(before, after);
   if (after == null) return `${sizeText(before)} → —`;
   const pct = before > 0 ? ` (${Math.round(Math.abs(1 - after / before) * 100)}% ${after < before ? "smaller" : "bigger"})` : "";
   return `${sizeText(before)} → ${sizeText(after)}${pct}`;

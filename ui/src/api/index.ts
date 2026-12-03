@@ -45,4 +45,4 @@ export { ApiError } from "./errors.ts";
 export { onSummaryChanged } from "./summaryBus.ts";
 export { isReal, sampleOnly, type Group } from "./groups.ts";
 export { startLiveWire, startJobWire } from "./live.ts";
-export { formatCount, formatGB, formatBytes, formatPct } from "./format.ts";
+export { formatCount, formatGB, formatSignedGB, formatBytes, formatPct } from "./format.ts";

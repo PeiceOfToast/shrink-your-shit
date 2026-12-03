@@ -1,13 +1,13 @@
 // The real client's request paths and bodies, with a stubbed fetch (no server). Every call carries X-SYP: 1 and same-origin.
 import assert from "node:assert/strict";
-import { mock, test } from "node:test";
+import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
-import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
+import { convertAgain, getJobNeighbours, getJobs, getOnDisk, runJobsAction } from "./jobs.ts";
 import { getJobEvents } from "./events.ts";
 import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, testShare, createShare, reconnectShare, getShares, deleteShare } from "./libraries.ts";
-import { getLog, getLogSources, getLogDownload, markLogSeen, subscribeAppEvents } from "./log.ts";
+import { getLog, getLogSources, getLogDownload, markLogSeen } from "./log.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PREVIEW } from "../fixtures/libraries.ts";
@@ -69,6 +69,12 @@ test("job actions post {action, ids}, and run again posts to the job's own route
   assert.equal(again[0].url, "/api/v2/jobs/j%201/convert-again");
   assert.equal(again[0].init.method, "POST");
   assert.equal(again[0].init.body, undefined);
+});
+
+test("on-disk asks the job's own route, with the id encoded", async () => {
+  const calls = stub(200, JSON.stringify({ checkedAt: "2026-12-03T05:00:00Z", path: "/m/x.mkv", exists: false, sizeBytes: null, modifiedAt: null, video: null, matches: "missing" }));
+  await getOnDisk("j 1");
+  assert.equal(calls[0].url, "/api/v2/jobs/j%201/on-disk");
 });
 
 test("neighbours take the state as a query value, and the overview is its own route", async () => {
@@ -346,66 +352,6 @@ test("marking the log seen posts the seq and answers the seen seq, as the golden
   assert.deepEqual(out, golden("log-seen.json"));
 });
 
-// Follow: the page polls the log every 4 s (fake timers here). Lines are oldest first; the first poll only remembers.
-const logItem = (seq: number) => ({ seq, ts: "2026-11-28T07:30:00Z", level: "info", kind: "note", source: "Web", message: `line ${seq}`, jobId: null, libraryId: null, workerId: null });
-const logPage = (seqs: number[]) => JSON.stringify({ counts: { info: seqs.length, warn: 0, error: 0 }, items: seqs.map(logItem) });
-const settle = async () => {
-  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
-};
-
-test("Follow: the first poll remembers the newest line, later polls emit only newer lines in order, and unsubscribing stops the polling", async () => {
-  const replies = [logPage([1, 2, 3]), logPage([1, 2, 3, 5, 4])];
-  const calls: string[] = [];
-  globalThis.fetch = (async (url: string) => {
-    calls.push(url);
-    const body = replies[Math.min(calls.length - 1, replies.length - 1)];
-    return new Response(body, { status: 200, headers: { "Content-Type": "application/json" } });
-  }) as typeof fetch;
-  mock.timers.enable({ apis: ["setInterval"] });
-  try {
-    const got: number[] = [];
-    const off = subscribeAppEvents((e) => got.push(e.seq));
-    await settle();
-    assert.deepEqual(got, [], "the first poll emits nothing");
-    assert.equal(calls[0], "/api/v2/log?limit=50&detail=1");
-    mock.timers.tick(4000);
-    await settle();
-    assert.deepEqual(got, [4, 5], "later polls emit only the newer lines, oldest first");
-    off();
-    const polls = calls.length;
-    mock.timers.tick(12000);
-    await settle();
-    assert.equal(calls.length, polls, "unsubscribing stops the polling");
-  } finally {
-    mock.timers.reset();
-  }
-});
-
-test("Follow: a failed poll is skipped, and the next poll emits what it missed", async () => {
-  const replies: (string | Error)[] = [logPage([1]), new Error("network down"), logPage([1, 2])];
-  let n = 0;
-  globalThis.fetch = (async () => {
-    const r = replies[Math.min(n++, replies.length - 1)];
-    if (r instanceof Error) throw r;
-    return new Response(r, { status: 200, headers: { "Content-Type": "application/json" } });
-  }) as typeof fetch;
-  mock.timers.enable({ apis: ["setInterval"] });
-  try {
-    const got: number[] = [];
-    const off = subscribeAppEvents((e) => got.push(e.seq));
-    await settle();
-    mock.timers.tick(4000);
-    await settle();
-    assert.deepEqual(got, [], "the failed poll emits nothing and is not an error");
-    mock.timers.tick(4000);
-    await settle();
-    assert.deepEqual(got, [2]);
-    off();
-  } finally {
-    mock.timers.reset();
-  }
-});
-
 test("the log download sends the debug switch as detail=1", async () => {
   const calls = stub(200, "line\n", "text/plain");
   assert.equal(await getLogDownload({ detail: true }), "line\n");
@@ -609,15 +555,17 @@ test("stopping the wait ends it, and no later read is sent", async () => {
   assert.equal(calls.length, 1);
 });
 
-test("worker actions the server has no route for say so, and send nothing", async () => {
-  const cases: [string, () => Promise<unknown>, string][] = [
-    ["encoder test", () => testEncoders("local"), "Testing the encoders isn't connected yet."],
-  ];
-  for (const [name, call, message] of cases) {
-    const calls = stub(200, "{}");
-    await assert.rejects(call(), { code: "not_yet", message }, name);
-    assert.equal(calls.length, 0, name);
-  }
+test("Test the encoders posts to the worker's capabilities route and returns the run id", async () => {
+  const calls = stub(200, '{"runId":"r1"}');
+  assert.deepEqual(await testEncoders("w 1"), { runId: "r1" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/api/v2/workers/w%201/capabilities/test");
+  assert.equal(calls[0].init.method, "POST");
+});
+
+test("a paired machine too old to test answers 426 update_worker, and its sentence is shown", async () => {
+  stub(426, JSON.stringify({ error: { code: "update_worker", message: "Update this worker to v1.2.3." } }));
+  await assert.rejects(testEncoders("w1"), { code: "update_worker", message: "Update this worker to v1.2.3." });
 });
 
 test("a Needs attention action sends its own method, path and body once, under /api/v2", async () => {

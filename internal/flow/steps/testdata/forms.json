@@ -466,7 +466,38 @@
           "x-ui": {
             "widget": "text",
             "group": "basic",
-            "order": 4
+            "order": 5
+          }
+        },
+        "whenBigger": {
+          "type": "string",
+          "title": "When the new file is bigger",
+          "description": "Replace anyway writes the new file even when it is bigger. The original still goes to the trash, so you can put it back.",
+          "enum": [
+            "keep",
+            "replace"
+          ],
+          "default": "keep",
+          "x-ui": {
+            "widget": "segmented",
+            "group": "basic",
+            "order": 4,
+            "showIf": {
+              "field": "where",
+              "equals": "replace"
+            },
+            "choices": [
+              {
+                "value": "keep",
+                "label": "Keep the original",
+                "available": true
+              },
+              {
+                "value": "replace",
+                "label": "Replace anyway",
+                "available": true
+              }
+            ]
           }
         },
         "where": {

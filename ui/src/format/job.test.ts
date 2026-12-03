@@ -106,7 +106,7 @@ test("originalText builds the Summary's Original line from action and until", ()
   assert.equal(originalText({ action: "trashed", until }), `In the trash until ${dayOf(until)}`);
   assert.equal(originalText({ action: "trashed", until: null }), "In the trash");
   assert.equal(originalText({ action: "deleted", until: null }), "Deleted");
-  assert.equal(originalText({ action: "restored", until: null }), "Put back; the converted file was removed");
+  assert.equal(originalText({ action: "restored", until: null }), "Put back: the original is in place, the converted file was removed");
   assert.equal(originalText({ action: "not_yet", until: null }), "Not touched yet");
   assert.equal(originalText({ action: "not_touched", until: null }), "Left where it was");
 });
@@ -168,7 +168,7 @@ test("the Job page's Summary bar and media sizes use sizeText, not formatGB", ()
   assert.equal(sizeText(9.6e6), "9.6 MB");
   assert.equal(sizeText(2.7e6), "2.7 MB");
   const page = readFileSync(new URL("../pages/JobDetail.tsx", import.meta.url), "utf8");
-  assert.match(page, /\{sizeText\(d\.sizeBeforeBytes\)\} → \{d\.sizeAfterBytes != null \? sizeText\(d\.sizeAfterBytes\) : "—"\}/);
+  assert.match(page, /`\$\{sizeText\(d\.sizeBeforeBytes\)\} → \$\{d\.sizeAfterBytes != null \? sizeText\(d\.sizeAfterBytes\) : "—"\}`/);
   assert.doesNotMatch(page, /formatGB/, "JobDetail no longer uses formatGB for job sizes");
 });
 

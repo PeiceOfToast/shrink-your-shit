@@ -8,7 +8,7 @@ export function Access() {
   const tok = useApi(() => api.getToken().then((r) => r.token).catch((e: unknown) => {
     if ((e as { code?: string }).code === "no_token") return null;
     throw e;
-  }), []);
+  }), [], ["settings:access"]);
   const [pw, setPw] = useState("");
   const [pwSaved, setPwSaved] = useState(false);
   const [pwErr, setPwErr] = useState<string | null>(null);

@@ -173,7 +173,8 @@ type digestCounts struct {
 	// converted are the done jobs, as the Dashboard's Converted number counts them.
 	converted int
 	// saved is the bytes those jobs shrank the library by: size before minus size after, summed over the
-	// done jobs that came out smaller, each never below zero (as the Dashboard's Freed counts it).
+	// done jobs that came out smaller (each never below zero, as the Dashboard's Freed counts it) and the bigger ones the
+	// workflow replaced anyway, which count negative.
 	saved int64
 	// waiting are the done jobs in this window whose original is still in the trash: the line is one
 	// batch, so a copy a job trashed before the window is not in it. (The Dashboard's In the trash figure
@@ -219,7 +220,7 @@ func (d *Digest) finishedCount(ctx context.Context, since time.Time) (converted,
 func (d *Digest) batchOf(ctx context.Context, since time.Time) (digestCounts, error) {
 	var c digestCounts
 	rows, err := d.DB.Read().QueryContext(ctx,
-		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after FROM jobs
+		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after, `+safety.PutBackSQL("jobs.id")+` FROM jobs
 			WHERE finished_at > ? AND state IN (?, ?)`,
 		since.UnixMilli(), string(jobs.Done), string(jobs.Failed))
 	if err != nil {
@@ -231,15 +232,18 @@ func (d *Digest) batchOf(ctx context.Context, since time.Time) (digestCounts, er
 		var id int64
 		var state, outcome string
 		var before, after sql.NullInt64
-		if err := rows.Scan(&id, &state, &outcome, &before, &after); err != nil {
+		var putBack int
+		if err := rows.Scan(&id, &state, &outcome, &before, &after, &putBack); err != nil {
 			return c, fmt.Errorf("read the finished jobs: %w", err)
 		}
 		switch jobs.State(state) {
 		case jobs.Done:
 			c.converted++
 			done[id] = true
-			if outcome == "smaller" && before.Valid && after.Valid {
-				if s := before.Int64 - after.Int64; s > 0 {
+			// A job put back saved nothing now: its original is in place again.
+			// A result replaced on purpose (bigger_replaced) is counted as a negative saving, so the total is honest.
+			if (outcome == "smaller" || outcome == "bigger_replaced") && before.Valid && after.Valid && putBack == 0 {
+				if s := before.Int64 - after.Int64; s > 0 || outcome == "bigger_replaced" {
 					c.saved += s
 				}
 			}
@@ -289,17 +293,18 @@ func (d *Digest) queueEmpty(ctx context.Context) (bool, error) {
 }
 
 // summaryMessage is what a summary sends (L-NOT-49): the batch line, first the converted, and the Jobs
-// page's link. GB is 1e9 bytes, one decimal; a batch that grew says 0.0 GB smaller.
+// page's link. GB is 1e9 bytes, one decimal. A batch that came out net bigger (only when the workflow replaced bigger
+// results on purpose) says "GB bigger", not a negative "smaller".
 func summaryMessage(c digestCounts, at time.Time, linkBase *string) Message {
-	saved := c.saved
-	if saved < 0 {
-		saved = 0
+	change := fmt.Sprintf("%.1f GB smaller", float64(c.saved)/1e9)
+	if c.saved < 0 {
+		change = fmt.Sprintf("%.1f GB bigger", float64(-c.saved)/1e9)
 	}
 	msg := Message{
 		Code: "batch.done",
 		Name: eventName("batch.done"),
-		Text: fmt.Sprintf("%d converted, %.1f GB smaller, %d waiting to be freed, %d failed.",
-			c.converted, float64(saved)/1e9, c.waiting, c.failed),
+		Text: fmt.Sprintf("%d converted, %s, %d waiting to be freed, %d failed.",
+			c.converted, change, c.waiting, c.failed),
 		At: at,
 	}
 	if linkBase != nil {

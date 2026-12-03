@@ -424,6 +424,14 @@ func keepAsIs(set AudioSettings, codec string, outChannels, targetKbps int, t me
 	if set.SampleRate != nil && t.SampleRate > 0 && *set.SampleRate != t.SampleRate {
 		return false, ""
 	}
+	// A channel count or sample rate the person asked for, that the probe did not report for this track, is not shown to
+	// match: the track converts, so the output has the asked value rather than whatever the track carries.
+	if wantedChannels(set.Channels) > 0 && t.Channels == 0 {
+		return false, ""
+	}
+	if set.SampleRate != nil && t.SampleRate == 0 {
+		return false, ""
+	}
 	if set.Loudnorm {
 		return false, ""
 	}
@@ -433,7 +441,9 @@ func keepAsIs(set AudioSettings, codec string, outChannels, targetKbps int, t me
 	if losslessAudio[t.Codec] {
 		return false, ""
 	}
-	if t.BitRate == 0 || t.BitRate <= int64(targetKbps)*1000 {
+	// A track whose rate is unknown is not shown to be small, so it converts: copying it would leave a surround track
+	// the probe could not measure in the output as it is (a 5.1 EAC3 track of unknown rate was copied in a 1080->720 shrink).
+	if t.BitRate > 0 && t.BitRate <= int64(targetKbps)*1000 {
 		if t.Channels <= 2 {
 			return true, smallKeptNote
 		}
