@@ -1,0 +1,128 @@
+// Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.
+
+package api
+
+import (
+	"net/http"
+	"testing"
+)
+
+// TestHelloCarriesTheWorkersEncoderReport: a paired machine's heartbeat carries what its detector found, and the
+// worker page lists those families (the encoders API doc).
+func TestHelloCarriesTheWorkersEncoderReport(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	body := mustJSON(t, map[string]any{"encoders": []map[string]any{
+		{"family": "nvenc", "label": "NVIDIA NVENC", "device": "/dev/dri/renderD128", "status": "ok",
+			"codecs": []map[string]any{{"name": "hevc_nvenc", "ok": true}}},
+		{"family": "cpu", "label": "CPU (x265)", "status": "ok",
+			"codecs": []map[string]any{{"name": "libx265", "ok": true}}},
+	}})
+	rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
+		map[string]string{"Authorization": "Bearer " + a.Token}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+	}
+	d := workerDetailOf(t, e, cookie, a.WorkerID)
+	if len(d.Encoders) != 2 || d.Encoders[0].Family != "nvenc" || d.Encoders[1].Family != "cpu" {
+		t.Fatalf("the page's encoders = %+v, want the nvenc family then the processor", d.Encoders)
+	}
+	if d.Encoders[0].Status != "ok" || d.Encoders[0].Device == nil || *d.Encoders[0].Device != "/dev/dri/renderD128" {
+		t.Errorf("the nvenc family = %+v, want ok on its card", d.Encoders[0])
+	}
+}
+
+// TestClaimNamesTheEncoderFamily: a lease carries the family the job got a place on, the first working family in the
+// worker's order, and the attempt records it so the next claim counts that family's places (the encoders API doc).
+func TestClaimNamesTheEncoderFamily(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, a, lib)
+	enqueueJob(t, e, lib, "one.mkv")
+	body := mustJSON(t, map[string]any{"encoders": []map[string]any{
+		{"family": "qsv", "label": "Intel Quick Sync", "device": "/dev/dri/renderD128", "status": "ok",
+			"codecs": []map[string]any{{"name": "hevc_qsv", "ok": true}}},
+		{"family": "cpu", "label": "CPU (x265)", "status": "ok",
+			"codecs": []map[string]any{{"name": "libx265", "ok": true}}},
+	}})
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
+		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+	}
+	c := claimed(t, claimAs(t, e, a.Token))
+	if c.Job == nil {
+		t.Fatal("the claim gave no job")
+	}
+	if c.Job.Family != "qsv" {
+		t.Errorf("the lease's family = %q, want qsv (the worker's first working family)", c.Job.Family)
+	}
+}
+
+// TestAFamilyWithNoSlotsTakesNoJob: the person set the card family off, so the lease gives the job the processor's
+// family, and a processor at 0 slots takes nothing at all.
+func TestAFamilyWithNoSlotsTakesNoJob(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, a, lib)
+	enqueueJob(t, e, lib, "one.mkv")
+	body := mustJSON(t, map[string]any{"encoders": []map[string]any{
+		{"family": "qsv", "label": "Intel Quick Sync", "device": "/dev/dri/renderD128", "status": "ok",
+			"codecs": []map[string]any{{"name": "hevc_qsv", "ok": true}}},
+		{"family": "cpu", "label": "CPU (x265)", "status": "ok",
+			"codecs": []map[string]any{{"name": "libx265", "ok": true}}},
+	}})
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
+		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+	}
+	// Everything off: the worker takes no job, rather than the processor's.
+	set := mustJSON(t, map[string]any{"encoders": []map[string]any{
+		{"family": "qsv", "slots": 0}, {"family": "cpu", "slots": 0},
+	}})
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, set); rec.Code != http.StatusOK {
+		t.Fatalf("save the worker's encoders = %d %s", rec.Code, rec.Body)
+	}
+	c := claimed(t, claimAs(t, e, a.Token))
+	if c.Job != nil {
+		t.Fatalf("the claim gave job %s on a worker with every family off; want none", c.Job.ID)
+	}
+}
+
+// TestAFullFamilyGetsOneLease: the family's slots say how many leases it may have at once, so a second job waits
+// while the first is running on it, even though the worker is not finished (the encoders API doc).
+func TestAFullFamilyGetsOneLease(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, a, lib)
+	enqueueJob(t, e, lib, "one.mkv")
+	enqueueJob(t, e, lib, "two.mkv")
+	body := mustJSON(t, map[string]any{"encoders": []map[string]any{
+		{"family": "qsv", "label": "Intel Quick Sync", "device": "/dev/dri/renderD128", "status": "ok",
+			"codecs": []map[string]any{{"name": "hevc_qsv", "ok": true}}},
+		{"family": "cpu", "label": "CPU (x265)", "status": "ok",
+			"codecs": []map[string]any{{"name": "libx265", "ok": true}}},
+	}})
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
+		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+	}
+	set := mustJSON(t, map[string]any{"encoders": []map[string]any{
+		{"family": "qsv", "slots": 1}, {"family": "cpu", "slots": 0},
+	}})
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, set); rec.Code != http.StatusOK {
+		t.Fatalf("save the worker's encoders = %d %s", rec.Code, rec.Body)
+	}
+	if c := claimed(t, claimAs(t, e, a.Token)); c.Job == nil || c.Job.Family != "qsv" {
+		t.Fatalf("the first claim = %+v, want a job on qsv", c.Job)
+	}
+	if c := claimed(t, claimAs(t, e, a.Token)); c.Job != nil {
+		t.Fatalf("the second claim gave job %s while qsv's one place was taken; want none", c.Job.ID)
+	}
+}

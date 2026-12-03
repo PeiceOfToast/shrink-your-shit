@@ -142,6 +142,18 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// The heartbeat carries what the machine's detector found, so the worker page lists its encoder families as it
+	// lists this computer's (the encoders API doc). A worker that sends no body keeps the report the server has.
+	var in remote.HelloCall
+	if !decodeOptional(w, r, &in) {
+		return
+	}
+	if in.Encoders != nil {
+		if err := s.workerStore(rs).SetReport(r.Context(), wk.ID, in.Encoders); err != nil {
+			internalError(w)
+			return
+		}
+	}
 	// A hello is also where the worker hears about folder tests: this machine writes its marker in the
 	// folder, and the worker looks for it there. A marker this machine cannot write ends the test at
 	// once, in this machine's own words, rather than asking the worker to look for nothing.
