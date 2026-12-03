@@ -14,6 +14,14 @@ export function testFinished(worker: { test: Worker["test"] } | null | undefined
   return Boolean(t && t.runId === runId && !t.running);
 }
 
+// The sentence once a run the page stopped waiting for has finished (the worker row is read again on worker.changed),
+// or null while it still runs. A worker that went offline mid-test ends its run without a result.
+export function lateTestMessage(worker: { test: Worker["test"]; state?: string; name?: string } | null | undefined, runId: string): string | null {
+  if (!testFinished(worker, runId)) return null;
+  if (worker?.state === "offline") return `The test ended: ${worker.name || "this worker"} went offline before it finished.`;
+  return "Test finished. The encoder list is updated.";
+}
+
 // Checks until done() is true, once per delay, for at most `tries` checks.
 export async function waitUntil(done: () => Promise<boolean>, opts: PollOptions): Promise<boolean> {
   for (let i = 0; i < opts.tries; i++) {

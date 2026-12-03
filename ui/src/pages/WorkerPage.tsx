@@ -4,7 +4,7 @@ import { clock } from "../format/time.ts";
 import { api, ApiError, onSummaryChanged, type Job, type WorkerDetail, type WorkerEncoder, type WorkerLibrary } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { JobRow } from "./Jobs.tsx";
-import { disablesEncoderTest, testFinished, waitUntil } from "./encoderTest.ts";
+import { disablesEncoderTest, lateTestMessage, testFinished, waitUntil } from "./encoderTest.ts";
 import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.tsx";
 import { codecLabel, countedTotal, formEncoders, statusWords } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
@@ -61,10 +61,22 @@ export function WorkerPage({ id }: { id: string }) {
   // The list the last libraries save sent: a refusal's libraries[i] is row i of this list, whatever the form says now.
   const [libSent, setLibSent] = useState<{ libraryId: string }[]>([]);
   const [msg, setMsg] = useState<string | null>(null);
+  // The run an encoder test stopped waiting for after 30 s: when the worker is read again (worker.changed when it goes
+  // offline, worker.encoders when its list changed) and the run has finished, the "still running" sentence is replaced
+  // (live check de038408, a worker that went offline mid-test).
+  const [lateRun, setLateRun] = useState<string | null>(null);
   // Which Save was just done, so "Saved." shows beside that Save button.
   const [savedWhere, setSavedWhere] = useState<"settings" | "libs" | null>(null);
 
   const w = worker.data;
+  useEffect(() => {
+    if (!lateRun) return;
+    const late = lateTestMessage(w, lateRun);
+    if (late) {
+      setMsg(late);
+      setLateRun(null);
+    }
+  }, [w, lateRun]);
 
   const settingsDirty = !!form && !!saved && JSON.stringify(form) !== JSON.stringify(saved);
   const libsDirty = JSON.stringify(libForm) !== JSON.stringify(libSaved);
@@ -99,6 +111,7 @@ export function WorkerPage({ id }: { id: string }) {
     setEncProblem(null);
     setLibProblem(null);
     setMsg(null);
+    setLateRun(null);
     setSavedWhere(null);
     try {
       await fn();
@@ -202,6 +215,7 @@ export function WorkerPage({ id }: { id: string }) {
         sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
       });
       setMsg(finished ? "Test finished. The encoder list is updated." : "The test is still running. Refresh in a moment to see the result.");
+      if (!finished) setLateRun(runId);
       worker.reload();
     });
 
