@@ -45,7 +45,66 @@
       "workflow": "Shrink"
     },
     "logs": [],
-    "media": [],
+    "media": [
+      {
+        "after": 7092000,
+        "before": 7092000,
+        "changed": false,
+        "field": "Duration",
+        "group": "General",
+        "kind": "duration"
+      },
+      {
+        "after": 400,
+        "before": 1000,
+        "changed": true,
+        "field": "Size",
+        "group": "General",
+        "kind": "bytes"
+      },
+      {
+        "after": "HEVC",
+        "before": "H.264",
+        "changed": true,
+        "field": "Codec",
+        "group": "Video"
+      },
+      {
+        "after": "1920×1080",
+        "before": "1920×1080",
+        "changed": false,
+        "field": "Resolution",
+        "group": "Video"
+      },
+      {
+        "after": "AC-3 5.1",
+        "before": "AC-3 5.1",
+        "changed": false,
+        "field": "Track 1 · English · AC-3 5.1",
+        "group": "Audio"
+      },
+      {
+        "after": "removed",
+        "before": "AC-3 2.0",
+        "changed": true,
+        "field": "Track 2 · German · AC-3 2.0",
+        "group": "Audio"
+      },
+      {
+        "after": "new",
+        "before": "—",
+        "changed": true,
+        "field": "Stereo · AAC 2.0",
+        "group": "Audio"
+      },
+      {
+        "after": "SRT",
+        "before": "SRT",
+        "changed": false,
+        "field": "Track 1 · English · SRT",
+        "group": "Subtitles"
+      }
+    ],
     "original": {
       "action": "not_touched",
       "until": null
