@@ -8,7 +8,7 @@ const page = () => readFileSync(new URL("./JobDetail.tsx", import.meta.url), "ut
 
 test("the Before and after tab says the original is back, and its Size row reads undone", () => {
   const src = page();
-  assert.match(src, /Put back \{dayClock\(putBack\.at\)\}: the original is in place again; these are the sizes from the run\./);
+  assert.match(src, /Put back \{dayClock\(putBack\.at\)\}: the original is in place again, so none of these changes are on disk now\./);
   assert.match(src, /putBackSizesText\(Number\(r\.before\), r\.after == null \? null : Number\(r\.after\)\)/);
 });
 

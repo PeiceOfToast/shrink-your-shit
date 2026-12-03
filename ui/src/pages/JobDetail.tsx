@@ -590,7 +590,7 @@ function BeforeTab({ rows, putBack }: { rows: MediaRow[]; putBack: { at: string 
   return (
     <>
       {putBack && (
-        <p className="calm sm">Put back {dayClock(putBack.at)}: the original is in place again; these are the sizes from the run.</p>
+        <p className="calm sm">Put back {dayClock(putBack.at)}: the original is in place again, so none of these changes are on disk now.</p>
       )}
       <label className="sm"><input type="checkbox" checked={changed} onChange={(e) => setChanged(e.target.checked)} /> Changes only</label>
       <table className="tbl">
