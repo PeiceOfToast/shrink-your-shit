@@ -90,3 +90,25 @@ func TestAColdStartWithNoReadGivesOnePlace(t *testing.T) {
 		t.Errorf("cold start with the read failing = %d, want 1", got)
 	}
 }
+
+// A family the person set to 0, read while the setting worked, keeps 0 through a failed read: the zero is the last
+// slots, not an unset family, so the job is not sent to a family the person turned off (one place would wrongly give it
+// one).
+func TestAFamilySetToZeroKeepsZeroThroughAFailedRead(t *testing.T) {
+	reads := []func() ([]workers.Family, error){
+		func() ([]workers.Family, error) { return []workers.Family{fam("qsv", hw.FamilyOK, 0)}, nil },
+		func() ([]workers.Family, error) { return nil, errors.New("database is locked") },
+	}
+	n := 0
+	slots := familySlotsFrom(func() ([]workers.Family, error) {
+		read := reads[n]
+		n++
+		return read()
+	})
+	if got := slots(encode.FamilyQSV); got != 0 {
+		t.Fatalf("first read = %d, want 0", got)
+	}
+	if got := slots(encode.FamilyQSV); got != 0 {
+		t.Errorf("after a failed read = %d, want the last 0 (not 1)", got)
+	}
+}
