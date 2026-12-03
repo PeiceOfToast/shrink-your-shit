@@ -419,6 +419,9 @@ export interface Worker {
   id: string;
   name: string;
   address: string; // "" for this computer
+  // The machine's own hostname, as it said when it joined ("" for this computer). name is the server's Worker-NNN for a
+  // worker that joined from #1073 on; the hostname tells the machines apart.
+  hostname: string;
   local: boolean;
   state: WorkerState;
   since: string | null; // RFC 3339; when the state began (offline and paused show it)
