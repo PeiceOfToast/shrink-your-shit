@@ -94,3 +94,19 @@ test("a string speed never reaches the detail line's arithmetic: the line is bui
   assert.equal(f.speed, null);
   assert.equal(progressLine(f, null), "30 fps");
 });
+
+test("a reset tells the subscribers when it cleared something; a reset of an empty store tells no one", () => {
+  resetLiveProgress();
+  let calls = 0;
+  const off = subscribeLiveProgress(() => {
+    calls += 1;
+  });
+  setLiveProgress(parseProgressFrame({ jobId: "j1", pct: 5 })!);
+  assert.equal(calls, 1);
+  resetLiveProgress();
+  assert.equal(calls, 2, "the reset that cleared j1 notifies");
+  assert.equal(liveProgress("j1"), undefined);
+  resetLiveProgress();
+  assert.equal(calls, 2, "a reset of an empty store does not notify");
+  off();
+});
