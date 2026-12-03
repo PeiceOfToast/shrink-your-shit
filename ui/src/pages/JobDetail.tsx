@@ -1,6 +1,7 @@
-import { jobActionText, jobResultText, jobResultTone, originalText, sizeText } from "../format/job.ts";
+import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, sizeText } from "../format/job.ts";
 import { clock, clockPrecise, duration, timeLeft } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { formatPct } from "../api/format.ts";
 import { api, isReal, startJobWire, type Job, type JobDetail as Detail, type LogLine, type LogStep, type MediaRow, type StepOutcome } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { Icon } from "../ui/Icon.tsx";
@@ -145,6 +146,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
 
   const job: Job | undefined = d?.job;
   const state = job?.state;
+  const shownPct = job?.progress ? pctShown(job.progress.pct) : 0;
 
   // Live log, behind the events flag: while the Log tab is open and the job runs, each log line reloads the job.
   const liveLog = isReal("events") && tab === "log" && (state === "running" || state === "waiting");
@@ -171,7 +173,9 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
               <span className={`pill ${PILL[job.state].cls}`}>{PILL[job.state].label}</span>
               <span className={`sm ${jobResultTone(job)}`}>{jobResultText(job)}</span>
               {job.state === "running" && d && (
-                <span className="muted sm tnum">{job.progress?.pct ?? 0}% · {timeLeft(d.timeLeftMs) ?? "—"}</span>
+                <span className="muted sm tnum">
+                  {shownPct > 0 ? `${formatPct(shownPct)} · ${timeLeft(d.timeLeftMs) ?? "—"}` : progressPill(job)}
+                </span>
               )}
             </span>
           )}
