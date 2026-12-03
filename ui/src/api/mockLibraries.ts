@@ -405,6 +405,12 @@ export function getPreview(libraryId: string, workflowId: string): Promise<Previ
     if (!p) throw new ApiError("workflow_not_found", "That workflow doesn't exist.", "workflowId");
     const total = lib.files;
     const wouldConvert = Math.round((total * p.wouldConvert) / p.total);
-    return { wouldConvert, total, skipped: [{ reason: p.skipped[0].reason, count: total - wouldConvert }] };
+    // Most of what is left already matches the workflow; a tenth can't get a plan (its result would take the original's name).
+    const planFailed = Math.round((total - wouldConvert) * 0.1);
+    const skipped = [
+      { reason: "nothing_to_do", count: total - wouldConvert - planFailed },
+      { reason: "plan_failed", count: planFailed },
+    ].filter((s) => s.count > 0);
+    return { wouldConvert, total, skipped };
   });
 }
