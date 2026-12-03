@@ -11,7 +11,7 @@ export const SEND_FILES_LINE = "This computer sends each file to the worker and 
 // The worker's page, with its libraries section in view (WorkerPage reads ?libraries=1).
 export const libraryPageHref = (workerId: string) => `/workers/${workerId}?libraries=1`;
 
-// Libraries, but none has passed its folder test (#1075): the fix is a folder or Send files, not another library.
+// Libraries, but none has passed its folder test: the fix is a folder or Send files, not another library.
 export const NO_USABLE_LIBRARIES_CODE = "no_usable_libraries";
 
 // What the pages offer for a worker its libraries hold back: the button's words, and why it is idle (the Dashboard).
