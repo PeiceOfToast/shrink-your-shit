@@ -13,8 +13,10 @@ let rows: WorkerDetail[] = WORKERS.map(copy);
 // A worker that asks to join after its pairing command is run. The mock asks after two seconds.
 const JOINER: WorkerDetail = {
   id: "den-pc",
-  name: "Den PC",
+  // The server names a joined worker Worker-NNN; its hostname is what the join request showed (#1073).
+  name: "Worker-001",
   address: "10.10.2.52",
+  hostname: "Den PC",
   local: false,
   state: "idle",
   since: null,
@@ -37,6 +39,7 @@ const summary = (w: WorkerDetail): Worker => ({
   id: w.id,
   name: w.name,
   address: w.address,
+  hostname: w.hostname,
   local: w.local,
   state: w.state,
   since: w.since,
@@ -236,7 +239,7 @@ export function createPairing(): Promise<Pairing> {
 
 export function waitForJoinRequest(_pairingId: string): Promise<JoinRequest> {
   return new Promise((resolve) => {
-    setTimeout(() => resolve({ id: "join-1", name: JOINER.name, address: JOINER.address }), 2000);
+    setTimeout(() => resolve({ id: "join-1", name: JOINER.hostname, address: JOINER.address }), 2000);
   });
 }
 
