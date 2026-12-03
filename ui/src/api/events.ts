@@ -15,7 +15,6 @@ export const KINDS = [
   "pairing.changed", "trash.changed", "log.counts",
   "summary", "resync",
   "run_start", "step_start", "step_end", "probe", "decision", "run_end", "progress",
-  "worker.encoders",
 ] as const;
 
 // Parses one SSE message. A frame whose data is not JSON is dropped (null) rather than shown.
