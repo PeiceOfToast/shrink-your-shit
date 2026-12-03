@@ -295,11 +295,12 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 }
 
 // setHolding keeps why a paired machine takes no work now, from each hello: a hello with none clears it. Only the
-// known codes are kept, and only a sentence a page may show: a worker's words are shown to a person, so control
-// characters go and the rest is capped (L-REM-6). This is the trust boundary.
+// known codes are kept (low_disk from the machine's own disk, and missing_tool from a machine without ffmpeg or
+// ffprobe), and only a sentence a page may show: a worker's words are shown to a person, so control characters go and
+// the rest is capped (L-REM-6). This is the trust boundary.
 func (s *Server) setHolding(workerID string, h *workerHoldingBackJSON) {
 	var keep *workerHoldingBackJSON
-	if h != nil && h.Code == "low_disk" {
+	if h != nil && (h.Code == "low_disk" || h.Code == "missing_tool") {
 		if message := holdingMessage(h.Message); message != "" {
 			keep = &workerHoldingBackJSON{Code: h.Code, Message: message}
 		}
