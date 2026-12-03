@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, navigate } from "../router.tsx";
+import { Link, navigate, useLocation } from "../router.tsx";
 import { clock } from "../format/time.ts";
 import { api, ApiError, onSummaryChanged, type Job, type WorkerDetail, type WorkerEncoder, type WorkerLibrary } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
@@ -8,6 +8,7 @@ import { disablesEncoderTest, testFinished, waitUntil } from "./encoderTest.ts";
 import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.tsx";
 import { codecLabel, countedTotal, formEncoders, statusWords } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
+import { SEND_FILES_LINE } from "../format/noLibrary.ts";
 
 // One worker's page (pages/10-workers.md, the worker panel). Changed fields only go to the server on Save.
 
@@ -36,6 +37,7 @@ const settingsOf = (w: WorkerDetail): Settings => ({
 const SETTING_FIELDS = ["hours"];
 
 export function WorkerPage({ id }: { id: string }) {
+  const { query } = useLocation();
   const worker = useApi(() => api.getWorker(id), [id], ["worker"]);
   const libs = useApi(() => api.getLibraries(), [], ["libraries"]);
   const jobs = useApi(() => api.getJobs({ worker: id }), [id], ["jobs"]);
@@ -91,6 +93,12 @@ export function WorkerPage({ id }: { id: string }) {
     }
     setTests(Object.fromEntries(w.libraries.map((x) => [x.libraryId, x.test])));
   }, [w, libs.data]);
+
+  // "Add a library" (Workers) and the join prompt land here: the libraries section is in view.
+  const wantsLibraries = query.get("libraries") === "1";
+  useEffect(() => {
+    if (w && wantsLibraries) document.getElementById("w-libraries")?.scrollIntoView();
+  }, [w, wantsLibraries]);
 
   const run = async (fn: () => Promise<unknown>, after?: () => void) => {
     setBusy(true);
@@ -396,7 +404,7 @@ export function WorkerPage({ id }: { id: string }) {
       )}
 
       {!w.local && (
-        <section className="card">
+        <section className="card" id="w-libraries">
           <h2 className="h3">Libraries</h2>
           {(libs.data ?? []).length === 0 && <p className="muted">No libraries yet. Add one on Libraries, then tick it here.</p>}
           {(libs.data ?? []).map((l) => {
@@ -412,6 +420,8 @@ export function WorkerPage({ id }: { id: string }) {
             const waitingForSave = row.ticked && unsaved && !!row.workerPath.trim();
             // Once a path is typed but not saved, "Save to test this path" replaces the old reason (it no longer holds).
             const untestedNote = row.ticked && t.state === "untested" && t.message && !waitingForSave;
+            // A ticked library with no folder goes by transfer: the default for a worker that has no share to read.
+            const sendFiles = row.ticked && !row.workerPath.trim();
             return (
               <div className="librow" key={l.id}>
                 <label className="librow-name">
@@ -455,11 +465,12 @@ export function WorkerPage({ id }: { id: string }) {
                     </span>
                   )}
                 </div>
-                {(failed || untestedNote || waitingForSave) && (
+                {(failed || untestedNote || waitingForSave || sendFiles) && (
                   <div className="librow-msg xs">
                     {failed && <span className="bad">{t.message}</span>}
                     {untestedNote && <span className="muted">{t.message}</span>}
                     {waitingForSave && <span className="muted">Save to test this path</span>}
+                    {sendFiles && <span className="muted">Send files: {SEND_FILES_LINE}</span>}
                   </div>
                 )}
                 {libProblem && libProblemId === l.id && (

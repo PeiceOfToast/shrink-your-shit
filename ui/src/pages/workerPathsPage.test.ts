@@ -34,6 +34,6 @@ test("editing a library row clears the refusal that belongs to it, on its tick a
 
 test("an untested row shows the server's reason, muted, not red (no folder set: files go by transfer)", () => {
   assert.match(page, /const untestedNote = row\.ticked && t\.state === "untested" && t\.message && !waitingForSave;/);
-  assert.match(page, /\{\(failed \|\| untestedNote \|\| waitingForSave\) && \(/);
+  assert.match(page, /\{\(failed \|\| untestedNote \|\| waitingForSave \|\| sendFiles\) && \(/);
   assert.match(page, /\{untestedNote && <span className="muted">\{t\.message\}<\/span>\}/);
 });
