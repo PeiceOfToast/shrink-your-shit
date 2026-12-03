@@ -11,7 +11,7 @@ type Starter = Awaited<ReturnType<typeof api.getStarters>>[number];
 // Start always opens the editor (07), with the starter's name and steps; Blank opens it with defaults. Nothing is saved yet.
 
 export function NewWorkflow() {
-  const starters = useApi(() => api.getStarters(), []);
+  const starters = useApi(() => api.getStarters(), [], ["workflows"]);
   // The Blank card is the page's own (plan 05): the editor with defaults, no starter. The server's starters come first.
   const BLANK: Starter = { id: "blank", kind: "video", name: "Blank", line: "Opens the editor with defaults.", icon: "", guided: false };
   // Blank joins once the starters have loaded: before, it was the first card and a click on it opened the editor.

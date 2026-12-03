@@ -104,8 +104,8 @@ function AddTarget({ onAdded }: { onAdded: () => void }) {
 
 // One draft for the whole page: the summary, the link base and every target. Save sends only what changed.
 export function Notifications() {
-  const s = useApi(() => api.getNotifications(), []);
-  const ev = useApi(() => api.getNotifyEvents(), []);
+  const s = useApi(() => api.getNotifications(), [], ["settings:notifications"]);
+  const ev = useApi(() => api.getNotifyEvents(), [], ["settings:notifications"]);
   const d = useDraft<Draft>(s.data);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);

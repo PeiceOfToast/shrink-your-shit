@@ -13,14 +13,16 @@ export interface ApiState<T> {
   reload: () => void;
 }
 
-// Runs one API call and refetches when the dev state switcher changes the mock state.
-export function useApi<T>(load: () => Promise<T>, deps: unknown[] = []): ApiState<T> {
+// Runs one API call and refetches when the dev state switcher changes the mock state. views names what the page shows
+// (see viewsFor in events.ts): a live frame for one of them refetches it; no views means every frame refetches it.
+export function useApi<T>(load: () => Promise<T>, deps: unknown[] = [], views?: readonly string[]): ApiState<T> {
   const [state, setState] = useState<{ data?: T; error?: string; code?: string; loading: boolean }>({ loading: true });
   const [tick, setTick] = useState(0);
 
   useEffect(() => onForcedStateChange(() => setTick((t) => t + 1)), []);
-  // A live event or a resync asks every mounted load to run again.
-  useEffect(() => onRefresh(() => setTick((t) => t + 1)), []);
+  // A live event or a resync asks the mounted loads that show it to run again.
+  const viewKey = views?.join("|");
+  useEffect(() => onRefresh(() => setTick((t) => t + 1), viewKey ? viewKey.split("|") : undefined), [viewKey]);
 
   useEffect(() => {
     let alive = true;

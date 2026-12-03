@@ -1,11 +1,22 @@
 // One refresh for every open page: a live event (or a resync) asks each mounted useApi to load again. No page changes.
-const listeners = new Set<() => void>();
+// A load names the views it shows (useApi's views). A frame refreshes the loads whose views it names; a load that names
+// no views refreshes on every frame, as before. A resync refreshes every load.
+type Listener = { cb: () => void; views?: readonly string[] };
+const listeners = new Set<Listener>();
 
-export function onRefresh(cb: () => void): () => void {
-  listeners.add(cb);
-  return () => listeners.delete(cb);
+export function onRefresh(cb: () => void, views?: readonly string[]): () => void {
+  const l: Listener = { cb, views };
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+// The loads that show one of the views (or that name no views at all).
+export function refreshViews(views: readonly string[]): void {
+  listeners.forEach((l) => {
+    if (!l.views || l.views.some((v) => views.includes(v))) l.cb();
+  });
 }
 
 export function refreshAll(): void {
-  listeners.forEach((cb) => cb());
+  listeners.forEach((l) => l.cb());
 }

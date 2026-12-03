@@ -14,7 +14,7 @@ const size = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n >= 1e6 
 const dayMonth = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
 export function Backup() {
-  const s = useApi(() => api.getBackups(), []);
+  const s = useApi(() => api.getBackups(), [], ["settings:backup"]);
   const keep = useDraft(s.data?.keep);
   useDirty("backup", keep.dirty);
   const [saving, setSaving] = useState(false);
