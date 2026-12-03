@@ -181,6 +181,8 @@ func (c *Client) Run(ctx context.Context) error {
 			c.Answer, c.RunTest = d.Current, d.RunTest
 		}
 	}
+	// A machine without a tool says so from its first hello, rather than looking idle while it claims nothing.
+	c.holding(toolsHolding())
 	// The jobs are claimed beside the heartbeat: a long encode must not stop this machine saying it is alive, and a
 	// job keeps its own lease alive while the heartbeat goes.
 	go c.workLoop(ctx)
