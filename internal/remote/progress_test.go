@@ -90,7 +90,7 @@ func TestARenewCarriesTheRunningEncodesPosition(t *testing.T) {
 // an encode that returns — however it ends — clears it, so the upload that follows is never judged as a stall.
 func TestAnEncodeThatEndsLeavesNoPosition(t *testing.T) {
 	w := &progressWatch{}
-	env := runEnv(nil, w, nil)
+	env := runEnv(nil, w, nil, nil)
 	if env.Progress == nil {
 		t.Fatal("the run has no progress sink, so an encode's position never reaches the renew")
 	}
