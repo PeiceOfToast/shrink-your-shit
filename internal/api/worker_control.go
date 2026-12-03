@@ -4,8 +4,10 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
@@ -70,7 +72,8 @@ func (s *Server) resumeWorker(w http.ResponseWriter, r *http.Request) {
 
 // pauseRemote pauses a paired worker: the stored pause its claim gate reads. Stop now (finish false) also puts each
 // job it is running back to waiting, not a try; the job leaves the worker, so its next renew is answered lease_gone
-// and the run stops itself.
+// and the run stops itself. A job that finished between the read and its requeue has nothing to put back: the pause
+// still answers, as the stall and expiry paths do.
 func (s *Server) pauseRemote(ctx context.Context, rs *Deps, id string, finish bool) bool {
 	if !s.setFlag(ctx, rs, worker.PauseKey(id), true) {
 		return false
@@ -83,8 +86,15 @@ func (s *Server) pauseRemote(ctx context.Context, rs *Deps, id string, finish bo
 		return false
 	}
 	for _, jobID := range ids {
+		if s.beforeStopRequeue != nil {
+			// A test lands the job's own finish in this gap, where a real one lands.
+			s.beforeStopRequeue()
+		}
 		if err := rs.Jobs.Requeue(ctx, jobID, worker.StopReason); err != nil {
-			return false
+			var changed *jobs.ErrChangedSince
+			if !errors.As(err, &changed) {
+				return false
+			}
 		}
 	}
 	return true

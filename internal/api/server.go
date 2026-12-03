@@ -177,6 +177,9 @@ type Server struct {
 	// beforeRestore is called in an apply after the early running-jobs check and before the restore. nil in production;
 	// a test sets it to start a job in that gap.
 	beforeRestore func()
+	// beforeStopRequeue is called before each Stop now requeue. nil in production; a test sets it to finish the
+	// job in that gap, which is the race the requeue tolerance is for.
+	beforeStopRequeue func()
 	// keepCountErr, when set, is what the keep count read answers in a test; nil in production.
 	keepCountErr error
 	// commitTimeout and recordWait shorten the bounds a finish's commit and the recording of its result get. Zero
