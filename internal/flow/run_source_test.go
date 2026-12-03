@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media/fake"
@@ -22,12 +23,35 @@ func TestRunSourceCheckKeepsADamagedOriginal(t *testing.T) {
 	sf := &fakeSafety{source: safety.Verdict{
 		OK: false, Code: safety.CodeOriginalDamaged, Message: message, NextAction: safety.NextKeepOriginal,
 	}}
-	env := newEnv(m, sf, &recorder{}, starterFlow(t), nil)
+	bus := &recorder{}
+	env := newEnv(m, sf, bus, starterFlow(t), nil)
 	env.SafetyLog = safety.Recorder{JobID: 42}
 	res := flow.Run(context.Background(), runInput(t, root, src), env)
 
 	if res.Outcome != flow.OutcomeBiggerKept || res.Reason != safety.CodeOriginalDamaged {
 		t.Fatalf("result = %+v, want bigger_kept %s", res, safety.CodeOriginalDamaged)
+	}
+	// No step began: the check kept the original before anything was encoded. The steps get no end
+	// saying they did work, so the page says "Skipped" and not "Done" under a step that never ran.
+	var ends, runEnds []events.Event
+	for _, e := range bus.all() {
+		switch e.Kind {
+		case events.KindStepEnd:
+			ends = append(ends, e)
+		case events.KindRunEnd:
+			runEnds = append(runEnds, e)
+		}
+	}
+	if len(ends) != 0 {
+		t.Errorf("step ends = %+v; want none, since no step began", ends)
+	}
+	// The reason is said once, by the job's decision line ("Original kept · <reason>"); the run end
+	// would say it a second time under the last step.
+	if len(runEnds) != 1 {
+		t.Fatalf("run ends = %+v; want one", runEnds)
+	}
+	if runEnds[0].Message != "" {
+		t.Errorf("run end message = %q; want none, the decision line carries the reason", runEnds[0].Message)
 	}
 	if res.Message != message {
 		t.Errorf("message = %q, want the check's sentence", res.Message)
