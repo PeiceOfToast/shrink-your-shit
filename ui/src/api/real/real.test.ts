@@ -555,15 +555,17 @@ test("stopping the wait ends it, and no later read is sent", async () => {
   assert.equal(calls.length, 1);
 });
 
-test("worker actions the server has no route for say so, and send nothing", async () => {
-  const cases: [string, () => Promise<unknown>, string][] = [
-    ["encoder test", () => testEncoders("local"), "Testing the encoders isn't connected yet."],
-  ];
-  for (const [name, call, message] of cases) {
-    const calls = stub(200, "{}");
-    await assert.rejects(call(), { code: "not_yet", message }, name);
-    assert.equal(calls.length, 0, name);
-  }
+test("Test the encoders posts to the worker's capabilities route and returns the run id", async () => {
+  const calls = stub(200, '{"runId":"r1"}');
+  assert.deepEqual(await testEncoders("w 1"), { runId: "r1" });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "/api/v2/workers/w%201/capabilities/test");
+  assert.equal(calls[0].init.method, "POST");
+});
+
+test("a paired machine too old to test answers 426 update_worker, and its sentence is shown", async () => {
+  stub(426, JSON.stringify({ error: { code: "update_worker", message: "Update this worker to v1.2.3." } }));
+  await assert.rejects(testEncoders("w1"), { code: "update_worker", message: "Update this worker to v1.2.3." });
 });
 
 test("a Needs attention action sends its own method, path and body once, under /api/v2", async () => {
