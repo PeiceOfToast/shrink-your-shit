@@ -50,6 +50,7 @@ test("the Dashboard's test row shows Started, not a line, when the test starts",
 
 test("a machine with no encoder detector turns the test off; a busy worker leaves it on", () => {
   assert.equal(disablesEncoderTest("encoder_test_unavailable"), true);
+  assert.equal(disablesEncoderTest("update_worker"), true);
   assert.equal(disablesEncoderTest("worker_busy"), false);
   assert.equal(disablesEncoderTest("worker_offline"), false);
   assert.equal(disablesEncoderTest(undefined), false);
