@@ -310,14 +310,10 @@ func outputShare(main media.VideoTrack, box encode.Scale) float64 {
 	if main.Width <= 0 || main.Height <= 0 {
 		return 1
 	}
-	outW, outH := main.Width, main.Height
-	switch {
-	case box.Height > 0 && box.Height < main.Height:
-		outH = box.Height
-		outW = main.Width * box.Height / main.Height
-	case box.Width > 0 && box.Width < main.Width:
-		outW = box.Width
-		outH = main.Height * box.Width / main.Width
+	// The picture the plan writes, rotation and both sides of a custom box included: the same size the encoder is given.
+	outW, outH := encode.OutputSize(main, box)
+	if outW <= 0 || outH <= 0 {
+		return 1
 	}
 	share := float64(outW*outH) / float64(main.Width*main.Height)
 	if share > 1 {
