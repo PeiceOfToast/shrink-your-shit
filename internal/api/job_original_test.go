@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -39,6 +41,42 @@ func originalJob(t *testing.T, e *env, state string) int64 {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// swappedJobFor runs a real swap under the job's id and returns the journal row it wrote. keepDays is the swap's own
+// settle choice: 0 purges the copy instead of trashing it.
+func swappedJobFor(t *testing.T, e *env, jobID int64, keepDays int) int64 {
+	t.Helper()
+	lib := t.TempDir()
+	orig := filepath.Join(lib, "movie.mkv")
+	staged := filepath.Join(lib, "out.staged.mkv")
+	if err := os.WriteFile(orig, []byte("ORIGINAL-BYTES-0123456789"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(staged, []byte("NEW-BYTES-ABCDEFGHIJKLMNOP"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := safety.Swap(context.Background(), safety.NewJournal(e.db), safety.SwapPlan{
+		JobID: jobID, Original: orig, Staged: staged, Final: orig, KeepDays: keepDays,
+	}); err != nil {
+		t.Fatalf("swap: %v", err)
+	}
+	var id int64
+	if err := e.db.Read().QueryRow(`SELECT id FROM replace_journal ORDER BY id DESC LIMIT 1`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// journalUntil is the Original line's until for the job's latest journal row: its time plus the swap's keep-days.
+func journalUntil(t *testing.T, e *env, jobID int64, days int) string {
+	t.Helper()
+	var updated int64
+	if err := e.db.Read().QueryRowContext(t.Context(),
+		`SELECT updated_at FROM replace_journal WHERE job_id = ? ORDER BY id DESC LIMIT 1`, jobID).Scan(&updated); err != nil {
+		t.Fatal(err)
+	}
+	return utcJSON(time.Unix(updated, 0).Add(time.Duration(days) * 24 * time.Hour))
 }
 
 // originalOf reads the job detail's Original line.
@@ -74,27 +112,57 @@ func TestJobDetailSaysWhatHappenedToTheOriginal(t *testing.T) {
 		}
 	})
 
+	t.Run("not_touched: a skipped job kept its original", func(t *testing.T) {
+		e, cookie := originalEnv(t)
+		got := originalOf(t, e, cookie, originalJob(t, e, "skipped"))
+		if got.Action != "not_touched" || got.Until != nil {
+			t.Fatalf("original = %+v; want not_touched with no until", got)
+		}
+	})
+
 	t.Run("trashed: the swap settled and the trash holds the copy", func(t *testing.T) {
 		e, cookie := originalEnv(t)
-		journal := safety.NewJournal(e.db)
-		if err := journal.SetKeepDays(t.Context(), 3); err != nil {
+		if err := safety.NewJournal(e.db).SetKeepDays(t.Context(), 3); err != nil {
 			t.Fatal(err)
 		}
 		id := originalJob(t, e, "done")
-		replacedFixtureFor(t, e, false, id)
+		swappedJobFor(t, e, id, 7)
 		got := originalOf(t, e, cookie, id)
 		if got.Action != "trashed" || got.Until == nil {
 			t.Fatalf("original = %+v; want trashed with an until", got)
 		}
 		// until is the trash time plus the same keep-days the sweep uses.
-		var updated int64
-		if err := e.db.Read().QueryRowContext(t.Context(),
-			`SELECT updated_at FROM replace_journal WHERE job_id = ? ORDER BY id DESC LIMIT 1`, id).Scan(&updated); err != nil {
+		if want := journalUntil(t, e, id, 3); *got.Until != want {
+			t.Fatalf("until = %q; want the three-day keep from the trash time (%q)", *got.Until, want)
+		}
+	})
+
+	t.Run("trashed: a failed job whose swap settled before it failed", func(t *testing.T) {
+		e, cookie := originalEnv(t)
+		if err := safety.NewJournal(e.db).SetKeepDays(t.Context(), 3); err != nil {
 			t.Fatal(err)
 		}
-		want := utcJSON(time.Unix(updated, 0).Add(3 * 24 * time.Hour))
-		if *got.Until != want {
-			t.Fatalf("until = %q; want the three-day keep from the trash time (%q)", *got.Until, want)
+		id := originalJob(t, e, "failed")
+		swappedJobFor(t, e, id, 7)
+		got := originalOf(t, e, cookie, id)
+		if got.Action != "trashed" || got.Until == nil {
+			t.Fatalf("original = %+v; want trashed with an until", got)
+		}
+		if want := journalUntil(t, e, id, 3); *got.Until != want {
+			t.Fatalf("until = %q; want %q", *got.Until, want)
+		}
+	})
+
+	t.Run("trashed: a cancelled job whose swap settled before the cancel", func(t *testing.T) {
+		e, cookie := originalEnv(t)
+		if err := safety.NewJournal(e.db).SetKeepDays(t.Context(), 3); err != nil {
+			t.Fatal(err)
+		}
+		id := originalJob(t, e, "cancelled")
+		swappedJobFor(t, e, id, 7)
+		got := originalOf(t, e, cookie, id)
+		if got.Action != "trashed" || got.Until == nil {
+			t.Fatalf("original = %+v; want trashed with an until", got)
 		}
 	})
 
@@ -122,6 +190,54 @@ func TestJobDetailSaysWhatHappenedToTheOriginal(t *testing.T) {
 		got := originalOf(t, e, cookie, id)
 		if got.Action != "restored" || got.Until != nil {
 			t.Fatalf("original = %+v; want restored with no until", got)
+		}
+	})
+
+	t.Run("restored: a failed job whose swap was put back", func(t *testing.T) {
+		e, cookie := originalEnv(t)
+		id := originalJob(t, e, "failed")
+		_, _, rowID := replacedFixtureFor(t, e, false, id)
+		rec := e.do(http.MethodPost, fmt.Sprintf("/api/v2/trash/%d/restore", rowID), "", write(withSession(cookie)), false)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("restore = %d %s", rec.Code, rec.Body)
+		}
+		got := originalOf(t, e, cookie, id)
+		if got.Action != "restored" || got.Until != nil {
+			t.Fatalf("original = %+v; want restored with no until", got)
+		}
+	})
+
+	t.Run("trashed: two swaps for one job read the latest", func(t *testing.T) {
+		e, cookie := originalEnv(t)
+		if err := safety.NewJournal(e.db).SetKeepDays(t.Context(), 3); err != nil {
+			t.Fatal(err)
+		}
+		id := originalJob(t, e, "done")
+		first := swappedJobFor(t, e, id, 7)
+		swappedJobFor(t, e, id, 7)
+		// Age the older row, so a reader taking it would answer a different until than the latest row.
+		if err := e.db.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE replace_journal SET updated_at = updated_at - 86400 WHERE id = ?`, first)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got := originalOf(t, e, cookie, id)
+		if got.Action != "trashed" || got.Until == nil {
+			t.Fatalf("original = %+v; want trashed with an until", got)
+		}
+		if want := journalUntil(t, e, id, 3); *got.Until != want {
+			t.Fatalf("until = %q; want the latest row's cutoff %q", *got.Until, want)
+		}
+	})
+
+	t.Run("deleted: a keep-0 swap purged the copy", func(t *testing.T) {
+		e, cookie := originalEnv(t)
+		id := originalJob(t, e, "done")
+		swappedJobFor(t, e, id, 0)
+		got := originalOf(t, e, cookie, id)
+		if got.Action != "deleted" || got.Until != nil {
+			t.Fatalf("original = %+v; want deleted with no until", got)
 		}
 	})
 }

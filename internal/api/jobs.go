@@ -684,10 +684,11 @@ func (s *Server) detail(ctx context.Context, rs *Deps, d *jobDeps, j jobs.Job) (
 // originalOf is page 05's Original line: what happened to the job's original. The replace journal's latest row for
 // the job is the record: a settled swap left the original in the trash, until = when the sweep removes it (the trash
 // time plus the same keep-days it uses), and a purge took it away. A job with no row never replaced its original:
-// kept because bigger, skipped, or written elsewhere. A failed journal read says no more than that.
+// kept because bigger, skipped, or written elsewhere. A job that has not finished yet says only that. A failed
+// journal read says no more than the row does.
 func (s *Server) originalOf(ctx context.Context, rs *Deps, j jobs.Job) originalJSON {
 	out := originalJSON{Action: "not_yet"}
-	if j.State != jobs.Done {
+	if !j.State.Finished() {
 		return out
 	}
 	out.Action = "not_touched"
@@ -698,15 +699,14 @@ func (s *Server) originalOf(ctx context.Context, rs *Deps, j jobs.Job) originalJ
 	if rs == nil || rs.DB == nil {
 		return out
 	}
-	journal := safety.NewJournal(rs.DB)
-	last, ok, err := journal.OriginalOf(ctx, j.ID)
+	last, updated, ok, err := safety.ForJob(ctx, rs.DB, j.ID)
 	if err != nil || !ok {
 		return out
 	}
 	switch last.State {
 	case safety.StateDone:
-		days, _ := journal.KeepDays(ctx)
-		until := utcJSON(last.At.Add(time.Duration(days) * 24 * time.Hour))
+		days, _ := safety.NewJournal(rs.DB).KeepDays(ctx)
+		until := utcJSON(updated.Add(time.Duration(days) * 24 * time.Hour))
 		out.Action, out.Until = "trashed", &until
 	case safety.StatePurged:
 		out.Action = "deleted"
