@@ -18,6 +18,7 @@ func TestResultOfStoresOnlyTheDoneOutcome(t *testing.T) {
 	}{
 		{flow.OutcomeSmaller, "smaller"},
 		{flow.OutcomeBiggerKept, "bigger_kept"},
+		{flow.OutcomeBiggerReplaced, "bigger_replaced"},
 		{flow.OutcomeSkip, ""},
 		{flow.OutcomeMayPass, ""},
 		{flow.OutcomeFatal, ""},
