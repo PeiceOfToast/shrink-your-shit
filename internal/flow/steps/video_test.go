@@ -443,21 +443,22 @@ func TestVideoNeverAsksForMoreThanTheSource(t *testing.T) {
 	info := probeInfo("h264", 1920, 1080)
 	info.Video[0].BitRate = 2_000_000 // 2 Mb/s
 
+	// A same-size output stays under the source's rate by the 10 % margin: 2 Mb/s source, so 1.8.
 	rate := ladderPlan(t, set, info, encode.Scale{})
-	if !almost(rate.AvgMbps, 2) || !almost(rate.MaxMbps, 2) {
-		t.Errorf("capped = %v/%v, want 2/2 (the source's rate)", rate.AvgMbps, rate.MaxMbps)
+	if !almost(rate.AvgMbps, 1.8) || !almost(rate.MaxMbps, 1.8) {
+		t.Errorf("capped = %v/%v, want 1.8/1.8 (the source's rate less the margin)", rate.AvgMbps, rate.MaxMbps)
 	}
 
 	// A container that does not name the stream's rate gives the file's overall rate less its audio: the overall rate
-	// carries the audio, so the picture's share is what is left (3 Mb/s less a 256 kb/s track is 2.744).
+	// carries the audio, so the picture's share is what is left, then the 10 % margin.
 	info.Video[0].BitRate = 0
 	info.Format.BitRate = 3_000_000
 	for i := range info.Audio {
 		info.Audio[i].BitRate = 256_000
 	}
-	want := 3 - 0.256*float64(len(info.Audio))
+	want := (3 - 0.256*float64(len(info.Audio))) * 0.9
 	if rate := ladderPlan(t, set, info, encode.Scale{}); !almost(rate.AvgMbps, want) {
-		t.Errorf("format rate cap = %v, want %v (the overall rate less each audio track)", rate.AvgMbps, want)
+		t.Errorf("format rate cap = %v, want %v (the overall rate less each audio track, less the margin)", rate.AvgMbps, want)
 	}
 }
 

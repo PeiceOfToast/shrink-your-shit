@@ -14,10 +14,10 @@ func TestShrinkTo720AimsThePictureBelowTheSourceAfterItsAudio(t *testing.T) {
 	cases := []struct {
 		name     string
 		audioBps int64
-		want     float64 // Mb/s the picture may use: the overall rate less the audio
+		want     float64 // Mb/s the picture may use: the overall rate less the audio, times the 720p share of the pixels and the 0.9 margin
 	}{
-		{"audio rate known (640 kb/s)", 640_000, 0.464},
-		{"audio rate unknown (the codec's usual 576 kb/s)", 0, 0.528},
+		{"audio rate known (640 kb/s)", 640_000, 0.1856},               // 0.464 × (1280×720 ÷ 1920×1080) × 0.9
+		{"audio rate unknown (the codec's usual 576 kb/s)", 0, 0.2112}, // 0.528 × 0.4444 × 0.9
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -35,7 +35,8 @@ func TestShrinkTo720AimsThePictureBelowTheSourceAfterItsAudio(t *testing.T) {
 				t.Fatalf("picture rate = %v Mb/s, want %v", rate.AvgMbps, c.want)
 			}
 			// The picture and the track it leaves room for add up to the source's overall rate at most: the picture never
-			// takes the audio's share. The audio conversion then writes it smaller still, so the output is not bigger.
+			// takes the audio's share, and the 720p picture takes less than its share. The audio conversion then writes it
+			// smaller still, so the output is not bigger.
 			audio := 0.640
 			if c.audioBps == 0 {
 				audio = 0.576
@@ -63,5 +64,24 @@ func TestSmallKnownRateTrackStillCopies(t *testing.T) {
 	track := media.AudioTrack{Index: 2, Codec: "aac", Channels: 2, BitRate: 128_000}
 	if _, _, convert := trackPlan(AudioSettings{Format: "aac", Channels: "source"}, "aac", track); convert {
 		t.Fatal("a stereo AAC track of 128 kb/s was converted; want it copied as before")
+	}
+}
+
+// A source whose rate is well above the ladder's number for the output leaves that number alone: the ceiling only
+// lowers a rate that would otherwise be above what the source carries.
+func TestLadderBelowTheCeilingIsUntouched(t *testing.T) {
+	set := videoSettings("hevc", 3)
+	set.RateControl = ptr("vbr")
+	set.BitrateLevel = "high"
+	box := encode.Scale{Width: 1280, Height: 720}
+	unknown := probeInfo("h264", 1920, 1080)
+	unknown.Video[0].BitRate = 0
+	unknown.Format.BitRate = 0
+	want := ladderPlan(t, set, unknown, box).AvgMbps
+
+	fast := probeInfo("h264", 1920, 1080)
+	fast.Video[0].BitRate = 40_000_000 // 40 Mb/s: the ceiling is far above the ladder's number
+	if got := ladderPlan(t, set, fast, box).AvgMbps; !almost(got, want) {
+		t.Errorf("720p of a 40 Mb/s source = %v, want the ladder's own %v", got, want)
 	}
 }
