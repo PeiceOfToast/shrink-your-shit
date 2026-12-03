@@ -196,6 +196,10 @@ type Event struct {
 	DurationMS int64  `json:"durationMs,omitempty"`
 	// Progress is a progress line's numbers, so the server can show a remote job's progress as a local one's.
 	Progress *events.Progress `json:"progress,omitempty"`
+	// Data is a probe line's own numbers: its side and the file summary the job page's Before and after table reads.
+	// Only a probe line carries it, and a server that does not know the field ignores it, so an older build on either
+	// end still works.
+	Data map[string]any `json:"data,omitempty"`
 }
 
 // holdingWire is why this machine takes no work now, sent with every hello: the code the server knows and the
