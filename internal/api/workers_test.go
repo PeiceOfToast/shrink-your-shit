@@ -225,9 +225,9 @@ func TestWorkerPatchRefusesWhatThePageCannotTake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wk.Encoders.Custom != nil || wk.Encoders.Legacy == nil || wk.Encoders.Legacy.Slots != 1 ||
+	if wk.Encoders.Custom != nil || wk.Encoders.Legacy != nil ||
 		wk.Hours != nil || wk.Slots != 1 {
-		t.Errorf("stored = %+v after refusals; want the setting from the upgrade", wk)
+		t.Errorf("stored = %+v after refusals; want the new-worker defaults, as before the refusals", wk)
 	}
 }
 

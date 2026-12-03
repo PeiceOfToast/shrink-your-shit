@@ -112,7 +112,17 @@ func addWorkerEncoders(tx *sql.Tx) error {
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	defaultSlots, err := newWorkerSlots(tx)
+	if err != nil {
+		return err
+	}
 	for _, o := range olds {
+		// A worker still at the defaults keeps no legacy setting: it takes the new-worker defaults (every working
+		// card family on with one slot, the processor 0 when a card works). Only a worker with a chosen primary
+		// encoder, or a changed gpuSlots or files-at-once count, keeps the legacy mapping (worker-encoders-api.md).
+		if o.primary == "" && o.gpu == 1 && o.slots == defaultSlots {
+			continue
+		}
 		set := EncoderSetting{Legacy: &LegacyEncoders{Primary: FamilyOfEncoder(o.primary), GPUSlots: o.gpu, Slots: o.slots}}
 		b, err := json.Marshal(set)
 		if err != nil {

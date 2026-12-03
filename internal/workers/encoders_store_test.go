@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
@@ -53,20 +54,71 @@ func TestEncoderSettingIsStored(t *testing.T) {
 	}
 }
 
-// A fresh install's built-in worker gets the legacy setting migration 21 writes for it: the old defaults read with
-// today's meaning, so a machine with a card converts on the card and one without uses the processor.
-func TestFreshInstallKeepsTodaysSettings(t *testing.T) {
+// A fresh install's built-in worker is still at the defaults, so it takes the new-worker defaults and no legacy
+// setting: every working card family on with one slot, and the processor off while a card works. With NVENC and QSV
+// both working, each is at 1 and the processor at 0 (the dev-qa finding on #1025).
+func TestFreshInstallTakesTheNewWorkerDefaults(t *testing.T) {
 	w, err := openStore(t).Get(context.Background(), LocalID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if w.Encoders.Legacy == nil || w.Encoders.Legacy.Primary != "" || w.Encoders.Legacy.GPUSlots != 1 || w.Encoders.Legacy.Slots != 1 {
-		t.Fatalf("setting = %+v; want the old defaults as a legacy setting", w.Encoders)
+	if w.Encoders.Legacy != nil || w.Encoders.Custom != nil {
+		t.Fatalf("setting = %+v; want no stored setting, so the new-worker defaults apply", w.Encoders)
 	}
+	both := Resolve(w.Encoders, []hw.FamilyReport{report("nvenc", hw.FamilyOK), report("qsv", hw.FamilyOK)}, 1)
+	sameShape(t, both, "nvenc:1:ok", "qsv:1:ok", "cpu:0:ok")
 	card := Resolve(w.Encoders, []hw.FamilyReport{report("qsv", hw.FamilyOK)}, 1)
 	sameShape(t, card, "qsv:1:ok", "cpu:0:ok")
 	noCard := Resolve(w.Encoders, nil, 1)
 	sameShape(t, noCard, "cpu:1:ok")
+}
+
+// Migration 21 writes no legacy setting for a row still at the defaults (no primary encoder, one gpu slot, the
+// default files at once), and writes one for a row whose gpuSlots changed.
+func TestMigrationLeavesADefaultWorkerWithoutALegacySetting(t *testing.T) {
+	db, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	if err := db.Tx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`CREATE TABLE workers (
+			id TEXT PRIMARY KEY,
+			name TEXT NOT NULL,
+			address TEXT NOT NULL DEFAULT '',
+			local INTEGER NOT NULL DEFAULT 0,
+			slots INTEGER NOT NULL DEFAULT 1,
+			gpu_slots INTEGER NOT NULL DEFAULT 1,
+			hours_from TEXT,
+			hours_to TEXT,
+			primary_encoder TEXT
+		)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO workers(id, name, address, local, slots, gpu_slots, primary_encoder)
+			VALUES ('local', 'This computer', '', 1, 1, 1, NULL),
+			       ('moved', 'Moved', '', 0, 1, 2, NULL)`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Tx(ctx, addWorkerEncoders); err != nil {
+		t.Fatal(err)
+	}
+	var local, moved sql.NullString
+	if err := db.Read().QueryRow(`SELECT encoders FROM workers WHERE id = 'local'`).Scan(&local); err != nil {
+		t.Fatal(err)
+	}
+	if local.Valid {
+		t.Errorf("default worker's encoders = %q; want none, so the new-worker defaults apply", local.String)
+	}
+	if err := db.Read().QueryRow(`SELECT encoders FROM workers WHERE id = 'moved'`).Scan(&moved); err != nil {
+		t.Fatal(err)
+	}
+	if !moved.Valid || !strings.Contains(moved.String, `"legacy"`) {
+		t.Errorf("changed worker's encoders = %q; want a legacy setting", moved.String)
+	}
 }
 
 // Migration 21 on a database from before it: both columns arrive, and each worker's old primaryEncoder, gpuSlots and
