@@ -159,14 +159,16 @@ func TestAPairedMachineRunsTheEncoderTestThePageStarts(t *testing.T) {
 	waitEvents(t, e, events.Filter{Worker: a.WorkerID, Kind: events.KindWorkerEncoders}, 1)
 	waitEvents(t, e, events.Filter{Worker: a.WorkerID, Kind: events.KindProbe}, 1)
 
-	// A verdict that arrives after the run ended changes nothing: the sink has already caught up, so a wait shows
-	// whether a second event appears.
+	// A verdict that arrives after the run ended changes nothing. Stopping the bus flushes the sink, so this reads
+	// what the late post actually queued rather than racing the 250 ms batch with a sleep.
 	if rec := probeAs(t, e, a.Token, map[string]any{
 		"runId": runID, "encoder": "hevc_nvenc", "family": "nvenc", "available": true,
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("late probe = %d %s", rec.Code, rec.Body)
 	}
-	time.Sleep(100 * time.Millisecond)
+	if err := e.bus.Close(t.Context()); err != nil {
+		t.Fatalf("flush the events sink: %v", err)
+	}
 	late, _, err := e.bus.Query(t.Context(), events.Filter{Worker: a.WorkerID, Kind: events.KindProbe}, events.Page{Limit: 10, Newest: true})
 	if err != nil {
 		t.Fatal(err)
