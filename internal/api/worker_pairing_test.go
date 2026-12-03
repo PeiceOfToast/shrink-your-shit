@@ -286,6 +286,37 @@ func TestPairingEndToEnd(t *testing.T) {
 	}
 	writeGolden(t, "worker-holding", "WorkerDetail", http.MethodGet, "/api/v2/workers/{id}", rec, row.ID)
 
+	// A library on the machine's list that has not passed its folder test is not work it can take either: its row
+	// says so with the code for that, and a second golden pins it (page 10).
+	movies := addTestLibrary(t, e, "Movies")
+	rec = e.do(http.MethodPatch, "/api/v2/workers/"+row.ID,
+		mustJSON(t, map[string]any{"libraries": []map[string]string{
+			libraryEntry(strconv.FormatInt(movies.ID, 10), "/mnt/movies", "read"),
+		}}), write(withSession(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save the libraries = %d %s", rec.Code, rec.Body)
+	}
+	// The machine's own low_disk reason from above wins still, so a hello with none lets the library reason show.
+	rec = e.do(http.MethodPost, "/api/worker/v2/hello", "",
+		map[string]string{"Authorization": "Bearer " + a.Token, "X-SYP-Worker": "1.2; api=1"}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hello with no reason = %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(http.MethodGet, "/api/v2/workers/"+row.ID, "", withSession(cookie), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a machine whose library has not passed its test = %d %s", rec.Code, rec.Body)
+	}
+	var noUsable workerJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &noUsable); err != nil {
+		t.Fatal(err)
+	}
+	if noUsable.HoldingBack == nil || noUsable.HoldingBack.Code != holdingNoUsableLibraries ||
+		noUsable.HoldingBack.Message != noUsableLibrariesMessage {
+		t.Fatalf("a machine whose library has not passed its test = %+v; want no_usable_libraries", noUsable.HoldingBack)
+	}
+	writeGolden(t, "worker-no-usable-libraries", "WorkerDetail", http.MethodGet, "/api/v2/workers/{id}", rec,
+		row.ID, movies.Path)
+
 	// While it says hello the row is idle, and this computer's own worker is never offline.
 	list := findWorker(t, e, cookie, row.ID)
 	if list == nil || list.State != "idle" || list.Since != nil {

@@ -143,7 +143,7 @@ func (s *Server) allWorkers(w http.ResponseWriter, r *http.Request, pause bool) 
 		internalError(w)
 		return
 	}
-	withLibraries, err := s.remoteStore(rs).WorkersWithLibraries(ctx)
+	withLibraries, err := s.remoteStore(rs).AllLibraries(ctx)
 	if err != nil {
 		internalError(w)
 		return

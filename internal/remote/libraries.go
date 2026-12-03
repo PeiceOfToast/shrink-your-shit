@@ -62,6 +62,12 @@ type PathTest struct {
 	Message string
 }
 
+// Usable is whether the claim path takes work from this library: a library with no folder of its own on the machine
+// (its files come over the wire) needs no folder test, and one with a folder counts only once its test passed.
+func (l WorkerLibrary) Usable() bool {
+	return l.WorkerPath == "" || l.Test.State == TestOK
+}
+
 // NewLibrary is a library the worker's page shows as not taken yet.
 type NewLibrary struct {
 	LibraryID int64
@@ -101,31 +107,26 @@ func ProbeWriteName(id string) string { return ProbePrefix + id + WriteSuffix }
 // ProbeContent is what a marker file says. Only its presence matters; it is never read.
 const ProbeContent = "shrink-your-shit path test\n"
 
-// WorkersWithLibraries is which paired machines take at least one library. A worker list asks this once rather than
-// once per row, since a worker with none takes no work at all.
-func (s *Store) WorkersWithLibraries(ctx context.Context) (map[string]bool, error) {
-	rows, err := s.db.Read().QueryContext(ctx, `SELECT DISTINCT worker_id FROM worker_libraries`)
+// AllLibraries is every paired machine's libraries keyed by worker, in one pass, so a worker list reads them once
+// rather than once per row. It joins libraries, as the claim's own read does, so a mapping row left behind by a
+// deleted library is not counted as one the machine can take. Only the fields WorkerLibrary.Usable reads are set.
+func (s *Store) AllLibraries(ctx context.Context) (map[string][]WorkerLibrary, error) {
+	rows, err := s.db.Read().QueryContext(ctx, `SELECT wl.worker_id, wl.worker_path, wl.test_state
+		FROM worker_libraries wl JOIN libraries l ON l.id = wl.library_id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string]bool{}
+	out := map[string][]WorkerLibrary{}
 	for rows.Next() {
 		var id string
-		if err := rows.Scan(&id); err != nil {
+		var l WorkerLibrary
+		if err := rows.Scan(&id, &l.WorkerPath, &l.Test.State); err != nil {
 			return nil, err
 		}
-		out[id] = true
+		out[id] = append(out[id], l)
 	}
 	return out, rows.Err()
-}
-
-// TakesAnyLibrary is whether one paired machine takes at least one library.
-func (s *Store) TakesAnyLibrary(ctx context.Context, workerID string) (bool, error) {
-	var exists int
-	err := s.db.Read().QueryRowContext(ctx,
-		`SELECT EXISTS(SELECT 1 FROM worker_libraries WHERE worker_id = ?)`, workerID).Scan(&exists)
-	return exists != 0, err
 }
 
 // Libraries is what a worker takes, oldest library first.
