@@ -452,7 +452,10 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	uploadFolder := ""
 	staged := in.Result.Staged != nil
 	if staged {
-		if in.Result.Verdict != string(jobs.VerdictDone) || in.Result.Outcome != string(flow.OutcomeSmaller) {
+		// A bigger_replaced report is accepted too: the commit applies the size rule itself from the workflow's stored
+		// revision, so a bigger file is placed only when that workflow replaces even a bigger result.
+		if in.Result.Verdict != string(jobs.VerdictDone) ||
+			(in.Result.Outcome != string(flow.OutcomeSmaller) && in.Result.Outcome != string(flow.OutcomeBiggerReplaced)) {
 			writeError(w, http.StatusBadRequest, "invalid_request",
 				"A staged file comes with a run that made nothing smaller, so it cannot be committed.", "staged", 0)
 			return

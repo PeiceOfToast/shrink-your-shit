@@ -18,9 +18,12 @@ import (
 // SaveSettings is page 07's Save card. Next to the original is the only place the engine writes
 // to until item 10 builds replacing and a chosen folder, which Validate reports.
 type SaveSettings struct {
-	Container  string `set:"container" label:"File type" choices:"mkv=MKV,mp4=MP4,webm=WebM,keep=Keep the same" default:"mkv" help:"MKV holds every track and subtitle. MP4 plays on more devices but drops some subtitles."`
-	Where      string `set:"where" label:"Where it goes" choices:"replace=Replace the original,next_to=Next to the original,folder=A different folder" default:"next_to" notYet:"folder=Saving to a different folder comes in a later update; for now the new file is saved next to it."`
-	Folder     string `set:"folder" label:"Folder" widget:"text" showIf:"where=folder"`
+	Container string `set:"container" label:"File type" choices:"mkv=MKV,mp4=MP4,webm=WebM,keep=Keep the same" default:"mkv" help:"MKV holds every track and subtitle. MP4 plays on more devices but drops some subtitles."`
+	Where     string `set:"where" label:"Where it goes" choices:"replace=Replace the original,next_to=Next to the original,folder=A different folder" default:"next_to" notYet:"folder=Saving to a different folder comes in a later update; for now the new file is saved next to it."`
+	Folder    string `set:"folder" label:"Folder" widget:"text" showIf:"where=folder"`
+	// WhenBigger says what a replace does when the new file is not smaller: keep the original (the default, and what a
+	// workflow saved before this has), or replace it anyway. Only with where=replace.
+	WhenBigger string `set:"whenBigger" label:"When the new file is bigger" choices:"keep=Keep the original,replace=Replace anyway" default:"keep" showIf:"where=replace" help:"Replace anyway writes the new file even when it is bigger. The original still goes to the trash, so you can put it back."`
 	NameSuffix string `set:"nameSuffix" label:"Add to the file name" default:"" help:"Added after a hyphen: media.mp4 becomes media-small.mp4. Empty keeps the name."`
 }
 

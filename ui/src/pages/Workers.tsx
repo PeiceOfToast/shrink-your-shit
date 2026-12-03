@@ -5,6 +5,8 @@ import { useApi } from "../api/useApi.ts";
 import { AddWorker } from "./AddWorker.tsx";
 import { StatePill } from "./workerParts.tsx";
 import { encoderSummary, filesAtOnce } from "../format/encoders.ts";
+import { holdingBackLine } from "../format/holdingBack.ts";
+import { nowColumn, phoneNowText } from "../format/workerNow.ts";
 
 // Built from pages/10-workers.md. A row click opens the worker's page; ?add=1 opens Add worker.
 // On a phone (see .wkr in app.css) each worker is two lines: name and state, then address · encoders · Now.
@@ -12,6 +14,8 @@ import { encoderSummary, filesAtOnce } from "../format/encoders.ts";
 function WorkerRow({ w }: { w: Worker }) {
   const open = () => navigate(`/workers/${w.id}`);
   const where = w.local ? "this computer" : w.address;
+  const hold = holdingBackLine(w.holdingBack);
+  const nowCol = nowColumn(w.now);
   return (
     <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>
       <td className="wk-name">
@@ -20,24 +24,30 @@ function WorkerRow({ w }: { w: Worker }) {
       </td>
       <td className="wk-state">
         <StatePill w={w} />
+        {hold && <div className="muted sm wk-hold">{hold}</div>}
       </td>
       <td className="num tnum wk-slots">{filesAtOnce(w)}</td>
       <td className="wk-gpu">{encoderSummary(w.encoders)}</td>
       <td className="wk-now">
-        {w.now ? (
-          <>
-            {w.now.file}
-            <br />
-            <span className="muted sm">
-              {w.now.step ? (
-                <>{w.now.step.name} · step {w.now.step.index} of {w.now.step.count}</>
-              ) : (
-                "Starting"
-              )}
-            </span>
-          </>
-        ) : (
+        {w.now.length === 0 ? (
           "—"
+        ) : (
+          <>
+            {nowCol.shown.map((n) => (
+              <div key={n.jobId}>
+                {n.file}
+                <br />
+                <span className="muted sm">
+                  {n.step ? (
+                    <>{n.step.name} · step {n.step.index} of {n.step.count}</>
+                  ) : (
+                    "Starting"
+                  )}
+                </span>
+              </div>
+            ))}
+            {nowCol.more > 0 && <div className="muted sm">+{nowCol.more} more</div>}
+          </>
         )}
       </td>
       <td className="num tnum wk-done">{formatCount(w.doneToday)}</td>
@@ -45,7 +55,8 @@ function WorkerRow({ w }: { w: Worker }) {
         {where}
         {" · "}
         {encoderSummary(w.encoders)}
-        {w.now && ` · Now: ${w.now.file}`}
+        {phoneNowText(w.now)}
+        {hold && <div className="wk-hold-phone">{hold}</div>}
       </td>
     </tr>
   );

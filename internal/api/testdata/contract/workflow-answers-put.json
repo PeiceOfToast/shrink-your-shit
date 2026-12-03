@@ -34,7 +34,7 @@
           "settings": {
             "container": "mkv",
             "folder": "",
-            "nameSuffix": "",
+            "nameSuffix": "shrunk",
             "where": "next_to"
           },
           "type": "file.save",

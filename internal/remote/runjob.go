@@ -159,7 +159,9 @@ func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Even
 	}
 	res := c.flowRun(ctx, in, runEnv(emit, watch, c.pick(job.Family)))
 	wire := resultOf(res)
-	if res.Outcome != flow.OutcomeSmaller || res.Staged == nil {
+	// bigger_replaced is accepted here for the day a stage-only run can report one. Today the stage-only flow returns
+	// smaller before the size rule, so this branch is not reached by a remote run (the server's commit makes that call).
+	if (res.Outcome != flow.OutcomeSmaller && res.Outcome != flow.OutcomeBiggerReplaced) || res.Staged == nil {
 		return wire
 	}
 	// The file first, then its subtitles: the server checks each part the plan names, and an upload that does not
@@ -242,7 +244,7 @@ func resultOf(res flow.Result) Result {
 	// Only a done run has an outcome, as the local worker stores it (worker/settle.go): the flow code of a skip,
 	// a failure or a stop stays out of jobs.outcome, and the job's state names it.
 	switch res.Outcome {
-	case flow.OutcomeSmaller:
+	case flow.OutcomeSmaller, flow.OutcomeBiggerReplaced:
 		out.Outcome = string(res.Outcome)
 		out.Verdict = string(jobs.VerdictDone)
 		if res.Staged != nil {

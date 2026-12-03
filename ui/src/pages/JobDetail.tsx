@@ -308,7 +308,9 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
 
 function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: () => void }) {
   // The track is the original size; the fill is how much the new file takes of it.
-  const bar = sizeBar(d.sizeBeforeBytes, d.sizeAfterBytes, d.putBack != null);
+  // One bar for the two outcomes with no saving (put back, and a file replaced although bigger): full and neutral.
+  const replacedBigger = d.job.result.outcome === "bigger_replaced";
+  const bar = sizeBar(d.sizeBeforeBytes, d.sizeAfterBytes, d.putBack != null, d.job.result.outcome === "bigger_replaced");
   return (
     <>
       {d.failure && (
@@ -336,6 +338,7 @@ function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: (
           <div className="jd-bar-wrap">
             <span className="sm tnum">
               {d.putBack ? putBackSizesText(d.sizeBeforeBytes, d.sizeAfterBytes) : `${sizeText(d.sizeBeforeBytes)} → ${d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "—"}`}
+              {!d.putBack && replacedBigger && d.sizeAfterBytes != null ? `, ${sizeText(d.sizeAfterBytes - d.sizeBeforeBytes)} bigger` : ""}
             </span>
             <div className={`jd-bar${bar.undone ? " undone" : ""}`} role="img" aria-label={bar.label}>
               <span style={{ width: `${bar.ratio * 100}%` }} />

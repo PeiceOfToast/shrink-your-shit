@@ -36,6 +36,44 @@ func (r RealReplacer) Swap(ctx context.Context, p safety.SwapPlan) (safety.SwapR
 }
 
 // saveReplaces reports whether the flow's save step replaces the original rather than writing next to it.
+// saveAnyway is true when the save step replaces the original even if the new file is not smaller: a replace whose
+// whenBigger is replace. A workflow saved before whenBigger existed reads as keep.
+func saveAnyway(f Flow) bool {
+	for _, ref := range f.Steps {
+		if ref.Type != "file.save" {
+			continue
+		}
+		var s struct {
+			Where      string `json:"where"`
+			WhenBigger string `json:"whenBigger"`
+		}
+		return json.Unmarshal(ref.Settings, &s) == nil && s.Where == "replace" && s.WhenBigger == "replace"
+	}
+	return false
+}
+
+// setSaveMode reads the save step once for a run: whether it replaces the original, and whether it replaces even a
+// bigger result. Every path that decides the size rule or places the file reads these, so they cannot drift.
+func (e *engine) setSaveMode(f Flow) {
+	e.replace = saveReplaces(f)
+	e.replaceAnyway = saveAnyway(f)
+}
+
+// notSmaller is the size rule: a result that is not smaller than the original is kept, unless the save step replaces
+// even a bigger result.
+func (e *engine) notSmaller(after int64) bool {
+	return after >= e.in.Size && !e.replaceAnyway
+}
+
+// placedResult is the outcome and the message of a result that was placed. A result that is not smaller was replaced
+// on purpose (whenBigger), so it is bigger_replaced and its message says how much bigger it is.
+func (e *engine) placedResult(after int64, smallerMessage string) (Outcome, string) {
+	if after < e.in.Size {
+		return OutcomeSmaller, smallerMessage
+	}
+	return OutcomeBiggerReplaced, "Replaced; the new file is " + humanBytes(after-e.in.Size) + " bigger (you chose to replace anyway)."
+}
+
 func saveReplaces(f Flow) bool {
 	for _, ref := range f.Steps {
 		if ref.Type != "file.save" {
@@ -68,6 +106,7 @@ func (e *engine) replaceOriginal(ctx context.Context, staged safety.Staged, fina
 	// and are kept, the same as a settled swap (review #865, B3).
 	if errors.Is(err, safety.ErrRecordNotSettled) {
 		*placed = true
+		e.trashChanged()           // the original is in the trash folder (the message below says so)
 		e.move(staged.Path, final) // the new file is in place: the apps are told, as for a settled swap
 		e.finishSidecars()
 		return fatal("replace.record_unsettled", "The new file is in place and the original is in the library's trash folder, but the replace record could not be saved. The next start settles the record; check the file names.", "save", "The next start settles the record; check the file names.")
@@ -75,13 +114,15 @@ func (e *engine) replaceOriginal(ctx context.Context, staged safety.Staged, fina
 	if err == nil {
 		*placed = true
 		e.trashed = nil
+		e.trashChanged()           // the original is in the library's trash folder now
 		e.move(staged.Path, final) // the new file is at its name: the apps that watch the library are told it changed
 		e.finishSidecars()
 		_ = os.Remove(staged.Folder) // the staged file has left it; the folder goes too
 		e.probeSide(ctx, "after", final)
+		outcome, msg := e.placedResult(after, "Replaced "+filepath.Base(final)+"; the original is in the trash.")
 		return Result{
-			Outcome: OutcomeSmaller, SizeBefore: e.in.Size, SizeAfter: after, OutputPath: final,
-			Message: "Replaced " + filepath.Base(final) + "; the original is in the trash.",
+			Outcome: outcome, SizeBefore: e.in.Size, SizeAfter: after, OutputPath: final,
+			Message: msg,
 		}
 	}
 	// A refusal or a cancel. If the new file did not reach its name, the subtitles placed for it go and the earlier
@@ -108,9 +149,19 @@ func (e *engine) replaceOriginal(ctx context.Context, staged safety.Staged, fina
 		return Result{Outcome: OutcomeSkip, Reason: "replace.shared",
 			Message: "The original is hard-linked, so it is shared and was not replaced.", SizeBefore: e.in.Size}
 	case errors.Is(err, safety.ErrPutBackFailed):
+		e.trashChanged() // the original is in the trash folder (the message below says so)
 		return fatal("replace.put_back_failed", "The new file could not be placed, and the original could not be put back from the trash. The original is in the library's trash folder. Check that folder before retrying.", "save", "Check the library's trash folder and put the original back by hand.")
 	case errors.Is(err, safety.ErrStrangerInTrash):
+		e.trashChanged() // a file took the name and is in the trash folder (the message below says so)
 		return fatal("replace.stranger_in_trash", "A file that was not the original took the name and was moved to the trash folder, and it could not be put back. The name was not replaced; the file is in the library's trash folder. Check that folder before retrying.", "save", "Check the library's trash folder.")
 	}
 	return fatal("replace.failed", err.Error(), "save", "")
+}
+
+// trashChanged says the trash changed, so a page showing it refetches (live-events-api.md v4). A try has no
+// Trashed and sends nothing.
+func (e *engine) trashChanged() {
+	if e.env.Trashed != nil {
+		e.env.Trashed()
+	}
 }

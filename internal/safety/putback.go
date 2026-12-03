@@ -21,31 +21,6 @@ func PutBackSQL(jobRef string) string {
 		AND r.id = (SELECT MAX(id) FROM replace_journal WHERE job_id = %s))`, jobRef, jobRef)
 }
 
-// PutBacks returns every job put back, with the time the copy left (the journal's left_at, read as a time). A job put
-// back with no left_at time is given the zero time.
-func PutBacks(ctx context.Context, db *store.DB) (map[int64]time.Time, error) {
-	rows, err := db.Read().QueryContext(ctx, `SELECT r.job_id, r.left_at FROM replace_journal r
-		WHERE r.state = 'rolled_back' AND r.id = (SELECT MAX(id) FROM replace_journal WHERE job_id = r.job_id)`)
-	if err != nil {
-		return nil, fmt.Errorf("read the put backs: %w", err)
-	}
-	defer rows.Close()
-	out := map[int64]time.Time{}
-	for rows.Next() {
-		var id int64
-		var left sql.NullInt64
-		if err := rows.Scan(&id, &left); err != nil {
-			return nil, err
-		}
-		var at time.Time
-		if left.Valid {
-			at = time.Unix(left.Int64, 0).UTC()
-		}
-		out[id] = at
-	}
-	return out, rows.Err()
-}
-
 // ForJob is the latest replace-journal row of job id, with the time the row was last updated (the journal keeps seconds). ok is false for a job
 // with no swap (a copy-style save, or a job not yet run).
 func ForJob(ctx context.Context, db *store.DB, jobID int64) (row Row, updated time.Time, ok bool, err error) {
