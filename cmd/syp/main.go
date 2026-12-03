@@ -209,6 +209,22 @@ func run(dataDir, listen string) error {
 		bus.Close(context.Background())
 		return fmt.Errorf("recover jobs: %w", err)
 	}
+	// A file whose job was skipped because the file had changed keeps its row as queued with no
+	// job to run it. A remount of a network library changes none of the facts a scan compares, so
+	// the row would stay stuck; the next scan is what looks again, and those rows are marked for
+	// it before the worker starts.
+	if n, err := library.NewCatalog(db).ReconcileQueued(ctx); err != nil {
+		_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
+			Source: "library", Code: "library.reconcile_failed", Message: err.Error()})
+	} else if n > 0 {
+		word := "files"
+		if n == 1 {
+			word = "file"
+		}
+		_ = bus.Emit(events.Event{Level: events.LevelInfo, Kind: events.KindNote,
+			Source:  "library",
+			Message: fmt.Sprintf("%d %s whose job stopped because the file had changed will be looked at again by the next scan.", n, word)})
+	}
 	// A stop between placing a file's .srt subtitles and the file itself leaves records: each .srt
 	// of ours whose new file is not in place goes, so a retry finds no name taken by our own file.
 	for _, said := range safety.RecoverSidecars(jobs.SidecarJournal{DB: db}) {

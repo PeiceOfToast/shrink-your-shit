@@ -522,6 +522,36 @@ func (c *Catalog) SaveFile(ctx context.Context, f File, state State, reason stri
 	return id, nil
 }
 
+// ReconcileQueued marks for another look every file a job took and then skipped because the file
+// no longer matched its record ("file.changed"): the scan's facts are stale, and no job is left
+// to hold the row, so it would stay queued with nothing to run. Only the latest job counts, so a
+// file with a job waiting, running or finished any other way is left alone. still_changing is the
+// scan's promise to look again: the next scan settles the file, probes it, and queues it when the
+// workflow still has work for it. It answers how many rows it marked.
+func (c *Catalog) ReconcileQueued(ctx context.Context) (int, error) {
+	var n int
+	err := c.db.Tx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `
+			UPDATE files SET state = ?, skip_reason = ''
+			WHERE state = ?
+			  AND id IN (
+				SELECT j.file_id FROM jobs j
+				WHERE j.skip_reason = ?
+				  AND j.id = (SELECT MAX(j2.id) FROM jobs j2 WHERE j2.file_id = j.file_id)
+			  )`, string(StillChanging), string(Queued), "file.changed")
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		n = int(affected)
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("mark the files a job skipped as changed: %w", err)
+	}
+	return n, nil
+}
+
 // CountFiles is how many catalogued files each library has, by library id. Files marked gone are
 // not counted.
 func (c *Catalog) CountFiles(ctx context.Context) (map[int64]int, error) {
