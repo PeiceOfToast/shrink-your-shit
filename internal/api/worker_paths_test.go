@@ -669,3 +669,31 @@ func TestSavingAMappingWithNoFolderStoresUntestedAndTheSentence(t *testing.T) {
 		t.Errorf("the saved mapping's test = %+v; want untested with the no-folder sentence", got)
 	}
 }
+
+// An existing mapping with a folder, saved again with the folder blanked, is a changed mapping: it goes back to untested
+// with the no-folder sentence, the same as a new blank entry.
+func TestChangingAMappingToNoFolderStoresUntestedAndTheSentence(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	save := func(folder string) {
+		t.Helper()
+		if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+			libraryEntry(id, folder, "read_write"),
+		}})); rec.Code != http.StatusOK {
+			t.Fatalf("save the library with folder %q = %d %s", folder, rec.Code, rec.Body)
+		}
+	}
+	save(movies.Path)
+	if got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID); got.Message != "" {
+		t.Fatalf("a mapping with a folder carries a message %q before any test", got.Message)
+	}
+	save("")
+	got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID)
+	if got.State != "untested" || got.Message != remote.NoFolderMessage {
+		t.Errorf("the changed mapping's test = %+v; want untested with the no-folder sentence", got)
+	}
+}
