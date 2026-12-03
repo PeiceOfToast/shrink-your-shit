@@ -157,6 +157,7 @@ type Workflows interface {
 type Scanner interface {
 	Scan(ctx context.Context, lib library.Library) (library.ScanResult, error)
 	QueueFiles(ctx context.Context, lib library.Library) (int, error)
+	Status(libID int64) library.ScanStatus
 }
 
 // Server is the api's door: the gate every request passes, and the /api/v2 routes behind it.

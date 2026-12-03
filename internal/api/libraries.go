@@ -46,6 +46,9 @@ type libraryRow struct {
 	NextScanAt *string      `json:"nextScanAt"`
 	// ShareDownAt is when the library's share dropped, while its status is share_down (S3-7).
 	ShareDownAt *string `json:"shareDownAt,omitempty"`
+	// ScanPct is how far the running scan has got, 0-100. It is omitted until the scan knows how
+	// many files it must decide.
+	ScanPct *int `json:"scanPct,omitempty"`
 }
 
 type workflowRef struct {
@@ -583,8 +586,18 @@ func (s *Server) libraryRowOf(r *http.Request, lib library.Library, files int) (
 			return libraryRow{}, err
 		}
 	}
+	var scan library.ScanStatus
+	if rs.Scanner != nil {
+		scan = rs.Scanner.Status(lib.ID)
+	}
+	if scan.Running && scan.Total > 0 {
+		pct := min(100, scan.Done*100/scan.Total)
+		row.ScanPct = &pct
+	}
 	// A share that dropped wins: the library cannot scan or take jobs whatever else it says, and
-	// its drop time is the moment it went, not the moment a later look noticed (S3-7 §3).
+	// its drop time is the moment it went, not the moment a later look noticed (S3-7 §3). A
+	// paused library that is not scanning stays paused; a running scan shows ahead of paused, but
+	// not ahead of a library that still needs its workflow.
 	switch {
 	case lib.SharePaused:
 		row.Status = "share_down"
@@ -592,10 +605,12 @@ func (s *Server) libraryRowOf(r *http.Request, lib library.Library, files int) (
 			at := rfc3339(*lib.ShareDownAt)
 			row.ShareDownAt = &at
 		}
-	case lib.Paused:
+	case lib.Paused && !scan.Running:
 		row.Status = "paused"
 	case row.Workflow == nil:
 		row.Status = "needs_workflow"
+	case scan.Running:
+		row.Status = "scanning"
 	}
 	if tally, err := rs.Jobs.Tally(r.Context(), lib.ID); err == nil {
 		row.Waiting = tally.Waiting
