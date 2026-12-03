@@ -174,8 +174,9 @@ func scanWorker(r interface{ Scan(...any) error }) (Worker, error) {
 	return w, nil
 }
 
-// Save writes every setting of w. The page refuses a count or hours it cannot show, so Save checks them
-// again: a route that forgot one still stores nothing impossible.
+// Save writes every setting of w. The page refuses a count or hours it cannot show, so Save checks those
+// again: a route that forgot one still stores nothing impossible. The per-family encoder list is not checked
+// here; the page's route checks it against the worker's families and reports before Save is called.
 func (s *Store) Save(ctx context.Context, w Worker) error {
 	if w.Slots < 1 {
 		return &InvalidError{Field: "slots", Message: "Files at once is at least 1."}
