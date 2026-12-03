@@ -219,7 +219,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 		if row.FileID != "" {
 			byID[row.FileID] = row
 			if key := fsx.FileKey(row.FileID); key != "" {
-				byKey[key] = row
+				byKey[key] = row // two rows on one inode keep the later; the fallback checks size and mtime too
 			}
 		}
 	}
