@@ -95,6 +95,38 @@ type scanCall struct {
 	done   chan struct{}
 	result ScanResult
 	err    error
+	// progressDone and progressTotal count the settled files the scan has decided. The total is
+	// zero until the settle step has answered how many those are (guarded by Scanner.mu).
+	progressDone, progressTotal int
+}
+
+// ScanStatus is whether a library's scan is running and how far its settled files have got.
+// Total is zero until the scan knows how many files it must decide, so Done/Total is meaningless
+// before then.
+type ScanStatus struct {
+	Running     bool
+	Done, Total int
+}
+
+// Status reports the running scan of one library, if any. It reads the scanner's own record, so it
+// is true from the moment Scan takes the library until the scan returns.
+func (s *Scanner) Status(libID int64) ScanStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	call, ok := s.running[libID]
+	if !ok {
+		return ScanStatus{}
+	}
+	return ScanStatus{Running: true, Done: call.progressDone, Total: call.progressTotal}
+}
+
+// updateProgress applies change to the running scan of the library, under the scanner's lock.
+func (s *Scanner) updateProgress(libID int64, change func(*scanCall)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if call, ok := s.running[libID]; ok {
+		change(call)
+	}
 }
 
 // scanFile is one file as the walk saw it. refuse is why a guard leaves the file alone; such a
@@ -300,6 +332,7 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 		if err != nil {
 			return res, err
 		}
+		s.updateProgress(lib.ID, func(c *scanCall) { c.progressTotal = len(settled) })
 		if err := s.decide(ctx, lib, settled, &res); err != nil {
 			return res, err
 		}
@@ -534,6 +567,7 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 					LibraryID: strconv.FormatInt(lib.ID, 10),
 				})
 			}
+			s.updateProgress(lib.ID, func(c *scanCall) { c.progressDone++ })
 			continue
 		}
 
@@ -565,6 +599,7 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 			}
 		}
 
+		s.updateProgress(lib.ID, func(c *scanCall) { c.progressDone++ })
 		if every > 0 && (i+1)%every == 0 {
 			s.event(events.Event{
 				Source: "library", Level: events.LevelInfo, Kind: events.KindScanProgress,

@@ -1150,3 +1150,29 @@ func TestAPathChangeDuringAScanKeepsTheScansRoot(t *testing.T) {
 		t.Fatalf("Enqueue got workflow %v, want %d", gotWorkflow, workflow)
 	}
 }
+
+// TestScanStatusReportsAScanInFlight: while a scan decides its files, Status says it is running with
+// the files decided so far out of the settled total; once the scan returns it is not running.
+func TestScanStatusReportsAScanInFlight(t *testing.T) {
+	st := newScanTest(t)
+	for _, name := range []string{"a.mp4", "b.mp4", "c.mp4"} {
+		st.write(name, "0123456789")
+	}
+	if got := st.scanner.Status(st.lib.ID); got.Running {
+		t.Fatalf("idle library reports a running scan: %+v", got)
+	}
+	var atB ScanStatus
+	st.decide = func(f File, _ media.Info) (bool, string) {
+		if f.RelPath == "b.mp4" {
+			atB = st.scanner.Status(st.lib.ID)
+		}
+		return true, ""
+	}
+	st.run()
+	if !atB.Running || atB.Total != 3 || atB.Done != 1 {
+		t.Errorf("status while deciding b.mp4 = %+v, want running with 1 of 3 done", atB)
+	}
+	if got := st.scanner.Status(st.lib.ID); got.Running {
+		t.Errorf("status after the scan = %+v, want not running", got)
+	}
+}

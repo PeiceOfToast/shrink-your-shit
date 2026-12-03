@@ -123,6 +123,7 @@ type env struct {
 type scanRecorder struct {
 	mu     sync.Mutex
 	libs   []library.Library
+	status map[int64]library.ScanStatus
 	queued []library.Library
 	queue  func(context.Context, library.Library) (int, error)
 	done   chan library.Library
@@ -139,6 +140,23 @@ func (s *scanRecorder) Scan(ctx context.Context, lib library.Library) (library.S
 	s.mu.Unlock()
 	s.done <- lib
 	return library.ScanResult{}, nil
+}
+
+// Status answers what a test set with setStatus; by default no scan is running.
+func (s *scanRecorder) Status(libID int64) library.ScanStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status[libID]
+}
+
+// setStatus makes a library report a running scan with the given progress.
+func (s *scanRecorder) setStatus(libID int64, st library.ScanStatus) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status == nil {
+		s.status = map[int64]library.ScanStatus{}
+	}
+	s.status[libID] = st
 }
 
 // QueueFiles records the library whose files a Save asked to queue, and answers through queue when a
