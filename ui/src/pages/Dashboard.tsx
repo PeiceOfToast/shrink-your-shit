@@ -241,8 +241,8 @@ export function Dashboard() {
           {noLibrary && (
             <div className="note">
               <span>
-                Files are waiting, and {noLibrary.name} is idle because it has no libraries yet.{" "}
-                <Link to={noLibrary.href}>Choose its libraries</Link>
+                Files are waiting, and {noLibrary.name} is idle because {noLibrary.why}.{" "}
+                <Link to={noLibrary.href}>{noLibrary.link}</Link>
               </span>
             </div>
           )}
