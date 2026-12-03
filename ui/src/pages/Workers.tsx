@@ -6,6 +6,7 @@ import { AddWorker } from "./AddWorker.tsx";
 import { StatePill } from "./workerParts.tsx";
 import { encoderSummary, filesAtOnce } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
+import { isNoLibraries, libraryPageHref } from "../format/noLibrary.ts";
 import { nowColumn, phoneNowText } from "../format/workerNow.ts";
 
 // Built from pages/10-workers.md. A row click opens the worker's page; ?add=1 opens Add worker.
@@ -25,6 +26,18 @@ function WorkerRow({ w }: { w: Worker }) {
       <td className="wk-state">
         <StatePill w={w} />
         {hold && <div className="muted sm wk-hold">{hold}</div>}
+        {isNoLibraries(w) && (
+          <button
+            type="button"
+            className="btn sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate(libraryPageHref(w.id));
+            }}
+          >
+            Add a library
+          </button>
+        )}
       </td>
       <td className="num tnum wk-slots">{filesAtOnce(w)}</td>
       <td className="wk-gpu">{encoderSummary(w.encoders)}</td>
