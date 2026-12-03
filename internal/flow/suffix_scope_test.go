@@ -54,3 +54,29 @@ func TestOnlyNextToOriginalTakesTheDefaultSuffix(t *testing.T) {
 		})
 	}
 }
+
+// The stored answers keep the suffix only for next-to-original, the same as the flow does: a replace, a folder or a
+// beside-library answers object carries no nameSuffix, so a later save cannot write one back in.
+func TestNormalizeKeepsTheSuffixOnlyForNextToOriginal(t *testing.T) {
+	cases := []struct {
+		original string
+		want     string
+	}{
+		{"next_to_original", "shrunk"},
+		{"replace", ""},
+		{"one_folder", ""},
+		{"beside_library", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.original, func(t *testing.T) {
+			got := flow.NormalizeAnswers(flow.Answers{"original": c.original}, flow.DefaultAnswers())
+			suffix, _ := got["nameSuffix"].(string)
+			if suffix != c.want {
+				t.Errorf("nameSuffix = %q; want %q", suffix, c.want)
+			}
+			if _, present := got["nameSuffix"]; present && c.want == "" {
+				t.Errorf("nameSuffix key is present for %s; want it absent", c.original)
+			}
+		})
+	}
+}
