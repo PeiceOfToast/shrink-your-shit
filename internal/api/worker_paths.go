@@ -69,8 +69,7 @@ func (s *Server) testWorkerPath(w http.ResponseWriter, r *http.Request) {
 	// directory, so the test ends here with a sentence the page shows, and no worker log line: nothing went wrong on the
 	// worker.
 	if strings.TrimSpace(probe.WorkerPath) == "" {
-		if _, err := s.remoteStore(rs).EndTest(ctx, wk.ID, probe.ID, remote.TestUntested,
-			"No folder is set for this worker, so there is nothing to test: its files go by transfer.", rs.now()); err != nil {
+		if _, err := s.remoteStore(rs).EndTest(ctx, wk.ID, probe.ID, remote.TestUntested, remote.NoFolderMessage, rs.now()); err != nil {
 			internalError(w)
 			return
 		}

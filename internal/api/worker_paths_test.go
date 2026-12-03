@@ -649,3 +649,23 @@ func TestAWhitespaceFolderIsNoFolderAndEndsUntested(t *testing.T) {
 		t.Errorf("the test = %+v; want untested", got)
 	}
 }
+
+// The page disables Test for a folder that is empty, so the sentence has to be there from the save: a saved mapping with
+// no folder reads untested with the no-folder sentence, without anyone asking the worker.
+func TestSavingAMappingWithNoFolderStoresUntestedAndTheSentence(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(id, "", "read_write"),
+	}})); rec.Code != http.StatusOK {
+		t.Fatalf("save the library with no folder = %d %s", rec.Code, rec.Body)
+	}
+	got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID)
+	if got.State != "untested" || got.Message != remote.NoFolderMessage {
+		t.Errorf("the saved mapping's test = %+v; want untested with the no-folder sentence", got)
+	}
+}
