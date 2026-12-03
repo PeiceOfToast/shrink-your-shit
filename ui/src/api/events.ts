@@ -50,16 +50,19 @@ export function viewsFor(kind: string, data?: unknown): string[] {
   if (kind === "library.changed") return ["libraries", "overview", "settings:shares"];
   // The queue counts are the overview's; the status line reloads through reloadSummary.
   if (kind === "summary") return ["overview"];
-  if (kind === "worker.changed" || kind === "worker.encoders") return ["workers", "worker"];
+  // The Dashboard shows workers on/off and encoder failures (attention), so it refreshes too.
+  if (kind === "worker.changed" || kind === "worker.encoders") return ["workers", "worker", "overview"];
   if (kind === "health.changed") return ["settings:health", "overview"];
   if (kind === "settings.changed") {
     const id = idOf(data);
     return id ? [`settings:${id}`] : [];
   }
-  if (kind === "workflow.changed") return ["workflows"];
+  // Library cards name their workflow.
+  if (kind === "workflow.changed") return ["workflows", "libraries"];
   if (kind === "notify.changed") return ["settings:notifications"];
   if (kind === "pairing.changed") return ["pairing"];
-  if (kind === "trash.changed") return ["settings:trash"];
+  // The Dashboard shows the saving still in the trash.
+  if (kind === "trash.changed") return ["settings:trash", "overview"];
   if (kind === "resync") return ["all"];
   return [];
 }

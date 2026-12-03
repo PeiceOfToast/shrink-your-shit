@@ -67,16 +67,16 @@ test("a job frame with a library also refreshes that library's list; one without
 });
 
 test("the new kinds map to the pages that show them", () => {
-  assert.deepEqual(viewsFor("worker.changed", { id: "w-1" }), ["workers", "worker"]);
-  assert.deepEqual(viewsFor("worker.encoders", { id: "w-1" }), ["workers", "worker"]);
+  assert.deepEqual(viewsFor("worker.changed", { id: "w-1" }), ["workers", "worker", "overview"]);
+  assert.deepEqual(viewsFor("worker.encoders", { id: "w-1" }), ["workers", "worker", "overview"]);
   assert.deepEqual(viewsFor("health.changed", { id: null }), ["settings:health", "overview"]);
   assert.deepEqual(viewsFor("settings.changed", { id: "access" }), ["settings:access"]);
   assert.deepEqual(viewsFor("settings.changed", { id: "backup" }), ["settings:backup"]);
   assert.deepEqual(viewsFor("settings.changed", {}), []);
-  assert.deepEqual(viewsFor("workflow.changed", { id: "wf-1" }), ["workflows"]);
+  assert.deepEqual(viewsFor("workflow.changed", { id: "wf-1" }), ["workflows", "libraries"]);
   assert.deepEqual(viewsFor("notify.changed", { id: "t-1" }), ["settings:notifications"]);
   assert.deepEqual(viewsFor("pairing.changed", { id: "req-1" }), ["pairing"]);
-  assert.deepEqual(viewsFor("trash.changed", { id: null }), ["settings:trash"]);
+  assert.deepEqual(viewsFor("trash.changed", { id: null }), ["settings:trash", "overview"]);
 });
 
 test("no frame for 45 s is stale; 44.9 s is not", () => {

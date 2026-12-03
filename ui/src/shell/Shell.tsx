@@ -115,7 +115,7 @@ function StatusLine({ summary, ok }: { summary?: Summary; ok: boolean }) {
 
 export function Shell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const summary = useApi(() => api.getSummary(), [], ["summary"]);
+  const summary = useApi(() => api.getSummary(), [], []);
   const ok = useConnectionOk();
   // The install's appearance (settings > appearance): the sun button changes the theme for every browser.
   const [appearance, setAppearance] = useState<{ theme: ThemeMode; accent: string | null }>(() => ({ theme: readTheme(), accent: readAccent() }));

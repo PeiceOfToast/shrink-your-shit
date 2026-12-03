@@ -83,7 +83,9 @@ export function drainAllWorkers(): Promise<Worker[]> {
       rows.forEach((r) => {
         r.now = null;
       });
+      emitMockFrame("worker.changed", { id: null });
     }, FINISH_MS);
+    emitMockFrame("worker.changed", { id: null });
     return rows.map(summary);
   });
 }
@@ -93,6 +95,7 @@ export function startAllWorkers(): Promise<Worker[]> {
     globalPaused = false;
     finishing = 0;
     clearTimeout(finishTimer);
+    emitMockFrame("worker.changed", { id: null });
     return rows.map(summary);
   });
 }
