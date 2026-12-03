@@ -615,20 +615,36 @@ func cardPicker(current func() (hw.Answer, bool), paused func(encode.Family) (ti
 			free[f.Family] = f.Slots > 0 && f.Slots > hw.Running(f.Family)
 		}
 		// A family with a place first, then one without: the job waits for the place rather than the processor
-		// taking work a card family was given (the family's slots say how many it may run at once).
+		// taking work a card family was given (the family's slots say how many it may run at once). A card family's
+		// place is taken in the same step as the choice, so a second job picked in the same window is passed over a
+		// family whose last place this one has taken; the second pass only names a full family, and the flow waits in
+		// TakeSlot for its place, as before.
 		for _, wantFree := range []bool{true, false} {
 			for _, f := range fams {
-				if f.Status != hw.FamilyOK || f.Slots <= 0 || free[f.Family] != wantFree {
+				if f.Status != hw.FamilyOK || f.Slots <= 0 {
 					continue
 				}
 				if f.Family == string(encode.FamilyCPU) {
+					if free[f.Family] != wantFree {
+						continue
+					}
 					// The processor's place: no card rung, so the engine converts on the processor.
 					return flow.Attempt{}, nil
 				}
 				want.Family = encode.Family(f.Family)
-				if got := flow.PickFromAnswer(ans, want, paused); len(got.Rungs) > 0 {
+				got := flow.PickFromAnswer(ans, want, paused)
+				if len(got.Rungs) == 0 {
+					continue
+				}
+				if !wantFree {
 					return got, nil
 				}
+				slot, ok := hw.TryTakeSlot(f.Family, f.Slots)
+				if !ok {
+					continue
+				}
+				got.Slot = slot
+				return got, nil
 			}
 		}
 		// No family in the person's list can take this job: the card's own order answers, but only with its reason.

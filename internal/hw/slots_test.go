@@ -128,3 +128,24 @@ func TestZeroPlacesTakeNothing(t *testing.T) {
 		t.Errorf("places with the limit at 0: %d, want %d", n, before)
 	}
 }
+
+// TryTakeSlot never waits: a full family answers false at once, a freed place is taken again, and limit 0 has no place.
+func TestTryTakeSlotNeverWaitsAndHonoursTheLimit(t *testing.T) {
+	const family = "trytake-test"
+	a, ok := TryTakeSlot(family, 1)
+	if !ok {
+		t.Fatal("a free place was not taken")
+	}
+	if _, ok := TryTakeSlot(family, 1); ok {
+		t.Fatal("a second place was taken from a family of one")
+	}
+	if _, ok := TryTakeSlot(family, 0); ok {
+		t.Fatal("a place was taken from a family with no slots")
+	}
+	a.Release()
+	b, ok := TryTakeSlot(family, 1)
+	if !ok {
+		t.Fatal("the place given back was not free to take")
+	}
+	b.Release()
+}
