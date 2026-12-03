@@ -61,13 +61,15 @@ type jobJSON struct {
 	Workflow string       `json:"workflow"`
 	Worker   string       `json:"worker"`
 	Step     *stepRefJSON `json:"step"`
-	// Progress stays null until something emits live progress for a job; no emitter exists yet.
-	Progress   *struct{}  `json:"progress"`
-	QueuedAt   *string    `json:"queuedAt"`
-	StartedAt  *string    `json:"startedAt"`
-	FinishedAt *string    `json:"finishedAt"`
-	TookMs     *int64     `json:"tookMs"`
-	Result     resultJSON `json:"result"`
+	// Progress and Encoder are a running job's latest numbers and the encoder it chose. Both are null for a job
+	// that is not running, and for a running job until its first progress line.
+	Progress   *progressJSON `json:"progress"`
+	Encoder    *string       `json:"encoder"`
+	QueuedAt   *string       `json:"queuedAt"`
+	StartedAt  *string       `json:"startedAt"`
+	FinishedAt *string       `json:"finishedAt"`
+	TookMs     *int64        `json:"tookMs"`
+	Result     resultJSON    `json:"result"`
 }
 
 type stepRefJSON struct {
@@ -169,8 +171,38 @@ func (s *Server) view(ctx context.Context, d *jobDeps, j jobs.Job) jobJSON {
 	v.Result.Warnings = s.countWarnings(ctx, d, j.ID)
 	if j.State == jobs.Running {
 		v.Step = s.latestStep(ctx, d, j)
+		if d.bus != nil {
+			if p, ok := d.bus.LiveProgress(j.ID); ok {
+				v.Progress = progressOf(p)
+				v.Encoder = nonEmpty(p.Encoder)
+			}
+		}
 	}
 	return v
+}
+
+// progressJSON is a running job's live numbers as the Jobs list, the overview and the global stream send them. Speed,
+// time left and frame rate are null until the encode knows them; the percent is there once the source's length is.
+type progressJSON struct {
+	Pct   float64  `json:"pct"`
+	Speed *float64 `json:"speed"`
+	EtaMs *int64   `json:"etaMs"`
+	FPS   *float64 `json:"fps"`
+}
+
+// progressOf is a live progress as the wire shapes it: a zero speed, time left or frame rate is not known, so null.
+func progressOf(p events.Progress) *progressJSON {
+	out := &progressJSON{Pct: p.Pct}
+	if p.Speed > 0 {
+		out.Speed = &p.Speed
+	}
+	if p.ETAms > 0 {
+		out.EtaMs = &p.ETAms
+	}
+	if p.FPS > 0 {
+		out.FPS = &p.FPS
+	}
+	return out
 }
 
 // latestStep is the step a running job reached last, with the workflow's step count. nil when no step has started.
