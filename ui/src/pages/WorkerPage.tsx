@@ -7,6 +7,7 @@ import { JobRow } from "./Jobs.tsx";
 import { disablesEncoderTest, testFinished, waitUntil } from "./encoderTest.ts";
 import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.tsx";
 import { codecLabel, countedTotal, formEncoders, statusWords } from "../format/encoders.ts";
+import { holdingBackLine } from "../format/holdingBack.ts";
 
 // One worker's page (pages/10-workers.md, the worker panel). Changed fields only go to the server on Save.
 
@@ -243,6 +244,7 @@ export function WorkerPage({ id }: { id: string }) {
         </div>
         <span className="sp"></span>
         <StatePill w={w} />
+        {holdingBackLine(w.holdingBack) && <span className="muted sm">{holdingBackLine(w.holdingBack)}</span>}
         {!offline && !w.paused && (
           <button
             type="button"
