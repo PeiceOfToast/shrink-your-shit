@@ -44,9 +44,17 @@ type Client struct {
 	// Answer answers what this machine's encoder detector found: the families its heartbeats report and the device
 	// records its picker reads. nil starts the real detector at Run.
 	Answer func() (hw.Answer, bool)
+	// RunTest runs this machine's encoder pass for a run the server asks for in a hello's answer, telling it each
+	// verdict and the finished pass. nil means this build cannot test here; the server is told the run is done with
+	// no findings rather than left waiting. Run wires it to the detector it starts.
+	RunTest func(runID string, onTest func(hw.Verdict), onDone func(hw.Answer)) bool
 
 	// token is the bearer token the server minted at Allow; every job call carries it.
 	token string
+	// testMu guards testRunID and testDone: the last run the server asked for, and whether its pass has finished.
+	testMu    sync.Mutex
+	testRunID string
+	testDone  bool
 	// watch is where the run has got to, written by the run and carried by the renew (the stall watch, L-REM-5).
 	watch progressWatch
 	// holdMu guards holdBack: why this machine takes no work now, sent with every hello (page 10). nil takes
@@ -162,9 +170,12 @@ func (c *Client) Run(ctx context.Context) error {
 	fmt.Fprintf(out, "join: allowed; this worker is %s\n", state.Name)
 	c.token = state.Token
 	// The encoders the server lists for this machine are what its own tests found (the encoders API doc): the
-	// detector runs in the background from here, and the first heartbeat that has its pass carries the list.
+	// detector runs in the background from here, and the first heartbeat that has its pass carries the list. The
+	// same detector is what runs a test the page asks for (page 10's Test the encoders at a paired machine).
 	if c.Answer == nil {
-		c.Answer = startDetector(ctx, work)
+		if d := startDetector(ctx, work); d != nil {
+			c.Answer, c.RunTest = d.Current, d.RunTest
+		}
 	}
 	// The jobs are claimed beside the heartbeat: a long encode must not stop this machine saying it is alive, and a
 	// job keeps its own lease alive while the heartbeat goes.
@@ -239,16 +250,20 @@ type helloAnswer struct {
 	WorkerID  string         `json:"workerId"`
 	Name      string         `json:"name"`
 	PathTests []pathTestWire `json:"pathTests"`
+	// Test asks this machine to run the page's encoder test; nil when none is going.
+	Test *TestAsk `json:"test,omitempty"`
 }
 
-// sayHello sends one hello, carrying why this machine takes no work now (null when it does) and the encoder families
-// its detector found (none until a test pass finishes), and reads the answer.
+// sayHello sends one hello, carrying why this machine takes no work now (null when it does), the encoder families
+// its detector found (none until a test pass finishes), and that this build understands a test ask (canTest), and
+// reads the answer.
 func (c *Client) sayHello(ctx context.Context, base, token string) (helloAnswer, error) {
 	reports, _ := c.reports()
 	payload, err := json.Marshal(struct {
 		HoldingBack *holdingWire      `json:"holdingBack"`
 		Encoders    []hw.FamilyReport `json:"encoders,omitempty"`
-	}{c.holdingBack(), reports})
+		CanTest     bool              `json:"canTest,omitempty"`
+	}{c.holdingBack(), reports, true})
 	if err != nil {
 		return helloAnswer{}, err
 	}
@@ -280,6 +295,9 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 			for _, p := range answer.PathTests {
 				c.runPathTest(ctx, base, token, p)
 			}
+			if answer.Test != nil {
+				c.runAskedTest(ctx, base, token, answer.Test.RunID)
+			}
 			if !saidUp {
 				fmt.Fprintf(c.out(), "join: online; this worker says hello every %s. Press Ctrl-C to stop.\n", every)
 				saidUp = true
@@ -302,10 +320,81 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 	}
 }
 
+// runAskedTest runs the encoder test a hello's answer asked for, once: the pass's verdicts go back as this
+// machine's probe calls and its end carries the families it found. A run whose pass has finished is not run again;
+// a later hello still asking for it gets the end re-sent, so a lost post does not leave the server waiting.
+func (c *Client) runAskedTest(ctx context.Context, base, token, runID string) {
+	if runID == "" {
+		return
+	}
+	c.testMu.Lock()
+	asked, finished := c.testRunID == runID, c.testDone
+	c.testMu.Unlock()
+	switch {
+	case asked && finished:
+		reports, _ := c.reports()
+		c.postProbe(ctx, base, token, ProbeCall{RunID: runID, Done: true, Encoders: reports})
+		return
+	case asked:
+		return
+	}
+	c.markTest(runID, false)
+	if c.RunTest == nil {
+		c.markTest(runID, true)
+		reports, _ := c.reports()
+		c.postProbe(ctx, base, token, ProbeCall{RunID: runID, Done: true, Encoders: reports})
+		return
+	}
+	started := c.RunTest(runID, func(v hw.Verdict) {
+		c.postProbe(ctx, base, token, ProbeCall{RunID: runID, Encoder: v.Encoder, Family: string(v.Family),
+			Available: v.Available, Reason: v.Reason})
+	}, func(a hw.Answer) {
+		c.markTest(runID, true)
+		c.postProbe(ctx, base, token, ProbeCall{RunID: runID, Done: true, Encoders: hw.Reports(a.Inventory)})
+	})
+	if !started {
+		// A pass is already going (the startup one, say): forget the id so a later hello asks again.
+		c.forgetTest(runID)
+	}
+}
+
+// markTest keeps the last run the server asked for, and whether its pass has finished.
+func (c *Client) markTest(runID string, done bool) {
+	c.testMu.Lock()
+	defer c.testMu.Unlock()
+	c.testRunID, c.testDone = runID, done
+}
+
+// forgetTest drops a run whose pass could not start, so the next hello's ask is a fresh one.
+func (c *Client) forgetTest(runID string) {
+	c.testMu.Lock()
+	defer c.testMu.Unlock()
+	if c.testRunID == runID {
+		c.testRunID, c.testDone = "", false
+	}
+}
+
+// postProbe sends one encoder test result to the server. A failed post is not retried here: the heartbeat carries
+// the report already, and a hello that still asks for the run makes the client send its end again.
+func (c *Client) postProbe(ctx context.Context, base, token string, in ProbeCall) {
+	payload, err := json.Marshal(in)
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/probe", bytes.NewReader(payload))
+	if err != nil {
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-SYP-Worker", c.protocol())
+	_ = c.do(req, nil)
+}
+
 // startDetector tests this machine's encoders in the background, under the work folder, so every heartbeat can say
-// which families work and what the picker may use (the encoders API doc). A folder that cannot be made leaves the
-// machine without a report, which lists the processor alone on the server.
-func startDetector(ctx context.Context, work string) func() (hw.Answer, bool) {
+// which families work and what the picker may use (the encoders API doc), and runs a test the page asks for. A
+// folder that cannot be made leaves the machine without a report, which lists the processor alone on the server.
+func startDetector(ctx context.Context, work string) *hw.Detector {
 	dir := filepath.Join(work, "encoders")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil
@@ -317,7 +406,7 @@ func startDetector(ctx context.Context, work string) func() (hw.Answer, bool) {
 		nil,
 	).WithDevices()
 	d.Start(ctx)
-	return d.Current
+	return d
 }
 
 // reports is the encoder family list a heartbeat carries: what the detector found, once a pass has finished.

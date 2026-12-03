@@ -31,9 +31,29 @@ func APILevel(line string) int {
 // claim and reads the other two, and a paired machine reads it the same way (L-REM-3).
 
 // HelloCall is a hello's body: what this machine's detector found, one entry per encoder family (the encoders API
-// doc). An older worker sends no body, and the server keeps the report it already has.
+// doc), and whether this build can run an encoder test the server asks for. An older worker sends no body, and the
+// server keeps the report it already has.
 type HelloCall struct {
 	Encoders []hw.FamilyReport `json:"encoders,omitempty"`
+	CanTest  bool              `json:"canTest,omitempty"`
+}
+
+// TestAsk is a hello's answer asking this machine to run an encoder test: the run's id. A build that does not know
+// the field runs its jobs as ever, which is why CanTest in its hello is what the server checks before asking.
+type TestAsk struct {
+	RunID string `json:"runId"`
+}
+
+// ProbeCall is one encoder test result a paired machine sends back: a verdict, or the pass's end. Done carries the
+// families the finished pass found, as a hello does; without it the server keeps the report it has.
+type ProbeCall struct {
+	RunID     string            `json:"runId"`
+	Encoder   string            `json:"encoder,omitempty"`
+	Family    string            `json:"family,omitempty"`
+	Available bool              `json:"available,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
+	Done      bool              `json:"done,omitempty"`
+	Encoders  []hw.FamilyReport `json:"encoders,omitempty"`
 }
 
 // ClaimAnswer is the claim's answer: the job this machine may run, or null when there is none for it. A gate the
