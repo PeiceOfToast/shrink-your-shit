@@ -26,10 +26,19 @@ export const subscribeAppEvents = (cb: (e: LogEvent) => void, follow: LogFollow 
   let stopped = false;
   let close: (() => void) | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  // An empty page has no line to resume from, so its newest line is read now, after the page's own load. A line written in
+  // between is in neither, so the page loads once more when the stream attaches: that load has the line, and the stream
+  // carries the lines after the first one.
+  let loadOnOpen = follow.after === undefined;
   const openStream = () => {
     close = open({
       url: () => logStreamPath(last, !!follow.detail),
       kinds: ["log"],
+      onOpen: () => {
+        if (!loadOnOpen) return;
+        loadOnOpen = false;
+        follow.onResync?.();
+      },
       onFrame: (f) => {
         const e = f.data as LogEvent;
         if (!isNewLine(last, e)) return;
