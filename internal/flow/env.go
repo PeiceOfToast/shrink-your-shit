@@ -35,6 +35,9 @@ type Want struct {
 	// encoders cannot follow one yet (L-HW-10 is quality-only), so such a job converts on the
 	// processor.
 	Bitrate bool
+	// Family, when set, restricts the card picker to that encoder family: the worker's order chose it
+	// (the encoders API doc), so a card lower in the list does not take the job.
+	Family encode.Family
 }
 
 // Attempt is a picker's answer: the rungs to try in order (L-HW-5), the line the job log shows for
@@ -78,9 +81,10 @@ type Env struct {
 	// anything and again before a replace's first destructive move; nil skips the check, as a try
 	// and a test without shares want.
 	ShareDown func(ctx context.Context, point string) bool
-	// GPUSlots is the worker's graphics slots (the Workers page): how many jobs may encode on the card
-	// at once. nil means no limit is set; the card still counts the jobs that use it (L-HW-8).
-	GPUSlots func() int
+	// GPUSlots is the slots the worker was given for one encoder family (the Workers page): how many jobs
+	// may encode on that card at once, 0 for none. nil means no limit is set; the card still counts the
+	// jobs that use it (L-HW-8).
+	GPUSlots func(encode.Family) int
 	// LoadRevision reads one saved revision; the store's Revision method has this shape.
 	LoadRevision func(ctx context.Context, workflowID int64, rev int) (Flow, error)
 	// Progress receives ffmpeg's progress blocks. It is live only and never stored.
