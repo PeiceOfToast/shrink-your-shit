@@ -520,3 +520,64 @@ func TestAnUnwritableLibraryEndsTheJobWithItsReason(t *testing.T) {
 		t.Fatalf("%d puts; a refusal that will not change is asked once", puts)
 	}
 }
+
+// TestAChangedOriginalEndsTheJob: the server's copy is not the size the claim named (the file changed after its scan),
+// so the same bytes come back on every try. The download is asked once, and the run reports a failed job with the
+// sentence that says what to do, instead of an empty result the lease would put back for ever.
+func TestAChangedOriginalEndsTheJob(t *testing.T) {
+	shortTransfer(t)
+	var gets int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		gets++
+		_, _ = w.Write([]byte("0123456789012345678901234567890123456789"))
+	}))
+	defer srv.Close()
+
+	c := &Client{Address: srv.URL}
+	c.token = "test-token"
+	job := aNoMountJob()
+	job.Size = 10
+	dest := filepath.Join(t.TempDir(), "one.mkv")
+	err := c.download(context.Background(), job, dest)
+	res := transferResult(job, err, "download", nil)
+	if res.Verdict != "fail" || res.Code != "download.changed" || res.Reason == "" {
+		t.Fatalf("the result = %+v; want a failed job with download.changed and a sentence", res)
+	}
+	if gets != 1 {
+		t.Fatalf("%d downloads; a changed original is asked for once", gets)
+	}
+}
+
+// TestAShrunkOriginalEndsTheJob: the first copy is short and ends cleanly, as a drop does; the resume then finds no
+// bytes past it, which a drop cannot do, so the original is the changed one. The job ends after the second answer.
+func TestAShrunkOriginalEndsTheJob(t *testing.T) {
+	shortTransfer(t)
+	var gets int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets++
+		if r.Header.Get("Range") == "" {
+			_, _ = w.Write([]byte("abc"))
+			return
+		}
+		w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+	}))
+	defer srv.Close()
+
+	c := &Client{Address: srv.URL}
+	c.token = "test-token"
+	job := aNoMountJob()
+	job.Size = 6
+	dest := filepath.Join(t.TempDir(), "one.mkv")
+	err := c.download(context.Background(), job, dest)
+	res := transferResult(job, err, "download", nil)
+	if res.Verdict != "fail" || res.Code != "download.changed" {
+		t.Fatalf("the result = %+v; want a failed job with download.changed", res)
+	}
+	if gets != 2 {
+		t.Fatalf("%d downloads; want the first copy and one resume, then the end", gets)
+	}
+}

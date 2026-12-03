@@ -92,14 +92,14 @@ func (s *Server) workerUpload(w http.ResponseWriter, r *http.Request) {
 		tooLarge(w, name, limit)
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+	if err := makeStaging(filepath.Dir(name), 0o700); err != nil {
 		if unwritableFolder(w, err, source) {
 			return
 		}
 		internalError(w)
 		return
 	}
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	f, err := openPart(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		if unwritableFolder(w, err, source) {
 			return
@@ -234,6 +234,14 @@ func transferPart(w http.ResponseWriter, r *http.Request, job jobs.Job, source s
 	writeError(w, http.StatusBadRequest, "invalid_request", "An upload part is video, or sub with a subtitle's index.", "part", 0)
 	return "", 0, false
 }
+
+// makeStaging and openPart are the two writes an upload makes into the library's folder. They are variables so a test
+// can make the write fail the way a read-only folder does on any system: a read-only attribute does not stop file
+// creation on Windows, so chmod cannot be the test's only way to reach this answer.
+var (
+	makeStaging = os.MkdirAll
+	openPart    = os.OpenFile
+)
 
 // unwritableFolder answers a staging write the library's folder will not take (permission denied, or a read-only
 // filesystem). The answer is the same on every try until someone changes the folder, so it is a permanent 403 the
