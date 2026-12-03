@@ -287,7 +287,7 @@ export function WorkerPage({ id }: { id: string }) {
             <div className="field">
               <span className="lbl">Files at once</span>
               <span className="tnum" role="status">{countedTotal(form.encoders, w.encoders)}</span>
-              <div className="hint">The total of the encoders below. It changes with them.</div>
+              <div className="hint">The total of the encoders that passed their test.</div>
             </div>
           )}
           <div className="field">
