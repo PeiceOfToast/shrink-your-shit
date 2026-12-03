@@ -293,9 +293,7 @@ func run(dataDir, listen string) error {
 	// The detector's pass decides the families the worker's files at once is the sum of, so a pass that finds a card
 	// changes the count. Wake the idle slots when a pass ends: a file queued during the startup pass must start then,
 	// not at the supervisor's next tick. Wired before Run so a pass that already finished is read by the first look.
-	if cards != nil {
-		cards.WithWake(wk.Wake)
-	}
+	wakeOnPass(cards, wk)
 	// The summary (page 11's Summary) reads the clock and the queue on its own tick: it reports the quiet
 	// after the work, which no single bus event says. A tick reads the database, so a stop waits for Run to
 	// return before the store closes.
@@ -742,6 +740,14 @@ func workerEnv(flows *flow.Store, bus *events.Bus, db *store.DB, pick func(flow.
 // workflow to decide, and the job queue to enqueue what should convert. A file is queued only when
 // the workflow has work for it; the reasons it is left alone are stored on the file's row. Each
 // queued job wakes the worker, so it starts before the scan has finished.
+// wakeOnPass wires a card detector's finished pass to the worker: a pass that finds a card changes the count the worker's
+// files may start at, so the idle slots wake when a pass ends. Nothing is wired when there is no detector.
+func wakeOnPass(cards *hw.Detector, wk *worker.Worker) {
+	if cards != nil {
+		cards.WithWake(wk.Wake)
+	}
+}
+
 func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, bus *events.Bus, wake func()) *library.Scanner {
 	var unplanned unplannedLog
 	return &library.Scanner{
