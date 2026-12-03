@@ -5,6 +5,7 @@ package media
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -26,10 +27,14 @@ func TestToolDirServesFFmpegAndFFprobeOnly(t *testing.T) {
 	}
 }
 
-// writeTools puts the named tools in dir as runnable files, as the installer's folder holds them.
+// writeTools puts the named tools in dir as runnable files, as the installer's folder holds them. On Windows a tool
+// is ffmpeg.exe and LookPath never finds an extensionless file, so the fake carries the suffix the real one has.
 func writeTools(t *testing.T, dir string, names ...string) {
 	t.Helper()
 	for _, name := range names {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
