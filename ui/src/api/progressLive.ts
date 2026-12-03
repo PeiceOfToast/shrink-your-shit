@@ -48,8 +48,11 @@ export function subscribeLiveProgress(fn: () => void): () => void {
   };
 }
 
+// Clears every entry and tells the subscribers, so a card showing one drops it at once. An empty store tells no one.
 export function resetLiveProgress(): void {
+  if (!latest.size) return;
   latest.clear();
+  for (const fn of subs) fn();
 }
 
 // A job.* frame's job, from its data (the server's log line carries jobId, a string or null).
