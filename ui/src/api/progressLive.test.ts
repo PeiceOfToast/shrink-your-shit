@@ -5,7 +5,7 @@ import { clearLiveProgress, jobIdOf, liveProgress, liveWhileRunning, parseProgre
 import { progressLine } from "../format/job.ts";
 
 test("a progress frame's data is read: a job id and a finite pct; anything else is dropped", () => {
-  assert.equal(parseProgressFrame({ jobId: "j1", pct: 42, speed: 2.3, etaMs: null, fps: 38, encoder: "Intel QSV", step: null })?.pct, 42);
+  assert.equal(parseProgressFrame({ jobId: "j1", pct: 42, speed: 2.3, etaMs: null, fps: 38, encoder: "Intel Quick Sync", step: null })?.pct, 42);
   assert.equal(parseProgressFrame({ jobId: "j1" }), null, "no pct");
   assert.equal(parseProgressFrame({ pct: 5 }), null, "no job id");
   assert.equal(parseProgressFrame({ jobId: "j1", pct: NaN }), null, "NaN pct");

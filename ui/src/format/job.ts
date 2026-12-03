@@ -14,7 +14,7 @@ export function progressPill(j: { state: string; step: JobStepRef | null; progre
   return j.state === "waiting" ? "Waiting for a worker" : "Checking the file";
 }
 
-// "38 fps · 2.3x · 4 min left · Intel QSV": each part is left out while it is unknown; null when none is known.
+// "38 fps · 2.3x · 4 min left · Intel Quick Sync": each part is left out while it is unknown; null when none is known.
 export function progressLine(
   p: { speed?: number | null; fps?: number | null; etaMs?: number | null } | null,
   encoder: string | null | undefined,
