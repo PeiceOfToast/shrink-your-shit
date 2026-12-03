@@ -32,6 +32,28 @@
       "source": "jobs",
       "ts": "2026-11-27T04:00:00.000Z",
       "workerId": null
+    },
+    {
+      "jobId": "3",
+      "kind": "probe",
+      "level": "info",
+      "libraryId": null,
+      "message": "",
+      "seq": 4,
+      "source": "",
+      "ts": "2026-11-27T04:00:00.000Z",
+      "workerId": null
+    },
+    {
+      "jobId": "3",
+      "kind": "probe",
+      "level": "info",
+      "libraryId": null,
+      "message": "",
+      "seq": 5,
+      "source": "",
+      "ts": "2026-11-27T04:00:00.000Z",
+      "workerId": null
     }
   ],
   "method": "GET",

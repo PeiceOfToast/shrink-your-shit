@@ -31,9 +31,29 @@ func APILevel(line string) int {
 // claim and reads the other two, and a paired machine reads it the same way (L-REM-3).
 
 // HelloCall is a hello's body: what this machine's detector found, one entry per encoder family (the encoders API
-// doc). An older worker sends no body, and the server keeps the report it already has.
+// doc), and whether this build can run an encoder test the server asks for. An older worker sends no body, and the
+// server keeps the report it already has.
 type HelloCall struct {
 	Encoders []hw.FamilyReport `json:"encoders,omitempty"`
+	CanTest  bool              `json:"canTest,omitempty"`
+}
+
+// TestAsk is a hello's answer asking this machine to run an encoder test: the run's id. A build that does not know
+// the field runs its jobs as ever, which is why CanTest in its hello is what the server checks before asking.
+type TestAsk struct {
+	RunID string `json:"runId"`
+}
+
+// ProbeCall is one encoder test result a paired machine sends back: a verdict, or the pass's end. Done carries the
+// families the finished pass found, as a hello does; without it the server keeps the report it has.
+type ProbeCall struct {
+	RunID     string            `json:"runId"`
+	Encoder   string            `json:"encoder,omitempty"`
+	Family    string            `json:"family,omitempty"`
+	Available bool              `json:"available,omitempty"`
+	Reason    string            `json:"reason,omitempty"`
+	Done      bool              `json:"done,omitempty"`
+	Encoders  []hw.FamilyReport `json:"encoders,omitempty"`
 }
 
 // ClaimAnswer is the claim's answer: the job this machine may run, or null when there is none for it. A gate the
@@ -196,6 +216,10 @@ type Event struct {
 	DurationMS int64  `json:"durationMs,omitempty"`
 	// Progress is a progress line's numbers, so the server can show a remote job's progress as a local one's.
 	Progress *events.Progress `json:"progress,omitempty"`
+	// Data is a probe line's own numbers: its side and the file summary the job page's Before and after table reads.
+	// Only a probe line carries it, and a server that does not know the field ignores it, so an older build on either
+	// end still works.
+	Data map[string]any `json:"data,omitempty"`
 }
 
 // holdingWire is why this machine takes no work now, sent with every hello: the code the server knows and the

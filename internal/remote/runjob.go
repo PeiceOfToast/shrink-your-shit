@@ -310,11 +310,17 @@ type flowEmitter func(Event)
 // so the server can lay a remote job's log and steps out as a local run's (review #1003, 2).
 func (f flowEmitter) Emit(e events.Event) error {
 	if f != nil {
-		f(Event{
+		out := Event{
 			TS: e.TS, Level: string(e.Level), Kind: string(e.Kind), Code: e.Code, Message: e.Message,
 			StepID: e.StepID, StepType: e.StepType, StepName: e.StepName, StepIndex: e.StepIndex,
 			Port: e.Port, PortLabel: e.PortLabel, DurationMS: e.DurationMS, Progress: e.Progress,
-		})
+		}
+		// A probe's summary is what the job page's Before and after table is built from. It is the only line whose
+		// data the server needs, so it is the only one sent.
+		if e.Kind == events.KindProbe {
+			out.Data = e.Data
+		}
+		f(out)
 	}
 	return nil
 }

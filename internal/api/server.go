@@ -182,6 +182,8 @@ type Server struct {
 	beforeStopRequeue func()
 	// keepCountErr, when set, is what the keep count read answers in a test; nil in production.
 	keepCountErr error
+	// pruneErr, when set, is what the backup prune answers in a test; nil in production.
+	pruneErr error
 	// commitTimeout and recordWait shorten the bounds a finish's commit and the recording of its result get. Zero
 	// takes the package constants; a test sets them short to run a commit to its own bound.
 	commitTimeout time.Duration
@@ -192,6 +194,12 @@ type Server struct {
 	// holdsMu guards holds: why each paired machine takes no work now, from its last hello (page 10).
 	holdsMu sync.Mutex
 	holds   map[string]workerHoldingBackJSON
+	// testMu guards tests, canTest and testSeq: the encoder test each paired machine runs when the page asks, and
+	// what its last hello said about running one (page 10).
+	testMu  sync.Mutex
+	tests   map[string]*remoteTest
+	canTest map[string]bool
+	testSeq int
 }
 
 // New makes a server that answers 503 starting until Ready is called.
@@ -234,6 +242,7 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/worker/v2/join/{id}", s.workerJoinState)
 	s.mux.HandleFunc("POST /api/worker/v2/hello", s.workerHello)
 	s.mux.HandleFunc("POST /api/worker/v2/path-test", s.workerPathTest)
+	s.mux.HandleFunc("POST /api/worker/v2/probe", s.workerProbe)
 	// The lease wire: a paired machine claims a job, renews its lease while it runs, and reports the result.
 	s.mux.HandleFunc("POST /api/worker/v2/claim", s.workerClaim)
 	s.mux.HandleFunc("POST /api/worker/v2/renew", s.workerRenew)

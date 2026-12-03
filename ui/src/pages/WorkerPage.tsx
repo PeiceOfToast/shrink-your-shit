@@ -408,7 +408,10 @@ export function WorkerPage({ id }: { id: string }) {
             const savedPath = w.libraries.find((x) => x.libraryId === l.id)?.workerPath ?? "";
             const unsaved = row.workerPath.trim() !== savedPath.trim();
             const failed = row.ticked && t.state === "failed" && t.message;
+            // An untested row can carry the server's reason (e.g. no folder is set, so its files go by transfer): neutral, not red.
             const waitingForSave = row.ticked && unsaved && !!row.workerPath.trim();
+            // Once a path is typed but not saved, "Save to test this path" replaces the old reason (it no longer holds).
+            const untestedNote = row.ticked && t.state === "untested" && t.message && !waitingForSave;
             return (
               <div className="librow" key={l.id}>
                 <label className="librow-name">
@@ -452,9 +455,10 @@ export function WorkerPage({ id }: { id: string }) {
                     </span>
                   )}
                 </div>
-                {(failed || waitingForSave) && (
+                {(failed || untestedNote || waitingForSave) && (
                   <div className="librow-msg xs">
                     {failed && <span className="bad">{t.message}</span>}
+                    {untestedNote && <span className="muted">{t.message}</span>}
                     {waitingForSave && <span className="muted">Save to test this path</span>}
                   </div>
                 )}

@@ -181,7 +181,7 @@ func TestFolderTestRoundTrip(t *testing.T) {
 	if files := probeFiles(t, movies.Path); len(files) != 0 {
 		t.Errorf("markers after a failed test = %v; want none", files)
 	}
-	if ev := nextPathTestEvent(t, ended); ev.Message != "This worker can't open /mnt/movies." || ev.LibraryID != id {
+	if ev := nextPathTestEvent(t, ended); ev.Message != "Den PC can't open /mnt/movies." || ev.LibraryID != id {
 		t.Errorf("the failure's event = %+v", ev)
 	}
 
@@ -550,5 +550,150 @@ func TestClientAnswersAFolderTest(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not stop with its context")
+	}
+}
+
+// A library whose stored folder is empty has nothing to look in. Its test ends at once, with the sentence the page shows,
+// asks the worker to look nowhere, and logs no warning: testing "" would look in the working directory and log that as a
+// failure of the worker.
+func TestAFolderTestWithNoFolderSetEndsAtOnce(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(id, "", "read_write"),
+	}})); rec.Code != http.StatusOK {
+		t.Fatalf("save the library with no folder = %d %s", rec.Code, rec.Body)
+	}
+	warned, stop := e.bus.Subscribe(events.Filter{Kind: events.KindWorkerPathTest})
+	defer stop()
+
+	rec := startPathTest(e, cookie, a.WorkerID, movies.ID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"state":"untested"`) {
+		t.Errorf("start answered %s; want the test untested at once", rec.Body)
+	}
+	if hello := sayHello(t, e, a.Token); len(hello.PathTests) != 0 {
+		t.Errorf("the worker was asked to test a folder it does not have: %+v", hello.PathTests)
+	}
+	got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID)
+	if got.State != "untested" || !strings.Contains(got.Message, "No folder is set") {
+		t.Errorf("the test = %+v; want untested with the no-folder sentence", got)
+	}
+	select {
+	case ev := <-warned:
+		t.Errorf("a folder test with no folder logged %+v; want no line", ev)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// The server's log line for a worker's failed answer names the worker, as the Workers page does.
+func TestTheServerLogNamesTheWorkerThatCouldNotOpen(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(id, movies.Path, "read"),
+	}})); rec.Code != http.StatusOK {
+		t.Fatalf("save the library = %d %s", rec.Code, rec.Body)
+	}
+	ended, stop := e.bus.Subscribe(events.Filter{Kind: events.KindWorkerPathTest})
+	defer stop()
+	if rec := startPathTest(e, cookie, a.WorkerID, movies.ID); rec.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	hello := sayHello(t, e, a.Token)
+	if len(hello.PathTests) != 1 {
+		t.Fatalf("the folder tests = %+v; want one", hello.PathTests)
+	}
+	if rec := reportPathTest(e, a.Token, hello.PathTests[0].ID, false, "This worker can't open "+movies.Path+"."); rec.Code != http.StatusOK {
+		t.Fatalf("report = %d %s", rec.Code, rec.Body)
+	}
+	ev := nextPathTestEvent(t, ended)
+	want := "Den PC can't open " + movies.Path + "."
+	if ev.Message != want {
+		t.Errorf("the log line = %q; want %q", ev.Message, want)
+	}
+}
+
+// A folder of only spaces is no folder: the save keeps it as none, so its test takes the same untested path and asks the
+// worker nothing.
+func TestAWhitespaceFolderIsNoFolderAndEndsUntested(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(id, "   ", "read_write"),
+	}})); rec.Code != http.StatusOK {
+		t.Fatalf("save the library with a blank folder = %d %s", rec.Code, rec.Body)
+	}
+	rec := startPathTest(e, cookie, a.WorkerID, movies.ID)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"untested"`) {
+		t.Errorf("start = %d %s; want untested at once", rec.Code, rec.Body)
+	}
+	if hello := sayHello(t, e, a.Token); len(hello.PathTests) != 0 {
+		t.Errorf("the worker was asked to test a blank folder: %+v", hello.PathTests)
+	}
+	if got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID); got.State != "untested" {
+		t.Errorf("the test = %+v; want untested", got)
+	}
+}
+
+// The page disables Test for a folder that is empty, so the sentence has to be there from the save: a saved mapping with
+// no folder reads untested with the no-folder sentence, without anyone asking the worker.
+func TestSavingAMappingWithNoFolderStoresUntestedAndTheSentence(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(id, "", "read_write"),
+	}})); rec.Code != http.StatusOK {
+		t.Fatalf("save the library with no folder = %d %s", rec.Code, rec.Body)
+	}
+	got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID)
+	if got.State != "untested" || got.Message != remote.NoFolderMessage {
+		t.Errorf("the saved mapping's test = %+v; want untested with the no-folder sentence", got)
+	}
+}
+
+// An existing mapping with a folder, saved again with the folder blanked, is a changed mapping: it goes back to untested
+// with the no-folder sentence, the same as a new blank entry.
+func TestChangingAMappingToNoFolderStoresUntestedAndTheSentence(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	save := func(folder string) {
+		t.Helper()
+		if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+			libraryEntry(id, folder, "read_write"),
+		}})); rec.Code != http.StatusOK {
+			t.Fatalf("save the library with folder %q = %d %s", folder, rec.Code, rec.Body)
+		}
+	}
+	save(movies.Path)
+	if got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID); got.Message != "" {
+		t.Fatalf("a mapping with a folder carries a message %q before any test", got.Message)
+	}
+	save("")
+	got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID)
+	if got.State != "untested" || got.Message != remote.NoFolderMessage {
+		t.Errorf("the changed mapping's test = %+v; want untested with the no-folder sentence", got)
 	}
 }

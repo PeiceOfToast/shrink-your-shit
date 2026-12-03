@@ -16,6 +16,10 @@ import (
 // The fixture's clocks are fixed and its library folder is shown as /videos, so the goldens are the same each run.
 func TestContractGoldensForJobs(t *testing.T) {
 	f := newJobsFixture(t)
+	// The done job's real probe pair: its Before and after table is part of the golden, so the UI's contract check
+	// reads the rows against MediaRow.
+	emitProbe(t, f, f.done, 1, "before", beforeMediaProbe())
+	emitProbe(t, f, f.done, 1, "after", afterMediaProbe())
 	scrub := func(rec *httptest.ResponseRecorder) *httptest.ResponseRecorder {
 		out := httptest.NewRecorder()
 		out.Code = rec.Code

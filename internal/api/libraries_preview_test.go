@@ -4,7 +4,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -155,5 +157,84 @@ func TestLibraryPreviewOfAnEmptyLibrary(t *testing.T) {
 	}
 	if got := rec.Body.String(); got != `{"wouldConvert":0,"total":0,"skipped":[]}`+"\n" {
 		t.Errorf("empty preview body = %s", got)
+	}
+}
+
+// A file whose new name would be its own name is refused by the planner in the scan. The preview must refuse the same file
+// with the same reason, so it counts the file as plan_failed and would not convert it.
+func TestLibraryPreviewRefusesWhatTheScanRefuses(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	ctx := context.Background()
+	// The starter adds a suffix, so its output never takes the original's name. This copy keeps the starter's steps but
+	// leaves the name bare: an mkv that is converted to an mkv lands on itself, and the planner refuses it.
+	st, ok := flow.StarterByID("shrink-videos")
+	if !ok {
+		t.Fatal("no shrink-videos starter")
+	}
+	fl := st.Flow
+	for i := range fl.Steps {
+		if fl.Steps[i].Type == "file.save" {
+			fl.Steps[i].Settings = json.RawMessage(`{"container":"mkv","where":"next_to","nameSuffix":""}`)
+		}
+	}
+	wf, _, err := e.flows.Create(ctx, fl, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev0, err := e.flows.Publish(ctx, wf, nil, flow.ValidateContext{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lib := mustAddLibrary(t, e, cookie, "Films", dir, "daily")
+	libID, err := strconv.ParseInt(lib.ID, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := media.Info{
+		Format: media.Format{Names: []string{"matroska", "webm"}, Duration: time.Hour, Size: 900_000_000, BitRate: 2_000_000},
+		Video:  []media.VideoTrack{{Codec: "h264", Profile: "High", Width: 1920, Height: 1080, FrameRate: media.Rational{Num: 24000, Den: 1001}, PixelFormat: "yuv420p", BitDepth: 8}},
+		Audio:  []media.AudioTrack{{Codec: "aac", Channels: 2, SampleRate: 48000, Language: "eng"}},
+	}
+	// The scanner's probe carries the file's own path; the stored probe does not.
+	scanned := info
+	scanned.Path = filepath.Join(dir, "clip.mkv")
+	rev, err := e.flows.Revision(ctx, wf, rev0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, reason := flow.DecideFile(rev, scanned); ok || reason != "plan_failed" {
+		t.Fatalf("the scan decides %v %q for clip.mkv; the test needs it refused as plan_failed", ok, reason)
+	}
+	tracks := media.Summarize(info)
+	f := library.File{LibraryID: libID, RelPath: "clip.mkv", Size: info.Format.Size, MTime: time.Unix(1_700_000_000, 0), FileID: "id-clip"}
+	if _, err := e.catalog.SaveFile(ctx, f, library.Skipped, "", &tracks); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := e.do(http.MethodGet, "/api/v2/libraries/"+lib.ID+"/preview?workflowId="+strconv.FormatInt(wf, 10), "", withSession(cookie), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview = %d: %s", rec.Code, rec.Body)
+	}
+	var got struct {
+		WouldConvert int `json:"wouldConvert"`
+		Skipped      []struct {
+			Reason string `json:"reason"`
+			Count  int    `json:"count"`
+		} `json:"skipped"`
+	}
+	decodeInto(t, rec, &got)
+	if got.WouldConvert != 0 {
+		t.Errorf("preview would convert %d; the scan refuses clip.mkv as plan_failed", got.WouldConvert)
+	}
+	plan := 0
+	for _, s := range got.Skipped {
+		if s.Reason == "plan_failed" {
+			plan = s.Count
+		}
+	}
+	if plan != 1 {
+		t.Errorf("skipped = %+v, want clip.mkv as plan_failed", got.Skipped)
 	}
 }

@@ -28,12 +28,18 @@ test("starting the switch again clears the finishing count and resumes every wor
   assert.equal(s.workers.finishing, 0);
 });
 
+test("a worker running two files lists both in Now, in the order they began", async () => {
+  const busy = (await getWorkers()).find((w) => w.now.length === 2);
+  assert.ok(busy, "the mock has a worker on two files");
+  assert.deepEqual(busy.now.map((n) => n.jobId), ["j1", "j3"]);
+});
+
 test("when the finishing files are done, no worker still shows a file in Now", async () => {
-  assert.ok((await getWorkers()).some((w) => w.now), "the mock has a worker on a file");
+  assert.ok((await getWorkers()).some((w) => w.now.length > 0), "the mock has a worker on a file");
   await drainAllWorkers();
-  assert.ok((await getWorkers()).some((w) => w.now), "still finishing: the files show");
+  assert.ok((await getWorkers()).some((w) => w.now.length > 0), "still finishing: the files show");
   await new Promise((resolve) => setTimeout(resolve, FINISH_MS + 200));
-  assert.equal((await getWorkers()).filter((w) => w.now).length, 0);
+  assert.equal((await getWorkers()).filter((w) => w.now.length > 0).length, 0);
   await startAllWorkers();
 });
 
