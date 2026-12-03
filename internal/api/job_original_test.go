@@ -240,4 +240,27 @@ func TestJobDetailSaysWhatHappenedToTheOriginal(t *testing.T) {
 			t.Fatalf("original = %+v; want deleted with no until", got)
 		}
 	})
+
+	// A journal read that fails must not read as "Left where it was": that would tell the person an original is
+	// intact when the record could not be read. The page shows its error state instead.
+	t.Run("error: a failed journal read answers the error, not not_touched", func(t *testing.T) {
+		e, cookie := originalEnv(t)
+		id := originalJob(t, e, "done")
+		// Drop one column the journal read selects, not the table: the jobs list's own put-back subquery still works,
+		// so the request fails at the journal read this line is about.
+		if err := e.db.Tx(t.Context(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`ALTER TABLE replace_journal DROP COLUMN orig_hash`)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rec := e.do(http.MethodGet, fmt.Sprintf("/api/v2/jobs/%d", id), "", write(withSession(cookie)), false)
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("job %d with an unreadable journal = %d %s; want the internal error", id, rec.Code, rec.Body)
+		}
+		code, _, _ := errorBody(t, rec)
+		if code != "internal" {
+			t.Fatalf("the answer's code = %q; want internal", code)
+		}
+	})
 }
