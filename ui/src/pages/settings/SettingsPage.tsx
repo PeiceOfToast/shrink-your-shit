@@ -47,7 +47,7 @@ function Body({ section, onDoctor }: { section: SettingsSection; onDoctor: (d: D
 
 // Settings (page 11): a section list on the left, the section on the right. On a phone the list is the first screen.
 export function SettingsPage({ section }: { section: SettingsSection | null }) {
-  const doctor = useApi(() => api.getDoctor(false), []);
+  const doctor = useApi(() => api.getDoctor(false), [], ["settings:health"]);
   // The Health section reports the answer it shows, so the dot follows an in-page check (Check again, a fix).
   const [freshDoc, setFreshDoc] = useState<Doctor | null>(null);
   // The sample checks include a problem; its red dot would read as real.

@@ -29,8 +29,7 @@ func aStagedFinish(t *testing.T, e *env, token, folder, stagedPath string, ident
 			Staged: &remote.StagedRun{Folder: folder, Path: stagedPath, Name: "one.mkv", Ident: ident,
 				SizeBefore: 1000, SizeAfter: ident.Size}},
 	})
-	return e.do(http.MethodPost, "/api/worker/v2/finish", body,
-		map[string]string{"Authorization": "Bearer " + token}, false)
+	return e.do(http.MethodPost, "/api/worker/v2/finish", body, workerAuth(token), false)
 }
 
 // TestACommitThatUsesItsWholeBoundStillEndsDone: the commit runs until its own bound ends and then reports the file

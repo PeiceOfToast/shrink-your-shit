@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
@@ -46,6 +47,47 @@ type Client struct {
 
 	// token is the bearer token the server minted at Allow; every job call carries it.
 	token string
+	// watch is where the run has got to, written by the run and carried by the renew (the stall watch, L-REM-5).
+	watch progressWatch
+	// holdMu guards holdBack: why this machine takes no work now, sent with every hello (page 10). nil takes
+	// work.
+	holdMu   sync.Mutex
+	holdBack *holdingWire
+}
+
+// holding sets why this machine takes no work (nil when it takes work again), saying so in its log once per
+// change. The figures are kept fresh even while the reason does not change, so a heartbeat always carries the
+// room it has now.
+func (c *Client) holding(why *holdingWire) {
+	c.holdMu.Lock()
+	defer c.holdMu.Unlock()
+	code, had := "", ""
+	if why != nil {
+		code = why.Code
+	}
+	if c.holdBack != nil {
+		had = c.holdBack.Code
+	}
+	if code != had {
+		switch {
+		case why != nil:
+			fmt.Fprintln(c.out(), why.Message)
+		default:
+			fmt.Fprintln(c.out(), "work: taking work again.")
+		}
+	}
+	c.holdBack = why
+}
+
+// holdingBack is what this machine's last hello said, or nil when it takes work.
+func (c *Client) holdingBack() *holdingWire {
+	c.holdMu.Lock()
+	defer c.holdMu.Unlock()
+	if c.holdBack == nil {
+		return nil
+	}
+	why := *c.holdBack
+	return &why
 }
 
 // ErrJoinRefused is a join the server would not take: a wrong or expired code, a refusal, or a
@@ -53,6 +95,14 @@ type Client struct {
 type ErrJoinRefused struct{ Message string }
 
 func (e *ErrJoinRefused) Error() string { return e.Message }
+
+// ErrUpdateRequired is the version gate's answer (L-REM-2): this worker's api level is not the one the server
+// speaks, so the server will not take its calls. The message is the server's own sentence, "Update this worker
+// to <version>." when the call carried a token and the server named its version. Nothing here is retried: the
+// worker stops claiming and stops, and the sentence is what the person sees.
+type ErrUpdateRequired struct{ Message string }
+
+func (e *ErrUpdateRequired) Error() string { return e.Message }
 
 type wireError struct {
 	Error struct {
@@ -168,7 +218,7 @@ func (c *Client) wait(ctx context.Context, base string, answer joinAnswer) (stat
 			saidTrouble = false
 		case ctx.Err() != nil:
 			return stateAnswer{}, ctx.Err()
-		case isRefusal(err):
+		case isUpdateRequired(err) || isRefusal(err):
 			return stateAnswer{}, err
 		default:
 			if !saidTrouble {
@@ -184,6 +234,36 @@ func (c *Client) wait(ctx context.Context, base string, answer joinAnswer) (stat
 	}
 }
 
+// helloAnswer is what a hello's answer carries.
+type helloAnswer struct {
+	WorkerID  string         `json:"workerId"`
+	Name      string         `json:"name"`
+	PathTests []pathTestWire `json:"pathTests"`
+}
+
+// sayHello sends one hello, carrying why this machine takes no work now (null when it does) and the encoder families
+// its detector found (none until a test pass finishes), and reads the answer.
+func (c *Client) sayHello(ctx context.Context, base, token string) (helloAnswer, error) {
+	reports, _ := c.reports()
+	payload, err := json.Marshal(struct {
+		HoldingBack *holdingWire      `json:"holdingBack"`
+		Encoders    []hw.FamilyReport `json:"encoders,omitempty"`
+	}{c.holdingBack(), reports})
+	if err != nil {
+		return helloAnswer{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/hello", bytes.NewReader(payload))
+	if err != nil {
+		return helloAnswer{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-SYP-Worker", c.protocol())
+	var answer helloAnswer
+	err = c.do(req, &answer)
+	return answer, err
+}
+
 // heartbeat says hello now and every HeartbeatEvery. A refused token ends it for good; anything else
 // is tried again on the next beat.
 func (c *Client) heartbeat(ctx context.Context, base, token string) error {
@@ -193,29 +273,7 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 	}
 	saidUp, saidDown := false, false
 	for {
-		// The hello's body is this machine's encoder families, once a test pass has finished; a machine that has
-		// not finished one yet sends none, and the server keeps the list it has.
-		var body io.Reader
-		reports, hasReports := c.reports()
-		if hasReports {
-			if b, err := json.Marshal(HelloCall{Encoders: reports}); err == nil {
-				body = bytes.NewReader(b)
-			}
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/hello", body)
-		if err == nil && body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		var answer struct {
-			WorkerID  string         `json:"workerId"`
-			Name      string         `json:"name"`
-			PathTests []pathTestWire `json:"pathTests"`
-		}
-		if err == nil {
-			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set("X-SYP-Worker", c.protocol())
-			err = c.do(req, &answer)
-		}
+		answer, err := c.sayHello(ctx, base, token)
 		switch {
 		case err == nil:
 			saidDown = false
@@ -228,7 +286,7 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 			}
 		case ctx.Err() != nil:
 			return nil
-		case isRefusal(err):
+		case isUpdateRequired(err) || isRefusal(err):
 			return err
 		default:
 			if !saidDown {
@@ -297,6 +355,14 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 			return ErrLeaseGone
 		}
 		var we wireError
+		if res.StatusCode == http.StatusUpgradeRequired && json.Unmarshal(body, &we) == nil && we.Error.Code == "update_worker" {
+			// The version gate: asking again cannot help, so this is its own answer rather than a refusal to retry.
+			message := we.Error.Message
+			if message == "" {
+				message = "Update this worker to the server's version."
+			}
+			return &ErrUpdateRequired{Message: message}
+		}
 		if json.Unmarshal(body, &we) == nil && we.Error.Message != "" {
 			if res.StatusCode < 500 {
 				return &ErrJoinRefused{Message: we.Error.Message}
@@ -318,6 +384,12 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 func isRefusal(err error) bool {
 	var refused *ErrJoinRefused
 	return errors.As(err, &refused)
+}
+
+// isUpdateRequired says whether err is the version gate's answer: this build is not the one the server speaks.
+func isUpdateRequired(err error) bool {
+	var update *ErrUpdateRequired
+	return errors.As(err, &update)
 }
 
 func (c *Client) protocol() string {

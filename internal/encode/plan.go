@@ -177,6 +177,8 @@ type Rung struct {
 	Device  string
 	// Vendor is the card's PCI vendor id, for the encoder's name on the dashboard; "" for the processor.
 	Vendor string
+	// LowPower is set for a QSV HEVC rung whose card only encodes in low-power mode: Build adds -low_power:v:0 1.
+	LowPower bool
 }
 
 // Result is the command plus what Build had to leave out. Notes are sentences for the log: a

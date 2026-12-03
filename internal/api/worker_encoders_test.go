@@ -22,7 +22,7 @@ func TestHelloCarriesTheWorkersEncoderReport(t *testing.T) {
 			"codecs": []map[string]any{{"name": "libx265", "ok": true}}},
 	}})
 	rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
-		map[string]string{"Authorization": "Bearer " + a.Token}, false)
+		workerAuth(a.Token), false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
 	}
@@ -51,7 +51,7 @@ func TestClaimNamesTheEncoderFamily(t *testing.T) {
 			"codecs": []map[string]any{{"name": "libx265", "ok": true}}},
 	}})
 	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
-		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		workerAuth(a.Token), false); rec.Code != http.StatusOK {
 		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
 	}
 	c := claimed(t, claimAs(t, e, a.Token))
@@ -79,7 +79,7 @@ func TestAFamilyWithNoSlotsTakesNoJob(t *testing.T) {
 			"codecs": []map[string]any{{"name": "libx265", "ok": true}}},
 	}})
 	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
-		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		workerAuth(a.Token), false); rec.Code != http.StatusOK {
 		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
 	}
 	// Everything off: the worker takes no job, rather than the processor's.
@@ -112,7 +112,7 @@ func TestAFullFamilyGetsOneLease(t *testing.T) {
 			"codecs": []map[string]any{{"name": "libx265", "ok": true}}},
 	}})
 	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
-		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		workerAuth(a.Token), false); rec.Code != http.StatusOK {
 		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
 	}
 	set := mustJSON(t, map[string]any{"encoders": []map[string]any{
@@ -140,7 +140,7 @@ func TestHelloDropsAFamilyTheServerDoesNotKnow(t *testing.T) {
 		{"family": "gpu9000", "label": "Something Else", "status": "ok", "codecs": []map[string]any{}},
 	}})
 	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
-		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		workerAuth(a.Token), false); rec.Code != http.StatusOK {
 		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
 	}
 	d := workerDetailOf(t, e, cookie, a.WorkerID)
@@ -170,7 +170,7 @@ func TestHelloKeepsTheReportToWhatAPageReads(t *testing.T) {
 			"codecs": codecs},
 	}})
 	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
-		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		workerAuth(a.Token), false); rec.Code != http.StatusOK {
 		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
 	}
 	d := workerDetailOf(t, e, cookie, a.WorkerID)

@@ -144,7 +144,7 @@ func makeHDRClip(ctx context.Context, m media.Media, out string) error {
 
 // hdrEncodeArgs is the card's 10-bit encode of the HDR source.
 func hdrEncodeArgs(c Candidate, src, out string) []string {
-	return append(deviceSetup(c), "-i", src, "-vf", uploadFilter(c, "p010"), "-c:v", c.Encoder, "-profile:v", "main10", "-y", out)
+	return append(append(deviceSetup(c), "-i", src, "-vf", uploadFilter(c, "p010"), "-c:v", c.Encoder), append(lowPowerArgs(c), "-profile:v", "main10", "-y", out)...)
 }
 
 // stepReason explains a failed step: its own timeout, the whole probe running out, or the tool's words. The candidate
@@ -201,11 +201,20 @@ func decodeArgs(c Candidate, clip string) []string {
 }
 
 func scaleArgs(c Candidate, clip, out string) []string {
-	return append(deviceSetup(c), "-i", clip, "-vf", scaleFilter(c), "-c:v", c.Encoder, "-y", out)
+	return append(append(deviceSetup(c), "-i", clip, "-vf", scaleFilter(c), "-c:v", c.Encoder), append(lowPowerArgs(c), "-y", out)...)
 }
 
 func encode10Args(c Candidate, clip, out string) []string {
-	return append(deviceSetup(c), "-i", clip, "-vf", uploadFilter(c, "p010"), "-c:v", c.Encoder, "-profile:v", "main10", "-y", out)
+	return append(append(deviceSetup(c), "-i", clip, "-vf", uploadFilter(c, "p010"), "-c:v", c.Encoder), append(lowPowerArgs(c), "-profile:v", "main10", "-y", out)...)
+}
+
+// lowPowerArgs is the low-power flag a candidate's encoder takes. It is set only for a QSV HEVC encoder whose default
+// mode failed and whose low-power mode passed (Candidate.LowPower), so every other card's argv is unchanged.
+func lowPowerArgs(c Candidate) []string {
+	if !c.LowPower {
+		return nil
+	}
+	return []string{"-low_power:v:0", "1"}
 }
 
 // deviceSetup is the device arguments a family needs before its input.
