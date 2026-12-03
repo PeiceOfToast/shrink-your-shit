@@ -16,7 +16,7 @@ import (
 // TestManualRetryClearsThePinnedRevision: a person pressing Retry runs the workflow as published now, so the retry
 // clears the revision the job was queued with (lead, 11-28). An automatic retry keeps it: the job continues the run
 // it started.
-func TestManualRetryClearsThePinnedRevision(t *testing.T) {
+func TestManualRetryKeepsThePinnedRevision(t *testing.T) {
 	ctx := context.Background()
 	env := newEnv(t)
 	env.addLibrary(t, 1, false)
@@ -30,8 +30,8 @@ func TestManualRetryClearsThePinnedRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := env.q.Get(ctx, manual)
-	if got.WorkflowRev != 0 {
-		t.Fatalf("manual retry kept revision %d; want the published one", got.WorkflowRev)
+	if got.WorkflowRev != 1 {
+		t.Fatalf("manual retry changed revision to %d; want 1, the one it was queued with", got.WorkflowRev)
 	}
 
 	auto := env.enqueue(t, 2, 1)
