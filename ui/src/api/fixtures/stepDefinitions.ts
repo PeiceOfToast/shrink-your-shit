@@ -45,7 +45,9 @@ export const STEP_DEFINITIONS: StepDefinition[] = [
       },
       {
         "code": "video.hdr_skipped",
-        "fields": ["hdr"],
+        "fields": [
+          "hdr"
+        ],
         "keep": "log",
         "level": "info",
         "text": "Left alone: {hdr} is not converted"
@@ -1109,8 +1111,39 @@ export const STEP_DEFINITIONS: StepDefinition[] = [
             "type": "string",
             "x-ui": {
               "group": "basic",
-              "order": 4,
+              "order": 5,
               "widget": "text"
+            }
+          },
+          "whenBigger": {
+            "default": "keep",
+            "description": "Replace anyway writes the new file even when it is bigger. The original still goes to the trash, so you can put it back.",
+            "enum": [
+              "keep",
+              "replace"
+            ],
+            "title": "When the new file is bigger",
+            "type": "string",
+            "x-ui": {
+              "choices": [
+                {
+                  "available": true,
+                  "label": "Keep the original",
+                  "value": "keep"
+                },
+                {
+                  "available": true,
+                  "label": "Replace anyway",
+                  "value": "replace"
+                }
+              ],
+              "group": "basic",
+              "order": 4,
+              "showIf": {
+                "equals": "replace",
+                "field": "where"
+              },
+              "widget": "segmented"
             }
           },
           "where": {

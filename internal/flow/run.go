@@ -28,11 +28,13 @@ type Outcome string
 const (
 	OutcomeSmaller    Outcome = "smaller"
 	OutcomeBiggerKept Outcome = "bigger_kept"
-	OutcomeSkip       Outcome = "skip"
-	OutcomeMayPass    Outcome = "may_pass"
-	OutcomeFatal      Outcome = "fatal"
-	OutcomeCancelled  Outcome = "cancelled"
-	OutcomeRequeue    Outcome = "requeue"
+	// OutcomeBiggerReplaced is a result that is not smaller, which the workflow chose to replace anyway (whenBigger).
+	OutcomeBiggerReplaced Outcome = "bigger_replaced"
+	OutcomeSkip           Outcome = "skip"
+	OutcomeMayPass        Outcome = "may_pass"
+	OutcomeFatal          Outcome = "fatal"
+	OutcomeCancelled      Outcome = "cancelled"
+	OutcomeRequeue        Outcome = "requeue"
 )
 
 // ReasonShareDropped is the run's reason when its library's share is no longer mounted: the job
@@ -151,6 +153,9 @@ type engine struct {
 	encoded bool
 	// replace is true when the flow's save step replaces the original (S2-10b).
 	replace bool
+	// replaceAnyway is true when the save step replaces the original even if the new file is not smaller. Set only with
+	// replace.
+	replaceAnyway bool
 	// trashed are the earlier subtitles of ours a replace moved to the trash, to put back if the swap refuses.
 	trashed []trashedSub
 	// encoder is the video encoder the run chose for its encode, for the live progress.
@@ -432,7 +437,7 @@ func (e *engine) run(ctx context.Context) (res Result) {
 	if e.in.Try {
 		return Result{Outcome: OutcomeSmaller, SizeBefore: e.in.Size, SizeAfter: after}
 	}
-	if after >= e.in.Size {
+	if e.notSmaller(after) {
 		return Result{
 			Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, SizeAfter: after,
 			Reason: "size.not_smaller", Message: "The new file is not smaller, so the original was kept.",
@@ -493,8 +498,9 @@ func (e *engine) putInPlace(ctx context.Context, plan encode.Plan, extracts []en
 			e.move(staged.Path, final)
 			*placed = true
 			e.finishSidecars()
+			outcome, _ := e.placedResult(after, "")
 			return Result{
-				Outcome: OutcomeSmaller, SizeBefore: e.in.Size, SizeAfter: after, OutputPath: final,
+				Outcome: outcome, SizeBefore: e.in.Size, SizeAfter: after, OutputPath: final,
 				Reason:  "source.not_removed",
 				Message: "The new file is in place, but the original could not be removed.", FailedStep: "save",
 			}
@@ -511,9 +517,10 @@ func (e *engine) putInPlace(ctx context.Context, plan encode.Plan, extracts []en
 
 	// 9. The result is in place; its probe is the last thing the log says.
 	e.probeSide(ctx, "after", final)
+	outcome, msg := e.placedResult(after, "Saved "+filepath.Base(final))
 	return Result{
-		Outcome: OutcomeSmaller, SizeBefore: e.in.Size, SizeAfter: after, OutputPath: final,
-		Message: "Saved " + filepath.Base(final),
+		Outcome: outcome, SizeBefore: e.in.Size, SizeAfter: after, OutputPath: final,
+		Message: msg,
 	}
 }
 
@@ -635,7 +642,7 @@ func (e *engine) plan(ctx context.Context, rev Revision, info media.Info) (Decis
 	if problems := shapeProblems(rev.Flow); len(problems) > 0 {
 		return d, plan, fatal("invalid_flow", strings.Join(problems, " "), "", NextOpenWorkflow)
 	}
-	e.replace = saveReplaces(rev.Flow)
+	e.setSaveMode(rev.Flow)
 	for i, ref := range rev.Flow.Steps {
 		if res := ctxStop(ctx); res.Outcome != "" {
 			return d, plan, res

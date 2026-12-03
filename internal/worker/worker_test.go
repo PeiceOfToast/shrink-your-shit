@@ -159,6 +159,7 @@ func TestSettleMapsEveryOutcome(t *testing.T) {
 	}{
 		{"smaller", flow.Result{Outcome: flow.OutcomeSmaller, Message: "ok"}, false, jobs.VerdictDone, "smaller", EndFinish},
 		{"bigger kept", flow.Result{Outcome: flow.OutcomeBiggerKept, Message: "kept"}, false, jobs.VerdictDone, "bigger_kept", EndFinish},
+		{"bigger replaced", flow.Result{Outcome: flow.OutcomeBiggerReplaced, Message: "replaced"}, false, jobs.VerdictDone, "bigger_replaced", EndFinish},
 		{"skip", flow.Result{Outcome: flow.OutcomeSkip, Reason: "already_hevc"}, false, jobs.VerdictSkip, "", EndFinish},
 		{"may pass", flow.Result{Outcome: flow.OutcomeMayPass, Reason: "check.unavailable"}, false, jobs.VerdictRetry, "", EndFinish},
 		{"fatal", flow.Result{Outcome: flow.OutcomeFatal, Reason: "encode.failed"}, false, jobs.VerdictFail, "", EndFinish},
