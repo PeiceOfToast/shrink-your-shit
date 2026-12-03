@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/fsx"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
@@ -131,6 +132,8 @@ func (s *Server) postBackup(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// A backup run finished: the backup section's page refetches its list (live-events-api.md v4).
+	s.changed(rs, events.KindSettingsChanged, "backup")
 	keep, err := s.keepCount(r, rs)
 	if err != nil {
 		internalError(w)
@@ -162,6 +165,7 @@ func (s *Server) deleteBackup(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	s.changed(rs, events.KindSettingsChanged, "backup")
 	w.WriteHeader(http.StatusNoContent)
 }
 
