@@ -189,6 +189,9 @@ type Server struct {
 	// progMu guards prog: the position each lease's run last reported, for the stall watch (L-REM-5).
 	progMu sync.Mutex
 	prog   map[string]leaseProgress
+	// holdsMu guards holds: why each paired machine takes no work now, from its last hello (page 10).
+	holdsMu sync.Mutex
+	holds   map[string]workerHoldingBackJSON
 }
 
 // New makes a server that answers 503 starting until Ready is called.

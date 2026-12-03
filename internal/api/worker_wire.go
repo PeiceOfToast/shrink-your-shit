@@ -128,7 +128,13 @@ func (s *Server) workerJoinState(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// workerHello is the heartbeat: the token names the worker, and the time and protocol are kept.
+// helloBodyJSON is the heartbeat's optional body: why this machine takes no work now, or none when it does.
+type helloBodyJSON struct {
+	HoldingBack *workerHoldingBackJSON `json:"holdingBack"`
+}
+
+// workerHello is the heartbeat: the token names the worker, and the time and protocol are kept. Its optional body
+// says why the machine takes no work now; every hello sets it, so a later one with none clears it.
 func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	if !workerTransport(w, r) {
@@ -151,6 +157,11 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 	if !s.workerVersion(w, r, true) {
 		return
 	}
+	var in helloBodyJSON
+	if !decodeOptional(w, r, &in) {
+		return
+	}
+	s.setHolding(wk.ID, in.HoldingBack)
 	// A hello is also where the worker hears about folder tests: this machine writes its marker in the
 	// folder, and the worker looks for it there. A marker this machine cannot write ends the test at
 	// once, in this machine's own words, rather than asking the worker to look for nothing.

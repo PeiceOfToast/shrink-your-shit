@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/sizes"
 )
 
 // The job half of a paired machine: ask for a job, keep its lease alive while the run goes, and report the result.
@@ -156,20 +157,19 @@ func (c *Client) call(ctx context.Context, method, url string, body []byte) (*ht
 // workLoop asks for jobs until ctx ends, running them one at a time. A server that refuses this machine's token
 // ends it for good; a network hiccup is said once and tried again.
 func (c *Client) workLoop(ctx context.Context) {
-	saidDown, saidFull := false, false
+	saidDown := false
 	for {
 		// This machine does not take a job it cannot hold: a no-mount job's download and staging need room in the
 		// work folder (L-REM-8). A folder that cannot be measured takes work; a job that cannot be downloaded then
-		// says so in its own words.
-		switch ok, err := c.roomForWork(); {
+		// says so in its own words. Either way the Workers page hears the reason on the next heartbeat.
+		switch free, ok, err := c.roomForWork(); {
 		case err != nil:
 			// Unmeasurable: the job's own run is where that would show.
+			c.holding(nil)
 		case !ok:
-			if !saidFull {
-				fmt.Fprintf(c.out(), "work: the work folder has less than %d GiB free; not taking a job until it does\n",
-					DefaultMinFree>>30)
-				saidFull = true
-			}
+			c.holding(&holdingWire{Code: "low_disk", Message: fmt.Sprintf(
+				"Not taking work: %s free on %s, below the %s it keeps free.",
+				sizes.Bytes(int64(free)), c.workDir(), sizes.Bytes(DefaultMinFree))})
 			select {
 			case <-ctx.Done():
 				return
@@ -177,7 +177,7 @@ func (c *Client) workLoop(ctx context.Context) {
 			}
 			continue
 		default:
-			saidFull = false
+			c.holding(nil)
 		}
 		job, err := c.Claim(ctx)
 		switch {

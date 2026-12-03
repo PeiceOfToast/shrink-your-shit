@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	encode "github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
@@ -27,21 +28,29 @@ import (
 // workerJSON is one row of the Workers table, as types.ts shapes Worker. The live parts (state, now,
 // doneToday) come from the queue; the settings from the workers store.
 type workerJSON struct {
-	ID             string               `json:"id"`
-	Name           string               `json:"name"`
-	Address        string               `json:"address"`
-	Local          bool                 `json:"local"`
-	State          string               `json:"state"`
-	Since          *string              `json:"since"`
-	Slots          int                  `json:"slots"`
-	GPUSlots       int                  `json:"gpuSlots"`
-	GPU            *workerGPU           `json:"gpu"`
-	Now            *workerNow           `json:"now"`
-	DoneToday      int                  `json:"doneToday"`
-	Paused         bool                 `json:"paused"`
-	PausedGlobally bool                 `json:"pausedGlobally"`
-	Finishing      int                  `json:"finishing"`
-	Test           *workerTestStateJSON `json:"test"`
+	ID             string                 `json:"id"`
+	Name           string                 `json:"name"`
+	Address        string                 `json:"address"`
+	Local          bool                   `json:"local"`
+	State          string                 `json:"state"`
+	Since          *string                `json:"since"`
+	Slots          int                    `json:"slots"`
+	GPUSlots       int                    `json:"gpuSlots"`
+	GPU            *workerGPU             `json:"gpu"`
+	Now            *workerNow             `json:"now"`
+	DoneToday      int                    `json:"doneToday"`
+	Paused         bool                   `json:"paused"`
+	PausedGlobally bool                   `json:"pausedGlobally"`
+	Finishing      int                    `json:"finishing"`
+	Test           *workerTestStateJSON   `json:"test"`
+	HoldingBack    *workerHoldingBackJSON `json:"holdingBack"`
+}
+
+// workerHoldingBackJSON is why a paired machine takes no work now (page 10): a known code and the machine's own
+// sentence, from its last hello. nil for this computer, for one that is offline, and for one that takes work.
+type workerHoldingBackJSON struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // workerTestStateJSON is where the latest encoder test the person asked for stands (page 10): its id, whether it is
@@ -240,12 +249,66 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 		row.Now = nil
 		row.Since = since
 	}
+	// Why a paired machine takes no work is live like its state: gone when it is offline, and this computer never
+	// holds back (its own worker gate is not on this wire).
+	if !wk.Local && row.State != "offline" {
+		row.HoldingBack = s.holdingOf(wk.ID)
+	}
 	done, err := rs.Jobs.DoneSince(ctx, wk.ID, startOfDay(rs.now()))
 	if err != nil {
 		return workerJSON{}, err
 	}
 	row.DoneToday = done
 	return row, nil
+}
+
+// setHolding keeps why a paired machine takes no work now, from each hello: a hello with none clears it. Only the
+// known codes are kept, and only a sentence a page may show: a worker's words are shown to a person, so control
+// characters go and the rest is capped (L-REM-6). This is the trust boundary.
+func (s *Server) setHolding(workerID string, h *workerHoldingBackJSON) {
+	var keep *workerHoldingBackJSON
+	if h != nil && h.Code == "low_disk" {
+		if message := holdingMessage(h.Message); message != "" {
+			keep = &workerHoldingBackJSON{Code: h.Code, Message: message}
+		}
+	}
+	s.holdsMu.Lock()
+	defer s.holdsMu.Unlock()
+	if keep == nil {
+		delete(s.holds, workerID)
+		return
+	}
+	if s.holds == nil {
+		s.holds = map[string]workerHoldingBackJSON{}
+	}
+	s.holds[workerID] = *keep
+}
+
+// holdingOf is what a worker's last hello said, if it said anything.
+func (s *Server) holdingOf(workerID string) *workerHoldingBackJSON {
+	s.holdsMu.Lock()
+	defer s.holdsMu.Unlock()
+	h, ok := s.holds[workerID]
+	if !ok {
+		return nil
+	}
+	return &h
+}
+
+// holdingMessage is a worker's sentence as the page may show it: control characters dropped, the edges trimmed,
+// and at most 200 characters. Empty means there is nothing to show.
+func holdingMessage(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > 200 {
+		s = string(r[:200])
+	}
+	return s
 }
 
 // workerTest is where this computer's latest encoder test stands, or nil before the first run. A remote worker's
