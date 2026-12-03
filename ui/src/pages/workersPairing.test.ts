@@ -29,3 +29,11 @@ test("the mock's command is the one the real code prints, and Remove refuses thi
   assert.match(mock, /command: "syp worker --join 10\.10\.2\.201:8484 4821-067"/);
   assert.match(mock, /if \(w\.local\) throw new ApiError\("local_worker", "This computer can't be removed\."\);/);
 });
+
+// A pairing frame must not mint a new code: the code comes from a POST, so the page loads it on open and on "Make a new
+// code" only (no view). A reload on the frame dropped the wait on the old code (review2, live pages).
+test("Add worker's code is minted on open and by its new-code button, never by a frame", () => {
+  const add = src("./AddWorker.tsx");
+  assert.match(add, /useApi\(\(\) => api\.createPairing\(\), \[\], \[\]\)/);
+  assert.match(add, /const newCode = \(\) => \{[\s\S]*?pair\.reload\(\);/);
+});

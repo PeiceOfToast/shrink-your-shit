@@ -55,7 +55,7 @@ test("a frame parses to its seq, kind and JSON data; bad JSON is dropped", () =>
 test("each kind refreshes the right views; progress refreshes none", () => {
   assert.deepEqual(viewsFor("job.done"), ["jobs", "overview", "workers", "worker"]);
   assert.deepEqual(viewsFor("scan.progress"), ["libraries", "overview"]);
-  assert.deepEqual(viewsFor("library.changed"), ["libraries", "overview", "settings:shares"]);
+  assert.deepEqual(viewsFor("library.changed"), ["libraries", "overview", "settings:shares", "jobs", "settings:trash"]);
   assert.deepEqual(viewsFor("summary"), ["overview"]);
   assert.deepEqual(viewsFor("resync"), ["all"]);
   assert.deepEqual(viewsFor("progress"), []);
@@ -73,9 +73,9 @@ test("the new kinds map to the pages that show them", () => {
   assert.deepEqual(viewsFor("settings.changed", { id: "access" }), ["settings:access"]);
   assert.deepEqual(viewsFor("settings.changed", { id: "backup" }), ["settings:backup"]);
   assert.deepEqual(viewsFor("settings.changed", {}), []);
-  assert.deepEqual(viewsFor("workflow.changed", { id: "wf-1" }), ["workflows", "libraries"]);
+  assert.deepEqual(viewsFor("workflow.changed", { id: "wf-1" }), ["workflows", "libraries", "overview", "jobs"]);
   assert.deepEqual(viewsFor("notify.changed", { id: "t-1" }), ["settings:notifications"]);
-  assert.deepEqual(viewsFor("pairing.changed", { id: "req-1" }), ["pairing"]);
+  assert.deepEqual(viewsFor("pairing.changed", { id: "req-1" }), []);
   assert.deepEqual(viewsFor("trash.changed", { id: null }), ["settings:trash", "overview"]);
   assert.deepEqual(viewsFor("log.counts", { id: null }), []);
 });
@@ -178,3 +178,23 @@ test("a failed stream is reopened, and the page resyncs once it opens again", ()
   stop();
 });
 
+
+test("a stream with its own url and kinds listens for those kinds only (the log stream's case)", () => {
+  FakeSource.made = [];
+  const seen: string[] = [];
+  const close = openEvents({
+    url: () => "/api/v2/log/stream?after=3",
+    kinds: ["log"],
+    EventSourceCtor: FakeSource as never,
+    clock: () => 1_000,
+    every: () => () => {},
+    onFrame: (f) => seen.push(f.kind),
+    onResync: () => {},
+  });
+  const src = FakeSource.made[0];
+  assert.equal(src.url, "/api/v2/log/stream?after=3");
+  src.emit("log", "4", { seq: 4 });
+  src.emit("job.done", "5", { id: "j-1" });
+  assert.deepEqual(seen, ["log"]);
+  close();
+});

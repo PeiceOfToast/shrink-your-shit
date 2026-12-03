@@ -113,8 +113,11 @@ export function addLiveLine(lines: LogEvent[], e: LogEvent): LogEvent[] {
 
 // What the page shows: the loaded lines, with the live lines folded in (a fold of a loaded line replaces it).
 // A reload already has the live lines it was taken after, so a live line whose seq the page has is not added again.
+// Oldest first by seq: after a resync the page's reloaded lines and the live lines since it opened interleave otherwise
+// (a fold row carries its newest seq, so the sort is safe).
 export function showLines(loaded: LogEvent[], live: LogEvent[]): LogEvent[] {
-  return live.reduce((acc, e) => (acc.some((l) => l.seq === e.seq) ? acc : addLiveLine(acc, e)), loaded);
+  const merged = live.reduce((acc, e) => (acc.some((l) => l.seq === e.seq) ? acc : addLiveLine(acc, e)), loaded);
+  return [...merged].sort((a, b) => a.seq - b.seq);
 }
 
 // The level badges: the server's counts for this filter. The live lines are not added to them: a count the server gave

@@ -47,7 +47,8 @@ export function viewsFor(kind: string, data?: unknown): string[] {
   }
   if (kind.startsWith("scan.")) return ["libraries", "overview"];
   // Shares are edited on the library page and listed in Settings > Shares.
-  if (kind === "library.changed") return ["libraries", "overview", "settings:shares"];
+  // Jobs rows and Trash rows name the library too, so a rename refreshes them as well.
+  if (kind === "library.changed") return ["libraries", "overview", "settings:shares", "jobs", "settings:trash"];
   // The queue counts are the overview's; the status line reloads through reloadSummary.
   if (kind === "summary") return ["overview"];
   // The Dashboard shows workers on/off and encoder failures (attention), so it refreshes too.
@@ -58,9 +59,12 @@ export function viewsFor(kind: string, data?: unknown): string[] {
     return id ? [`settings:${id}`] : [];
   }
   // Library cards name their workflow.
-  if (kind === "workflow.changed") return ["workflows", "libraries"];
+  // Library cards, the Dashboard workflow column and the Jobs rows name the workflow.
+  if (kind === "workflow.changed") return ["workflows", "libraries", "overview", "jobs"];
   if (kind === "notify.changed") return ["settings:notifications"];
-  if (kind === "pairing.changed") return ["pairing"];
+  // No page reloads on it: AddWorker's code is minted by a POST, so a frame must not run it again (the join request
+  // arrives on the open long-poll).
+  if (kind === "pairing.changed") return [];
   // The Dashboard shows the saving still in the trash.
   // A warn or error line was written: the status line's new-errors count is read again (live.ts), on every page.
   if (kind === "log.counts") return [];
