@@ -100,3 +100,39 @@ func TestCommitKeepsTheOriginalWhenTheUploadFailsTheCheck(t *testing.T) {
 		t.Errorf("the upload folder of a refused file is still there")
 	}
 }
+
+// A no-mount upload that is not smaller than the original is refused by the server's own size rule, after the check
+// passes: the original stays, and nothing is placed.
+func TestCommitNoMountKeepsTheOriginalWhenTheUploadIsBigger(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	st, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, err := os.MkdirTemp(root, ".clip.job8.0123456789abcdef01234567.syp-tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagedPath := filepath.Join(folder, "out.mkv")
+	if err := os.WriteFile(stagedPath, bytes.Repeat([]byte("x"), int(st.Size())+400), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := &fakeSafety{verify: safety.Verdict{OK: true}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+
+	if res.Outcome != flow.OutcomeBiggerKept || res.Reason != "size.not_smaller" {
+		t.Fatalf("commit = %q (%s); want bigger_kept size.not_smaller", res.Outcome, res.Reason)
+	}
+	if server.placedTo != "" {
+		t.Errorf("placed %q although the upload was bigger", server.placedTo)
+	}
+	if after, err := os.Stat(src); err != nil || after.Size() != st.Size() {
+		t.Errorf("original = %v (%v); want it untouched at %d bytes", after, err, st.Size())
+	}
+}
