@@ -208,9 +208,11 @@ func fullPipelineOK(plan Plan, rung Rung) error {
 }
 
 // FullPipelineOK reports whether a plan can run with the card decoding and encoding: no frame-rate
-// change, no tone map, and no bit-depth change. The picker asks before it offers the full rung
-// (L-HW-9, L-HW-11), so a job that needs the processor's frames is not offered a rung Build would
-// refuse; Build still refuses the rung it actually got.
+// change, no tone map, and no bit-depth change except eight bits in and ten out. The card's decoder
+// hands out eight-bit frames for an eight-bit source, and the card converts them to p010 for the
+// ten-bit output, so that change stays on the card too (L-HW-11). The picker asks before it offers
+// the full rung (L-HW-9, L-HW-11), so a job that needs the processor's frames is not offered a rung
+// Build would refuse; Build still refuses the rung it actually got.
 func FullPipelineOK(plan Plan, main media.VideoTrack) bool {
 	if plan.Video.FPS > 0 || plan.Video.HDR == HDRTonemap {
 		return false
@@ -223,7 +225,7 @@ func FullPipelineOK(plan Plan, main media.VideoTrack) bool {
 	if main.BitDepth >= 10 {
 		src = 10
 	}
-	return depth == src
+	return depth == src || (src == 8 && depth == 10)
 }
 
 // rungSetup is the device arguments a card rung needs before its input: the device the card's
@@ -480,9 +482,11 @@ func videoOptions(plan Plan, main media.VideoTrack, rung Rung, encoder string, r
 		if main.BitDepth >= 10 {
 			srcDepth = 10
 		}
-		if depth != srcDepth {
-			// The decoder's frames are already the source's depth; changing it needs a processor
-			// filter, which the full pipeline does not run (L-HW-11).
+		// Eight bits in and ten out converts on the card: the QSV and VA-API full scalers write p010 (qsvFullScale,
+		// vpp_qsv and scale_vaapi below). Any other change needs a processor filter, which the full pipeline does not
+		// run (L-HW-11).
+		eightToTen := srcDepth == 8 && depth == 10 && (rung.Family == FamilyQSV || rung.Family == FamilyVAAPI)
+		if depth != srcDepth && !eightToTen {
 			return nil, fmt.Errorf("%w: the picture's depth cannot change on the card", ErrRungNotBuilt)
 		}
 	}
