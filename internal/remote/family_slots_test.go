@@ -5,6 +5,9 @@ package remote
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -68,4 +71,32 @@ func TestTwoQSVJobsOnOnePlaceDoNotRunAtOnce(t *testing.T) {
 		t.Fatalf("after the first job's place is back: %v", err)
 	}
 	again.Release()
+}
+
+// The places a hello answer names are stored by sayHello itself and reach the run: a server answer of qsv at 2 gives
+// the run's limit 2, not the one place a family the client never heard of gets. Dropping the store in sayHello turns it
+// red.
+func TestASayHelloAnswersPlacesReachTheRun(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		io.WriteString(w, `{"familySlots":{"qsv":2}}`)
+	}))
+	defer srv.Close()
+	c := &Client{Address: srv.URL}
+	if _, err := c.sayHello(context.Background(), srv.URL, "token"); err != nil {
+		t.Fatalf("hello = %v", err)
+	}
+	env := runEnv(nil, nil, nil, c.gpuSlots)
+	if got := env.GPUSlots(encode.FamilyQSV); got != 2 {
+		t.Errorf("QSV limit in the run after the hello = %d, want the answer's 2", got)
+	}
+}
+
+// A run with no client to ask (RunJob) gets one place per card family, never -1, which would let two jobs on one card
+// both run.
+func TestARunWithoutAClientGetsOnePlace(t *testing.T) {
+	env := runEnv(nil, nil, nil, nil)
+	if got := env.GPUSlots(encode.FamilyQSV); got != 1 {
+		t.Errorf("QSV limit with no client = %d, want 1", got)
+	}
 }
