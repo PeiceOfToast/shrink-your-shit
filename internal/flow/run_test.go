@@ -511,6 +511,28 @@ func TestRunRechecksTheFile(t *testing.T) {
 	}
 }
 
+// TestRunConvertsAFileWhoseMountChangedNumber: a library on a network mount gets a new device number
+// every time it is mounted (NFS, SMB and FUSE do). The scan's id and the file's id then differ in the
+// device part while the inode, size and mtime are the same, and that is the same file: the run goes on
+// and converts it instead of skipping it as replaced.
+func TestRunConvertsAFileWhoseMountChangedNumber(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	in := runInput(t, root, src)
+	_, inode, ok := strings.Cut(in.FileID, ":")
+	if !ok {
+		t.Fatalf("file id %q has no inode part", in.FileID)
+	}
+	in.FileID = "1:" + inode // the same file recorded under another device number
+	res := flow.Run(context.Background(), in,
+		newEnv(m, &fakeSafety{verify: safety.Verdict{OK: true}}, &recorder{}, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("outcome = %q (%s: %s), want the file converted after the remount",
+			res.Outcome, res.Reason, res.Message)
+	}
+}
+
 func TestRunRequeuesAFileStillBeingWritten(t *testing.T) {
 	root, src, _ := libraryFile(t, "clip.mkv", "h264")
 	in := runInput(t, root, src)

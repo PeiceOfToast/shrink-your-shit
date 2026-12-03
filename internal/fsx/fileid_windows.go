@@ -6,6 +6,7 @@ package fsx
 
 import (
 	"fmt"
+	"strings"
 
 	"golang.org/x/sys/windows"
 )
@@ -43,6 +44,26 @@ func FileID(path string) (string, error) {
 		return "", err
 	}
 	return fmt.Sprintf("%08x:%08x%08x", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow), nil
+}
+
+// FileKey is the part of a file id that a new mount does not change: the file index. A share
+// mounted again can report another volume number for the same files, so the volume in FileID
+// cannot be compared across a remount. An id this package did not write has no key.
+func FileKey(id string) string {
+	_, index, ok := strings.Cut(id, ":")
+	if !ok || index == "" {
+		return ""
+	}
+	return index
+}
+
+// SameFileID says whether two ids still name the same file after the library was mounted again:
+// the same file index, whatever volume number each was recorded under. A file that was replaced
+// has a different index and is not the same file. The caller compares size and mtime as it did
+// before.
+func SameFileID(a, b string) bool {
+	key := FileKey(a)
+	return key != "" && key == FileKey(b)
 }
 
 // LinkCount is how many names point at the file; more than one means a hard link we leave alone.
