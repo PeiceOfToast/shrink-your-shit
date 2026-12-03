@@ -7,6 +7,7 @@ import { JobRow } from "./Jobs.tsx";
 import { disablesEncoderTest, testFinished, waitUntil } from "./encoderTest.ts";
 import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.tsx";
 import { codecLabel, countedTotal, formEncoders, statusWords } from "../format/encoders.ts";
+import { holdingBackLine } from "../format/holdingBack.ts";
 
 // One worker's page (pages/10-workers.md, the worker panel). Changed fields only go to the server on Save.
 
@@ -35,9 +36,9 @@ const settingsOf = (w: WorkerDetail): Settings => ({
 const SETTING_FIELDS = ["hours"];
 
 export function WorkerPage({ id }: { id: string }) {
-  const worker = useApi(() => api.getWorker(id), [id]);
-  const libs = useApi(() => api.getLibraries(), []);
-  const jobs = useApi(() => api.getJobs({ worker: id }), [id]);
+  const worker = useApi(() => api.getWorker(id), [id], ["worker"]);
+  const libs = useApi(() => api.getLibraries(), [], ["libraries"]);
+  const jobs = useApi(() => api.getJobs({ worker: id }), [id], ["jobs"]);
   // The all-workers switch changes pausedGlobally here, so the page reads the worker again when it changes.
   useEffect(() => onSummaryChanged(worker.reload), [worker.reload]);
   const [saved, setSaved] = useState<Settings | null>(null);
@@ -243,6 +244,7 @@ export function WorkerPage({ id }: { id: string }) {
         </div>
         <span className="sp"></span>
         <StatePill w={w} />
+        {holdingBackLine(w.holdingBack) && <span className="muted sm">{holdingBackLine(w.holdingBack)}</span>}
         {!offline && !w.paused && (
           <button
             type="button"

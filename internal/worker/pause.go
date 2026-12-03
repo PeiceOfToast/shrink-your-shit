@@ -14,6 +14,9 @@ import (
 // job. Finish lets the running files end; Stop now cancels them and puts each job back to waiting (not a try, and
 // no temp file left). The pause is stored in settings, so it survives a restart.
 
+// StopReason is the words a Stop now leaves on a job it put back to waiting, on this computer and on a paired one.
+const StopReason = "stopped for a pause"
+
 // AllKey is the stored pause for every worker at once.
 const AllKey = "workers.all.paused"
 

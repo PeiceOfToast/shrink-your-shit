@@ -36,7 +36,7 @@ export function Libraries({ selected }: { selected?: string }) {
   const { query } = useLocation();
   const adding = query.get("add") === "1";
   // Reload when the panel or the add form opens or closes, so a library added or removed shows at once.
-  const libs = useApi(() => api.getLibraries(), [selected, adding]);
+  const libs = useApi(() => api.getLibraries(), [selected, adding], ["libraries"]);
 
   return (
     <>

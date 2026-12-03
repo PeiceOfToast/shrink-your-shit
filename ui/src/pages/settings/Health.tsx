@@ -37,7 +37,7 @@ function Check({ c, onDoc }: { c: HealthCheck; onDoc: (d: Doctor) => void }) {
 
 // onDoctor gets the answer Health shows (its load or its last check), so the Settings dot follows it.
 export function Health({ onDoctor }: { onDoctor?: (d: Doctor) => void }) {
-  const s = useApi(() => api.getDoctor(false), []);
+  const s = useApi(() => api.getDoctor(false), [], ["settings:health"]);
   const [doc, setDoc] = useState<Doctor | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

@@ -49,6 +49,7 @@
       "family": "qsv",
       "name": "Intel Quick Sync (hevc_qsv)"
     },
+    "holdingBack": null,
     "hours": {
       "from": "22:00",
       "to": "06:00"

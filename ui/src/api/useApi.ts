@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { onForcedStateChange } from "./mock.ts";
 import { connectionAfterError, setConnection } from "./connection.ts";
 import { ApiError } from "./errors.ts";
-import { onRefresh } from "./refresh.ts";
+import { onRefresh, viewsFromKey } from "./refresh.ts";
 
 export interface ApiState<T> {
   data?: T;
@@ -13,14 +13,18 @@ export interface ApiState<T> {
   reload: () => void;
 }
 
-// Runs one API call and refetches when the dev state switcher changes the mock state.
-export function useApi<T>(load: () => Promise<T>, deps: unknown[] = []): ApiState<T> {
+// Runs one API call and refetches when the dev state switcher changes the mock state. views names what the page shows
+// (see viewsFor in events.ts): a live frame for one of them refetches it; no views means every frame refetches it.
+// options.resync: false keeps a load that must not run again on its own (a POST that mints something) out of a resync.
+export function useApi<T>(load: () => Promise<T>, deps: unknown[] = [], views?: readonly string[], options: { resync?: boolean } = {}): ApiState<T> {
   const [state, setState] = useState<{ data?: T; error?: string; code?: string; loading: boolean }>({ loading: true });
   const [tick, setTick] = useState(0);
 
   useEffect(() => onForcedStateChange(() => setTick((t) => t + 1)), []);
-  // A live event or a resync asks every mounted load to run again.
-  useEffect(() => onRefresh(() => setTick((t) => t + 1)), []);
+  // A live event or a resync asks the mounted loads that show it to run again.
+  const viewKey = views ? views.join("|") : undefined;
+  const resync = options.resync !== false;
+  useEffect(() => onRefresh(() => setTick((t) => t + 1), viewsFromKey(viewKey), resync), [viewKey, resync]);
 
   useEffect(() => {
     let alive = true;

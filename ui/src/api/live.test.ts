@@ -35,20 +35,23 @@ function scheduler() {
 
 const frame = (kind: string): Frame => ({ seq: 1, kind, data: {} });
 
-test("the shell: a summary frame reloads the summary only, after the window", () => {
+test("the shell: a summary frame reloads the status line and the overview, after the window", () => {
   const o = opener();
   const s = scheduler();
   let summary = 0;
-  let refresh = 0;
-  const off = onRefresh(() => refresh++);
+  let overview = 0;
+  let jobs = 0;
+  const offO = onRefresh(() => overview++, ["overview"]);
+  const offJ = onRefresh(() => jobs++, ["jobs"]);
   startLiveWire({ reloadSummary: () => summary++, open: o.open, schedule: s.schedule });
   o.made.opts!.onFrame(frame("summary"));
   assert.equal(summary, 0, "not yet: the window has not run");
   s.flush();
   assert.equal(summary, 1);
-  assert.equal(refresh, 0);
-  assert.deepEqual(s.windows, [1000]);
-  off();
+  assert.equal(overview, 1);
+  assert.equal(jobs, 0);
+  offO();
+  offJ();
 });
 
 test("a burst of job, scan and library frames is one refresh of the open pages", () => {
@@ -171,4 +174,18 @@ test("a resync clears the live store: a job retried while the stream was down ke
   assert.equal(liveProgress("j1"), undefined);
   stop();
   resetLiveProgress();
+});
+
+test("a log.counts frame reloads the status line's counts, and no page", () => {
+  const o = opener();
+  const s = scheduler();
+  let summary = 0;
+  let overview = 0;
+  const off = onRefresh(() => overview++, ["overview"]);
+  startLiveWire({ reloadSummary: () => summary++, open: o.open, schedule: s.schedule });
+  o.made.opts!.onFrame(frame("log.counts"));
+  s.flush();
+  assert.equal(summary, 1, "the status line reloads its new-errors count");
+  assert.equal(overview, 0, "no page refetches for it");
+  off();
 });
