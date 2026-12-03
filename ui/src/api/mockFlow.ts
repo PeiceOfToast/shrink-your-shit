@@ -27,6 +27,7 @@ export const DEFAULT_ANSWERS: Answers = {
   includeDolbyVision: false,
   original: "next_to_original",
   folder: "",
+  nameSuffix: "shrunk",
 };
 
 // The server's changed_since text (internal/api/workflows.go writeChangedSince), for a save from a stale revision.
@@ -299,7 +300,7 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
       step("save", "file.save", {
         where,
         folder: where === "folder" ? String(a.folder ?? "") : null,
-        nameSuffix: "",
+        nameSuffix: a.nameSuffix ?? "",
         container: a.fileType ?? "mkv",
       }),
     ],
