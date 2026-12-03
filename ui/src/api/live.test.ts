@@ -58,13 +58,16 @@ test("a burst of job, scan and library frames is one refresh of the open pages",
   const o = opener();
   const s = scheduler();
   let refresh = 0;
+  let summary = 0;
   const off = onRefresh(() => refresh++);
-  startLiveWire({ reloadSummary: () => {}, open: o.open, schedule: s.schedule });
+  startLiveWire({ reloadSummary: () => summary++, open: o.open, schedule: s.schedule });
   for (let i = 0; i < 5; i++) o.made.opts!.onFrame(frame(i % 2 ? "scan.progress" : "job.state"));
   o.made.opts!.onFrame(frame("progress"));
-  assert.equal(s.pending(), 1, "one window for the burst");
+  // One window for the pages and one for the status line (job frames change its worker count), not one per frame.
+  assert.equal(s.pending(), 2, "two windows for the burst: pages and status line");
   s.flush();
   assert.equal(refresh, 1);
+  assert.equal(summary, 1);
   off();
 });
 
@@ -188,4 +191,27 @@ test("a log.counts frame reloads the status line's counts, and no page", () => {
   assert.equal(summary, 1, "the status line reloads its new-errors count");
   assert.equal(overview, 0, "no page refetches for it");
   off();
+});
+
+test("job and worker frames reload the status line in the same window as the pages", () => {
+  for (const kind of ["job.state", "job.done", "job.queued", "worker.changed"]) {
+    const o = opener();
+    const s = scheduler();
+    let summary = 0;
+    startLiveWire({ reloadSummary: () => summary++, open: o.open, schedule: s.schedule });
+    o.made.opts!.onFrame(frame(kind));
+    o.made.opts!.onFrame(frame(kind));
+    s.flush();
+    assert.equal(summary, 1, `${kind}: one reload of "converting N of M workers" per window`);
+  }
+});
+
+test("a scan frame does not reload the status line", () => {
+  const o = opener();
+  const s = scheduler();
+  let summary = 0;
+  startLiveWire({ reloadSummary: () => summary++, open: o.open, schedule: s.schedule });
+  o.made.opts!.onFrame(frame("scan.progress"));
+  s.flush();
+  assert.equal(summary, 0);
 });
