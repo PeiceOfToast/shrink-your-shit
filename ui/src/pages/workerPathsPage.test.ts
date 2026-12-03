@@ -31,3 +31,9 @@ test("editing a library row clears the refusal that belongs to it, on its tick a
   assert.ok(page.includes(`${ticked}\n                      ${clear}`), "a tick clears its row's refusal");
   assert.ok(page.includes(`${path}\n                      // Editing the row answers its refusal: the sentence goes, so the person can save again.\n                      ${clear}`), "a path edit clears its row's refusal");
 });
+
+test("an untested row shows the server's reason, muted, not red (no folder set: files go by transfer)", () => {
+  assert.match(page, /const untestedNote = row\.ticked && t\.state === "untested" && t\.message;/);
+  assert.match(page, /\{\(failed \|\| untestedNote \|\| waitingForSave\) && \(/);
+  assert.match(page, /\{untestedNote && <span className="muted">\{t\.message\}<\/span>\}/);
+});
