@@ -251,7 +251,8 @@ func run(dataDir, listen string) error {
 			bus,
 		).WithDevices().WithPauses(pauses)
 		cards.Start(ctx)
-		pick = cardPicker(cards, pauses.Reader(workers.LocalID), workerStore)
+		pick = cardPicker(cards.Current, pauses.Reader(workers.LocalID),
+			func() ([]workers.Family, error) { return localFamilies(workerStore, cards) })
 	}
 	// The library catalog is where a share's pause lives (S3-7): the worker marks a library down when
 	// its share drops, the scanner and the resume loop clear it, and its events go on the log.
@@ -576,13 +577,15 @@ func localFamilies(store *workers.Store, cards *hw.Detector) ([]workers.Family, 
 // answers "not yet", so the job converts on the processor and its log says why. A family pause.go has paused after
 // repeated failures is passed over like a card that cannot take the job; paused is pause.go's Reader, which counts
 // an unreadable pause as "not paused" and says so once in the log.
-func cardPicker(cards *hw.Detector, paused func(encode.Family) (time.Time, bool), store *workers.Store) func(flow.Want) (flow.Attempt, error) {
+func cardPicker(current func() (hw.Answer, bool), paused func(encode.Family) (time.Time, bool),
+	families func() ([]workers.Family, error)) func(flow.Want) (flow.Attempt, error) {
 	return func(want flow.Want) (flow.Attempt, error) {
-		ans, ok := cards.Current()
+		asked := want // the job's own ask, before the order narrows it to one family
+		ans, ok := current()
 		if !ok {
 			return flow.Attempt{Reason: "the graphics card has not been tested yet"}, nil
 		}
-		fams, err := localFamilies(store, cards)
+		fams, err := families()
 		if err != nil {
 			// The setting could not be read: the card's tests still say what it can do, and the job's log has the
 			// database's problem, so the card's own order picks.
@@ -611,7 +614,7 @@ func cardPicker(cards *hw.Detector, paused func(encode.Family) (time.Time, bool)
 		}
 		// No family in the person's list can take this job: the card's own order answers, so the job still gets
 		// every reason the log can give for the processor taking it.
-		return flow.PickFromAnswer(ans, want, paused), nil
+		return flow.PickFromAnswer(ans, asked, paused), nil
 	}
 }
 
