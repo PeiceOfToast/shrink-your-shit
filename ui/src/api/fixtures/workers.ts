@@ -84,6 +84,10 @@ export const WORKERS: WorkerDetail[] = [
         codecs: [{ name: "hevc_qsv", ok: true }, { name: "h264_qsv", ok: true }], slots: 1,
       },
       {
+        family: "amf", label: "AMD AMF", device: "AMD Radeon RX 6600", status: "untested", reason: null,
+        codecs: [{ name: "hevc_amf", ok: false }], slots: 0,
+      },
+      {
         family: "cpu", label: "CPU (x265)", device: null, status: "ok", reason: null,
         codecs: [{ name: "libx265", ok: true }, { name: "libx264", ok: true }, { name: "libsvtav1", ok: true }], slots: 0,
       },

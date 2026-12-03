@@ -26,22 +26,29 @@ export function formEncoders(encoders: WorkerEncoder[]): { family: WorkerEncoder
 export function encoderSummary(encoders: WorkerEncoder[]): string {
   if (encoders.length === 0) return "Not reported yet";
   const on = encoders
-    .filter((e) => effectiveSlots(e) > 0)
-    .map((e) => `${FAMILY_SHORT[e.family]} ${effectiveSlots(e)}`);
+    .filter((e) => countedSlots(e) > 0)
+    .map((e) => `${FAMILY_SHORT[e.family]} ${countedSlots(e)}`);
   return on.length > 0 ? on.join(" · ") : "Off";
 }
 
-// The sum of the families' slots: the worker's "Files at once", read-only.
-// The sum of the slots given (the form's rows, already effective).
-export function totalSlots(encoders: { slots: number }[]): number {
-  return encoders.reduce((n, e) => n + e.slots, 0);
+// The slots that run: only a family whose test passed gets files. An untested family keeps its saved slots in the form
+// and on the server, but counts 0 in every total, the summary and the list.
+export function countedSlots(e: WorkerEncoder): number {
+  return e.status === "ok" ? e.slots : 0;
 }
 
+// The Worker page's read-only "Files at once": each form row's slots, counted only where its family is tested ok.
+export function countedTotal(rows: { family: WorkerEncoder["family"]; slots: number }[], encoders: WorkerEncoder[]): number {
+  return rows.reduce((n, row) => {
+    const enc = encoders.find((e) => e.family === row.family);
+    return n + (enc?.status === "ok" ? row.slots : 0);
+  }, 0);
+}
 
 // The list's "Files at once": a remote worker converts one file at a time, so it shows 1 when any family has slots and 0
 // when all are off. This computer keeps the sum.
 export function filesAtOnce(w: { local: boolean; encoders: WorkerEncoder[] }): number {
-  const sum = w.encoders.reduce((n, e) => n + effectiveSlots(e), 0);
+  const sum = w.encoders.reduce((n, e) => n + countedSlots(e), 0);
   return w.local ? sum : Math.min(sum, 1);
 }
 

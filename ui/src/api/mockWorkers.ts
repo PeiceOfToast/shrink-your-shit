@@ -1,6 +1,6 @@
 // Workers for the mock. Writes change an in-memory copy, so a session behaves like the app.
 import type { EncoderFamily, JoinRequest, Pairing, Worker, WorkerDetail, WorkerLibrary } from "./types.ts";
-import { totalSlots } from "../format/encoders.ts";
+import { countedSlots } from "../format/encoders.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, respond } from "./mockState.ts";
 import { WORKERS } from "./fixtures/workers.ts";
@@ -187,7 +187,8 @@ export function patchWorker(id: string, patch: WorkerPatch): Promise<WorkerDetai
     if (patch.hours !== undefined) w.hours = patch.hours;
     if (patch.encoders) {
       w.encoders = patch.encoders.map((item) => ({ ...w.encoders.find((e) => e.family === item.family)!, slots: item.slots }));
-      w.slots = totalSlots(w.encoders);
+      // The worker's files at once leave out the failing and untested families (the server's sum).
+      w.slots = w.encoders.reduce((n, e) => n + countedSlots(e), 0);
     }
     return copy(w);
   });
