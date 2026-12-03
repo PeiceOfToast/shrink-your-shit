@@ -236,4 +236,6 @@ type Progress struct {
 	ETAms   int64   `json:"etaMs,omitempty"`
 	FPS     float64 `json:"fps,omitempty"`
 	Encoder string  `json:"encoder,omitempty"`
+	// Steps is the workflow's step count for the step this progress belongs to.
+	Steps int `json:"steps,omitempty"`
 }

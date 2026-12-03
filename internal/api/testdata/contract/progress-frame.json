@@ -7,6 +7,7 @@
     "pct": 42,
     "speed": 1.5,
     "step": {
+      "count": 3,
       "index": 1,
       "name": "Encode"
     }

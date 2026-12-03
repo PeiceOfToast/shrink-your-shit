@@ -256,6 +256,7 @@ type progressFrame struct {
 // frameStep is the step a progress frame's numbers belong to.
 type frameStep struct {
 	Index int    `json:"index"`
+	Count int    `json:"count"`
 	Name  string `json:"name"`
 }
 
@@ -264,7 +265,7 @@ func progressFrameOf(e events.Event) progressFrame {
 	f := progressFrame{JobID: strconv.FormatInt(e.JobID, 10), progressJSON: *progressOf(*e.Progress),
 		Encoder: nonEmpty(e.Progress.Encoder)}
 	if e.StepName != "" {
-		f.Step = &frameStep{Index: e.StepIndex, Name: e.StepName}
+		f.Step = &frameStep{Index: e.StepIndex, Count: e.Progress.Steps, Name: e.StepName}
 	}
 	return f
 }
