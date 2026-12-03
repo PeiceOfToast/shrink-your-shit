@@ -139,7 +139,7 @@ test("a progress frame goes to the live progress store and refreshes no page", (
     open,
     schedule: () => {},
   });
-  made.opts!.onFrame({ seq: 9, kind: "progress", data: { jobId: "j1", step: null, pct: 42, speed: 2.3, etaMs: null, fps: 38, encoder: "Intel QSV" } });
+  made.opts!.onFrame({ seq: 9, kind: "progress", data: { jobId: "j1", step: null, pct: 42, speed: 2.3, etaMs: null, fps: 38, encoder: "Intel Quick Sync" } });
   assert.equal(liveProgress("j1")?.pct, 42);
   assert.equal(refreshes, 0);
   assert.equal(summaries, 0);

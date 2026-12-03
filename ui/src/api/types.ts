@@ -220,8 +220,8 @@ export interface Job {
   step: JobStepRef | null;
   // The latest progress event; null unless running.
   progress: JobProgress | null;
-  // The encoder in use, plain words from the server: "Intel QSV", "VA-API", "NVIDIA NVENC", "AMD AMF", "CPU (x265)" or
-  // "CPU (SVT-AV1)"; null until chosen. Optional until the server's goldens carry it: a required key the goldens lack
+  // The encoder in use, plain words from the server: "NVIDIA NVENC", "Intel Quick Sync", "Intel VA-API" or "AMD VA-API"
+  // (plain "VA-API" when unknown), "AMD AMF", "CPU (x265)", "CPU (x264)" or "CPU (SVT-AV1)"; null until chosen. Optional until the server's goldens carry it: a required key the goldens lack
   // fails the contract check, and an optional one passes whether or not they carry it.
   encoder?: string | null;
   // RFC 3339 UTC times; null until the step happens. Durations are whole milliseconds.
