@@ -641,16 +641,27 @@ func cardPicker(current func() (hw.Answer, bool), paused func(encode.Family) (ti
 }
 
 // familySlots is the built-in worker's slots for one encoder family, read before each job's first card encode
-// (L-HW-8): the same resolved setting the picker chose from. A family the setting does not list, or a read that fails,
-// never means no limit: two jobs on one card would then both run. A failed read keeps the family's last slots, and a
-// family never read gets one place. The job's log already has the database's problem.
+// (L-HW-8): the same resolved setting the picker chose from.
 func familySlots(store *workers.Store, cards *hw.Detector) func(encode.Family) int {
+	return familySlotsFrom(func() ([]workers.Family, error) { return localFamilies(store, cards) })
+}
+
+// familySlotsFrom is familySlots over the families a read gives. Three rules keep a card job from running with no
+// limit, which would let two jobs on one card both run (CT117 check b):
+//   - a family the read does not list gets one place, never no limit;
+//   - a read that fails keeps the family's last slots, and a family never read gets one place (cold start);
+//   - a family the person set to 0 gets 0 when the read works, and the picker skips it, so no job waits on it.
+//
+// Why one place and not 0 on a cold start: 0 makes TakeSlot wait forever (running >= 0) for a job the picker already
+// sent there, while one place at worst runs one job on a family the person turned off, and only while the setting
+// cannot be read (with the read working the picker never sends a job to a family at 0).
+func familySlotsFrom(read func() ([]workers.Family, error)) func(encode.Family) int {
 	var mu sync.Mutex
 	last := map[encode.Family]int{}
 	return func(family encode.Family) int {
 		mu.Lock()
 		defer mu.Unlock()
-		fams, err := localFamilies(store, cards)
+		fams, err := read()
 		if err != nil {
 			if n, ok := last[family]; ok {
 				return n
