@@ -19,7 +19,7 @@ export function testFinished(worker: { test: Worker["test"] } | null | undefined
 export function lateTestMessage(worker: { test: Worker["test"]; state?: string; name?: string } | null | undefined, runId: string): string | null {
   if (!testFinished(worker, runId)) return null;
   // The server says only that the run ended, not whether before or after the machine left: say what is known.
-  if (worker?.state === "offline") return `The test ended without a result: ${worker.name || "this worker"} is offline.`;
+  if (worker?.state === "offline") return `The test has ended. ${worker.name || "This worker"} is offline now.`;
   return "Test finished. The encoder list is updated.";
 }
 
