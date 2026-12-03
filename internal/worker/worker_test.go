@@ -521,8 +521,42 @@ func TestFilesAtOnceFollowASavedCount(t *testing.T) {
 	}
 }
 
+// Every family at 0 slots is the person turning every encoder off: the worker claims nothing, rather than
+// converting the file on the processor (the encoders API doc's "a family with 0 slots takes no jobs").
+func TestNoSlotsTakesNoJob(t *testing.T) {
+	var live atomic.Int64
+	src := &fakeSource{}
+	started := make(chan int64, 1)
+	release := make(chan struct{})
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		started <- in.JobID
+		<-release
+		return flow.Result{Outcome: flow.OutcomeSmaller}
+	}
+	w := New(Config{Slots: 1, SlotsNow: func() int { return int(live.Load()) }, Source: src, Run: run, Tick: time.Hour})
+	stop := start(t, w)
+	defer stop()
+
+	src.push(job(1))
+	w.Wake()
+	select {
+	case id := <-started:
+		t.Fatalf("job %d started with every encoder at 0 slots; the person turned them all off", id)
+	case <-time.After(150 * time.Millisecond):
+	}
+	// A saved count above 0 opens the worker again: it was off, not broken.
+	live.Store(1)
+	w.Wake()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a job never started after the count rose from 0")
+	}
+	release <- struct{}{}
+}
+
 // Outside its hours the worker takes no new job; a job already running still finishes, and the next look
-// after the hours open picks up the work waiting (page 10's "a running job finishes").
+// after the hours opens picks up the work waiting (page 10's "a running job finishes").
 func TestHoursHoldNewJobsAndLetRunningOnesFinish(t *testing.T) {
 	src := &fakeSource{}
 	var open atomic.Bool
