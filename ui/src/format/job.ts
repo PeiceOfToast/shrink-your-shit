@@ -59,9 +59,18 @@ export function jobStepText(job: Job): string {
   return job.state === "waiting" ? "Waiting for a worker" : "—";
 }
 
+// The line for a job whose swap was put back: the original is in place, and no saving is counted for the job.
+export const PUT_BACK_TEXT = "Put back: the original is in place, the converted file was removed";
+
+// "was 1.3 GB → 340 MB, undone": the sizes a put-back job keeps, shown as undone (they are not a saving).
+export function putBackSizesText(before: number, after: number | null): string {
+  return `was ${sizeText(before)} → ${after != null ? sizeText(after) : "—"}, undone`;
+}
+
 // "41% smaller · 5.9 GB freed", "8% bigger · original kept", "about 18 GB saving" while running,
 // the one-line reason for a failure. "—" when there is nothing to say yet.
 export function jobResultText(job: Job): string {
+  if (job.putBack) return PUT_BACK_TEXT;
   const r = job.result;
   const warn = r.warnings > 0 ? ` · ${r.warnings} warning${r.warnings === 1 ? "" : "s"}` : "";
   switch (r.outcome) {
@@ -92,6 +101,7 @@ export function jobResultText(job: Job): string {
 }
 
 export function jobResultTone(job: Job): "ok" | "bad" | "" {
+  if (job.putBack) return "";
   return job.result.outcome === "smaller" ? "ok" : job.result.outcome === "failed" || job.state === "failed" ? "bad" : "";
 }
 
@@ -113,7 +123,7 @@ export function originalText(o: JobOriginal): string {
     case "deleted":
       return "Deleted";
     case "restored":
-      return "Put back; the converted file was removed";
+      return PUT_BACK_TEXT;
     default: {
       const unknown: never = o.action;
       throw new Error(`Unknown original action: ${unknown}`);

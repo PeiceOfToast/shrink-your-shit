@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, type TrashItem } from "../../api/index.ts";
 import { useApi } from "../../api/useApi.ts";
 import { LoadState, errText } from "./parts.tsx";
+import { putBackConfirmText } from "../../format/trash.ts";
 
 const dayMonth = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
@@ -64,7 +65,7 @@ export function Trash() {
       </ul>
       {asking && (
         <div className="dlg" role="dialog" aria-modal="true" aria-labelledby="trash-q">
-          <h2 id="trash-q">Put back the original of {asking.file}? The converted file is removed.</h2>
+          <h2 id="trash-q">{putBackConfirmText(asking)}</h2>
           <div className="row dlg-actions">
             <button type="button" className="btn primary" disabled={busy} onClick={() => restore(asking)}>
               Restore
