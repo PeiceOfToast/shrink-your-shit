@@ -793,10 +793,12 @@ func (q *Queue) CancelledWaitingHistory(cancelled []CancelledWaiting, libraryID 
 // next claim makes a new attempt row. It is refused while the file has another open job, and for the failures a
 // retry cannot help (see retryRefused).
 //
-// A manual retry runs the workflow as it is published now, not the revision the job was queued with: a person
-// who fixed the workflow and pressed Retry expects the fix to be used (S3-6a). The automatic retries behind the
-// five and thirty minute waits keep the revision the job was queued with.
-func (q *Queue) Retry(ctx context.Context, id int64) error {
+// A manual retry pins the workflow's revision published when the person pressed Retry (rev, passed by the handler;
+// 0 leaves the job unpinned, as a workflow with none published does). A person who fixed the workflow and pressed
+// Retry expects the fix to be used (S3-6a), and a retry that kept the queued revision would repeat the broken
+// workflow. The automatic retries behind the five and thirty minute waits keep the revision the job was queued with;
+// they do not come through here.
+func (q *Queue) Retry(ctx context.Context, id int64, rev int) error {
 	var libraryID int64
 	var attempt int
 	err := q.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -837,7 +839,8 @@ func (q *Queue) Retry(ctx context.Context, id int64) error {
 			// while the new attempt has not written one (L-Q-3).
 			set: `, tries = 0, next_try_at = NULL, finished_at = NULL, outcome = NULL,
 				failed_step = NULL, failure_code = NULL, reason = NULL, next_action = NULL, skip_reason = NULL,
-				output_path = NULL, size_before = NULL, size_after = NULL, workflow_rev = NULL, top = 0`,
+				output_path = NULL, size_before = NULL, size_after = NULL, workflow_rev = ?, top = 0`,
+			args: []any{pinOrNil(rev)},
 		})
 	})
 	if err != nil {

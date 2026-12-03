@@ -86,8 +86,8 @@ func TestRetryFailedJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.State != jobs.Waiting || got.WorkflowRev != 0 {
-		t.Fatalf("after retry: state %s revision %d; want waiting with the published workflow", got.State, got.WorkflowRev)
+	if got.State != jobs.Waiting || got.WorkflowRev != 1 {
+		t.Fatalf("after retry: state %s revision %d; want waiting on revision 1, the one it was queued with", got.State, got.WorkflowRev)
 	}
 	// The wake tells an idle worker to look now.
 	select {

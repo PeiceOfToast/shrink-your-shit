@@ -26,7 +26,7 @@ func TestRunAgainDoneAndSkippedRunAgain(t *testing.T) {
 		env := newEnv(t)
 		env.addLibrary(t, 1, false)
 		id := finishedJob(t, env, 1, v)
-		if err := env.q.RunAgain(ctx, id); err != nil {
+		if err := env.q.RunAgain(ctx, id, 1); err != nil {
 			t.Fatalf("%s: run again: %v", v, err)
 		}
 		if got := env.stateOf(t, id); got != Waiting {
@@ -63,7 +63,7 @@ func TestRunAgainRefusesOtherStates(t *testing.T) {
 		id   int64
 		want State
 	}{{"waiting", waiting, Waiting}, {"failed", failed, Failed}, {"cancelled", cancelled, Cancelled}, {"running", running, Running}} {
-		err := env.q.RunAgain(ctx, c.id)
+		err := env.q.RunAgain(ctx, c.id, 1)
 		var nr *ErrNotRunnable
 		if !errors.As(err, &nr) || nr.State != c.want {
 			t.Errorf("%s: run again = %v, want ErrNotRunnable in %s", c.name, err, c.want)
@@ -81,15 +81,15 @@ func TestRunAgainClearsTheOldOutputAndUsesThePublishedRevision(t *testing.T) {
 	env := newEnv(t)
 	env.addLibrary(t, 1, false)
 	id := finishedJob(t, env, 1, VerdictDone)
-	if err := env.q.RunAgain(ctx, id); err != nil {
+	if err := env.q.RunAgain(ctx, id, 7); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := env.q.Get(ctx, id)
 	if got.OutputPath != "" || got.SizeAfter != nil || got.SizeBefore != nil || got.Outcome != "" {
 		t.Errorf("old output details kept: output %q outcome %q", got.OutputPath, got.Outcome)
 	}
-	if got.WorkflowRev != 0 {
-		t.Errorf("revision %d kept; want the published one", got.WorkflowRev)
+	if got.WorkflowRev != 7 {
+		t.Errorf("revision %d; want the published one, 7", got.WorkflowRev)
 	}
 }
 
@@ -100,7 +100,7 @@ func TestRunAgainStaysOneRowForTheFile(t *testing.T) {
 	env := newEnv(t)
 	env.addLibrary(t, 1, false)
 	id := finishedJob(t, env, 1, VerdictDone)
-	if err := env.q.RunAgain(ctx, id); err != nil {
+	if err := env.q.RunAgain(ctx, id, 1); err != nil {
 		t.Fatal(err)
 	}
 	got, open, err := env.q.Enqueue(ctx, 1, 1, 1, 1, "/media/1.mkv", "scan")
@@ -119,7 +119,7 @@ func TestRunAgainRefusedWhileTheFileIsBusy(t *testing.T) {
 	env.addLibrary(t, 1, false)
 	id := finishedJob(t, env, 1, VerdictDone)
 	other := env.enqueue(t, 1, 1)
-	err := env.q.RunAgain(ctx, id)
+	err := env.q.RunAgain(ctx, id, 1)
 	var busy *ErrFileBusy
 	if !errors.As(err, &busy) || busy.JobID != other {
 		t.Fatalf("run again = %v, want ErrFileBusy for %d", err, other)
