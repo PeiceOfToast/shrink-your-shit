@@ -30,6 +30,17 @@ func (s State) Shown() string {
 	return string(s)
 }
 
+// Finished is true once the job has stopped moving: done, failed, skipped or cancelled. A finished job has its
+// result and whatever happened to its original is settled and recorded.
+func (s State) Finished() bool {
+	for _, open := range openStates {
+		if s == open {
+			return false
+		}
+	}
+	return true
+}
+
 type verb string
 
 const (
