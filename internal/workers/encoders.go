@@ -185,11 +185,16 @@ func firstWorkingCard(order []string, found map[string]hw.FamilyReport) string {
 	return ""
 }
 
-// SumSlots is the files at once the worker runs: the sum of its families' slots. That is the item's read-only slots,
-// and the local worker reads it live, so a saved change takes effect without a restart.
+// SumSlots is the files at once the worker runs: the sum of its families' slots, less those of a family that has not
+// passed its test. Such a family keeps its saved slots in its entry, but the scheduler never gives it a job, so they
+// are not files the worker can run. That is the item's read-only slots and the built-in worker's live count, so the
+// two agree, and a saved change takes effect without a restart.
 func SumSlots(fams []Family) int {
 	n := 0
 	for _, f := range fams {
+		if f.Status != hw.FamilyOK {
+			continue
+		}
 		n += f.Slots
 	}
 	return n

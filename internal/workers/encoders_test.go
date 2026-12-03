@@ -85,9 +85,29 @@ func TestCustomSettingsKeepThePersonsOrder(t *testing.T) {
 }
 
 func TestSumSlots(t *testing.T) {
-	fams := []Family{{Slots: 2}, {Slots: 1}, {Slots: 0}}
+	fams := []Family{
+		{FamilyReport: report("nvenc", hw.FamilyOK), Slots: 2},
+		{FamilyReport: report("cpu", hw.FamilyOK), Slots: 1},
+		{FamilyReport: report("qsv", hw.FamilyOK), Slots: 0},
+	}
 	if got := SumSlots(fams); got != 3 {
 		t.Errorf("SumSlots = %d; want 3", got)
+	}
+}
+
+// A family that failed or never passed its test keeps its saved slots in its entry, for the page to show, but its
+// slots are not files the worker can run: the scheduler never gives it a job.
+func TestSumSlotsLeavesOutAFamilyThatDidNotPassItsTest(t *testing.T) {
+	fams := []Family{
+		{FamilyReport: report("nvenc", hw.FamilyFailing), Slots: 2},
+		{FamilyReport: report("qsv", hw.FamilyUntested), Slots: 4},
+		{FamilyReport: report("cpu", hw.FamilyOK), Slots: 1},
+	}
+	if got := SumSlots(fams); got != 1 {
+		t.Errorf("SumSlots = %d; want 1 (only the family that passed its test)", got)
+	}
+	if fams[0].Slots != 2 || fams[1].Slots != 4 {
+		t.Errorf("the entries lost their saved slots: %+v", fams)
 	}
 }
 
