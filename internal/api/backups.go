@@ -132,17 +132,24 @@ func (s *Server) postBackup(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// The list gained a backup. Say so now: a failed prune below still answers 500, and the page must still see the
+	// backup this request made (live-events-api.md v4).
+	s.changed(rs, events.KindSettingsChanged, "backup")
 	keep, err := s.keepCount(r, rs)
 	if err != nil {
 		internalError(w)
 		return
 	}
-	if err := rs.DB.PruneBackups(keep, ""); err != nil {
+	pruneErr := s.pruneErr
+	if pruneErr == nil {
+		pruneErr = rs.DB.PruneBackups(keep, "")
+	}
+	if pruneErr != nil {
 		internalError(w)
 		return
 	}
-	// A backup run finished and its prune is done: the backup section's page refetches the list it will see, so it
-	// never shows the older copies this request removed (live-events-api.md v4).
+	// The prune removed the older copies: say so again so a page that finished its first refetch in between settles on
+	// the list it will now see (live-events-api.md v4).
 	s.changed(rs, events.KindSettingsChanged, "backup")
 	writeJSON(w, http.StatusCreated, backupItemOf(b))
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -128,6 +129,84 @@ func TestSettingsSaveSendsOneFramePerSection(t *testing.T) {
 			t.Errorf("no settings.changed for the %s section", id)
 		}
 	}
+}
+
+// TestAccessPasswordSaveSendsItsFrame: saving a password sends settings.changed "access" after the change commits,
+// and a refused save sends nothing (the access page refetches only when there is something to see).
+func TestAccessPasswordSaveSendsItsFrame(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	e.srv.pingEvery = 20 * time.Millisecond
+	ts := streamingEnvServer(t, e)
+	frames, body := openStream(t, ts, cookie.String(), "/api/v2/events", "")
+	defer body.Close()
+	waitPing(t, frames)
+
+	rec := e.do(http.MethodPost, "/api/v2/access/password", `{"password":"short"}`,
+		write(withSession(cookie)), false)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("short password: %d %s; want 400", rec.Code, rec.Body)
+	}
+	expectNoEvent(t, frames, 300*time.Millisecond, "settings.changed")
+
+	rec = e.do(http.MethodPost, "/api/v2/access/password", `{"password":"a-long-enough-password"}`,
+		write(withSession(cookie)), false)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("password save: %d %s", rec.Code, rec.Body)
+	}
+	if id, _ := changedFrame(t, frames, "settings.changed").(string); id != "access" {
+		t.Fatalf("settings.changed id = %q; want access", id)
+	}
+}
+
+// startBackupStream is the env, cookie and stream the backup frame tests read.
+func startBackupStream(t *testing.T, e *env, cookie *http.Cookie) <-chan sseFrame {
+	t.Helper()
+	e.srv.pingEvery = 20 * time.Millisecond
+	ts := streamingEnvServer(t, e)
+	frames, body := openStream(t, ts, cookie.String(), "/api/v2/events", "")
+	t.Cleanup(func() { body.Close() })
+	waitPing(t, frames)
+	return frames
+}
+
+// TestBackupSaveSendsItsFrames: a manual backup sends settings.changed "backup" twice on the success path: once when
+// the copy commits (the list gained one) and once when the prune is done (the list lost copies). Two frames let a page
+// that finished its first refetch in between settle on the final list.
+func TestBackupSaveSendsItsFrames(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	frames := startBackupStream(t, e, cookie)
+
+	rec := e.do(http.MethodPost, "/api/v2/backups", "", write(withSession(cookie)), false)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("backup: %d %s", rec.Code, rec.Body)
+	}
+	for i := 1; i <= 2; i++ {
+		if id, _ := changedFrame(t, frames, "settings.changed").(string); id != "backup" {
+			t.Fatalf("settings.changed %d id = %q; want backup", i, id)
+		}
+	}
+	expectNoEvent(t, frames, 300*time.Millisecond, "settings.changed")
+}
+
+// TestBackupSaveKeepsItsFrameWhenThePruneFails: the prune runs after the copy is saved, so a failed prune answers 500
+// but the frame for the saved backup has already gone out; only the second frame is lost.
+func TestBackupSaveKeepsItsFrameWhenThePruneFails(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	frames := startBackupStream(t, e, cookie)
+	e.srv.pruneErr = errors.New("the prune failed")
+	defer func() { e.srv.pruneErr = nil }()
+
+	rec := e.do(http.MethodPost, "/api/v2/backups", "", write(withSession(cookie)), false)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("backup: %d %s; want 500", rec.Code, rec.Body)
+	}
+	if id, _ := changedFrame(t, frames, "settings.changed").(string); id != "backup" {
+		t.Fatalf("settings.changed id = %q; want the frame for the saved backup", id)
+	}
+	expectNoEvent(t, frames, 300*time.Millisecond, "settings.changed")
 }
 
 // TestWorkerPauseAndResumeSendWorkerFrames: a pause, a resume and a pause for all send worker.changed per worker,
