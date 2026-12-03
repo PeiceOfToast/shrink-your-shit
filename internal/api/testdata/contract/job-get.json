@@ -41,7 +41,7 @@
       "state": "done",
       "step": null,
       "tookMs": 0,
-      "worker": "local",
+      "worker": "This computer",
       "workflow": "Shrink"
     },
     "logs": [],
@@ -60,7 +60,7 @@
     "steps": [],
     "timeLeftMs": null,
     "tookMs": 0,
-    "worker": "local",
+    "worker": "This computer",
     "workflow": "Shrink",
     "writtenAt": "2026-11-27T04:00:00.000Z"
   },

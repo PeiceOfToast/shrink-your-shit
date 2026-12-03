@@ -545,8 +545,8 @@ func TestJobDetailHasStepDurationsAndWorker(t *testing.T) {
 	if len(d.Steps) != 1 || d.Steps[0].DurationMs == nil || *d.Steps[0].DurationMs != 2000 {
 		t.Fatalf("steps = %+v; want one step of 2000 ms", d.Steps)
 	}
-	if d.Worker != "local" || d.Job.Worker != "local" {
-		t.Errorf("worker = %q (job %q); want local", d.Worker, d.Job.Worker)
+	if d.Worker != "This computer" || d.Job.Worker != "This computer" {
+		t.Errorf("worker = %q (job %q); want the worker's name, This computer", d.Worker, d.Job.Worker)
 	}
 }
 

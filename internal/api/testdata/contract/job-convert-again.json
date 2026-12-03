@@ -41,7 +41,7 @@
       "state": "waiting",
       "step": null,
       "tookMs": null,
-      "worker": "local",
+      "worker": "This computer",
       "workflow": "Shrink"
     },
     "logs": [],
@@ -60,7 +60,7 @@
     "steps": [],
     "timeLeftMs": null,
     "tookMs": null,
-    "worker": "local",
+    "worker": "This computer",
     "workflow": "Shrink",
     "writtenAt": null
   },
