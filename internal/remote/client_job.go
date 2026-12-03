@@ -27,7 +27,7 @@ const ClaimEvery = 5 * time.Second
 
 // Runner runs one claimed job on this machine and answers its result; emit sends a line to the job's log as the run
 // goes. A result with no verdict is one the machine does not report at all (a requeue or a stop): the job goes back
-// to the queue when its lease runs out, and no try is counted. nil uses RunJob, the flow engine.
+// to the queue when its lease runs out, and no try is counted. nil uses this machine's own run, the flow engine.
 type Runner func(ctx context.Context, job ClaimedJob, emit func(Event)) Result
 
 // Claim asks the server for the next job this machine may run. A nil job means there is none for it now.

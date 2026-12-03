@@ -18,10 +18,10 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 )
 
-// RunJob is the flow engine on this machine: it checks the file and stages the new one beside it, and the server
+// runClaimed is the flow engine on this machine: it checks the file and stages the new one beside it, and the server
 // commits what it leaves. Nothing here places, renames or replaces anything, so a paired machine cannot touch an
-// original (L-REM-3).
-func RunJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
+// original (L-REM-3). pick is the card picker for the family the lease named; nil runs on the processor.
+func runClaimed(ctx context.Context, job ClaimedJob, emit func(Event), pick func(flow.Want) (flow.Attempt, error)) Result {
 	id, ok := jobIDOf(job)
 	if !ok {
 		return cannotRead
@@ -34,7 +34,7 @@ func RunJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
 		Size: job.Size, MTime: time.Unix(0, job.MTime).UTC(), FileID: job.FileID,
 		Flow: &f, StageOnly: true,
 	}
-	return resultOf(flow.Run(ctx, in, runEnv(emit)))
+	return resultOf(flow.Run(ctx, in, runEnv(emit, pick)))
 }
 
 // runJob is this machine's own run of a job: a job whose file it can see goes to the flow engine, and one from a
@@ -43,7 +43,23 @@ func (c *Client) runJob(ctx context.Context, job ClaimedJob, emit func(Event)) R
 	if noMount(job) {
 		return c.runTransfer(ctx, job, emit)
 	}
-	return RunJob(ctx, job, emit)
+	return runClaimed(ctx, job, emit, c.pick(job.Family))
+}
+
+// pick is the engine's card picker for the family the lease named (the encoders API doc): the rungs that family's
+// tests allow on this machine. The processor, or a server that names no family, leaves the picker nil.
+func (c *Client) pick(family string) func(flow.Want) (flow.Attempt, error) {
+	if family == "" || family == string(encode.FamilyCPU) || c.Answer == nil {
+		return nil
+	}
+	return func(want flow.Want) (flow.Attempt, error) {
+		ans, ok := c.Answer()
+		if !ok {
+			return flow.Attempt{Reason: "the graphics card has not been tested yet"}, nil
+		}
+		want.Family = encode.Family(family)
+		return flow.PickFromAnswer(ans, want, nil), nil
+	}
 }
 
 // FlowRunFunc runs a stage-only flow on this machine: the engine, or a test's own.
@@ -61,12 +77,12 @@ func jobIDOf(job ClaimedJob) (int64, bool) {
 
 // runEnv is the flow engine's surroundings on a paired machine: the real media tools and safety code, and the job's
 // log carried by emit.
-func runEnv(emit func(Event)) flow.Env {
+func runEnv(emit func(Event), pick func(flow.Want) (flow.Attempt, error)) flow.Env {
 	return flow.Env{
 		Media:  media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture},
-		Safety: flow.RealSafety{},
-		Bus:    emitter(emit),
-		Now:    time.Now, Sleep: time.Sleep,
+		Safety: flow.RealSafety{}, Pick: pick,
+		Bus: emitter(emit),
+		Now: time.Now, Sleep: time.Sleep,
 	}
 }
 
@@ -115,7 +131,7 @@ func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Even
 		LibraryRoot: dir, Source: source, Size: st.Size(),
 		Flow: &f, StageOnly: true, StageBase: dir,
 	}
-	res := c.flowRun(ctx, in, runEnv(emit))
+	res := c.flowRun(ctx, in, runEnv(emit, c.pick(job.Family)))
 	wire := resultOf(res)
 	if res.Outcome != flow.OutcomeSmaller || res.Staged == nil {
 		return wire

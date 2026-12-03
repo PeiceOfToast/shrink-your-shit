@@ -406,9 +406,10 @@ export interface Worker {
   local: boolean;
   state: WorkerState;
   since: string | null; // RFC 3339; when the state began (offline and paused show it)
-  slots: number; // files at once
-  gpuSlots: number;
+  slots: number; // files at once: the sum of the encoders' slots, read-only
   gpu: { name: string; family: GpuFamily } | null;
+  // One entry per encoder family the worker has, in preference order: the first is tried first.
+  encoders: WorkerEncoder[];
   // The latest step the running job reached; null before the job's first step starts.
   now: { jobId: string; file: string; step: JobStepRef | null } | null;
   doneToday: number;
@@ -438,17 +439,20 @@ export interface WorkerLibrary {
   test: { state: "untested" | "pending" | "ok" | "failed"; at?: string; message?: string };
 }
 
-// One encoder the worker has. Only the ones whose test passed are offered as a choice.
+// One encoder family the worker has (contract: slices/15-rebuild/worker-encoders-api.md).
+export type EncoderFamily = "nvenc" | "qsv" | "vaapi" | "amf" | "cpu";
 export interface WorkerEncoder {
-  name: string; // e.g. "hevc_qsv"
-  label: string;
-  testOk: boolean;
+  family: EncoderFamily;
+  label: string; // "NVIDIA NVENC", "Intel Quick Sync", ...
+  device: string | null; // the card or render node in use; null for the processor
+  status: "ok" | "failing" | "untested";
+  reason: string | null; // the plain sentence when failing, else null
+  codecs: { name: string; ok: boolean }[]; // e.g. hevc_qsv, h264_qsv
+  slots: number; // files at once on this encoder; 0 = off for scheduling
 }
 
 export interface WorkerDetail extends Worker {
   hours: { from: string; to: string } | null; // "HH:MM" in the server's local time; null = any time. from > to runs overnight.
-  primaryEncoder: string | null; // null = automatic; "cpu" or an encoder name
-  encoders: WorkerEncoder[];
   // Remote workers only: the libraries it takes. This computer takes every library and sends none.
   libraries: WorkerLibrary[];
   // Libraries added since this worker's list was last saved and not on it. The next PATCH {libraries} clears it.

@@ -23,6 +23,7 @@ func PickFromAnswer(ans hw.Answer, want Want, paused func(encode.Family) (time.T
 		HDR:    want.HDR,
 		Scales: want.Scales,
 		FullOK: want.FullOK,
+		Family: want.Family,
 		Paused: paused,
 	})
 	return Attempt{Rungs: got.Rungs, Line: got.Line, Reason: got.Reason, Skipped: got.Skipped}

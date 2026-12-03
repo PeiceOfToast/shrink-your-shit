@@ -11,8 +11,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 )
 
 // Client is the other machine's half of pairing: ask to join with the page's code, wait for Allow, then say hello
@@ -36,6 +40,9 @@ type Client struct {
 	// stage-only flow behind a transfer; nil uses the engine.
 	WorkDir string
 	FlowRun FlowRunFunc
+	// Answer answers what this machine's encoder detector found: the families its heartbeats report and the device
+	// records its picker reads. nil starts the real detector at Run.
+	Answer func() (hw.Answer, bool)
 
 	// token is the bearer token the server minted at Allow; every job call carries it.
 	token string
@@ -104,6 +111,11 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	fmt.Fprintf(out, "join: allowed; this worker is %s\n", state.Name)
 	c.token = state.Token
+	// The encoders the server lists for this machine are what its own tests found (the encoders API doc): the
+	// detector runs in the background from here, and the first heartbeat that has its pass carries the list.
+	if c.Answer == nil {
+		c.Answer = startDetector(ctx, work)
+	}
 	// The jobs are claimed beside the heartbeat: a long encode must not stop this machine saying it is alive, and a
 	// job keeps its own lease alive while the heartbeat goes.
 	go c.workLoop(ctx)
@@ -181,7 +193,19 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 	}
 	saidUp, saidDown := false, false
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/hello", nil)
+		// The hello's body is this machine's encoder families, once a test pass has finished; a machine that has
+		// not finished one yet sends none, and the server keeps the list it has.
+		var body io.Reader
+		reports, hasReports := c.reports()
+		if hasReports {
+			if b, err := json.Marshal(HelloCall{Encoders: reports}); err == nil {
+				body = bytes.NewReader(b)
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/hello", body)
+		if err == nil && body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
 		var answer struct {
 			WorkerID  string         `json:"workerId"`
 			Name      string         `json:"name"`
@@ -218,6 +242,36 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 		case <-time.After(every):
 		}
 	}
+}
+
+// startDetector tests this machine's encoders in the background, under the work folder, so every heartbeat can say
+// which families work and what the picker may use (the encoders API doc). A folder that cannot be made leaves the
+// machine without a report, which lists the processor alone on the server.
+func startDetector(ctx context.Context, work string) func() (hw.Answer, bool) {
+	dir := filepath.Join(work, "encoders")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil
+	}
+	d := hw.NewDetector(
+		media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture},
+		dir,
+		hw.Candidates(hw.ReadRenderNodes("/sys/class/drm", "/dev/dri"), hw.ReadNVIDIA("/dev")),
+		nil,
+	).WithDevices()
+	d.Start(ctx)
+	return d.Current
+}
+
+// reports is the encoder family list a heartbeat carries: what the detector found, once a pass has finished.
+func (c *Client) reports() ([]hw.FamilyReport, bool) {
+	if c.Answer == nil {
+		return nil, false
+	}
+	ans, ok := c.Answer()
+	if !ok {
+		return nil, false
+	}
+	return hw.Reports(ans.Inventory), true
 }
 
 // do sends req with the client's own timeout and decodes a JSON answer.
