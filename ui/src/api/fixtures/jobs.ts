@@ -1,5 +1,5 @@
 import type { Job } from "../types.ts";
-import { finished, queuedSince, runningSince, skippedAt } from "./clock.ts";
+import { finished, minsAgo, queuedSince, runningSince, skippedAt } from "./clock.ts";
 import type { JobResult } from "../types.ts";
 
 // A job result: sizes in bytes; the outcome and reason are what the list text is built from.
@@ -13,6 +13,7 @@ export const JOBS: Job[] = [
   { id: "j3", putBack: null, state: "failed", file: "Wedding.Raw.2018.mov", library: "Home videos", workflow: "Keep surround", worker: "This computer", step: { index: 3, count: 5, name: "Convert video" }, progress: null, ...finished(95, 42000), result: res(1.2e9, null, "failed", "Convert video", "the file couldn't be read") },
   { id: "j4", putBack: null, state: "failed", file: "Arrival.2016.1080p.BluRay.mkv", library: "Movies", workflow: "Shrink videos", worker: "This computer", step: { index: 4, count: 5, name: "Check result" }, progress: null, ...finished(150, 380000), result: res(30e9, null, "failed", "Check result", "the new file was shorter") },
   { id: "j12", putBack: null, state: "done", file: "Holiday.Clip.2019.1080p.mov", library: "Home videos", workflow: "Shrink videos", worker: "This computer", step: null, progress: null, ...finished(120, 90000), result: res(4e9, null, "bigger_kept", null, "The playback test of the new file played nothing from its sample, so the original is kept.") },
+  { id: "j13", putBack: { at: minsAgo(15) }, state: "done", file: "Dune.Part.One.2021.1080p.mkv", library: "Movies", workflow: "Shrink videos", worker: "This computer", step: null, progress: null, ...finished(300, 610000), result: res(1.3e9, 340e6, "smaller") },
   { id: "j11", putBack: null, state: "failed", file: "The.Bear.S03E02.1080p.WEB-DL.mkv", library: "TV Shows", workflow: "Shrink videos", worker: "NAS box", step: { index: 4, count: 5, name: "Check result" }, progress: null, ...finished(95, 300000), result: res(4.1e9, null, "failed", "Check result", "the new file was shorter than the original") },
   { id: "j5", putBack: null, state: "done", file: "Oppenheimer.2023.1080p.BluRay.mkv", library: "Movies", workflow: "Shrink videos", worker: "This computer", step: null, progress: null, ...finished(200, 708000), result: res(14.4e9, 8.5e9, "smaller") },
   { id: "j6", putBack: null, state: "done", file: "Better.Call.Saul.S06E13.1080p.mkv", library: "TV Shows", workflow: "Shrink videos", worker: "NAS box", step: null, progress: null, ...finished(260, 270000), result: res(10e9, 10.8e9, "bigger_kept") },

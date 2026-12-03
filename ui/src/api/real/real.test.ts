@@ -4,7 +4,7 @@ import { mock, test } from "node:test";
 import { readFileSync } from "node:fs";
 import { request } from "../http.ts";
 import { ApiError } from "../errors.ts";
-import { convertAgain, getJobNeighbours, getJobs, runJobsAction } from "./jobs.ts";
+import { convertAgain, getJobNeighbours, getJobs, getOnDisk, runJobsAction } from "./jobs.ts";
 import { getJobEvents } from "./events.ts";
 import { getLibraries, createLibrary, patchLibrary, deleteLibrary, getPreview, testShare, createShare, reconnectShare, getShares, deleteShare } from "./libraries.ts";
 import { getLog, getLogSources, getLogDownload, markLogSeen, subscribeAppEvents } from "./log.ts";
@@ -69,6 +69,12 @@ test("job actions post {action, ids}, and run again posts to the job's own route
   assert.equal(again[0].url, "/api/v2/jobs/j%201/convert-again");
   assert.equal(again[0].init.method, "POST");
   assert.equal(again[0].init.body, undefined);
+});
+
+test("on-disk asks the job's own route, with the id encoded", async () => {
+  const calls = stub(200, JSON.stringify({ checkedAt: "2026-12-03T05:00:00Z", path: "/m/x.mkv", exists: false, sizeBytes: null, modifiedAt: null, video: null, matches: "missing" }));
+  await getOnDisk("j 1");
+  assert.equal(calls[0].url, "/api/v2/jobs/j%201/on-disk");
 });
 
 test("neighbours take the state as a query value, and the overview is its own route", async () => {

@@ -1,6 +1,6 @@
 // Shared by the Job log (page 03) and the System log (page 12): the level words, copying and saving text.
 import type { Job, JobDetail, JobState, JobStep, LogCounts, LogEvent, LogLine, LogPage, LogParams, LogStep, StepOutcome } from "../api/types.ts";
-import { originalText, sizeText } from "../format/job.ts";
+import { PUT_BACK_TEXT, originalText, putBackSizesText, sizeText } from "../format/job.ts";
 import { clock } from "../format/time.ts";
 
 export type LogLevelName = "info" | "warn" | "error" | "detail";
@@ -230,6 +230,7 @@ export function tookText(ms: number | null): string {
 
 // The outcome's word when the server's code is one we name; otherwise the job's state's word (Running only while it runs).
 function resultText(job: Job): string {
+  if (job.putBack) return PUT_BACK_TEXT;
   const code = job.result.outcome;
   const word = (code != null && Object.prototype.hasOwnProperty.call(RESULT_WORD, code) ? RESULT_WORD[code] : undefined) ?? STATE_WORD[job.state];
   const n = job.result.warnings;
@@ -239,6 +240,7 @@ function resultText(job: Job): string {
 function sizesText(d: JobDetail): string {
   const before = d.sizeBeforeBytes;
   const after = d.sizeAfterBytes;
+  if (d.putBack) return putBackSizesText(before, after);
   if (after == null) return `${sizeText(before)} → —`;
   const pct = before > 0 ? ` (${Math.round(Math.abs(1 - after / before) * 100)}% ${after < before ? "smaller" : "bigger"})` : "";
   return `${sizeText(before)} → ${sizeText(after)}${pct}`;
