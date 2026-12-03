@@ -175,6 +175,8 @@ type Rung struct {
 	Family  Family
 	Decode  Decode
 	Device  string
+	// Vendor is the card's PCI vendor id, for the encoder's name on the dashboard; "" for the processor.
+	Vendor string
 }
 
 // Result is the command plus what Build had to leave out. Notes are sentences for the log: a
@@ -261,9 +263,10 @@ func cardQualityOffset(family Family, codec Codec, quality int) int {
 	return cardQualityOffsets["qsv"][strconv.Itoa(quality)]
 }
 
-// EncoderWords is an encoder's name in plain words for the dashboard: the card or the processor it runs on. copy
-// (no encode) gives "", and a name it does not know is given back as it was.
-func EncoderWords(name string) string {
+// EncoderWords is an encoder's name in the encoders API's words, for the dashboard. vendor is the card's PCI vendor
+// id (VA-API names its maker from it: 0x8086 Intel, 0x1002 AMD). copy (no encode) gives "", and a name it does not
+// know is given back as it was.
+func EncoderWords(name, vendor string) string {
 	switch {
 	case name == "" || name == string(CodecCopy):
 		return ""
@@ -271,14 +274,22 @@ func EncoderWords(name string) string {
 		return "Intel Quick Sync"
 	case strings.HasSuffix(name, "_nvenc"):
 		return "NVIDIA NVENC"
+	case strings.HasSuffix(name, "_amf"):
+		return "AMD AMF"
 	case strings.HasSuffix(name, "_vaapi"):
+		switch vendor {
+		case "0x8086":
+			return "Intel VA-API"
+		case "0x1002":
+			return "AMD VA-API"
+		}
 		return "VA-API"
 	case name == "libx265":
-		return "CPU x265"
+		return "CPU (x265)"
 	case name == "libx264":
-		return "CPU x264"
+		return "CPU (x264)"
 	case name == "libsvtav1":
-		return "CPU SVT-AV1"
+		return "CPU (SVT-AV1)"
 	}
 	return name
 }
