@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { testEncoders, getWorker, getWorkers, runAction } from "./mock.ts";
 import { ApiError } from "./errors.ts";
-import { disablesEncoderTest, testFinished, waitUntil } from "../pages/encoderTest.ts";
+import { disablesEncoderTest, lateTestMessage, testFinished, waitUntil } from "../pages/encoderTest.ts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -61,4 +61,13 @@ test("the worker page turns the test off only through that decision, and disable
   const page = readFileSync(new URL("../pages/WorkerPage.tsx", import.meta.url), "utf8");
   assert.match(page, /if \(e instanceof ApiError && disablesEncoderTest\(e\.code\)\) setEncodersOff\(true\);/);
   assert.match(page, /disabled=\{busy \|\| encodersOff\}>Test the encoders/);
+});
+
+test("a run the page stopped waiting for: no sentence while it runs, then the ending, naming an offline worker", () => {
+  const run = (running: boolean) => ({ runId: "r1", running, finishedAt: running ? null : "2026-12-03T17:21:42Z" });
+  assert.equal(lateTestMessage({ test: run(true), state: "online", name: "box" }, "r1"), null);
+  assert.equal(lateTestMessage({ test: { ...run(false), runId: "older" }, state: "online", name: "box" }, "r1"), null);
+  assert.equal(lateTestMessage({ test: run(false), state: "offline", name: "box" }, "r1"), "The test has ended. box is offline now.");
+  assert.equal(lateTestMessage({ test: run(false), state: "online", name: "box" }, "r1"), "Test finished. The encoder list is updated.");
+  assert.equal(lateTestMessage(null, "r1"), null);
 });
