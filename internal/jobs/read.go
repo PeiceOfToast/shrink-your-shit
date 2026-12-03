@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
 
 // Job is one row of jobs. Text columns that may be NULL read as "".
@@ -34,8 +36,11 @@ type Job struct {
 	SizeBefore  *int64
 	SizeAfter   *int64
 	Outcome     string
-	FailedStep  string
-	Reason      string
+	// PutBack is true for a job whose swap was put back; PutBackAt is when the converted copy left.
+	PutBack    bool
+	PutBackAt  *time.Time
+	FailedStep string
+	Reason     string
 	// FailureCode is the stable code of the failure, next to its sentence (S3-6a): "encode.failed",
 	// "replace.record_unsettled". It decides whether a retry is offered at all.
 	FailureCode string
@@ -66,10 +71,13 @@ type ListFilter struct {
 	Limit      int
 }
 
-const jobColumns = `id, file_id, library_id, workflow_id, COALESCE(workflow_rev, 0), path, state, top,
+var jobColumns = `id, file_id, library_id, workflow_id, COALESCE(workflow_rev, 0), path, state, top,
 	queued_at, queued_by, started_at, finished_at, next_try_at, COALESCE(worker_id, ''), attempt, tries,
 	size_before, size_after, COALESCE(outcome, ''), COALESCE(failed_step, ''), COALESCE(reason, ''),
-	COALESCE(failure_code, ''), COALESCE(next_action, ''), COALESCE(skip_reason, ''), COALESCE(output_path, '')`
+	COALESCE(failure_code, ''), COALESCE(next_action, ''), COALESCE(skip_reason, ''), COALESCE(output_path, ''),
+	` + safety.PutBackSQL("jobs.id") + ` AS put_back,
+	(SELECT r.left_at FROM replace_journal r WHERE r.job_id = jobs.id AND r.state = 'rolled_back'
+		AND r.id = (SELECT MAX(id) FROM replace_journal WHERE job_id = jobs.id)) AS put_back_at`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -80,11 +88,12 @@ func scanJob(r rowScanner) (Job, error) {
 	var state string
 	var top int
 	var queuedAt int64
-	var started, finished, nextTry, sizeBefore, sizeAfter sql.NullInt64
+	var started, finished, nextTry, sizeBefore, sizeAfter, putBackAt sql.NullInt64
+	var putBack int
 	err := r.Scan(&j.ID, &j.FileID, &j.LibraryID, &j.WorkflowID, &j.WorkflowRev, &j.Path, &state, &top,
 		&queuedAt, &j.QueuedBy, &started, &finished, &nextTry, &j.WorkerID, &j.Attempt, &j.Tries,
 		&sizeBefore, &sizeAfter, &j.Outcome, &j.FailedStep, &j.Reason, &j.FailureCode,
-		&j.NextAction, &j.SkipReason, &j.OutputPath)
+		&j.NextAction, &j.SkipReason, &j.OutputPath, &putBack, &putBackAt)
 	if err != nil {
 		return Job{}, err
 	}
@@ -96,6 +105,13 @@ func scanJob(r rowScanner) (Job, error) {
 	j.NextTryAt = optTime(nextTry)
 	j.SizeBefore = optInt(sizeBefore)
 	j.SizeAfter = optInt(sizeAfter)
+	// PutBack is a job whose swap was put back (its latest journal row is rolled_back). PutBackAt is when the
+	// converted copy left, nil when the journal has no time for it.
+	j.PutBack = putBack == 1
+	if putBackAt.Valid {
+		t := time.Unix(putBackAt.Int64, 0).UTC()
+		j.PutBackAt = &t
+	}
 	return j, nil
 }
 
@@ -315,9 +331,9 @@ func (q *Queue) Tally(ctx context.Context, libraryID int64) (Tally, error) {
 			COALESCE(SUM(CASE WHEN state = 'skipped' THEN 1 ELSE 0 END), 0),
 			MAX(CASE WHEN state = 'done' THEN finished_at END),
 			COALESCE(SUM(CASE WHEN state = 'failed' AND finished_at >= ? THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN state = 'done' AND outcome = 'smaller'
+			COALESCE(SUM(CASE WHEN state = 'done' AND outcome = 'smaller' AND NOT `+safety.PutBackSQL("jobs.id")+`
 				THEN COALESCE(size_before, 0) - COALESCE(size_after, 0) ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN state = 'done' AND outcome = 'smaller'
+			COALESCE(SUM(CASE WHEN state = 'done' AND outcome = 'smaller' AND NOT `+safety.PutBackSQL("jobs.id")+`
 				THEN COALESCE(size_before, 0) ELSE 0 END), 0)
 		FROM jobs WHERE `+where, append([]any{since}, args...)...).
 		Scan(&t.Waiting, &t.Running, &t.Done, &t.Failed, &t.Skipped, &lastDone,

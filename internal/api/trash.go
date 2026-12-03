@@ -23,6 +23,12 @@ type TrashItem struct {
 	Library   string `json:"library"`
 	TrashedAt string `json:"trashedAt"`
 	DaysLeft  int    `json:"daysLeft"`
+	// The confirm dialog's facts, from the swap: the job, the original's size (the one coming back), the converted
+	// file's size (the one to be deleted), and when the job finished. Null without a journal row.
+	JobID       *int64  `json:"jobId"`
+	BeforeBytes *int64  `json:"beforeBytes"`
+	AfterBytes  *int64  `json:"afterBytes"`
+	ConvertedAt *string `json:"convertedAt"`
 }
 
 // trashRefusals are the three refusals of a restore, each with its code and the sentence the page shows.
@@ -56,16 +62,29 @@ func (s *Server) getTrash(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	finished, err := finishedTimes(ctx, rs.DB)
+	if err != nil {
+		internalError(w)
+		return
+	}
 	now := time.Now()
 	out := make([]TrashItem, 0, len(entries))
 	for _, e := range entries {
-		out = append(out, TrashItem{
+		jobID := e.JobID
+		before, after := e.OrigBytes, e.NewBytes
+		item := TrashItem{
 			ID:        strconv.FormatInt(e.ID, 10),
 			File:      filepath.Base(e.Original),
 			Library:   libraryFor(libs, e.Original),
 			TrashedAt: e.When.UTC().Format(time.RFC3339),
 			DaysLeft:  daysLeft(keep, e.When, now),
-		})
+			JobID:     &jobID, BeforeBytes: &before, AfterBytes: &after,
+		}
+		if at, ok := finished[e.JobID]; ok {
+			s := at.UTC().Format(time.RFC3339)
+			item.ConvertedAt = &s
+		}
+		out = append(out, item)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -158,4 +177,22 @@ func libraryFor(libs []libPath, file string) string {
 		}
 	}
 	return name
+}
+
+// finishedTimes is when each job finished, for the jobs that have a finish time.
+func finishedTimes(ctx context.Context, db *store.DB) (map[int64]time.Time, error) {
+	rows, err := db.Read().QueryContext(ctx, `SELECT id, finished_at FROM jobs WHERE finished_at IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]time.Time{}
+	for rows.Next() {
+		var id, ms int64
+		if err := rows.Scan(&id, &ms); err != nil {
+			return nil, err
+		}
+		out[id] = time.UnixMilli(ms)
+	}
+	return out, rows.Err()
 }

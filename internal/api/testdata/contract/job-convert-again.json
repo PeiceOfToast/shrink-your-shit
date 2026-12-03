@@ -27,6 +27,7 @@
       "id": "3",
       "library": "Clips",
       "progress": null,
+      "putBack": null,
       "queuedAt": "2026-11-27T04:00:00.000Z",
       "result": {
         "failedStep": null,
@@ -51,6 +52,7 @@
     },
     "outputPath": null,
     "path": "/videos/three.mkv",
+    "putBack": null,
     "sizeAfterBytes": null,
     "sizeBeforeBytes": 0,
     "skipReason": null,

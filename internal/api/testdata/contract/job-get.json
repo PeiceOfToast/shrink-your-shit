@@ -27,6 +27,7 @@
       "id": "3",
       "library": "Clips",
       "progress": null,
+      "putBack": null,
       "queuedAt": "2026-11-27T04:00:00.000Z",
       "result": {
         "failedStep": null,
@@ -51,6 +52,7 @@
     },
     "outputPath": "/videos/three-shrunk.mkv",
     "path": "/videos/three.mkv",
+    "putBack": null,
     "sizeAfterBytes": 400,
     "sizeBeforeBytes": 1000,
     "skipReason": null,

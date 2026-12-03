@@ -21,6 +21,7 @@
           "pct": 42,
           "speed": 1.5
         },
+        "putBack": null,
         "queuedAt": "2026-11-27T04:00:00.000Z",
         "result": {
           "failedStep": null,
