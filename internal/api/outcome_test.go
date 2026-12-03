@@ -96,3 +96,40 @@ func scrubJobs(f *jobsFixture, rec *httptest.ResponseRecorder) *httptest.Respons
 	out.Body.WriteString(strings.ReplaceAll(rec.Body.String(), f.videos, "/videos"))
 	return out
 }
+
+// TestBiggerReplacedResultGolden: a job whose bigger result the workflow replaced anyway reaches the page as
+// bigger_replaced, and its result is pinned as a JobResult golden (the UI union must carry that outcome).
+func TestBiggerReplacedResultGolden(t *testing.T) {
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.waiting {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{
+		Verdict: jobs.VerdictDone, Outcome: "bigger_replaced", SizeBefore: 1000, SizeAfter: 1200,
+		Reason: "Replaced; the new file is 200 B bigger (you chose to replace anyway).",
+	}); err != nil {
+		t.Fatalf("finish replaced anyway: %v", err)
+	}
+	path := fmt.Sprintf("/api/v2/jobs/%d", f.waiting)
+	rec := f.get(path)
+	var body struct {
+		Job struct {
+			Result json.RawMessage `json:"result"`
+		} `json:"job"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Job.Result) == 0 {
+		t.Fatalf("decode %s: %v (%s)", path, err, rec.Body.String())
+	}
+	var outcome struct {
+		Outcome string `json:"outcome"`
+	}
+	if err := json.Unmarshal(body.Job.Result, &outcome); err != nil || outcome.Outcome != "bigger_replaced" {
+		t.Fatalf("result = %s; want outcome bigger_replaced", body.Job.Result)
+	}
+	result := httptest.NewRecorder()
+	result.WriteHeader(http.StatusOK)
+	result.Body.Write(body.Job.Result)
+	writeGolden(t, "job-result-bigger-replaced", "JobResult", http.MethodGet, path, result)
+}
