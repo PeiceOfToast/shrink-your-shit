@@ -1,0 +1,102 @@
+// Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.
+
+package flow_test
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media/fake"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
+)
+
+// A no-mount job's result arrives as an upload, not as a file on a folder both machines see (proposal §3, "No
+// mount"). Nothing on this disk can confirm the machine's identity of it, so the server re-runs the run's result
+// check against its own probe and plan before it places anything.
+
+// uploadedSetup is one no-mount job's upload folder: the bytes the machine sent, waiting for the commit.
+func uploadedSetup(t *testing.T, content []byte) (root, src string, info media.Info, folder, stagedPath string) {
+	t.Helper()
+	root, src, info = libraryFile(t, "clip.mkv", "h264")
+	var err error
+	folder, err = os.MkdirTemp(root, ".clip.job7.0123456789abcdef01234567.syp-tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagedPath = filepath.Join(folder, "out.mkv")
+	if err := os.WriteFile(stagedPath, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return root, src, info, folder, stagedPath
+}
+
+// TestCommitRechecksAnUploadedFile: the commit probes the original from its own disk, plans the stored revision, and
+// runs the result check on the uploaded file before placing it. The check reads the upload and the original's probe.
+func TestCommitRechecksAnUploadedFile(t *testing.T) {
+	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	server := &fakeSafety{verify: safety.Verdict{OK: true}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("commit = %q (%s: %s), want smaller", res.Outcome, res.Reason, res.Message)
+	}
+	if server.verifyCalls != 1 || server.gotVerify.Path != stagedPath || server.gotVerifyAt.Path != src {
+		t.Errorf("the check ran %d times on %q against %q; want once on the uploaded file and the original",
+			server.verifyCalls, server.gotVerify.Path, server.gotVerifyAt.Path)
+	}
+	if server.gotWant.Video.Compare && (server.gotWant.Video.Width != 1920 || server.gotWant.Video.Height != 1080) {
+		t.Errorf("the check's want = %+v; want the plan's picture", server.gotWant.Video)
+	}
+	if server.placedTo != want {
+		t.Errorf("the server placed %q, want %q", server.placedTo, want)
+	}
+	if _, err := os.Stat(src); err != nil {
+		t.Errorf("the original moved: %v", err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Errorf("the upload folder is still there after the place")
+	}
+}
+
+// TestCommitKeepsTheOriginalWhenTheUploadFailsTheCheck: the check's no is the server's own, so the upload never
+// reaches the library and the original stays.
+func TestCommitKeepsTheOriginalWhenTheUploadFailsTheCheck(t *testing.T) {
+	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
+	server := &fakeSafety{verify: safety.Verdict{
+		Code: "streams.missing", Message: "The new file is missing a stream the flow keeps."}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+
+	if res.Outcome != flow.OutcomeBiggerKept || res.Reason != "streams.missing" {
+		t.Fatalf("commit = %q (%s), want bigger_kept/streams.missing", res.Outcome, res.Reason)
+	}
+	if server.verifyCalls != 1 {
+		t.Errorf("the check ran %d times; want the server's own check before anything is placed", server.verifyCalls)
+	}
+	if server.placedTo != "" {
+		t.Errorf("the server placed the upload at %q; a failed check keeps the original", server.placedTo)
+	}
+	if b, err := os.ReadFile(src); err != nil || !bytes.Equal(b, bytes.Repeat([]byte("source"), 100)) {
+		t.Errorf("the original changed: %v", err)
+	}
+	if _, err := os.Stat(folder); !os.IsNotExist(err) {
+		t.Errorf("the upload folder of a refused file is still there")
+	}
+}

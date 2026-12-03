@@ -69,7 +69,8 @@ func (c *Client) Renew(ctx context.Context, job ClaimedJob, events []Event) erro
 // Finish reports the attempt's result and the lines that ended with it. ErrLeaseGone means the job is another
 // worker's now; nothing the machine says is written. The call waits longer than every other: the server commits the
 // staged file under its own bound before it records the result, and a worker that hung up first would leave a placed
-// file with the job back in the queue (review #1003 re-review).
+// file with the job back in the queue (review #1003 re-review). A no-mount job's commit re-checks the uploaded file
+// under the longer bound, so its finish waits past that instead.
 func (c *Client) Finish(ctx context.Context, job ClaimedJob, res Result, events []Event) error {
 	base, err := baseURL(c.Address)
 	if err != nil {
@@ -83,7 +84,16 @@ func (c *Client) Finish(ctx context.Context, job ClaimedJob, res Result, events 
 	if err != nil {
 		return err
 	}
-	return c.doWith(c.httpFor(finishWait), req, nil)
+	return c.doWith(c.httpFor(finishWaitFor(job)), req, nil)
+}
+
+// finishWaitFor is how long this machine waits for a finish's answer: past the server's own bound for this job's
+// commit, with room for the record itself.
+func finishWaitFor(job ClaimedJob) time.Duration {
+	if job.Transfer != nil {
+		return uploadFinishWait
+	}
+	return finishWait
 }
 
 // call makes one wire request: this machine's token, the version header, and a JSON body when there is one.
@@ -111,8 +121,29 @@ func (c *Client) call(ctx context.Context, method, url string, body []byte) (*ht
 // workLoop asks for jobs until ctx ends, running them one at a time. A server that refuses this machine's token
 // ends it for good; a network hiccup is said once and tried again.
 func (c *Client) workLoop(ctx context.Context) {
-	saidDown := false
+	saidDown, saidFull := false, false
 	for {
+		// This machine does not take a job it cannot hold: a no-mount job's download and staging need room in the
+		// work folder (L-REM-8). A folder that cannot be measured takes work; a job that cannot be downloaded then
+		// says so in its own words.
+		switch ok, err := c.roomForWork(); {
+		case err != nil:
+			// Unmeasurable: the job's own run is where that would show.
+		case !ok:
+			if !saidFull {
+				fmt.Fprintf(c.out(), "work: the work folder has less than %d GiB free; not taking a job until it does\n",
+					DefaultMinFree>>30)
+				saidFull = true
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(c.claimEvery()):
+			}
+			continue
+		default:
+			saidFull = false
+		}
 		job, err := c.Claim(ctx)
 		switch {
 		case ctx.Err() != nil:
@@ -159,9 +190,10 @@ func (c *Client) runOne(ctx context.Context, job ClaimedJob) {
 	renew := time.NewTicker(c.renewEvery())
 	defer renew.Stop()
 	report := func() {
-		// A stop or a lost lease leaves only the staging to remove; the sweep puts the job back.
+		// A stop or a lost lease leaves only the staging to remove; the sweep puts the job back. A no-mount run
+		// names no folder: its work folder went with the run.
 		cancel()
-		if r := <-done; r.Staged != nil {
+		if r := <-done; r.Staged != nil && r.Staged.Folder != "" {
 			os.RemoveAll(r.Staged.Folder)
 		}
 	}
@@ -186,8 +218,9 @@ func (c *Client) runOne(ctx context.Context, job ClaimedJob) {
 			}
 			if err := c.Finish(ctx, job, r, log.take()); err != nil {
 				if errors.Is(err, ErrLeaseGone) {
-					// The server will not commit what was left: remove it, as a lost lease always does.
-					if r.Staged != nil {
+					// The server will not commit what was left: remove it, as a lost lease always does. A no-mount
+					// run names no folder: its work folder went with the run.
+					if r.Staged != nil && r.Staged.Folder != "" {
 						os.RemoveAll(r.Staged.Folder)
 					}
 					return
@@ -203,12 +236,12 @@ func (c *Client) runOne(ctx context.Context, job ClaimedJob) {
 	}
 }
 
-// runner is the job runner in use: the client's own, or the flow engine.
+// runner is the job runner in use: the client's own, or this machine's own run.
 func (c *Client) runner() Runner {
 	if c.Runner != nil {
 		return c.Runner
 	}
-	return RunJob
+	return c.runJob
 }
 
 func (c *Client) claimEvery() time.Duration {

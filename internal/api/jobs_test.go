@@ -509,7 +509,8 @@ func TestJobLogIsOldestFirstAndHistoryKeepsLifecycle(t *testing.T) {
 	}
 }
 
-// A step's duration is its end time minus its start time, and the worker is the one that ran the job's attempt.
+// A step's duration is the time the step itself worked, which its end carries, and the worker is the one that ran
+// the job's attempt.
 func TestJobDetailHasStepDurationsAndWorker(t *testing.T) {
 	f := newJobsFixture(t)
 	bus := f.e.bus
@@ -518,8 +519,11 @@ func TestJobDetailHasStepDurationsAndWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.e.clock.Advance(2 * time.Second)
+	// The ends are written together when the run finishes, so the end's own time is not the step's duration:
+	// the end says how long the step worked.
+	f.e.clock.Advance(5 * time.Second)
 	if err := bus.Emit(events.Event{JobID: f.done, Attempt: 1, Kind: events.KindStepEnd, Level: events.LevelInfo,
-		StepIndex: 1, StepName: "Video"}); err != nil {
+		StepIndex: 1, StepName: "Video", DurationMS: 2000}); err != nil {
 		t.Fatal(err)
 	}
 	var d struct {
@@ -573,7 +577,10 @@ func TestJobDetailStepsAreTheLatestAttemptOnly(t *testing.T) {
 	}
 	emit(events.Event{JobID: f.failed, Attempt: 2, Kind: events.KindStepStart, Level: events.LevelInfo, StepIndex: 1, StepName: "Video"})
 	f.e.clock.Advance(2 * time.Second)
-	emit(events.Event{JobID: f.failed, Attempt: 2, Kind: events.KindStepEnd, Level: events.LevelInfo, StepIndex: 1, StepName: "Video"})
+	// The end is written when the run finishes; it carries the step's own two seconds, and the clock has moved
+	// on since, so neither attempt's end time is the step's duration.
+	f.e.clock.Advance(5 * time.Second)
+	emit(events.Event{JobID: f.failed, Attempt: 2, Kind: events.KindStepEnd, Level: events.LevelInfo, StepIndex: 1, StepName: "Video", DurationMS: 2000})
 
 	var d struct {
 		Steps []struct {

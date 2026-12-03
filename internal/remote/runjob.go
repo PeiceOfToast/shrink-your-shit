@@ -4,9 +4,14 @@ package remote
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
@@ -17,10 +22,9 @@ import (
 // commits what it leaves. Nothing here places, renames or replaces anything, so a paired machine cannot touch an
 // original (L-REM-3).
 func RunJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
-	id, err := strconv.ParseInt(job.ID, 10, 64)
-	if err != nil {
-		return Result{Verdict: string(jobs.VerdictFail), Reason: "the server named a job this machine cannot read",
-			Code: "worker.build_failed", FailedStep: "worker"}
+	id, ok := jobIDOf(job)
+	if !ok {
+		return cannotRead
 	}
 	f := job.Workflow.Flow
 	in := flow.RunInput{
@@ -30,13 +34,147 @@ func RunJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
 		Size: job.Size, MTime: time.Unix(0, job.MTime).UTC(), FileID: job.FileID,
 		Flow: &f, StageOnly: true,
 	}
-	env := flow.Env{
+	return resultOf(flow.Run(ctx, in, runEnv(emit)))
+}
+
+// runJob is this machine's own run of a job: a job whose file it can see goes to the flow engine, and one from a
+// library it does not see comes over the wire first.
+func (c *Client) runJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
+	if noMount(job) {
+		return c.runTransfer(ctx, job, emit)
+	}
+	return RunJob(ctx, job, emit)
+}
+
+// FlowRunFunc runs a stage-only flow on this machine: the engine, or a test's own.
+type FlowRunFunc func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result
+
+// cannotRead is the result for a job the server named in a way this machine cannot read.
+var cannotRead = Result{Verdict: string(jobs.VerdictFail), Reason: "the server named a job this machine cannot read",
+	Code: "worker.build_failed", FailedStep: "worker"}
+
+// jobIDOf is the job's id as the flow engine takes it.
+func jobIDOf(job ClaimedJob) (int64, bool) {
+	id, err := strconv.ParseInt(job.ID, 10, 64)
+	return id, err == nil
+}
+
+// runEnv is the flow engine's surroundings on a paired machine: the real media tools and safety code, and the job's
+// log carried by emit.
+func runEnv(emit func(Event)) flow.Env {
+	return flow.Env{
 		Media:  media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture},
 		Safety: flow.RealSafety{},
 		Bus:    emitter(emit),
 		Now:    time.Now, Sleep: time.Sleep,
 	}
-	return resultOf(flow.Run(ctx, in, env))
+}
+
+// noMount says whether a claimed job's file is not on this machine's disks: the claim carries the two calls that
+// move the bytes instead of a path (proposal §3, "No mount").
+func noMount(job ClaimedJob) bool { return job.Transfer != nil && job.Path == "" }
+
+// runTransfer is a no-mount job on this machine: the original comes over the wire into the lease's work folder, the
+// flow runs there, and what it made goes back the same way for the server to check and commit. The report names the
+// file only: a machine that does not see the library names no folder in it (proposal §3, "No mount").
+func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
+	id, ok := jobIDOf(job)
+	if !ok {
+		return cannotRead
+	}
+	if !IsLeaseID(job.LeaseID) || !plainName(job.Name) {
+		return Result{Verdict: string(jobs.VerdictFail), Code: "worker.build_failed",
+			Reason: "The server named a job this machine cannot lay out, so nothing was run.", FailedStep: "worker"}
+	}
+	// The lease names the folder: two runs on this machine never share one, and a run that died leaves the folder
+	// for a start to sweep. Everything of this run is inside it, so it goes whole.
+	dir := filepath.Join(c.workDir(), job.LeaseID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return Result{Verdict: string(jobs.VerdictFail), Code: "worker.work_failed",
+			Reason:     "The work folder could not be made (" + err.Error() + "), so nothing was run.",
+			FailedStep: "worker"}
+	}
+	defer os.RemoveAll(dir)
+	source := filepath.Join(dir, job.Name)
+	if err := c.download(ctx, job, source); err != nil {
+		// A stop or a lost lease: nothing is reported and the lease puts the job back. A server that did not
+		// answer is the same: the work is still the queue's.
+		return Result{}
+	}
+	st, err := os.Stat(source)
+	if err != nil {
+		return Result{Verdict: string(jobs.VerdictFail), Code: "worker.work_failed",
+			Reason: "The downloaded file could not be read (" + err.Error() + "), so nothing was run.", FailedStep: "worker"}
+	}
+	f := job.Workflow.Flow
+	in := flow.RunInput{
+		JobID: id, Attempt: job.Attempt, LibraryID: job.Library.ID,
+		WorkflowID: job.Workflow.ID, Revision: job.Workflow.Revision,
+		// The download is this machine's copy of the original, and no scan recorded it here: its size is what was
+		// just read, and there is no time or file id of this disk to check it against.
+		LibraryRoot: dir, Source: source, Size: st.Size(),
+		Flow: &f, StageOnly: true, StageBase: dir,
+	}
+	res := c.flowRun(ctx, in, runEnv(emit))
+	wire := resultOf(res)
+	if res.Outcome != flow.OutcomeSmaller || res.Staged == nil {
+		return wire
+	}
+	// The file first, then its subtitles: the server checks each part the plan names, and an upload that does not
+	// get there leaves the job to its lease.
+	if err := c.uploadPart(ctx, job, res.Staged.Path, "video", 0); err != nil {
+		return uploadResult(job, err, emit)
+	}
+	for k := range res.Staged.Sidecars {
+		if err := c.uploadPart(ctx, job, sidecarPath(res.Staged, k), "sub", k); err != nil {
+			return uploadResult(job, err, emit)
+		}
+	}
+	// What goes back is the name the server's commit places and the parts to check; the folders are this
+	// machine's own and mean nothing on the server.
+	out := &StagedRun{Name: res.Staged.Name, SizeBefore: res.Staged.SizeBefore, SizeAfter: res.Staged.SizeAfter}
+	for _, part := range res.Staged.Sidecars {
+		out.Sidecars = append(out.Sidecars, StagedPart{Part: part.Part, Ident: part.Ident})
+	}
+	wire.Staged = out
+	return wire
+}
+
+// flowRun runs the flow on this machine: the client's own run for a test, and the engine otherwise.
+func (c *Client) flowRun(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+	if c.FlowRun != nil {
+		return c.FlowRun(ctx, in, env)
+	}
+	return flow.Run(ctx, in, env)
+}
+
+// sidecarPath is where the run staged one subtitle file.
+func sidecarPath(staged *flow.StagedRun, k int) string {
+	return encode.StagedSidecar(staged.Folder, k)
+}
+
+// uploadResult is what a run reports when a part did not get to the server. A part past the room kept for it is a
+// result that is not smaller, so the original is kept and the job ends; a lease that went, or a server that did not
+// answer, is not reported, and the lease puts the job back.
+func uploadResult(job ClaimedJob, err error, emit func(Event)) Result {
+	var refused *transferError
+	switch {
+	case errors.As(err, &refused) && refused.Code == "too_large":
+		if emit != nil {
+			emit(Event{Level: string(events.LevelWarn), Kind: string(events.KindWarning), Message: refused.Message})
+		}
+		return Result{Verdict: string(jobs.VerdictDone), Outcome: string(flow.OutcomeBiggerKept),
+			Code: "upload.too_large", Reason: refused.Message, SizeBefore: job.Size}
+	case errors.Is(err, ErrLeaseGone):
+		return Result{}
+	}
+	return Result{}
+}
+
+// plainName says whether s is a plain file name: a downloaded original is laid out by its name alone, so anything
+// with a folder in it never reaches a path.
+func plainName(s string) bool {
+	return s != "" && s == filepath.Base(s) && s != "." && s != ".." && !strings.ContainsAny(s, `/\`)
 }
 
 // resultOf is the wire result for a run on this machine. A requeue and a stop carry no verdict: the machine reports
