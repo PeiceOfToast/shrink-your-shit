@@ -1,5 +1,6 @@
 // Workers for the mock. Writes change an in-memory copy, so a session behaves like the app.
-import type { JoinRequest, Pairing, Worker, WorkerDetail, WorkerLibrary } from "./types.ts";
+import type { EncoderFamily, JoinRequest, Pairing, Worker, WorkerDetail, WorkerLibrary } from "./types.ts";
+import { totalSlots } from "../format/encoders.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, respond } from "./mockState.ts";
 import { WORKERS } from "./fixtures/workers.ts";
@@ -16,8 +17,7 @@ const JOINER: WorkerDetail = {
   local: false,
   state: "idle",
   since: null,
-  slots: 1,
-  gpuSlots: 0,
+  slots: 0,
   gpu: null,
   now: null,
   doneToday: 0,
@@ -26,7 +26,6 @@ const JOINER: WorkerDetail = {
   finishing: 0,
   test: null,
   hours: null,
-  primaryEncoder: null,
   encoders: [],
   libraries: [],
   newLibraries: [],
@@ -40,8 +39,8 @@ const summary = (w: WorkerDetail): Worker => ({
   state: w.state,
   since: w.since,
   slots: w.slots,
-  gpuSlots: w.gpuSlots,
   gpu: w.gpu,
+  encoders: w.encoders.map((e) => ({ ...e })),
   now: w.now,
   doneToday: w.doneToday,
   pausedGlobally: globalPaused,
@@ -122,29 +121,45 @@ export function getWorker(id: string): Promise<WorkerDetail> {
   return respond(() => ({ ...copy(find(id)), pausedGlobally: globalPaused }));
 }
 
-export type WorkerPatch = Partial<Pick<WorkerDetail, "slots" | "gpuSlots" | "hours" | "primaryEncoder">> & {
+// PATCH {encoders} is the whole list, in the new preference order. Files at once is the sum of the slots, so it is not sent.
+export type WorkerPatch = Partial<Pick<WorkerDetail, "hours">> & {
+  encoders?: { family: EncoderFamily; slots: number }[];
   libraries?: { libraryId: string; workerPath: string; mode: WorkerLibrary["mode"] }[];
 };
+
+// The encoder list, as the server checks it (contract): a family the worker lacks is invalid_encoder; each family the
+// worker has once, else invalid_setting on encoders; slots 0..16; slots on a failing family are encoder_not_working.
+function checkEncoders(w: WorkerDetail, list: { family: EncoderFamily; slots: number }[]): void {
+  if (!Array.isArray(list)) throw new ApiError("invalid_setting", "Send the encoders as a list.", "encoders");
+  const seen = new Set<EncoderFamily>();
+  list.forEach((item, i) => {
+    const enc = w.encoders.find((e) => e.family === item.family);
+    if (!enc) throw new ApiError("invalid_encoder", "This worker has no such encoder.", `encoders[${i}].family`);
+    if (seen.has(item.family)) throw new ApiError("invalid_setting", "List each encoder once.", "encoders");
+    seen.add(item.family);
+    if (!Number.isInteger(item.slots) || item.slots < 0 || item.slots > 16) {
+      throw new ApiError("invalid_setting", "Files at once is 0 to 16.", `encoders[${i}].slots`);
+    }
+    if (item.slots > 0 && enc.status === "failing") {
+      throw new ApiError("encoder_not_working", "That encoder failed its test. Test the encoders, then turn it on again.", `encoders[${i}].slots`);
+    }
+  });
+  if (seen.size !== w.encoders.length) throw new ApiError("invalid_setting", "List each encoder this worker has, once.", "encoders");
+}
 
 export function patchWorker(id: string, patch: WorkerPatch): Promise<WorkerDetail> {
   return respond(() => {
     const w = find(id);
-    if (patch.slots !== undefined && (!Number.isInteger(patch.slots) || patch.slots < 1)) {
-      throw new ApiError("invalid_setting", "Files at once is at least 1.", "slots");
+    // The old fields are refused: the encoders list (order and slots per family) replaces them.
+    if (Object.keys(patch).some((k) => k === "slots" || k === "gpuSlots" || k === "primaryEncoder")) {
+      throw new ApiError("invalid_setting", "Set the encoders in order, with their files at once (encoders).", "encoders");
     }
-    if (patch.gpuSlots !== undefined && (!Number.isInteger(patch.gpuSlots) || patch.gpuSlots < 0)) {
-      throw new ApiError("invalid_setting", "Graphics slots is 0 or more.", "gpuSlots");
-    }
+    if (patch.encoders) checkEncoders(w, patch.encoders);
     if (patch.hours) {
       const { from, to } = patch.hours;
       if (!HHMM.test(from) || !HHMM.test(to) || from === to) {
         throw new ApiError("invalid_setting", "Pick two different times. From later than To runs overnight.", "hours");
       }
-    }
-    if (patch.primaryEncoder !== undefined && patch.primaryEncoder !== null && patch.primaryEncoder !== "cpu") {
-      const enc = w.encoders.find((e) => e.name === patch.primaryEncoder);
-      if (!enc) throw new ApiError("invalid_encoder", "This worker has no such encoder.", "primaryEncoder");
-      if (!enc.testOk) throw new ApiError("encoder_not_working", "That encoder failed its test. Test the encoders, then pick it again.", "primaryEncoder");
     }
     if (patch.libraries) {
       if (w.local) throw new ApiError("local_worker", "This computer takes every library, at the same paths.");
@@ -169,10 +184,11 @@ export function patchWorker(id: string, patch: WorkerPatch): Promise<WorkerDetai
       // Saving the list is what makes the new libraries count as seen.
       w.newLibraries = [];
     }
-    if (patch.slots !== undefined) w.slots = patch.slots;
-    if (patch.gpuSlots !== undefined) w.gpuSlots = patch.gpuSlots;
     if (patch.hours !== undefined) w.hours = patch.hours;
-    if (patch.primaryEncoder !== undefined) w.primaryEncoder = patch.primaryEncoder;
+    if (patch.encoders) {
+      w.encoders = patch.encoders.map((item) => ({ ...w.encoders.find((e) => e.family === item.family)!, slots: item.slots }));
+      w.slots = totalSlots(w.encoders);
+    }
     return copy(w);
   });
 }
@@ -264,7 +280,7 @@ export function waitForPathTest(id: string, libraryId: string, _signal?: AbortSi
 }
 
 // Test the encoders (POST /api/v2/workers/{id}/capabilities/test): the server answers a run id at once, and the result
-// lands on the worker a moment later. The mock's encoders pass, so each one's testOk becomes true.
+// lands on the worker a moment later. The mock's untested families pass; a failing one stays failing.
 export const ENCODER_TEST_MS = 1500;
 let runSeq = 0;
 export function startEncoderTest(id: string): { runId: string } {
@@ -279,7 +295,7 @@ export function startEncoderTest(id: string): { runId: string } {
   set({ runId, running: true, finishedAt: null });
   setTimeout(() => {
     const cur = rows.find((r) => r.id === id);
-    if (cur) cur.encoders = cur.encoders.map((e) => ({ ...e, testOk: true }));
+    if (cur) cur.encoders = cur.encoders.map((e) => (e.status === "untested" ? { ...e, status: "ok", reason: null } : e));
     set({ runId, running: false, finishedAt: new Date().toISOString() });
   }, ENCODER_TEST_MS);
   return { runId };
