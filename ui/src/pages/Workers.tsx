@@ -4,7 +4,7 @@ import { api, formatCount, onSummaryChanged, type Worker } from "../api/index.ts
 import { useApi } from "../api/useApi.ts";
 import { AddWorker } from "./AddWorker.tsx";
 import { StatePill } from "./workerParts.tsx";
-import { encoderSummary } from "../format/encoders.ts";
+import { encoderSummary, filesAtOnce } from "../format/encoders.ts";
 
 // Built from pages/10-workers.md. A row click opens the worker's page; ?add=1 opens Add worker.
 // On a phone (see .wkr in app.css) each worker is two lines: name and state, then address · encoders · Now.
@@ -21,7 +21,7 @@ function WorkerRow({ w }: { w: Worker }) {
       <td className="wk-state">
         <StatePill w={w} />
       </td>
-      <td className="num tnum wk-slots">{w.slots}</td>
+      <td className="num tnum wk-slots">{filesAtOnce(w)}</td>
       <td className="wk-gpu">{encoderSummary(w.encoders)}</td>
       <td className="wk-now">
         {w.now ? (

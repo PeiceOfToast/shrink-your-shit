@@ -23,6 +23,12 @@ export function totalSlots(encoders: { slots: number }[]): number {
   return encoders.reduce((n, e) => n + e.slots, 0);
 }
 
+// The list's "Files at once": a remote worker converts one file at a time, so it shows 1 when any family has slots and 0
+// when all are off. This computer keeps the sum.
+export function filesAtOnce(w: { local: boolean; slots: number }): number {
+  return w.local ? w.slots : Math.min(w.slots, 1);
+}
+
 // A codec's short name for the quiet line: "HEVC ✓ · H.264 ✗ · AV1 ✓". Unknown names show as the server sent them.
 export function codecLabel(name: string): string {
   if (/hevc|x265/.test(name)) return "HEVC";

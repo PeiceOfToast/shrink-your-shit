@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import type { WorkerEncoder } from "../api/types.ts";
-import { codecLabel, encoderSummary, statusWords, totalSlots } from "./encoders.ts";
+import { codecLabel, encoderSummary, filesAtOnce, statusWords, totalSlots } from "./encoders.ts";
 
 const enc = (family: WorkerEncoder["family"], slots: number, status: WorkerEncoder["status"] = "ok"): WorkerEncoder => ({
   family,
@@ -29,6 +29,12 @@ test("the list says Off when every family is at 0, and Not reported yet before t
 test("the total is the sum of the slots", () => {
   assert.equal(totalSlots([enc("nvenc", 2), enc("qsv", 1), enc("cpu", 0)]), 3);
   assert.equal(totalSlots([]), 0);
+});
+
+test("a remote worker shows 1 file at once when any family has slots, 0 when all are off; this computer keeps the sum", () => {
+  assert.equal(filesAtOnce({ local: true, slots: 3 }), 3);
+  assert.equal(filesAtOnce({ local: false, slots: 3 }), 1);
+  assert.equal(filesAtOnce({ local: false, slots: 0 }), 0);
 });
 
 test("codec names read as HEVC, H.264 and AV1 whatever the family", () => {
