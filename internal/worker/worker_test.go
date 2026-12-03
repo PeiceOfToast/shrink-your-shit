@@ -459,7 +459,9 @@ func TestFilesAtOnceFollowASavedCount(t *testing.T) {
 	stop := start(t, w)
 	defer stop()
 
-	for id := int64(1); id <= 4; id++ {
+	// Only the three files the raised count runs are queued now. A fourth would be left waiting, and the first slot
+	// to finish could claim it and eat one of the three release tokens meant for the files already running.
+	for id := int64(1); id <= 3; id++ {
 		src.push(job(id))
 	}
 	w.Wake()
@@ -494,8 +496,9 @@ func TestFilesAtOnceFollowASavedCount(t *testing.T) {
 		f, _, _, _ := src.snapshot()
 		return len(f) == 3
 	})
-	src.push(job(5))
-	src.push(job(6))
+	for id := int64(4); id <= 6; id++ {
+		src.push(job(id))
+	}
 	w.Wake()
 	waitFor(t, "a file to run with one slot saved", func() bool { return running.Load() == 1 })
 	deadline := time.Now().Add(200 * time.Millisecond)

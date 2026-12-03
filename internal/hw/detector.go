@@ -85,7 +85,8 @@ type Detector struct {
 	runs    int
 	runID   string // the id of the pass running now, when a person asked for it
 	test    TestState
-	hasTest bool // a run the person asked for has existed
+	hasTest bool   // a run the person asked for has existed
+	wake    func() // told when a pass finishes: what a worker's files at once resolves from has changed
 }
 
 // NewDetector makes a detector over the candidates. bus may be nil, in which case nothing is reported.
@@ -105,6 +106,16 @@ func (d *Detector) WithDevices() *Detector {
 // attempt, so it is not recorded at all.
 func (d *Detector) WithPauses(p *Pauses) *Detector {
 	d.pauses = p
+	return d
+}
+
+// WithWake tells f when a pass has finished. A finished pass changes what a worker's files at once resolves from
+// (the families it found), so its idle slots should look now rather than at their next tick. The startup pass has
+// no run id and sends the page nothing, and it must still wake the worker.
+func (d *Detector) WithWake(f func()) *Detector {
+	d.mu.Lock()
+	d.wake = f
+	d.mu.Unlock()
 	return d
 }
 
@@ -187,8 +198,12 @@ func (d *Detector) pass(ctx context.Context, runID, workerID string) {
 	next := Answer{Inventory: inv, Devices: devices}
 	d.cur, d.has, d.running, d.runID = next, true, false, ""
 	d.finishTestLocked(runID)
+	wake := d.wake
 	d.mu.Unlock()
 	d.report(inv)
+	if wake != nil {
+		wake()
+	}
 	// A test the person asked for that changed the families is said on the app's stream, so an open Workers page
 	// re-reads the worker (the encoders API doc). A startup pass changes no page that was already open.
 	if runID != "" && familyStatesChanged(prev, had, next) {
