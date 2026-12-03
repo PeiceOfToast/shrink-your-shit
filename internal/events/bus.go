@@ -55,8 +55,9 @@ type Bus struct {
 	subs       map[int]*subscriber
 	nextSub    int
 	nextGlobal int64
-	jobSeq     map[int64]int64 // a job's last seq this run; absent until its first event (seeded from the table); kept after run_end
-	pending    map[int64]int   // job events accepted by the db sink and not yet committed; guarded by mu
+	jobSeq     map[int64]int64    // a job's last seq this run; absent until its first event (seeded from the table); kept after run_end
+	pending    map[int64]int      // job events accepted by the db sink and not yet committed; guarded by mu
+	live       map[int64]Progress // a job's latest progress while it runs; cleared when it ends; guarded by mu
 	closed     bool
 }
 
@@ -118,6 +119,7 @@ func New(opts Options) (*Bus, error) {
 		subs:    map[int]*subscriber{},
 		jobSeq:  map[int64]int64{},
 		pending: map[int64]int{},
+		live:    map[int64]Progress{},
 	}
 	b.cond = sync.NewCond(&b.mu)
 	if opts.DB != nil {
@@ -190,6 +192,10 @@ func (b *Bus) Emit(e Event) error {
 	} else {
 		b.nextGlobal++
 		e.Seq = b.nextGlobal
+	}
+
+	if e.JobID != 0 {
+		b.noteLive(e)
 	}
 
 	for _, r := range b.sinks {
@@ -309,4 +315,28 @@ func (b *Bus) Close(ctx context.Context) error {
 		}
 	}
 	return first
+}
+
+// endKinds are the events that end a run: the job's live progress is cleared at each.
+var endKinds = map[Kind]bool{
+	KindDone: true, KindSkipped: true, KindFailed: true, KindCancelled: true, KindRequeued: true, KindRetry: true,
+}
+
+// noteLive keeps a job's latest progress and drops it when the job's run ends. The caller holds mu.
+func (b *Bus) noteLive(e Event) {
+	switch {
+	case e.Kind == KindProgress && e.Progress != nil:
+		b.live[e.JobID] = *e.Progress
+	case endKinds[e.Kind]:
+		delete(b.live, e.JobID)
+	}
+}
+
+// LiveProgress is a job's latest progress while it runs. ok is false once the job ended or before its first report.
+// It is kept here only: progress is never stored, so this is the one place a running job's numbers are read from.
+func (b *Bus) LiveProgress(jobID int64) (Progress, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p, ok := b.live[jobID]
+	return p, ok
 }

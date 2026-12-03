@@ -127,27 +127,29 @@ type Command struct {
 
 // Event is one row of the job record or the app-wide log. Field names are the JSON names in logging.md §3.
 type Event struct {
-	Seq        int64          `json:"seq"`
-	TS         time.Time      `json:"ts"`
-	JobID      int64          `json:"jobId,omitempty"`
-	Attempt    int            `json:"attempt,omitempty"`
-	Level      Level          `json:"level"`
-	Kind       Kind           `json:"kind"`
-	Code       string         `json:"code,omitempty"`
-	Source     string         `json:"source,omitempty"`
-	StepID     string         `json:"stepId,omitempty"`
-	StepType   string         `json:"stepType,omitempty"`
-	StepName   string         `json:"stepName,omitempty"`
-	StepIndex  int            `json:"stepIndex,omitempty"`
-	LibraryID  string         `json:"libraryId,omitempty"`
-	WorkerID   string         `json:"workerId,omitempty"`
-	Message    string         `json:"message,omitempty"`
-	Port       string         `json:"port,omitempty"`
-	PortLabel  string         `json:"portLabel,omitempty"`
-	Reason     string         `json:"reason,omitempty"`
-	DurationMS int64          `json:"durationMs,omitempty"`
-	Command    *Command       `json:"command,omitempty"`
-	SizeBefore int64          `json:"sizeBefore,omitempty"`
+	Seq        int64     `json:"seq"`
+	TS         time.Time `json:"ts"`
+	JobID      int64     `json:"jobId,omitempty"`
+	Attempt    int       `json:"attempt,omitempty"`
+	Level      Level     `json:"level"`
+	Kind       Kind      `json:"kind"`
+	Code       string    `json:"code,omitempty"`
+	Source     string    `json:"source,omitempty"`
+	StepID     string    `json:"stepId,omitempty"`
+	StepType   string    `json:"stepType,omitempty"`
+	StepName   string    `json:"stepName,omitempty"`
+	StepIndex  int       `json:"stepIndex,omitempty"`
+	LibraryID  string    `json:"libraryId,omitempty"`
+	WorkerID   string    `json:"workerId,omitempty"`
+	Message    string    `json:"message,omitempty"`
+	Port       string    `json:"port,omitempty"`
+	PortLabel  string    `json:"portLabel,omitempty"`
+	Reason     string    `json:"reason,omitempty"`
+	DurationMS int64     `json:"durationMs,omitempty"`
+	Command    *Command  `json:"command,omitempty"`
+	SizeBefore int64     `json:"sizeBefore,omitempty"`
+	// Progress is a KindProgress event's numbers. It is live only: the bus keeps the latest per job, never stores it.
+	Progress   *Progress      `json:"progress,omitempty"`
 	SizeAfter  int64          `json:"sizeAfter,omitempty"`
 	NextAction string         `json:"nextAction,omitempty"`
 	Data       map[string]any `json:"data,omitempty"`
@@ -224,4 +226,14 @@ func (f Filter) match(e Event) bool {
 		return false
 	}
 	return true
+}
+
+// Progress is a running encode's latest numbers. A zero field is not known: Pct is set only when the source's
+// length is, and ETAms is zero when the speed is not known.
+type Progress struct {
+	Pct     float64 `json:"pct,omitempty"`
+	Speed   float64 `json:"speed,omitempty"`
+	ETAms   int64   `json:"etaMs,omitempty"`
+	FPS     float64 `json:"fps,omitempty"`
+	Encoder string  `json:"encoder,omitempty"`
 }
