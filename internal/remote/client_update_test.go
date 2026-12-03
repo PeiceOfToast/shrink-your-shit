@@ -62,6 +62,13 @@ func TestAWorkerAtTheVersionGateStopsSayingHelloOnce(t *testing.T) {
 // TestAWorkerAtTheVersionGateStopsClaiming: a claim refused by the gate ends the claim loop at once, so a
 // mismatched build does not keep asking for work it cannot run.
 func TestAWorkerAtTheVersionGateStopsClaiming(t *testing.T) {
+	// The loop asks the work folder for room before it claims. Give it room here: on a nearly full host disk the
+	// loop stays in its low-disk branch and never reaches the gate, which would fail this test for the disk rather
+	// than for the gate. TestAMachineWithNoRoomTakesNoJob keeps the low-disk refusal covered.
+	old := freeBytes
+	t.Cleanup(func() { freeBytes = old })
+	freeBytes = func(string) (uint64, error) { return DefaultMinFree, nil }
+
 	var claims int32
 	srv := updateGate(t, "Update this worker to 1.2.3.", &claims)
 	c := &Client{Address: srv.URL, WorkDir: t.TempDir(), ClaimEvery: 5 * time.Millisecond, Out: io.Discard}

@@ -72,7 +72,7 @@ func TestAFamilySetToZeroIsSkippedByThePicker(t *testing.T) {
 	if got := slots(encode.FamilyQSV); got != 0 {
 		t.Fatalf("QSV slots with a working read = %d, want 0", got)
 	}
-	got, err := pickerOf(cardAnswer(t, []string{"qsv"}, nil), fams)(flow.Want{Codec: encode.CodecHEVC})
+	got, err := pickerOf(t, cardAnswer(t, []string{"qsv"}, nil), fams)(flow.Want{Codec: encode.CodecHEVC})
 	if err != nil {
 		t.Fatal(err)
 	}

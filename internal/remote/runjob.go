@@ -159,6 +159,8 @@ func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Even
 	}
 	res := c.flowRun(ctx, in, runEnv(emit, watch, c.pick(job.Family)))
 	wire := resultOf(res)
+	// bigger_replaced is accepted here for the day a stage-only run can report one. Today the stage-only flow returns
+	// smaller before the size rule, so this branch is not reached by a remote run (the server's commit makes that call).
 	if (res.Outcome != flow.OutcomeSmaller && res.Outcome != flow.OutcomeBiggerReplaced) || res.Staged == nil {
 		return wire
 	}
@@ -289,11 +291,17 @@ type flowEmitter func(Event)
 // so the server can lay a remote job's log and steps out as a local run's (review #1003, 2).
 func (f flowEmitter) Emit(e events.Event) error {
 	if f != nil {
-		f(Event{
+		out := Event{
 			TS: e.TS, Level: string(e.Level), Kind: string(e.Kind), Code: e.Code, Message: e.Message,
 			StepID: e.StepID, StepType: e.StepType, StepName: e.StepName, StepIndex: e.StepIndex,
 			Port: e.Port, PortLabel: e.PortLabel, DurationMS: e.DurationMS, Progress: e.Progress,
-		})
+		}
+		// A probe's summary is what the job page's Before and after table is built from. It is the only line whose
+		// data the server needs, so it is the only one sent.
+		if e.Kind == events.KindProbe {
+			out.Data = e.Data
+		}
+		f(out)
 	}
 	return nil
 }

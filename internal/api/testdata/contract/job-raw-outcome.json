@@ -31,13 +31,13 @@
       "state": "skipped",
       "step": null,
       "tookMs": 0,
-      "worker": "local",
+      "worker": "This computer",
       "workflow": "Shrink"
     },
     "logs": [],
     "media": [],
     "original": {
-      "action": "not_yet",
+      "action": "not_touched",
       "until": null
     },
     "outputPath": null,
@@ -50,7 +50,7 @@
     "steps": [],
     "timeLeftMs": null,
     "tookMs": 0,
-    "worker": "local",
+    "worker": "This computer",
     "workflow": "Shrink",
     "writtenAt": null
   },

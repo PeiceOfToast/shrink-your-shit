@@ -128,6 +128,7 @@ func (s *Server) importWorkflow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rep := flow.Validate(f, flow.ValidateContext{Env: s.checkEnv()})
+	s.workflowChanged(rs, id)
 	writeJSON(w, http.StatusCreated, workflowImportedJSON{
 		ID:       strconv.FormatInt(id, 10),
 		Problems: rep.Problems,

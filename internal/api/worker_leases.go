@@ -765,10 +765,16 @@ func (s *Server) workerEvents(rs *Deps, id int64, attempt int, in []workerEventJ
 			p.Encoder = workerText(p.Encoder)
 			progress = &p
 		}
+		// A probe's data is its side and the file summary the job page's Before and after table reads. It is the only
+		// line whose data is kept; another kind's data is the worker's own and stays on its machine.
+		var data map[string]any
+		if kind == events.KindProbe {
+			data = e.Data
+		}
 		_ = rs.Events.Emit(events.Event{
 			JobID: id, Attempt: attempt, TS: workerTS(now, e.TS), Level: level, Kind: kind, Source: "worker",
-			Progress: progress,
-			Code:     workerText(e.Code), Message: workerText(e.Message),
+			Progress: progress, Data: data,
+			Code: workerText(e.Code), Message: workerText(e.Message),
 			StepID: workerText(e.StepID), StepType: workerText(e.StepType), StepName: workerText(e.StepName),
 			StepIndex: e.StepIndex, Port: workerText(e.Port), PortLabel: workerText(e.PortLabel), DurationMS: dur,
 		})
@@ -825,17 +831,42 @@ func (s *Server) sweepLeases(ctx context.Context) {
 		_ = os.RemoveAll(transferFolder(e.Path, e.ID, e.LeaseID))
 	}
 	if rs.Events != nil {
-		_ = rs.Events.Emit(events.Event{
-			Level: events.LevelWarn, Kind: events.KindWarning, Source: "workers",
-			Code: "worker.lease_expired", Message: leaseExpiredMessage(len(expired)),
-		})
+		// One line per worker, named as the Workers page names it: the lapsed files are counted per worker.
+		counts := map[string]int{}
+		var order []string
+		for _, e := range expired {
+			if counts[e.WorkerID] == 0 {
+				order = append(order, e.WorkerID)
+			}
+			counts[e.WorkerID]++
+		}
+		for _, id := range order {
+			_ = rs.Events.Emit(events.Event{
+				Level: events.LevelWarn, Kind: events.KindWarning, Source: "workers",
+				Code: "worker.lease_expired", Message: s.leaseExpiredMessage(ctx, rs, id, counts[id]),
+			})
+		}
 	}
 }
 
-// leaseExpiredMessage names how many files went back in one line.
-func leaseExpiredMessage(n int) string {
+// leaseExpiredMessage says, in one line, how many files a named worker's lapse put back in the queue.
+func (s *Server) leaseExpiredMessage(ctx context.Context, rs *Deps, workerID string, n int) string {
+	name := s.workerName(ctx, rs, workerID)
 	if n == 1 {
-		return "1 file went back to the queue: its worker stopped answering."
+		return name + ": 1 file went back to the queue: its worker stopped answering."
 	}
-	return strconv.Itoa(n) + " files went back to the queue: their workers stopped answering."
+	return name + ": " + strconv.Itoa(n) + " files went back to the queue: its worker stopped answering."
+}
+
+// workerName is a worker's name as the Workers page shows it. A worker the store does not hold (removed, or never
+// named) is called by its place in the log: "A worker", never its raw id.
+func (s *Server) workerName(ctx context.Context, rs *Deps, id string) string {
+	if id == "" {
+		return "A worker"
+	}
+	wk, err := s.workerStore(rs).Get(ctx, id)
+	if err != nil || wk.Name == "" {
+		return "A worker"
+	}
+	return wk.Name
 }

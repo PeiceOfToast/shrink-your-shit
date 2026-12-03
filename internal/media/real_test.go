@@ -240,22 +240,31 @@ func TestRealCancelStopsALongEncode(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// "Quick stop" is measured from the cancel, not from the start: how long ffmpeg takes to reach its first
+	// progress block depends on the host's load, and timing that phase would fail this test on a busy machine
+	// without saying anything about the cancel. A correct cancel hands back in well under a second.
 	var once sync.Once
-	started := time.Now()
+	var cancelled time.Time
 	result, err := Run(ctx, []string{
 		"ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
 		"-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=60",
 		"-c:v", "libx264", "-preset", "veryslow", "-pix_fmt", "yuv420p", out,
 	}, func(p Progress) {
 		if p.OutTime > 0 {
-			once.Do(cancel)
+			once.Do(func() {
+				cancelled = time.Now()
+				cancel()
+			})
 		}
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
-	if took := time.Since(started); took > 20*time.Second {
-		t.Errorf("the cancel took %v, want a quick stop", took)
+	if cancelled.IsZero() {
+		t.Fatal("no progress asked for the cancel")
+	}
+	if took := time.Since(cancelled); took > 5*time.Second {
+		t.Errorf("the cancel took %v to hand back, want a quick stop", took)
 	}
 	if result.PID == 0 {
 		t.Fatal("no pid was reported")

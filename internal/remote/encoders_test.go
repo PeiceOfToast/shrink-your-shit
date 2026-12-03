@@ -52,6 +52,10 @@ func TestTheHeartbeatCarriesTheEncoderReport(t *testing.T) {
 		if len(in.Encoders) == 0 || in.Encoders[0].Family != "qsv" || in.Encoders[0].Status != hw.FamilyOK {
 			t.Fatalf("the heartbeat's encoders = %+v, want the qsv family as it tested", in.Encoders)
 		}
+		// The same hello says this build understands the test ask, so the page may start one on this machine.
+		if !in.CanTest {
+			t.Fatal("the heartbeat did not say this build can run a test the page asks for")
+		}
 	default:
 		t.Fatal("the heartbeat carried no encoder list")
 	}

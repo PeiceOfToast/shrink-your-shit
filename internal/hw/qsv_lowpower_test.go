@@ -147,7 +147,7 @@ func TestDetectorProbesTheLowPowerModeIntoItsDeviceRecord(t *testing.T) {
 	base.Probes[outFor(dir, c)] = media.Info{Video: []media.VideoTrack{{Codec: "hevc", Encoder: "Lavc61.3.100 hevc_qsv"}}}
 	m := &failDefaultQSV{Media: base, failDefault: true}
 	d := NewDetector(m, dir, []Candidate{c}, nil).WithDevices()
-	d.pass(context.Background(), "", "")
+	d.runPass(context.Background(), "", "", nil, nil)
 	if len(d.cur.Devices) != 1 {
 		t.Fatalf("device records = %d; want 1", len(d.cur.Devices))
 	}
@@ -167,7 +167,7 @@ func TestDetectorDefaultQSVPassHasNoLowPowerAnywhere(t *testing.T) {
 	base.Probes[outFor(dir, c)] = media.Info{Video: []media.VideoTrack{{Codec: "hevc", Encoder: "Lavc61.3.100 hevc_qsv"}}}
 	m := &failDefaultQSV{Media: base}
 	d := NewDetector(m, dir, []Candidate{c}, nil).WithDevices()
-	d.pass(context.Background(), "", "")
+	d.runPass(context.Background(), "", "", nil, nil)
 	if len(d.cur.Devices) != 1 || d.cur.Devices[0].LowPower {
 		t.Fatalf("devices = %+v; want one default-mode record", d.cur.Devices)
 	}
