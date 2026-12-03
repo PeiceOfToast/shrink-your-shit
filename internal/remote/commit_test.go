@@ -29,4 +29,15 @@ func TestFinishWaitsPastTheServersCommitBound(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a finish that outlasted the client's short timeout = %v; want the answer waited for", err)
 	}
+	// A no-mount job's commit re-checks the uploaded file under its longer bound, so its finish waits past that,
+	// and a mounted job's finish keeps the shorter wait.
+	if uploadFinishWait <= UploadCommitTimeout {
+		t.Fatalf("uploadFinishWait = %v; a no-mount finish must wait past the server's %v bound", uploadFinishWait, UploadCommitTimeout)
+	}
+	if got := finishWaitFor(ClaimedJob{Transfer: &Transfer{File: "/file"}}); got != uploadFinishWait {
+		t.Fatalf("a no-mount finish waits %v; want past the upload's own bound (%v)", got, uploadFinishWait)
+	}
+	if got := finishWaitFor(ClaimedJob{}); got != finishWait {
+		t.Fatalf("a mounted finish waits %v; want %v", got, finishWait)
+	}
 }

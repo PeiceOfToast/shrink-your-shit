@@ -105,8 +105,8 @@ func TestExpiredLeaseRequeuesOnceWithoutATry(t *testing.T) {
 
 	// A live lease stays: nothing moves before it runs out.
 	env.clk.advance(59 * time.Second)
-	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), "its worker stopped answering"); err != nil || moved != 0 {
-		t.Fatalf("a sweep inside the lease moved %d, %v; want 0", moved, err)
+	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), "its worker stopped answering"); err != nil || len(moved) != 0 {
+		t.Fatalf("a sweep inside the lease moved %d, %v; want 0", len(moved), err)
 	}
 
 	// A renew extends it, and the sweep still leaves the job alone.
@@ -114,16 +114,16 @@ func TestExpiredLeaseRequeuesOnceWithoutATry(t *testing.T) {
 		t.Fatalf("renew: %v", err)
 	}
 	env.clk.advance(59 * time.Second)
-	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), "its worker stopped answering"); err != nil || moved != 0 {
-		t.Fatalf("a sweep after a renew moved %d, %v; want 0", moved, err)
+	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), "its worker stopped answering"); err != nil || len(moved) != 0 {
+		t.Fatalf("a sweep after a renew moved %d, %v; want 0", len(moved), err)
 	}
 
 	// Two seconds past the renewed lease, the job goes back to waiting: no try counted, the attempt closed
 	// requeued, and the second sweep finds nothing.
 	env.clk.advance(2 * time.Second)
 	moved, err := env.q.ExpireLeases(ctx, env.clk.now(), "its worker stopped answering")
-	if err != nil || moved != 1 {
-		t.Fatalf("the sweep moved %d, %v; want 1", moved, err)
+	if err != nil || len(moved) != 1 {
+		t.Fatalf("the sweep moved %d, %v; want 1", len(moved), err)
 	}
 	state, worker, tries := env.leaseJob(t, id)
 	if state != Waiting || worker != "" || tries != 0 {
@@ -132,8 +132,8 @@ func TestExpiredLeaseRequeuesOnceWithoutATry(t *testing.T) {
 	if outcome, closed, failure := env.attemptOutcomeOf(t, id, job.Attempt); outcome != "requeued" || !closed || failure != "its worker stopped answering" {
 		t.Errorf("the attempt row = %q closed %v (%q); want requeued", outcome, closed, failure)
 	}
-	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), "its worker stopped answering"); err != nil || moved != 0 {
-		t.Fatalf("the second sweep moved %d, %v; want 0", moved, err)
+	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), "its worker stopped answering"); err != nil || len(moved) != 0 {
+		t.Fatalf("the second sweep moved %d, %v; want 0", len(moved), err)
 	}
 	ev := nextEvent(t, requeued, events.KindRequeued)
 	if ev.JobID != id || ev.Reason != "its worker stopped answering" {
@@ -167,8 +167,8 @@ func TestRenewAndFinishRequireTheLease(t *testing.T) {
 	}
 
 	// The sweep puts it back; the same finish is refused again and the job is claimable.
-	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), "its worker stopped answering"); err != nil || moved != 1 {
-		t.Fatalf("the sweep moved %d, %v; want 1", moved, err)
+	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), "its worker stopped answering"); err != nil || len(moved) != 1 {
+		t.Fatalf("the sweep moved %d, %v; want 1", len(moved), err)
 	}
 	if err := env.q.FinishLeased(ctx, id, job.Attempt, "lease-1", Result{Verdict: VerdictDone, Outcome: "smaller"}); !errors.Is(err, ErrLeaseGone) {
 		t.Fatalf("finish after the sweep = %v; want ErrLeaseGone", err)
@@ -261,8 +261,8 @@ func TestAStaleSweepCannotRequeueTheJobThatMovedOn(t *testing.T) {
 	readAt := env.clk.now()
 
 	// The second sweep gets there first. It puts the job back and the next claim takes it under lease-2.
-	if moved, err := env.q.ExpireLeases(ctx, readAt, "its worker stopped answering"); err != nil || moved != 1 {
-		t.Fatalf("the second sweep moved %d, %v; want 1", moved, err)
+	if moved, err := env.q.ExpireLeases(ctx, readAt, "its worker stopped answering"); err != nil || len(moved) != 1 {
+		t.Fatalf("the second sweep moved %d, %v; want 1", len(moved), err)
 	}
 	nextEvent(t, requeued, events.KindRequeued) // the one lawful requeue line
 	second, err := env.q.Claim(ctx, "w2", ClaimOptions{LeaseID: "lease-2", LeaseUntil: env.clk.now().Add(time.Minute)})
