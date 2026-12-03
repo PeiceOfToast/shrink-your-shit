@@ -31,6 +31,16 @@ func writeTools(t *testing.T, dir string, names ...string) {
 	}
 }
 
+// withTools gives a test a tool folder holding both tools, so a test about the claim loop's own work does not depend
+// on ffmpeg being installed on the machine running it. A test that wants to see the missing-tool refusal sets its own.
+func withTools(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	writeTools(t, dir, "ffmpeg", "ffprobe")
+	media.SetToolDir(dir)
+	t.Cleanup(func() { media.SetToolDir("") })
+}
+
 // TestAMachineWithoutTheToolsTakesNoJob: a machine that cannot start ffmpeg or ffprobe claims nothing, because every
 // job would fail at its first step. It says which tool is missing, once, and the Workers page hears it on the next
 // heartbeat. With both tools there it claims again.
