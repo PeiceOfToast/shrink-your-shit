@@ -50,9 +50,11 @@ const attentionWindow = 24 * time.Hour
 // The shell's counts (GET /summary) and the Dashboard's Needs attention list (GET /attention).
 
 // summaryRow is the Summary shape in types.ts: the counts the shell shows without loading a page.
-// Stage 1 has one built-in worker and no all-workers switch, so workers is 1 and paused is false.
+// converting is the workers the page counts (see convertingCounts); paused is the all-workers switch.
 type summaryRow struct {
 	Converting struct {
+		// Running counts the workers with at least one job running, not the jobs: the page says "X of Y workers".
+		// Workers counts the online workers (this computer and each paired one that is not offline).
 		Running int `json:"running"`
 		Workers int `json:"workers"`
 	} `json:"converting"`
@@ -86,8 +88,13 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var out summaryRow
-	out.Converting.Running = tally.Running
-	out.Converting.Workers = 1
+	running, online, err := s.convertingCounts(ctx, rs)
+	if err != nil {
+		internalError(w)
+		return
+	}
+	out.Converting.Running = running
+	out.Converting.Workers = online
 	out.Queue = tally.Waiting
 	if tally.LastDoneAt != nil {
 		at := rfc3339(*tally.LastDoneAt)
@@ -348,4 +355,26 @@ func attentionWords(source string) (what, means string, link *string) {
 	default:
 		return "Something needs a look", "The System log has the details.", logLink()
 	}
+}
+
+// convertingCounts is the dashboard's converting card: the online workers, and how many of them have a job running.
+func (s *Server) convertingCounts(ctx context.Context, rs *Deps) (running, online int, err error) {
+	list, err := s.workerStore(rs).List(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, wk := range list {
+		if off, _, _ := s.workerPresence(ctx, rs, wk); off {
+			continue
+		}
+		online++
+		job, err := rs.Jobs.RunningFor(ctx, wk.ID)
+		if err != nil {
+			return 0, 0, err
+		}
+		if job != nil {
+			running++
+		}
+	}
+	return running, online, nil
 }

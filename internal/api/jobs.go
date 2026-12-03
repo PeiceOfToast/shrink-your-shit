@@ -14,6 +14,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
 
 // jobDeps is what the job routes read: the queue, the lookups that name a job's library and workflow, the event
@@ -392,7 +393,7 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	detail, err := s.detail(r.Context(), d, j)
+	detail, err := s.detail(r.Context(), s.ready.Load(), d, j)
 	if err != nil {
 		internalError(w)
 		return
@@ -489,31 +490,31 @@ func derefInt(p *int64) int64 {
 	return *p
 }
 
-// jobDetailJSON is GET /jobs/{id} as types.ts shapes JobDetail. What the events and the job row do not yet give is
-// empty and says so in the handoff: logs and media are [] (no decision or probe rows are read yet), and timeLeftMs
-// is null (no live progress is emitted yet).
+// jobDetailJSON is GET /jobs/{id} as types.ts shapes JobDetail. logs is [] until the page builds it from the events
+// (jobevents.go), and timeLeftMs is null (no live progress is emitted yet). media comes from the job's probe events
+// (jobmedia.go).
 type jobDetailJSON struct {
-	Job             jobJSON       `json:"job"`
-	Path            string        `json:"path"`
-	Workflow        string        `json:"workflow"`
-	Worker          string        `json:"worker"`
-	Attempt         int           `json:"attempt"`
-	StartedAt       *string       `json:"startedAt"`
-	TookMs          *int64        `json:"tookMs"`
-	SizeBeforeBytes int64         `json:"sizeBeforeBytes"`
-	SizeAfterBytes  *int64        `json:"sizeAfterBytes"`
-	FinishedAt      *string       `json:"finishedAt"`
-	WrittenAt       *string       `json:"writtenAt"`
-	OutputPath      *string       `json:"outputPath"`
-	TimeLeftMs      *int64        `json:"timeLeftMs"`
-	Original        originalJSON  `json:"original"`
-	PutBack         *putBackJSON  `json:"putBack"`
-	Failure         *failureJSON  `json:"failure"`
-	SkipReason      *string       `json:"skipReason"`
-	Steps           []stepJSON    `json:"steps"`
-	Logs            []any         `json:"logs"`
-	Media           []any         `json:"media"`
-	History         []historyJSON `json:"history"`
+	Job             jobJSON        `json:"job"`
+	Path            string         `json:"path"`
+	Workflow        string         `json:"workflow"`
+	Worker          string         `json:"worker"`
+	Attempt         int            `json:"attempt"`
+	StartedAt       *string        `json:"startedAt"`
+	TookMs          *int64         `json:"tookMs"`
+	SizeBeforeBytes int64          `json:"sizeBeforeBytes"`
+	SizeAfterBytes  *int64         `json:"sizeAfterBytes"`
+	FinishedAt      *string        `json:"finishedAt"`
+	WrittenAt       *string        `json:"writtenAt"`
+	OutputPath      *string        `json:"outputPath"`
+	TimeLeftMs      *int64         `json:"timeLeftMs"`
+	Original        originalJSON   `json:"original"`
+	PutBack         *putBackJSON   `json:"putBack"`
+	Failure         *failureJSON   `json:"failure"`
+	SkipReason      *string        `json:"skipReason"`
+	Steps           []stepJSON     `json:"steps"`
+	Logs            []any          `json:"logs"`
+	Media           []mediaRowJSON `json:"media"`
+	History         []historyJSON  `json:"history"`
 }
 
 type originalJSON struct {
@@ -647,19 +648,18 @@ func (s *Server) kindEvents(ctx context.Context, d *jobDeps, id int64, kind even
 }
 
 // detail builds the job's detail page data.
-func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJSON, error) {
+func (s *Server) detail(ctx context.Context, rs *Deps, d *jobDeps, j jobs.Job) (jobDetailJSON, error) {
 	head := s.view(ctx, d, j)
 	evs, err := s.jobEvents(ctx, d, j.ID, 0)
 	if err != nil {
 		return jobDetailJSON{}, err
 	}
 	hist := historyFrom(evs)
-	done := j.State == jobs.Done
 	out := jobDetailJSON{
 		Job: head, Path: j.Path, Workflow: head.Workflow, Worker: head.Worker, Attempt: j.Attempt,
 		StartedAt: head.StartedAt, TookMs: head.TookMs, SizeBeforeBytes: s.sizeBeforeOf(ctx, d, j),
 		SizeAfterBytes: j.SizeAfter, FinishedAt: head.FinishedAt, OutputPath: nonEmpty(j.OutputPath),
-		SkipReason: nonEmpty(j.SkipReason), Steps: s.steps(ctx, d, j), Logs: []any{}, Media: []any{}, History: hist,
+		SkipReason: nonEmpty(j.SkipReason), Steps: s.steps(ctx, d, j), Logs: []any{}, Media: mediaRowsOf(evs, j.Attempt), History: hist,
 		PutBack: head.PutBack,
 	}
 	// The new file is written when the job finishes with an output. The time is the finish time: no separate
@@ -667,13 +667,11 @@ func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJ
 	if j.OutputPath != "" && head.FinishedAt != nil {
 		out.WrittenAt = head.FinishedAt
 	}
-	out.Original = originalJSON{Action: "not_yet"}
-	if done {
-		out.Original.Action = "not_touched"
+	orig, err := s.originalOf(ctx, rs, j)
+	if err != nil {
+		return jobDetailJSON{}, err
 	}
-	if j.PutBack {
-		out.Original.Action = "restored"
-	}
+	out.Original = orig
 	if j.State == jobs.Failed {
 		// actionLabel is the failure button's short text, not the next-step sentence, which the page shows
 		// as its own line. The three replace failures are refused a retry (S3-6a), so they get no button:
@@ -687,17 +685,61 @@ func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJ
 	return out, nil
 }
 
+// originalOf is page 05's Original line: what happened to the job's original. The replace journal's latest row for
+// the job is the record: a settled swap left the original in the trash, until = when the sweep removes it (the trash
+// time plus the same keep-days it uses), and a purge took it away. A job with no row never replaced its original:
+// kept because bigger, skipped, or written elsewhere. A job that has not finished yet says only that. A failed
+// journal read is an error: the page shows its error state rather than claiming the original is intact.
+func (s *Server) originalOf(ctx context.Context, rs *Deps, j jobs.Job) (originalJSON, error) {
+	out := originalJSON{Action: "not_yet"}
+	if !j.State.Finished() {
+		return out, nil
+	}
+	out.Action = "not_touched"
+	if j.PutBack {
+		out.Action = "restored"
+		return out, nil
+	}
+	if rs == nil || rs.DB == nil {
+		return out, nil
+	}
+	last, updated, ok, err := safety.ForJob(ctx, rs.DB, j.ID)
+	if err != nil {
+		return originalJSON{}, err
+	}
+	if !ok {
+		return out, nil
+	}
+	switch last.State {
+	case safety.StateDone:
+		days, _ := safety.NewJournal(rs.DB).KeepDays(ctx)
+		until := utcJSON(updated.Add(time.Duration(days) * 24 * time.Hour))
+		out.Action, out.Until = "trashed", &until
+	case safety.StatePurged:
+		out.Action = "deleted"
+	}
+	return out, nil
+}
+
 // workerOf is the worker that ran a job's latest attempt. The job row clears its worker when it finishes, so the
 // attempt is the record; the row's own worker is the fallback while nothing is recorded.
+// The worker a job ran on, by the name the Workers page shows (the row's worker is a name, never the raw id). A job no
+// worker has taken is "".
 func (s *Server) workerOf(ctx context.Context, d *jobDeps, j jobs.Job) string {
-	attempts, err := d.queue.Attempts(ctx, j.ID)
-	if err != nil || len(attempts) == 0 {
-		return j.WorkerID
+	id := j.WorkerID
+	if attempts, err := d.queue.Attempts(ctx, j.ID); err == nil && len(attempts) > 0 {
+		if w := attempts[len(attempts)-1].WorkerID; w != "" {
+			id = w
+		}
 	}
-	if w := attempts[len(attempts)-1].WorkerID; w != "" {
-		return w
+	if id == "" {
+		return ""
 	}
-	return j.WorkerID
+	rs := s.ready.Load()
+	if rs == nil {
+		return ""
+	}
+	return s.workerName(ctx, rs, id)
 }
 
 // onAttempt keeps the events of one attempt, in their order.

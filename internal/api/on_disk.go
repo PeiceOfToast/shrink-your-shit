@@ -4,10 +4,12 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
@@ -57,6 +59,14 @@ func (s *Server) onDisk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !swapped {
+		// No swap and no job: the id is wrong, not a job that did not replace a file.
+		if _, err := rs.Jobs.Get(ctx, id); errors.Is(err, jobs.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "job_not_found", "That job doesn't exist.", "", 0)
+			return
+		} else if err != nil {
+			internalError(w)
+			return
+		}
 		writeError(w, http.StatusConflict, "not_replace", "This job didn't replace a file, so there is nothing on disk to check.", "", 0)
 		return
 	}

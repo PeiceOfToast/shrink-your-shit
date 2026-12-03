@@ -1,4 +1,5 @@
 import { clock } from "../format/time.ts";
+import { previewSkipLines } from "../format/previewSkips.ts";
 import { useEffect, useRef, useState } from "react";
 import { navigate, Link } from "../router.tsx";
 import { api, formatCount, formatSignedGB, type LibraryDetail, type LibraryPatch, type Watch } from "../api/index.ts";
@@ -220,6 +221,9 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
                     With this workflow: {formatCount(prev.data.wouldConvert)} of {formatCount(prev.data.total)} would be converted
                   </span>
                 )}
+                {prev.data && previewSkipLines(prev.data.skipped).map((line) => (
+                  <div className="hint" key={line}>{line}</div>
+                ))}
                 {prev.error && <span className="hint">Couldn&apos;t work out the preview: {prev.error}</span>}
                 <div className="row">
                   {form.workflowId && <Link to={`/workflows/${form.workflowId}`}>Edit this workflow</Link>}

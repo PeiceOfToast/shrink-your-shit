@@ -28,6 +28,7 @@ export const DEFAULT_ANSWERS: Answers = {
   includeDolbyVision: false,
   original: "next_to_original",
   folder: "",
+  nameSuffix: "shrunk",
   whenBigger: "keep",
 };
 
@@ -265,7 +266,8 @@ function step(id: StepId, type: FlowStep["type"], settings: Record<string, unkno
 export function answersToFlow(a: Answers, meta: { name: string; description: string }): Flow {
   const audio = AUDIO_FROM_GUIDED[String(a.audio ?? "stereo_aac")] ?? AUDIO_FROM_GUIDED.stereo_aac;
   const original = String(a.original ?? "next_to_original");
-  const where = original === "replace" ? "replace" : original === "one_folder" ? "folder" : "next_to";
+  const where =
+    original === "replace" ? "replace" : original === "one_folder" || original === "beside_library" ? "folder" : "next_to";
   const size = a.resolution && a.resolution !== "keep" ? String(a.resolution) : null;
   return {
     name: meta.name,
@@ -311,7 +313,8 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
         where,
         whenBigger: a.whenBigger ?? "keep",
         folder: where === "folder" ? String(a.folder ?? "") : null,
-        nameSuffix: "",
+        // The suffix only names a file saved next to its original; in a folder or beside the library it is "".
+        nameSuffix: original === "next_to_original" ? (a.nameSuffix ?? "") : "",
         container: a.fileType ?? "mkv",
       }),
     ],

@@ -645,9 +645,10 @@ func (q *Queue) requeue(ctx context.Context, id int64, why string, fence *leaseF
 // ExpiredLease is one job a sweep put back: its row, and the lease that lapsed. The lease names the folder a
 // no-mount worker's parts wait in beside the job's source, so the sweep can remove what a vanished worker left.
 type ExpiredLease struct {
-	ID      int64
-	Path    string
-	LeaseID string
+	ID       int64
+	Path     string
+	LeaseID  string
+	WorkerID string
 }
 
 // ExpireLeases puts every running job whose lease has run out back to waiting, exactly once: each requeue is
@@ -656,7 +657,7 @@ type ExpiredLease struct {
 // (L-Q-5): the worker vanished, the file did nothing wrong. It answers the jobs that moved, for the one line the
 // log carries and for the upload folders they may have left.
 func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) ([]ExpiredLease, error) {
-	rows, err := q.db.Read().QueryContext(ctx, `SELECT id, COALESCE(path, ''), lease_id FROM jobs
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT id, COALESCE(path, ''), lease_id, COALESCE(worker_id, '') FROM jobs
 		WHERE state = ? AND lease_id IS NOT NULL AND lease_until <= ? ORDER BY id`, string(Running), ms(now))
 	if err != nil {
 		return nil, err
@@ -664,7 +665,7 @@ func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) ([]
 	var expired []ExpiredLease
 	for rows.Next() {
 		var e ExpiredLease
-		if err := rows.Scan(&e.ID, &e.Path, &e.LeaseID); err != nil {
+		if err := rows.Scan(&e.ID, &e.Path, &e.LeaseID, &e.WorkerID); err != nil {
 			rows.Close()
 			return nil, err
 		}

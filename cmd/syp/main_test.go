@@ -170,13 +170,13 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	// The newest migration is 21 (the workers' encoders, request 12-03); 20 is worker libraries (remote workers PR 2),
+	// The newest migration is 22 (the journal's per-job index); 21 is the workers' encoders (request 12-03), 20 is worker libraries (remote workers PR 2),
 	// 19 is worker pairing (PR 1), 18 the
 	// Connections store (#986), 17 notifications, 16 the shares' (S3-7), 15 and 14 the journal's, 13 the workers
 	// (S3-4), 12 the app settings (S2-10c), 11 the failure code (S3-6a), 10 the replace journal, 9 the subtitles
 	// change (#854).
-	if version != 21 {
-		t.Errorf("schema version after the upgrade = %d, want 21", version)
+	if version != 22 {
+		t.Errorf("schema version after the upgrade = %d, want 22", version)
 	}
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'encoder_state'`).
 		Scan(&encoderState); err != nil {
@@ -365,8 +365,8 @@ func TestAnInstallAtSchemaNineUpgradesToThirteen(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 21 {
-		t.Errorf("schema version after the upgrade = %d, want 21", version)
+	if version != 22 {
+		t.Errorf("schema version after the upgrade = %d, want 22", version)
 	}
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'replace_journal'`).
 		Scan(&journal); err != nil {
@@ -459,8 +459,8 @@ func TestAnInstallAtSchemaTwelveUpgradesToThirteen(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 21 {
-		t.Errorf("schema version after the upgrade = %d, want 21", version)
+	if version != 22 {
+		t.Errorf("schema version after the upgrade = %d, want 22", version)
 	}
 	var workersTable int
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'workers'`).
@@ -486,10 +486,10 @@ func TestAnInstallAtSchemaTwelveUpgradesToThirteen(t *testing.T) {
 	}
 }
 
-// TestAnInstallAtSchemaThirteenUpgradesThroughTwentyOne: an install at schema 13 (the workers, after #896) upgrades through 21. The
+// TestAnInstallAtSchemaThirteenUpgradesThroughTwentyTwo: an install at schema 13 (the workers, after #896) upgrades through 22. The
 // replace journal gets its kind column, and the rows an older install already holds take the default kind. Recovery
 // still runs on them, and no row is left in "moving".
-func TestAnInstallAtSchemaThirteenUpgradesThroughTwentyOne(t *testing.T) {
+func TestAnInstallAtSchemaThirteenUpgradesThroughTwentyTwo(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
@@ -561,8 +561,8 @@ func TestAnInstallAtSchemaThirteenUpgradesThroughTwentyOne(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 21 {
-		t.Errorf("schema version after the upgrade = %d, want 21", version)
+	if version != 22 {
+		t.Errorf("schema version after the upgrade = %d, want 22", version)
 	}
 	rows, err := db.Read().Query(`SELECT job_id, kind FROM replace_journal ORDER BY job_id`)
 	if err != nil {

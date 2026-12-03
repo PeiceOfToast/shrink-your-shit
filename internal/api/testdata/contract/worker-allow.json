@@ -32,7 +32,7 @@
     "id": "$DIR",
     "local": false,
     "name": "Den PC",
-    "now": null,
+    "now": [],
     "paused": false,
     "pausedGlobally": false,
     "since": null,

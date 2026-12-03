@@ -72,7 +72,7 @@ func (s *Server) convertAgain(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
-	detail, err := s.detail(r.Context(), d, j)
+	detail, err := s.detail(r.Context(), rs, d, j)
 	if err != nil {
 		internalError(w)
 		return
