@@ -6,7 +6,7 @@ import { putBackConfirmText } from "../../format/trash.ts";
 
 const dayMonth = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 
-// Settings > Trash (page 11): the originals kept after a conversion, newest first. Restore asks first, then puts the
+// Settings > Trash (page 11): the originals kept after a conversion, newest first. Put back asks first, then puts the
 // original back and removes the converted file. A refusal is one sentence in that file's row.
 export function Trash() {
   const list = useApi(() => api.getTrash(), []);
@@ -57,7 +57,7 @@ export function Trash() {
             </div>
             {!(refused[item.id] && !api.restoreCanRetry(refused[item.id].code)) && (
               <button type="button" className="btn sm" disabled={busy} onClick={() => setAsking(item)}>
-                Restore
+                Put back
               </button>
             )}
           </li>
@@ -68,7 +68,7 @@ export function Trash() {
           <h2 id="trash-q">{putBackConfirmText(asking)}</h2>
           <div className="row dlg-actions">
             <button type="button" className="btn primary" disabled={busy} onClick={() => restore(asking)}>
-              Restore
+              Put back
             </button>
             <button type="button" className="btn" disabled={busy} onClick={() => setAsking(null)}>
               Cancel
