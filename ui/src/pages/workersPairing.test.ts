@@ -34,6 +34,6 @@ test("the mock's command is the one the real code prints, and Remove refuses thi
 // code" only (no view). A reload on the frame dropped the wait on the old code (review2, live pages).
 test("Add worker's code is minted on open and by its new-code button, never by a frame", () => {
   const add = src("./AddWorker.tsx");
-  assert.match(add, /useApi\(\(\) => api\.createPairing\(\), \[\], \[\]\)/);
+  assert.match(add, /useApi\(\(\) => api\.createPairing\(\), \[\], \[\], \{ resync: false \}\)/);
   assert.match(add, /const newCode = \(\) => \{[\s\S]*?pair\.reload\(\);/);
 });

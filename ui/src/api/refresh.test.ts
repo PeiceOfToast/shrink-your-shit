@@ -40,6 +40,14 @@ test("useApi's view key reads back to the same views", () => {
   assert.deepEqual(viewsFromKey("jobs|overview"), ["jobs", "overview"]);
 });
 
+test("a load that opts out of resync is not refreshed by one (a POST that mints a code)", () => {
+  const ran: string[] = [];
+  const off = [onRefresh(() => ran.push("mint"), [], false), onRefresh(() => ran.push("other"), ["jobs"])];
+  refreshAll();
+  assert.deepEqual(ran, ["other"]);
+  off.forEach((f) => f());
+});
+
 test("a resync refreshes every load; an unsubscribed load stops", () => {
   const ran: string[] = [];
   const offA = onRefresh(() => ran.push("a"), ["jobs"]);

@@ -9,9 +9,9 @@ import { errorText } from "./workerParts.tsx";
 // Add worker (page 10): shows the command to run on the other machine, then waits for its join request.
 // A join request is answered with Allow or Deny; the worker appears only after Allow.
 export function AddWorker({ onClose }: { onClose: () => void }) {
-  // Minted on open and by "Make a new code" (newCode). No frame re-runs it: a reload would mint a new code and drop the
-  // wait on the old one.
-  const pair = useApi(() => api.createPairing(), [], []);
+  // Minted on open and by "Make a new code" (newCode). Neither a frame nor a resync re-runs it: a reload would mint a new
+  // code and drop the wait on the old one.
+  const pair = useApi(() => api.createPairing(), [], [], { resync: false });
   const [request, setRequest] = useState<JoinRequest | null>(null);
   const [joined, setJoined] = useState<Worker | null>(null);
   const [denied, setDenied] = useState(false);
