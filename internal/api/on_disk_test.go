@@ -79,10 +79,9 @@ func TestOnDiskSaysWhichFileIsThere(t *testing.T) {
 
 // TestOnDiskRefusesAJobThatDidNotReplace: a job with no swap has nothing on disk to check (409 not_replace).
 func TestOnDiskRefusesAJobThatDidNotReplace(t *testing.T) {
-	e := newEnv(t, true)
-	setup := e.setup()
-	cookie := setup.String()
-	rec := e.do(http.MethodGet, "/api/v2/jobs/99/on-disk", "", map[string]string{"Cookie": cookie}, false)
+	// A real job with no swap is 409 not_replace; a job id that does not exist is 404 (see putback_review_test.go).
+	f := newJobsFixture(t)
+	rec := f.get(fmt.Sprintf("/api/v2/jobs/%d/on-disk", f.waiting))
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status %d, body %s, want 409", rec.Code, rec.Body)
 	}
