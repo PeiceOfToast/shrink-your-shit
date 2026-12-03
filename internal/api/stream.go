@@ -152,6 +152,18 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				}
 				flusher.Flush()
 			}
+			// A changed frame names what to refetch. It is live only (never stored), so it carries no id line and
+			// the page's Last-Event-ID stays on the last stored row; a reconnect refetches everything it shows.
+			if filter.JobID == 0 && events.IsChanged(e.Kind) {
+				data, err := json.Marshal(map[string]any{"id": e.Data["id"]})
+				if err != nil {
+					return
+				}
+				if err := streamFrame(w, "", string(e.Kind), data); err != nil {
+					return
+				}
+				flusher.Flush()
+			}
 		case <-poll.C:
 		case <-ping.C:
 			if err := streamFrame(w, "", "ping", []byte("{}")); err != nil {
