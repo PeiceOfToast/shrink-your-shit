@@ -831,22 +831,46 @@ func (s *Server) sweepLeases(ctx context.Context) {
 		_ = os.RemoveAll(transferFolder(e.Path, e.ID, e.LeaseID))
 	}
 	if rs.Events != nil {
-		// One line per worker, named as the Workers page names it: the lapsed files are counted per worker.
-		counts := map[string]int{}
+		// One line per worker and kind, named as the Workers page names it: the lapsed files are counted per worker. A
+		// job the cap ended is not one that went back to the queue, so it gets its own line.
+		requeued, stopped := map[string]int{}, map[string]int{}
 		var order []string
 		for _, e := range expired {
-			if counts[e.WorkerID] == 0 {
+			if requeued[e.WorkerID] == 0 && stopped[e.WorkerID] == 0 {
 				order = append(order, e.WorkerID)
 			}
-			counts[e.WorkerID]++
+			if e.Stopped {
+				stopped[e.WorkerID]++
+			} else {
+				requeued[e.WorkerID]++
+			}
 		}
 		for _, id := range order {
-			_ = rs.Events.Emit(events.Event{
-				Level: events.LevelWarn, Kind: events.KindWarning, Source: "workers",
-				Code: "worker.lease_expired", Message: s.leaseExpiredMessage(ctx, rs, id, counts[id]),
-			})
+			if n := requeued[id]; n > 0 {
+				_ = rs.Events.Emit(events.Event{
+					Level: events.LevelWarn, Kind: events.KindWarning, Source: "workers",
+					Code: "worker.lease_expired", Message: s.leaseExpiredMessage(ctx, rs, id, n),
+				})
+			}
+			if n := stopped[id]; n > 0 {
+				_ = rs.Events.Emit(events.Event{
+					Level: events.LevelWarn, Kind: events.KindWarning, Source: "workers",
+					Code: "worker.lease_stopped", Message: s.leaseStoppedMessage(ctx, rs, id, n),
+				})
+			}
 		}
 	}
+}
+
+// leaseStoppedMessage says, in one line, how many files a named worker ended by losing their lease LeaseLostCap times in
+// a row: they are not back in the queue.
+func (s *Server) leaseStoppedMessage(ctx context.Context, rs *Deps, workerID string, n int) string {
+	name := s.workerName(ctx, rs, workerID)
+	times := strconv.Itoa(jobs.LeaseLostCap) + " times in a row"
+	if n == 1 {
+		return name + ": 1 file was stopped: its worker stopped answering " + times + "."
+	}
+	return name + ": " + strconv.Itoa(n) + " files were stopped: its worker stopped answering " + times + "."
 }
 
 // leaseExpiredMessage says, in one line, how many files a named worker's lapse put back in the queue.
