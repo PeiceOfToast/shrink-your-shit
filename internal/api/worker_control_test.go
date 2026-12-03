@@ -105,6 +105,44 @@ func TestStopNowPutsARemoteWorkersFileBack(t *testing.T) {
 	}
 }
 
+// TestStopNowToleratesAJobThatFinishedFirst: a job that finishes between the running read and its requeue has
+// nothing to put back. Stop now still pauses the worker, answers 200, and the finished job keeps its result; a
+// requeue refused for any other reason is still a failure.
+func TestStopNowToleratesAJobThatFinishedFirst(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, a, lib)
+	jobID, _ := enqueueJob(t, e, lib, "one.mkv")
+
+	c := claimed(t, claimAs(t, e, a.Token))
+	if c.Job == nil {
+		t.Fatal("no job")
+	}
+	var finished error
+	e.srv.beforeStopRequeue = func() {
+		finished = e.queue.Finish(ctx, jobID, c.Job.Attempt, jobs.Result{
+			Verdict: jobs.VerdictDone, Outcome: "smaller", SizeBefore: 1000, SizeAfter: 400,
+		})
+	}
+	rec := e.do(http.MethodPost, "/api/v2/workers/"+a.WorkerID+"/pause", `{"finish":false}`, write(withSession(cookie)), false)
+	if finished != nil {
+		t.Fatalf("the job's finish in the gap = %v", finished)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stop now with a job that finished first = %d %s; want it tolerated", rec.Code, rec.Body)
+	}
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || !row.Paused || row.State != "idle" {
+		t.Fatalf("the stopped row = %+v; want paused and idle", row)
+	}
+	j, err := e.queue.Get(ctx, jobID)
+	if err != nil || j.State != jobs.Done || j.Outcome != "smaller" {
+		t.Fatalf("the job after the race = %+v, %v; want done, smaller", j, err)
+	}
+}
+
 // TestPauseAllHoldsAPairedMachineToo: the all-workers switch works without a worker in this process, holds a paired
 // machine's claims, says so on its row, and the summary's paused flag agrees.
 func TestPauseAllHoldsAPairedMachineToo(t *testing.T) {
