@@ -18,7 +18,8 @@ export function testFinished(worker: { test: Worker["test"] } | null | undefined
 // or null while it still runs. A worker that went offline mid-test ends its run without a result.
 export function lateTestMessage(worker: { test: Worker["test"]; state?: string; name?: string } | null | undefined, runId: string): string | null {
   if (!testFinished(worker, runId)) return null;
-  if (worker?.state === "offline") return `The test ended: ${worker.name || "this worker"} went offline before it finished.`;
+  // The server says only that the run ended, not whether before or after the machine left: say what is known.
+  if (worker?.state === "offline") return `The test ended without a result: ${worker.name || "this worker"} is offline.`;
   return "Test finished. The encoder list is updated.";
 }
 

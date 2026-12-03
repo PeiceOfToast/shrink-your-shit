@@ -67,7 +67,7 @@ test("a run the page stopped waiting for: no sentence while it runs, then the en
   const run = (running: boolean) => ({ runId: "r1", running, finishedAt: running ? null : "2026-12-03T17:21:42Z" });
   assert.equal(lateTestMessage({ test: run(true), state: "online", name: "box" }, "r1"), null);
   assert.equal(lateTestMessage({ test: { ...run(false), runId: "older" }, state: "online", name: "box" }, "r1"), null);
-  assert.equal(lateTestMessage({ test: run(false), state: "offline", name: "box" }, "r1"), "The test ended: box went offline before it finished.");
+  assert.equal(lateTestMessage({ test: run(false), state: "offline", name: "box" }, "r1"), "The test ended without a result: box is offline.");
   assert.equal(lateTestMessage({ test: run(false), state: "online", name: "box" }, "r1"), "Test finished. The encoder list is updated.");
   assert.equal(lateTestMessage(null, "r1"), null);
 });
