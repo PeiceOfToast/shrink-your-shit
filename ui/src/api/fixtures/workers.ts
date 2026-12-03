@@ -18,6 +18,7 @@ export const WORKERS: WorkerDetail[] = [
     doneToday: 9,
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
+    holdingBack: null,
     hours: null,
     primaryEncoder: null,
     encoders: [
@@ -41,6 +42,7 @@ export const WORKERS: WorkerDetail[] = [
     doneToday: 5,
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
+    holdingBack: null,
     hours: null,
     primaryEncoder: "cpu",
     encoders: [],
@@ -64,6 +66,7 @@ export const WORKERS: WorkerDetail[] = [
     doneToday: 0,
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
+    holdingBack: null,
     hours: { from: "09:00", to: "17:00" },
     primaryEncoder: null,
     encoders: [],
