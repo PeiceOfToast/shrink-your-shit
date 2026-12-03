@@ -5,6 +5,7 @@ import { useApi } from "../api/useApi.ts";
 import { AddWorker } from "./AddWorker.tsx";
 import { StatePill } from "./workerParts.tsx";
 import { encoderSummary, filesAtOnce } from "../format/encoders.ts";
+import { holdingBackLine } from "../format/holdingBack.ts";
 
 // Built from pages/10-workers.md. A row click opens the worker's page; ?add=1 opens Add worker.
 // On a phone (see .wkr in app.css) each worker is two lines: name and state, then address · encoders · Now.
@@ -20,7 +21,7 @@ function WorkerRow({ w }: { w: Worker }) {
       </td>
       <td className="wk-state">
         <StatePill w={w} />
-        {w.holdingBack && <div className="muted sm">{w.holdingBack.message}</div>}
+        {holdingBackLine(w.holdingBack) && <div className="muted sm">{holdingBackLine(w.holdingBack)}</div>}
       </td>
       <td className="num tnum wk-slots">{filesAtOnce(w)}</td>
       <td className="wk-gpu">{encoderSummary(w.encoders)}</td>
