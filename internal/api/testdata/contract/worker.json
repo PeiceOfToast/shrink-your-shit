@@ -56,7 +56,7 @@
     "local": true,
     "name": "This computer",
     "newLibraries": [],
-    "now": null,
+    "now": [],
     "paused": false,
     "pausedGlobally": false,
     "since": null,
