@@ -1,16 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, navigate } from "../router.tsx";
 import { clock } from "../format/time.ts";
-import { api, ApiError, onSummaryChanged, type Job, type WorkerDetail, type WorkerLibrary } from "../api/index.ts";
+import { api, ApiError, onSummaryChanged, type Job, type WorkerDetail, type WorkerEncoder, type WorkerLibrary } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { JobRow } from "./Jobs.tsx";
 import { disablesEncoderTest, testFinished, waitUntil } from "./encoderTest.ts";
 import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.tsx";
+import { codecLabel, statusWords, totalSlots } from "../format/encoders.ts";
 
 // One worker's page (pages/10-workers.md, the worker panel). Changed fields only go to the server on Save.
 
-// encoder is "auto" for automatic (sent as null), else "cpu" or an encoder name. Hours are "HH:MM" unless anyTime.
-type Settings = { slots: number; gpuSlots: number; anyTime: boolean; from: string; to: string; encoder: string };
+// Hours are "HH:MM" unless anyTime. The encoders are in preference order: the first is tried first.
+type EncoderSlots = { family: WorkerEncoder["family"]; slots: number };
+type Settings = { anyTime: boolean; from: string; to: string; encoders: EncoderSlots[] };
 type Lib = { ticked: boolean; workerPath: string; mode: WorkerLibrary["mode"] };
 
 const TEST_TEXT: Record<WorkerLibrary["test"]["state"], string> = {
@@ -23,16 +25,14 @@ const TEST_TEXT: Record<WorkerLibrary["test"]["state"], string> = {
 const hoursOf = (s: Settings) => (s.anyTime ? null : { from: s.from, to: s.to });
 
 const settingsOf = (w: WorkerDetail): Settings => ({
-  slots: w.slots,
-  gpuSlots: w.gpuSlots,
   anyTime: w.hours === null,
   from: w.hours?.from ?? "09:00",
   to: w.hours?.to ?? "17:00",
-  encoder: w.primaryEncoder ?? "auto",
+  encoders: w.encoders.map((e) => ({ family: e.family, slots: e.slots })),
 });
 
 // The worker's own settings: a refusal of one of these is shown under its field.
-const SETTING_FIELDS = ["slots", "gpuSlots", "hours", "primaryEncoder"];
+const SETTING_FIELDS = ["hours"];
 
 export function WorkerPage({ id }: { id: string }) {
   const worker = useApi(() => api.getWorker(id), [id]);
@@ -52,6 +52,9 @@ export function WorkerPage({ id }: { id: string }) {
   const [err, setErr] = useState<string | null>(null);
   // A refusal of one of the worker's own settings shows under that field, as Settings does; anything else stays in err.
   const [fieldErr, setFieldErr] = useState<{ field: string; message: string } | null>(null);
+  // A refusal of the encoder list names its row (encoders[i].field, i in the list that was sent); anything else is the section's.
+  const [encProblem, setEncProblem] = useState<{ field: string; message: string } | null>(null);
+  const [encSent, setEncSent] = useState<EncoderSlots[]>([]);
   // A refusal of the libraries save names its row (libraries[i].field, i the ticked row in list order); it shows under that row.
   const [libProblem, setLibProblem] = useState<{ field: string; message: string } | null>(null);
   // The list the last libraries save sent: a refusal's libraries[i] is row i of this list, whatever the form says now.
@@ -92,6 +95,7 @@ export function WorkerPage({ id }: { id: string }) {
     setBusy(true);
     setErr(null);
     setFieldErr(null);
+    setEncProblem(null);
     setLibProblem(null);
     setMsg(null);
     setSavedWhere(null);
@@ -101,6 +105,7 @@ export function WorkerPage({ id }: { id: string }) {
     } catch (e) {
       if (e instanceof ApiError && e.field && SETTING_FIELDS.includes(e.field)) setFieldErr({ field: e.field, message: e.message });
       else if (e instanceof ApiError && e.field?.startsWith("libraries[")) setLibProblem({ field: e.field, message: e.message });
+      else if (e instanceof ApiError && e.field && (e.field === "encoders" || e.field.startsWith("encoders["))) setEncProblem({ field: e.field, message: e.message });
       else setErr(errorText(e));
     } finally {
       setBusy(false);
@@ -116,17 +121,32 @@ export function WorkerPage({ id }: { id: string }) {
     if (!form || !saved) return;
     const sent = form;
     const patch: Parameters<typeof api.patchWorker>[1] = {};
-    if (form.slots !== saved.slots) patch.slots = form.slots;
-    if (form.gpuSlots !== saved.gpuSlots) patch.gpuSlots = form.gpuSlots;
     if (JSON.stringify(hoursOf(form)) !== JSON.stringify(hoursOf(saved))) patch.hours = hoursOf(form);
-    if (form.encoder !== saved.encoder) patch.primaryEncoder = form.encoder === "auto" ? null : form.encoder;
+    // The whole list goes, in the new order, so the server gets one order and one set of slots.
+    if (JSON.stringify(form.encoders) !== JSON.stringify(saved.encoders)) patch.encoders = form.encoders;
     if (Object.keys(patch).length === 0) return;
+    setEncSent(form.encoders);
     run(() => api.patchWorker(id, patch), () => {
       // The saved copy is what was sent, so the form stops reading as dirty.
       setSaved(sent);
       setSavedWhere("settings");
       worker.reload();
     });
+  };
+
+  // Moves one family up or down the list. The buttons are the keyboard and screen-reader way; nothing needs a drag.
+  const moveEncoder = (i: number, by: number) => {
+    if (!form) return;
+    const j = i + by;
+    if (j < 0 || j >= form.encoders.length) return;
+    const list = [...form.encoders];
+    [list[i], list[j]] = [list[j], list[i]];
+    setForm({ ...form, encoders: list });
+  };
+
+  const setSlots = (i: number, slots: number) => {
+    if (!form) return;
+    setForm({ ...form, encoders: form.encoders.map((e, k) => (k === i ? { ...e, slots } : e)) });
   };
 
   const tickedList = () =>
@@ -203,13 +223,9 @@ export function WorkerPage({ id }: { id: string }) {
   }
 
   const offline = w.state === "offline";
-  // The choices are the encoders whose test passed, and the processor, which always works.
-  const encoderChoices = [
-    { value: "auto", label: "Choose automatically" },
-    ...w.encoders.filter((e) => e.testOk).map((e) => ({ value: e.name, label: e.label })),
-    { value: "cpu", label: "Processor" },
-  ];
-
+  // The row an encoder refusal belongs to: its encoders[i] is the i-th entry of the list that was sent.
+  const encIdx = encProblem ? /^encoders\[(\d+)\]/.exec(encProblem.field) : null;
+  const encProblemFamily = encIdx ? encSent[Number(encIdx[1])]?.family : undefined;
 
   // The row a libraries refusal belongs to: its libraries[i] is the i-th entry of the list that was sent.
   const problemIdx = libProblem ? /^libraries\[(\d+)\]\./.exec(libProblem.field) : null;
@@ -267,40 +283,13 @@ export function WorkerPage({ id }: { id: string }) {
       {form && (
         <section className="card">
           <h2 className="h3">Settings</h2>
-          <div className="field">
-            <label className="lbl" htmlFor="w-slots">Files at once</label>
-            <input
-              id="w-slots"
-              className="inp narrow"
-              type="number"
-              min={1}
-              max={8}
-              value={form.slots}
-              onChange={(e) => setForm({ ...form, slots: Number(e.target.value) })}
-            />
-            {fieldErr?.field === "slots" && <p className="bad" role="alert">{fieldErr.message}</p>}
-          </div>
-          <div className="field">
-            <label className="lbl" htmlFor="w-gpu">Graphics slots</label>
-            <input
-              id="w-gpu"
-              className="inp narrow"
-              type="number"
-              min={0}
-              max={8}
-              value={form.gpuSlots}
-              onChange={(e) => setForm({ ...form, gpuSlots: Number(e.target.value) })}
-              disabled={!w.gpu}
-            />
-            {fieldErr?.field === "gpuSlots" && <p className="bad" role="alert">{fieldErr.message}</p>}
-            {w.gpu ? (
-              <div className="hint">
-                <span className="mono">{w.gpu.name}</span>
-              </div>
-            ) : (
-              <div className="hint">No graphics card found, so files convert on the processor.</div>
-            )}
-          </div>
+          {w.local && (
+            <div className="field">
+              <span className="lbl">Files at once</span>
+              <span className="tnum" role="status">{totalSlots(form.encoders)}</span>
+              <div className="hint">The total of the encoders below. It changes with them.</div>
+            </div>
+          )}
           <div className="field">
             <label className="lbl" htmlFor="w-anytime">Hours it may work</label>
             <label className="row" style={{ gap: 8 }}>
@@ -337,16 +326,62 @@ export function WorkerPage({ id }: { id: string }) {
             {fieldErr?.field === "hours" && <p className="bad" role="alert">{fieldErr.message}</p>}
           </div>
           <div className="field">
-            <label className="lbl" htmlFor="w-enc">Graphics card or processor</label>
-            <select id="w-enc" className="sel" value={form.encoder} onChange={(e) => setForm({ ...form, encoder: e.target.value })}>
-              {encoderChoices.map((o) => (
-                <option key={o.value} value={o.value}>{o.label}</option>
-              ))}
-            </select>
+            <span className="lbl" id="w-enc-title">Encoders</span>
+            {form.encoders.length === 0 ? (
+              <p className="muted">Waiting for this worker to report its encoders.</p>
+            ) : (
+              <>
+                {!w.local && <p className="muted sm">This worker converts one file at a time. The order sets which encoder it tries first.</p>}
+                <div role="group" aria-labelledby="w-enc-title">
+                  {form.encoders.map((row, i) => {
+                    const enc = w.encoders.find((e) => e.family === row.family);
+                    if (!enc) return null;
+                    const st = statusWords(enc.status);
+                    const failing = enc.status === "failing";
+                    const rowMsg = encProblemFamily === row.family ? encProblem?.message : null;
+                    return (
+                      <div key={row.family} className="row" style={{ flexWrap: "wrap", gap: 8, padding: "8px 0", borderTop: i ? "1px solid var(--line, #e5e5e5)" : undefined }}>
+                        <div style={{ minWidth: 0, flex: "1 1 220px" }}>
+                          <b>{enc.label}</b>
+                          {enc.device && <span className="mono sm"> {enc.device}</span>}
+                          <div className="sm">
+                            <span className={failing ? "bad" : enc.status === "ok" ? "ok" : "muted"}>
+                              <span aria-hidden="true">{st.icon}</span> {st.text}
+                            </span>
+                          </div>
+                          {enc.codecs.length > 0 && (
+                            <div className="hint xs">{enc.codecs.map((c) => `${codecLabel(c.name)} ${c.ok ? "✓" : "✗"}`).join(" · ")}</div>
+                          )}
+                        </div>
+                        <label className="row" style={{ gap: 6 }}>
+                          <span className="muted sm">Files at once</span>
+                          <input
+                            className="inp narrow"
+                            type="number"
+                            min={0}
+                            max={16}
+                            aria-label={`Files at once on ${enc.label}`}
+                            value={row.slots}
+                            disabled={failing}
+                            onChange={(e) => setSlots(i, Number(e.target.value))}
+                          />
+                        </label>
+                        {failing && enc.reason && <span className="bad sm" style={{ flex: "1 1 100%" }}>{enc.reason}</span>}
+                        <div className="row" style={{ gap: 6 }}>
+                          <button type="button" className="btn sm" onClick={() => moveEncoder(i, -1)} disabled={busy || i === 0} aria-label={`Move ${enc.label} up`}>Move up</button>
+                          <button type="button" className="btn sm" onClick={() => moveEncoder(i, 1)} disabled={busy || i === form.encoders.length - 1} aria-label={`Move ${enc.label} down`}>Move down</button>
+                        </div>
+                        {rowMsg && <p className="bad xs" role="alert" style={{ flex: "1 1 100%", margin: 0 }}>{rowMsg}</p>}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+            {encProblem && !encProblemFamily && <p className="bad" role="alert">{encProblem.message}</p>}
             <div className="row">
               <button type="button" className="btn sm" onClick={testEncoders} disabled={busy || encodersOff}>Test the encoders</button>
             </div>
-            {fieldErr?.field === "primaryEncoder" && <p className="bad" role="alert">{fieldErr.message}</p>}
           </div>
           <div className="row" style={{ justifyContent: "flex-end" }}>
             {savedWhere === "settings" && <span className="muted sm" role="status">Saved.</span>}

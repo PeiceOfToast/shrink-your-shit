@@ -41,7 +41,8 @@ export function startLiveWire(opts: { reloadSummary: () => void; open?: Opener; 
         if (id) clearLiveProgress(id);
       }
       if (f.kind === "summary") summarySoon();
-      else if (f.kind.startsWith("job.") || f.kind.startsWith("scan.") || f.kind === "library.changed") pagesSoon();
+      // A worker's encoder families changed (a test the person asked for): the open pages read again, the Worker page too.
+      else if (f.kind.startsWith("job.") || f.kind.startsWith("scan.") || f.kind === "library.changed" || f.kind === "worker.encoders") pagesSoon();
     },
     onResync: () => {
       // The stream may have missed job frames: no live entry from before the resync is kept (a retry may have happened).

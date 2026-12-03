@@ -4,9 +4,10 @@ import { api, formatCount, onSummaryChanged, type Worker } from "../api/index.ts
 import { useApi } from "../api/useApi.ts";
 import { AddWorker } from "./AddWorker.tsx";
 import { StatePill } from "./workerParts.tsx";
+import { encoderSummary } from "../format/encoders.ts";
 
 // Built from pages/10-workers.md. A row click opens the worker's page; ?add=1 opens Add worker.
-// On a phone (see .wkr in app.css) each worker is two lines: name and state, then address · graphics card · Now.
+// On a phone (see .wkr in app.css) each worker is two lines: name and state, then address · encoders · Now.
 
 function WorkerRow({ w }: { w: Worker }) {
   const open = () => navigate(`/workers/${w.id}`);
@@ -21,7 +22,7 @@ function WorkerRow({ w }: { w: Worker }) {
         <StatePill w={w} />
       </td>
       <td className="num tnum wk-slots">{w.slots}</td>
-      <td className="wk-gpu">{w.gpu ? <span className="mono sm">{w.gpu.name}</span> : "None found"}</td>
+      <td className="wk-gpu">{encoderSummary(w.encoders)}</td>
       <td className="wk-now">
         {w.now ? (
           <>
@@ -42,12 +43,8 @@ function WorkerRow({ w }: { w: Worker }) {
       <td className="num tnum wk-done">{formatCount(w.doneToday)}</td>
       <td className="wk-sub muted sm">
         {where}
-        {w.gpu && (
-          <>
-            {" · "}
-            <span className="mono">{w.gpu.name}</span>
-          </>
-        )}
+        {" · "}
+        {encoderSummary(w.encoders)}
         {w.now && ` · Now: ${w.now.file}`}
       </td>
     </tr>
@@ -110,7 +107,7 @@ export function Workers() {
                 <th>Worker</th>
                 <th>State</th>
                 <th className="num">Files at once</th>
-                <th>Graphics card</th>
+                <th>Encoders</th>
                 <th>Now</th>
                 <th className="num">Done today</th>
               </tr>
