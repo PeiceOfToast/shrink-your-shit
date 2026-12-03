@@ -209,11 +209,40 @@ func run(dataDir, listen string) error {
 		bus.Close(context.Background())
 		return fmt.Errorf("recover jobs: %w", err)
 	}
+	// A file whose job was skipped because the file had changed keeps its row as queued with no
+	// job to run it. A remount of a network library changes none of the facts a scan compares, so
+	// the row would stay stuck; the next scan is what looks again, and those rows are marked for
+	// it before the worker starts.
+	if n, err := library.NewCatalog(db).ReconcileQueued(ctx); err != nil {
+		_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
+			Source: "library", Code: "library.reconcile_failed", Message: err.Error()})
+	} else if n > 0 {
+		word := "files"
+		if n == 1 {
+			word = "file"
+		}
+		_ = bus.Emit(events.Event{Level: events.LevelInfo, Kind: events.KindNote,
+			Source:  "library",
+			Message: fmt.Sprintf("%d %s whose job stopped because the file had changed will be looked at again by the next scan.", n, word)})
+	}
 	// A stop between placing a file's .srt subtitles and the file itself leaves records: each .srt
 	// of ours whose new file is not in place goes, so a retry finds no name taken by our own file.
 	for _, said := range safety.RecoverSidecars(jobs.SidecarJournal{DB: db}) {
 		_ = bus.Emit(events.Event{Level: events.LevelWarn, Kind: events.KindWarning,
 			Source: "safety", Code: "sidecar.recovered", Message: said})
+	}
+	// The worker's own settings (page 10): the files it runs at once are its setting at start, its
+	// graphics slots are read per job, and its hours decide whether a slot may take a new job. The
+	// migration created the built-in row, so a read that fails is a real problem worth stopping for.
+	// The worker's row is the authority for files at once (the brief's reading): page 11's
+	// processing.parallelJobs is only the default a new worker row is created with.
+	media.SetLowPriority(settings.Get(ctx, db, "processing.lowPriority", true))
+	workerStore := workers.Open(db)
+	local, err := workerStore.Get(ctx, workers.LocalID)
+	if err != nil {
+		httpSrv.Close()
+		bus.Close(context.Background())
+		return fmt.Errorf("read the worker's settings: %w", err)
 	}
 	// The card detector: one background pass over the encoders this machine lists, with a device
 	// probe for each one it finds, so a job can choose a card rung only for the tests the card
@@ -238,38 +267,35 @@ func run(dataDir, listen string) error {
 			bus,
 		).WithDevices().WithPauses(pauses)
 		cards.Start(ctx)
-		pick = cardPicker(cards, pauses.Reader(workers.LocalID))
-	}
-	// The worker's own settings (page 10): the files it runs at once are its setting at start, its
-	// graphics slots are read per job, and its hours decide whether a slot may take a new job. The
-	// migration created the built-in row, so a read that fails is a real problem worth stopping for.
-	// The worker's row is the authority for files at once (the brief's reading): page 11's
-	// processing.parallelJobs is only the default a new worker row is created with.
-	media.SetLowPriority(settings.Get(ctx, db, "processing.lowPriority", true))
-	workerStore := workers.Open(db)
-	local, err := workerStore.Get(ctx, workers.LocalID)
-	if err != nil {
-		httpSrv.Close()
-		bus.Close(context.Background())
-		return fmt.Errorf("read the worker's settings: %w", err)
+		pick = cardPicker(cards.Current, pauses.Reader(workers.LocalID),
+			func() ([]workers.Family, error) { return localFamilies(workerStore, cards) })
 	}
 	// The library catalog is where a share's pause lives (S3-7): the worker marks a library down when
 	// its share drops, the scanner and the resume loop clear it, and its events go on the log.
 	catalog := library.NewCatalog(db)
 	catalog.Bus = bus
 	env := workerEnv(flows, bus, db, pick)
-	env.GPUSlots = gpuSlots(workerStore)
+	env.GPUSlots = familySlots(workerStore, cards)
 	// Every look at a share runs in a bounded goroutine: a stat on a dead mount can hang (risk 2).
 	env.ShareDown = func(ctx context.Context, point string) bool {
 		return library.ShareDownWithin(ctx, point, library.ShareProbeTimeout)
 	}
+	reports := func() []hw.FamilyReport { return reportsOf(cards) }
+	startSlots := configuredSlots(local, reports())
 	wk := worker.New(worker.Config{
-		Slots: local.Slots, WorkerID: local.ID, DataDir: dataDir, Bus: bus, DB: db,
+		Slots: startSlots, SlotsNow: liveSlots(workerStore, reports, startSlots),
+		WorkerID: local.ID, DataDir: dataDir, Bus: bus, DB: db,
 		MayClaim:   mayClaim(workerStore),
 		SharePause: catalog,
 		Source:     worker.Builtin{Queue: q, DB: db, Flows: flows, Space: space},
 		Run:        flow.Run, Env: env,
 	})
+	// The detector's pass decides the families the worker's files at once is the sum of, so a pass that finds a card
+	// changes the count. Wake the idle slots when a pass ends: a file queued during the startup pass must start then,
+	// not at the supervisor's next tick. Wired before Run so a pass that already finished is read by the first look.
+	if cards != nil {
+		cards.WithWake(wk.Wake)
+	}
 	// The summary (page 11's Summary) reads the clock and the queue on its own tick: it reports the quiet
 	// after the work, which no single bus event says. A tick reads the database, so a stop waits for Run to
 	// return before the store closes.
@@ -552,31 +578,118 @@ func engineEnv(pick func(flow.Want) (flow.Attempt, error)) flow.Env {
 	}
 }
 
-// cardPicker answers a job from the detector's last finished pass: the rungs the card's own tests
-// allow (L-HW-9). Before the first pass ends it answers "not yet", so the job converts on the
-// processor and its log says why. A family pause.go has paused after repeated failures is passed
-// over like a card that cannot take the job; paused is pause.go's Reader, which counts an
-// unreadable pause as "not paused" and says so once in the log.
-func cardPicker(cards *hw.Detector, paused func(encode.Family) (time.Time, bool)) func(flow.Want) (flow.Attempt, error) {
+// localFamilies is the built-in worker's encoder families as the Workers page lists them: the person's setting
+// resolved against what the card detector found, in the person's order. A read that fails is the caller's to
+// report; a worker that never ran a test lists the processor alone.
+func localFamilies(store *workers.Store, cards *hw.Detector) ([]workers.Family, error) {
+	w, err := store.Get(context.Background(), workers.LocalID)
+	if err != nil {
+		return nil, err
+	}
+	return workers.Resolve(w.Encoders, reportsOf(cards), w.Slots), nil
+}
+
+// cardPicker answers a job from the detector's last finished pass and the worker's encoder order: the first family
+// in the person's order that has a free place and a rung this job may use (the encoders API doc). A full family is
+// passed over while a later one has a place; when every family with a rung is full, the first in order is used and
+// the flow waits for its place. The processor's place means the job runs on the processor. Before the first pass it
+// answers "not yet", so the job converts on the processor and its log says why. A family pause.go has paused after
+// repeated failures is passed over like a card that cannot take the job; paused is pause.go's Reader, which counts
+// an unreadable pause as "not paused" and says so once in the log.
+func cardPicker(current func() (hw.Answer, bool), paused func(encode.Family) (time.Time, bool),
+	families func() ([]workers.Family, error)) func(flow.Want) (flow.Attempt, error) {
 	return func(want flow.Want) (flow.Attempt, error) {
-		ans, ok := cards.Current()
+		asked := want // the job's own ask, before the order narrows it to one family
+		ans, ok := current()
 		if !ok {
 			return flow.Attempt{Reason: "the graphics card has not been tested yet"}, nil
 		}
-		return flow.PickFromAnswer(ans, want, paused), nil
+		fams, err := families()
+		if err != nil {
+			// The setting could not be read: the card's tests still say what it can do, and the job's log has the
+			// database's problem, so the card's own order picks.
+			return flow.PickFromAnswer(ans, want, paused), nil
+		}
+		free := map[string]bool{}
+		for _, f := range fams {
+			free[f.Family] = f.Slots > 0 && f.Slots > hw.Running(f.Family)
+		}
+		// A family with a place first, then one without: the job waits for the place rather than the processor
+		// taking work a card family was given (the family's slots say how many it may run at once).
+		for _, wantFree := range []bool{true, false} {
+			for _, f := range fams {
+				if f.Status != hw.FamilyOK || f.Slots <= 0 || free[f.Family] != wantFree {
+					continue
+				}
+				if f.Family == string(encode.FamilyCPU) {
+					// The processor's place: no card rung, so the engine converts on the processor.
+					return flow.Attempt{}, nil
+				}
+				want.Family = encode.Family(f.Family)
+				if got := flow.PickFromAnswer(ans, want, paused); len(got.Rungs) > 0 {
+					return got, nil
+				}
+			}
+		}
+		// No family in the person's list can take this job: the card's own order answers, but only with its reason.
+		// A rung names a family the person turned off, or one whose test failed, and those get no job whatever
+		// their slots (the encoders API doc); the processor converts the file and the log keeps the card's reason.
+		got := flow.PickFromAnswer(ans, asked, paused)
+		return flow.Attempt{Reason: got.Reason}, nil
 	}
 }
 
-// gpuSlots is the built-in worker's graphics slots, read before each job's first card encode (L-HW-8).
-// A read that fails leaves the card without a limit rather than failing the job: the setting is a
-// schedule of the card, and the job's log already has the database's problem.
-func gpuSlots(store *workers.Store) func() int {
-	return func() int {
-		w, err := store.Get(context.Background(), workers.LocalID)
+// familySlots is the built-in worker's slots for one encoder family, read before each job's first card encode
+// (L-HW-8): the same resolved setting the picker chose from. A read that fails leaves the family without a limit
+// rather than failing the job: the setting is a schedule of the card, and the job's log already has the database's
+// problem.
+func familySlots(store *workers.Store, cards *hw.Detector) func(encode.Family) int {
+	return func(family encode.Family) int {
+		fams, err := localFamilies(store, cards)
 		if err != nil {
 			return -1
 		}
-		return w.GPUSlots
+		for _, f := range fams {
+			if f.Family == string(family) {
+				return f.Slots
+			}
+		}
+		return -1
+	}
+}
+
+// configuredSlots is how many jobs the built-in worker runs at once: the number the Workers page shows, the sum of
+// its families' slots resolved from the same saved setting and the same detector pass the page reads. A person's own
+// list is the sum of what they set; a worker from before per-family settings keeps its legacy files at once; and a
+// worker with neither takes the doc's defaults, which is what a default install with two working card families runs.
+func configuredSlots(w workers.Worker, reports []hw.FamilyReport) int {
+	return workers.SumSlots(workers.Resolve(w.Encoders, reports, w.Slots))
+}
+
+// reportsOf is the card detector's families as the page resolves them: the last finished pass, or none before it
+// finishes, when the page lists the processor alone.
+func reportsOf(cards *hw.Detector) []hw.FamilyReport {
+	if cards == nil {
+		return nil
+	}
+	if ans, ok := cards.Current(); ok {
+		return hw.Reports(ans.Inventory)
+	}
+	return nil
+}
+
+// liveSlots is configuredSlots read as the running worker looks at its count, so a saved encoder change takes effect
+// without a restart (the review of the encoders server half). A read that fails keeps the last count: the schedule
+// was working a moment ago, and the database's problem is already said in the job log.
+func liveSlots(store *workers.Store, reports func() []hw.FamilyReport, start int) func() int {
+	last := start
+	return func() int {
+		w, err := store.Get(context.Background(), workers.LocalID)
+		if err != nil {
+			return last
+		}
+		last = configuredSlots(w, reports())
+		return last
 	}
 }
 

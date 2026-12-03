@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 )
 
@@ -128,9 +130,11 @@ func (s *Server) workerJoinState(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// helloBodyJSON is the heartbeat's optional body: why this machine takes no work now, or none when it does.
+// helloBodyJSON is the heartbeat's optional body: why this machine takes no work now (or none when it does), and the
+// encoder families its detector found.
 type helloBodyJSON struct {
 	HoldingBack *workerHoldingBackJSON `json:"holdingBack"`
+	Encoders    []hw.FamilyReport      `json:"encoders,omitempty"`
 }
 
 // workerHello is the heartbeat: the token names the worker, and the time and protocol are kept. Its optional body
@@ -157,11 +161,20 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 	if !s.workerVersion(w, r, true) {
 		return
 	}
+	// The heartbeat carries two things: why this machine takes no work now (every hello sets it, so a later one with
+	// none clears it), and what its detector found, so the worker page lists its encoder families as it lists this
+	// computer's (the encoders API doc). A worker that sends no body keeps the report the server has.
 	var in helloBodyJSON
 	if !decodeOptional(w, r, &in) {
 		return
 	}
 	s.setHolding(wk.ID, in.HoldingBack)
+	if in.Encoders != nil {
+		if err := s.workerStore(rs).SetReport(r.Context(), wk.ID, cleanReports(in.Encoders)); err != nil {
+			internalError(w)
+			return
+		}
+	}
 	// A hello is also where the worker hears about folder tests: this machine writes its marker in the
 	// folder, and the worker looks for it there. A marker this machine cannot write ends the test at
 	// once, in this machine's own words, rather than asking the worker to look for nothing.
@@ -189,6 +202,54 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	writeJSON(w, http.StatusOK, answer)
+}
+
+// What a paired machine's report may add to the page: the families this build knows, with a status the page
+// understands, and text and codec lists short enough for a page to read. The numbers are generous for a real report
+// and only bite a malformed or hostile one.
+const (
+	reportTextLimit  = 200 // characters of a label, a device name or a reason
+	reportCodecsMax  = 32  // codecs listed for one family (a card has a handful)
+	reportCodecLimit = 64  // characters of one codec's encoder name
+)
+
+// cleanReports keeps what the server can show: the families this build knows, with a status the page understands.
+// The report is a paired machine's own words on the wire, so anything else is dropped rather than listed, and long
+// text is cut between characters rather than shown unbounded.
+func cleanReports(in []hw.FamilyReport) []hw.FamilyReport {
+	out := make([]hw.FamilyReport, 0, len(in))
+	for _, r := range in {
+		switch r.Family {
+		case string(encode.FamilyNVENC), string(encode.FamilyQSV), string(encode.FamilyVAAPI),
+			string(encode.FamilyAMF), string(encode.FamilyCPU):
+		default:
+			continue
+		}
+		switch r.Status {
+		case hw.FamilyOK, hw.FamilyFailing, hw.FamilyUntested:
+		default:
+			r.Status = hw.FamilyUntested
+		}
+		r.Label = clipText(r.Label, reportTextLimit)
+		r.Device = clipText(r.Device, reportTextLimit)
+		r.Reason = clipText(r.Reason, reportTextLimit)
+		if len(r.Codecs) > reportCodecsMax {
+			r.Codecs = r.Codecs[:reportCodecsMax]
+		}
+		for i := range r.Codecs {
+			r.Codecs[i].Name = clipText(r.Codecs[i].Name, reportCodecLimit)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// clipText keeps s to n characters, cutting between them rather than inside one.
+func clipText(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // workerPathTest is the worker's answer to a folder test. For read_write this machine also checks for

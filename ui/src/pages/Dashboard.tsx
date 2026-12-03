@@ -2,7 +2,7 @@ import { paceLabel, paceWords } from "../format/pace.ts";
 import { jobHint, progressLine, progressPill, sizeText } from "../format/job.ts";
 import { clock, dayClock, dayOf } from "../format/time.ts";
 import { Fragment, useState, type MouseEvent } from "react";
-import { ApiError, api, formatBytes, formatCount, formatGB, type Attention, type Job, type Library } from "../api/index.ts";
+import { ApiError, api, formatBytes, formatCount, formatGB, formatPct, type Attention, type Job, type Library } from "../api/index.ts";
 import type { DaySeries, Series } from "../api/types.ts";
 import { useApi } from "../api/useApi.ts";
 import { Bars } from "../ui/Bars.tsx";
@@ -153,7 +153,7 @@ function LibraryRow({ l }: { l: Library }) {
       <td data-l="Workflow">{l.workflow?.name ?? "—"}</td>
       <td className="num tnum" data-l="Files">{formatCount(l.files)}</td>
       <td className="num tnum" data-l="Waiting">{formatCount(l.waiting)}</td>
-      <td className="num tnum" data-l="Saved">{l.savedBytes ? `${formatGB(l.savedBytes / 1e9)} · ${l.savedPct}%` : "—"}</td>
+      <td className="num tnum" data-l="Saved">{l.savedBytes ? `${formatGB(l.savedBytes / 1e9)} · ${formatPct(l.savedPct)}` : "—"}</td>
       <td>
         <span className={`pill ${status.kind}`}>{status.label}</span>
       </td>
@@ -217,7 +217,7 @@ export function Dashboard() {
             <div className="kpi">
               <span className="l">Failed 24 h</span>
               <span className={o.failed24h.count > 0 ? "v bad" : "v "}>{o.failed24h.count}</span>
-              {o.last24h.done + o.last24h.skipped + o.last24h.failed > 0 && <span className="d">{o.failed24h.pct} %</span>}
+              {o.last24h.done + o.last24h.skipped + o.last24h.failed > 0 && <span className="d">{formatPct(o.failed24h.pct)}</span>}
             </div>
             <div className="kpi">
               <span className="l">Avg shrink</span>
@@ -228,7 +228,7 @@ export function Dashboard() {
                 </>
               ) : (
                 <>
-                  <span className="v ">{o.avgShrink.pct} %</span>
+                  <span className="v ">{formatPct(o.avgShrink.pct)}</span>
                   <span className="d">{paceLabel(o.avgShrink.secPerGB)} per GB to convert</span>
                 </>
               )}
@@ -279,7 +279,7 @@ export function Dashboard() {
                   <Link to="/settings/processing"><span className="trash-t">{formatBytes(o.freed.inTrashBytes)} in the trash</span></Link>
                 </span>
                 <span>
-                  New files are <b>{o.avgShrink.pct}% smaller</b> on average
+                  New files are <b>{formatPct(o.avgShrink.pct)} smaller</b> on average
                 </span>
               </div>
               <ul className="legend">

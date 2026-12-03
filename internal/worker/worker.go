@@ -61,7 +61,12 @@ type Emitter interface {
 // Config is what a worker needs. Zero durations take the defaults above. DataDir holds the raw ffmpeg logs at
 // <DataDir>/jobs/<id>/<attempt>.log. Bus may be nil, in which case the worker records nothing.
 type Config struct {
-	Slots         int
+	// Slots is the files at once the worker starts with. SlotsNow, when set, is what it may run now: a risen count
+	// starts more slots and a lowered one stops extra slots claiming, so a saved setting needs no restart. A slot
+	// over the count waits and never kills the job it is running.
+	Slots int
+	// SlotsNow is read whenever the worker looks at its count; nil keeps Slots fixed. 0 means the worker runs nothing.
+	SlotsNow      func() int
 	WorkerID      string
 	Source        Source
 	Run           RunFunc
@@ -90,13 +95,16 @@ type SharePause interface {
 }
 
 // Worker runs jobs from a Source. Each of Slots slots claims and runs its own job, so the files at once run in
-// parallel; a Wake reaches every idle slot.
+// parallel; a Wake reaches every idle slot. With SlotsNow the count may rise or fall while it runs.
 type Worker struct {
 	cfg Config
 	// wake has one token channel per slot: Wake offers a token to each, and a slot that is busy keeps its token
 	// for its next idle moment. One channel for all slots would let a single slot drain the queue while the
-	// others parked.
+	// others parked. A risen count adds channels (wmu guards the slice).
 	wake []chan struct{}
+	wmu  sync.Mutex
+	// grow is poked by Wake so a risen count starts its new slots now rather than at the next tick.
+	grow chan struct{}
 
 	// mu guards stops: the cancel of each job this worker is running now. The api reaches it through
 	// CancelJob when a person cancels a running job (S3-6a).
@@ -124,13 +132,42 @@ func New(cfg Config) *Worker {
 	if cfg.WorkerID == "" {
 		cfg.WorkerID = "local"
 	}
-	w := &Worker{cfg: cfg, stops: make(map[int64]context.CancelFunc), stoppedForPause: make(map[int64]bool)}
+	w := &Worker{cfg: cfg, stops: make(map[int64]context.CancelFunc), stoppedForPause: make(map[int64]bool),
+		grow: make(chan struct{}, 1)}
 	w.wake = make([]chan struct{}, cfg.Slots)
 	for i := range w.wake {
 		w.wake[i] = make(chan struct{}, 1)
 	}
 	w.loadPause(context.Background())
 	return w
+}
+
+// slotsNow is how many files the worker may run now: SlotsNow when it is set, else the count it started with. A
+// negative answer runs nothing, like 0: the person's sum is what the page shows, and the worker follows it.
+func (w *Worker) slotsNow() int {
+	n := w.cfg.Slots
+	if w.cfg.SlotsNow != nil {
+		n = w.cfg.SlotsNow()
+	}
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
+// ensureWakeLocked makes sure slot i has its token channel. The caller holds wmu.
+func (w *Worker) ensureWakeLocked(i int) {
+	for len(w.wake) <= i {
+		w.wake = append(w.wake, make(chan struct{}, 1))
+	}
+}
+
+// wakeAt is the token channel of slot i, made if a risen count reached it first.
+func (w *Worker) wakeAt(i int) chan struct{} {
+	w.wmu.Lock()
+	defer w.wmu.Unlock()
+	w.ensureWakeLocked(i)
+	return w.wake[i]
 }
 
 // CancelJob stops the job if this worker is running it: its run context ends, which kills ffmpeg and lets the
@@ -148,42 +185,86 @@ func (w *Worker) CancelJob(id int64) bool {
 }
 
 // Wake tells every idle slot that work may be waiting. Call it after a job is enqueued. It never blocks, and a wake
-// that arrives while a slot is busy is kept for that slot's next idle moment.
+// that arrives while a slot is busy is kept for that slot's next idle moment. It also tells the running worker to
+// look at its count, so a saved encoder setting takes effect at once.
 func (w *Worker) Wake() {
-	for _, c := range w.wake {
+	w.wmu.Lock()
+	chans := w.wake // the channels are never removed; a later append may move the slice, not this copy
+	w.wmu.Unlock()
+	for _, c := range chans {
 		select {
 		case c <- struct{}{}:
 		default:
 		}
 	}
+	select {
+	case w.grow <- struct{}{}:
+	default:
+	}
 }
 
 // Run starts the slots and blocks until ctx is done and every slot has returned. A job running when ctx is done gets
-// ShutdownGrace to finish; after that it is cancelled and requeued.
+// ShutdownGrace to finish; after that it is cancelled and requeued. With SlotsNow, slots are added as the count
+// rises; a slot over the count stops claiming until it may again, so a lowered count lets the running files finish.
 func (w *Worker) Run(ctx context.Context) {
-	done := make(chan struct{}, w.cfg.Slots)
-	for i := 0; i < w.cfg.Slots; i++ {
-		go func() {
-			w.slot(ctx, i)
-			done <- struct{}{}
-		}()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	started := 0
+	startMore := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for n := w.slotsNow(); started < n; {
+			i := started
+			started++
+			ch := w.wakeAt(i)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				w.slot(ctx, i, ch)
+			}()
+		}
 	}
-	for i := 0; i < w.cfg.Slots; i++ {
-		<-done
-	}
+	startMore()
+	// One supervisor watches the count: the tick catches a change whose wake was missed, and Wake pokes it for the
+	// common case. Once it has returned, no more slots are added, so waiting for the started ones is safe.
+	supDone := make(chan struct{})
+	go func() {
+		defer close(supDone)
+		t := time.NewTicker(w.cfg.Tick)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				startMore()
+			case <-w.grow:
+				startMore()
+			}
+		}
+	}()
+	<-ctx.Done()
+	<-supDone
+	wg.Wait()
 }
 
-func (w *Worker) slot(ctx context.Context, i int) {
+func (w *Worker) slot(ctx context.Context, i int, wake chan struct{}) {
 	for ctx.Err() == nil {
+		if i >= w.slotsNow() {
+			// The count is below this slot's number: it waits without claiming. A running job is never killed by a
+			// lowered count; this is only reached between jobs (or on the first look of a newly risen slot).
+			w.idle(ctx, wake)
+			continue
+		}
 		if w.paused() {
 			// A paused worker starts no new file; a running one finishes or is stopped by the pause itself.
-			w.idle(ctx, i)
+			w.idle(ctx, wake)
 			continue
 		}
 		if w.cfg.MayClaim != nil && !w.cfg.MayClaim() {
 			// Outside its hours the worker takes nothing new; a wake (the hours were saved, a job was
 			// queued) or the tick brings the slot back for another look.
-			w.idle(ctx, i)
+			w.idle(ctx, wake)
 			continue
 		}
 		work, err := w.cfg.Source.Claim(ctx, w.cfg.WorkerID)
@@ -192,11 +273,11 @@ func (w *Worker) slot(ctx context.Context, i int) {
 				return
 			}
 			w.record(events.KindError, events.LevelError, 0, 0, "claim.failed", err.Error())
-			w.idle(ctx, i)
+			w.idle(ctx, wake)
 			continue
 		}
 		if work == nil {
-			w.idle(ctx, i)
+			w.idle(ctx, wake)
 			continue
 		}
 		if w.cfg.afterClaim != nil {
@@ -207,12 +288,12 @@ func (w *Worker) slot(ctx context.Context, i int) {
 }
 
 // idle waits for this slot's wake, the fallback tick, or shutdown. It never spins.
-func (w *Worker) idle(ctx context.Context, i int) {
+func (w *Worker) idle(ctx context.Context, wake chan struct{}) {
 	t := time.NewTimer(w.cfg.Tick)
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
-	case <-w.wake[i]:
+	case <-wake:
 	case <-t.C:
 	}
 }

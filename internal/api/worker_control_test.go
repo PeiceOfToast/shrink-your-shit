@@ -22,6 +22,12 @@ func TestARemoteWorkersPauseIsThePageButton(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
 	a := pairWorker(t, e, cookie, "Den PC")
+	// Two places on its processor, so the first job leaves room for the second: the merge brought the claim's
+	// per-family places, and a worker with one place would rightly take nothing while that job runs.
+	if rec := e.do(http.MethodPatch, "/api/v2/workers/"+a.WorkerID,
+		`{"encoders":[{"family":"cpu","slots":2}]}`, write(withSession(cookie)), false); rec.Code != http.StatusOK {
+		t.Fatalf("two places on the paired worker = %d %s", rec.Code, rec.Body)
+	}
 	lib := addTestLibrary(t, e, "Clips")
 	mapForClaim(t, e, cookie, a, lib)
 	enqueueJob(t, e, lib, "one.mkv")

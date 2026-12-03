@@ -144,7 +144,7 @@ func (VideoStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 		// The ladder row is the output picture's: a 4K source scaled to 1080 is a 1080 file.
 		// p.Video.Scale is what the flow will write (the picture-size setting fills it).
 		row := ladderRow(main, p.Video.Scale)
-		rate, err := rateControl(set, in.Info, main, row)
+		rate, err := rateControl(set, in.Info, main, row, p.Video.Scale)
 		if err != nil {
 			return flow.Decision{}, err
 		}
@@ -212,10 +212,9 @@ func offTarget(set VideoSettings, info media.Info, main media.VideoTrack, box en
 		return main.HDRKind() + " is not the SDR target"
 	}
 	if set.RateControl != nil {
-		rate, err := rateControl(set, info, main, ladderRow(main, box))
-		if err == nil && rate.AvgMbps > 0 {
-			if src := sourceMbps(info, main); src > 0 && src > rate.AvgMbps {
-				return number(src) + " Mb/s is over the " + number(rate.AvgMbps) + " Mb/s target"
+		if target, err := targetMbps(set, main, ladderRow(main, box)); err == nil && target > 0 {
+			if src := sourceMbps(info, main); src > 0 && src > target {
+				return number(src) + " Mb/s is over the " + number(target) + " Mb/s target"
 			}
 		}
 	}
@@ -241,8 +240,8 @@ func targetWords(set VideoSettings, info media.Info, main media.VideoTrack, box 
 	if set.RateControl != nil {
 		// The bitrate is compared only when the source's own rate is known; without it the
 		// comparison cannot be made, so the number is not claimed.
-		if rate, err := rateControl(set, info, main, ladderRow(main, box)); err == nil && rate.AvgMbps > 0 && sourceMbps(info, main) > 0 {
-			out = append(out, number(rate.AvgMbps)+" Mb/s")
+		if target, err := targetMbps(set, main, ladderRow(main, box)); err == nil && target > 0 && sourceMbps(info, main) > 0 {
+			out = append(out, number(target)+" Mb/s")
 		}
 	}
 	return out
@@ -301,49 +300,91 @@ func number(v float64) string {
 	return strings.TrimRight(s, ".")
 }
 
-// rateControl turns the Advanced card's bitrate choice into the encoder's numbers. Low, Medium and
-// High take the ladder's number for the output row and format, raised for HDR and 48 fps+ files,
-// and never above the source's own rate; a VBR level's at-most is the ladder's factor times the
-// average. Custom uses the numbers the person typed.
-func rateControl(set VideoSettings, info media.Info, main media.VideoTrack, row string) (encode.RateControl, error) {
-	ladder := flow.Ladder()
-	mode := *set.RateControl
+// shrinkMargin is how far under the ceiling the source's picture rate leaves the output: 10 %, so a re-encode at the
+// same size never reaches the source's rate and a shrink keeps room for the container's own overhead.
+const shrinkMargin = 0.9
+
+// outputShare is the output picture's share of the source's pixels, at most 1. The box is the picture size the flow
+// will write (a height, or a width; zero keeps the source's size).
+func outputShare(main media.VideoTrack, box encode.Scale) float64 {
+	if main.Width <= 0 || main.Height <= 0 {
+		return 1
+	}
+	// The picture the plan writes, rotation and both sides of a custom box included: the same size the encoder is given.
+	outW, outH := encode.OutputSize(main, box)
+	if outW <= 0 || outH <= 0 {
+		return 1
+	}
+	share := float64(outW*outH) / float64(main.Width*main.Height)
+	if share > 1 {
+		return 1
+	}
+	return share
+}
+
+// targetMbps is the bitrate the workflow asks for before any source cap: Custom's typed average, or the ladder's
+// number for the output row and format, raised for HDR and 48 fps+ files. The already-target check compares the
+// source's rate with this, so a file at its own target is not re-encoded just because the ceiling sits under it.
+func targetMbps(set VideoSettings, main media.VideoTrack, row string) (float64, error) {
 	level := set.BitrateLevel
 	if level == "" {
 		level = "medium"
 	}
-	rc := encode.RateControl{Mode: mode}
 	if level == "custom" {
 		if set.AvgMbps == nil {
-			return rc, &flow.PlanError{Code: "video.no_bitrate", Message: "Type an average bitrate for Custom."}
+			return 0, &flow.PlanError{Code: "video.no_bitrate", Message: "Type an average bitrate for Custom."}
 		}
-		rc.AvgMbps = *set.AvgMbps
-		if mode == "vbr" && set.MaxMbps != nil {
-			rc.MaxMbps = *set.MaxMbps
+		return *set.AvgMbps, nil
+	}
+	ladder := flow.Ladder()
+	mbps, ok := ladder.LevelFor(set.Format, row, level)
+	if !ok {
+		return 0, &flow.PlanError{Code: "video.no_bitrate",
+			Message: "The recommended bitrates have no number for this format and picture size."}
+	}
+	if main.FrameRate.Float() >= 48 {
+		mbps *= ladder.Factors.FPS60
+	}
+	if main.HDRKind() != "SDR" {
+		mbps *= ladder.Factors.HDR
+	}
+	return mbps, nil
+}
+
+// rateControl turns the Advanced card's bitrate choice into the encoder's numbers. Low, Medium and
+// High take the ladder's number for the output row and format, raised for HDR and 48 fps+ files,
+// and never above the source's own rate; a VBR level's at-most is the ladder's factor times the
+// average. Custom uses the numbers the person typed.
+func rateControl(set VideoSettings, info media.Info, main media.VideoTrack, row string, box encode.Scale) (encode.RateControl, error) {
+	ladder := flow.Ladder()
+	mode := *set.RateControl
+	rc := encode.RateControl{Mode: mode}
+	mbps, err := targetMbps(set, main, row)
+	if err != nil {
+		return rc, err
+	}
+	if set.BitrateLevel != "custom" {
+		// The ceiling is the source's picture rate, scaled to the output's picture size and held under the source:
+		// a 720p output of a 1080p source gets 44 % of the source's rate less the margin, so it comes out smaller
+		// even when the audio does not shrink. A same-size output gets the source's rate less the margin.
+		ceiling := 0.0
+		if source := sourceMbps(info, main); source > 0 {
+			ceiling = source * outputShare(main, box) * shrinkMargin
 		}
-	} else {
-		mbps, ok := ladder.LevelFor(set.Format, row, level)
-		if !ok {
-			return rc, &flow.PlanError{Code: "video.no_bitrate",
-				Message: "The recommended bitrates have no number for this format and picture size."}
-		}
-		if main.FrameRate.Float() >= 48 {
-			mbps *= ladder.Factors.FPS60
-		}
-		if main.HDRKind() != "SDR" {
-			mbps *= ladder.Factors.HDR
-		}
-		// The source's own rate is the ceiling: asking for more would spend space for nothing.
-		source := sourceMbps(info, main)
-		if source > 0 && mbps > source {
-			mbps = source
+		if ceiling > 0 && mbps > ceiling {
+			mbps = ceiling
 		}
 		rc.AvgMbps = mbps
 		if mode == "vbr" {
 			rc.MaxMbps = mbps * ladder.VBRMaxFactor
-			if source > 0 && rc.MaxMbps > source {
-				rc.MaxMbps = source
+			if ceiling > 0 && rc.MaxMbps > ceiling {
+				rc.MaxMbps = ceiling
 			}
+		}
+	} else {
+		rc.AvgMbps = mbps
+		if mode == "vbr" && set.MaxMbps != nil {
+			rc.MaxMbps = *set.MaxMbps
 		}
 	}
 	if mode == "vbr" && rc.MaxMbps == 0 {
@@ -408,17 +449,37 @@ func bitDepthAsked(set VideoSettings) encode.BitDepth {
 	}
 }
 
-// sourceMbps is the source video's own rate, from its stream or, when the container does not say
-// (Matroska often does not), the file's overall rate. Zero when neither is known.
+// sourceMbps is the source video's own rate: its stream's, or, when the container does not say (Matroska often does
+// not), the file's overall rate less what its audio takes. The overall rate carries the audio and subtitles, so
+// using it whole as the picture's rate lets a target land above what the pictures had, and the output grows. An audio
+// track with no rate of its own is counted at what its codec usually takes (640 kbps when the codec is unknown).
+// Zero when neither is known.
 func sourceMbps(info media.Info, main media.VideoTrack) float64 {
-	bps := main.BitRate
-	if bps <= 0 {
-		bps = info.Format.BitRate
+	if main.BitRate > 0 {
+		return float64(main.BitRate) / 1e6
 	}
-	if bps <= 0 {
+	total := info.Format.BitRate
+	if total <= 0 {
 		return 0
 	}
-	return float64(bps) / 1e6
+	video := total
+	for _, a := range info.Audio {
+		bps := a.BitRate
+		if bps <= 0 {
+			kbps := encode.AutoBitrate(a.Codec, a.Channels)
+			if kbps == 0 {
+				kbps = encode.MaxAudioKbps
+			}
+			bps = int64(kbps) * 1000
+		}
+		video -= bps
+	}
+	// The picture always keeps a sliver of rate: the lowest rate the workflow accepts.
+	const floor = 100_000
+	if video < floor {
+		video = floor
+	}
+	return float64(video) / 1e6
 }
 
 // Validate checks what the tags cannot: an encoder no worker has, and the two card fields when
