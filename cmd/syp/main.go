@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -640,21 +641,29 @@ func cardPicker(current func() (hw.Answer, bool), paused func(encode.Family) (ti
 }
 
 // familySlots is the built-in worker's slots for one encoder family, read before each job's first card encode
-// (L-HW-8): the same resolved setting the picker chose from. A read that fails leaves the family without a limit
-// rather than failing the job: the setting is a schedule of the card, and the job's log already has the database's
-// problem.
+// (L-HW-8): the same resolved setting the picker chose from. A family the setting does not list, or a read that fails,
+// never means no limit: two jobs on one card would then both run. A failed read keeps the family's last slots, and a
+// family never read gets one place. The job's log already has the database's problem.
 func familySlots(store *workers.Store, cards *hw.Detector) func(encode.Family) int {
+	var mu sync.Mutex
+	last := map[encode.Family]int{}
 	return func(family encode.Family) int {
+		mu.Lock()
+		defer mu.Unlock()
 		fams, err := localFamilies(store, cards)
 		if err != nil {
-			return -1
+			if n, ok := last[family]; ok {
+				return n
+			}
+			return 1
 		}
 		for _, f := range fams {
 			if f.Family == string(family) {
+				last[family] = f.Slots
 				return f.Slots
 			}
 		}
-		return -1
+		return 1
 	}
 }
 

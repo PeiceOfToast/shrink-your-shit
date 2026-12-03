@@ -29,6 +29,12 @@ func openWorkerStore(t *testing.T) *workers.Store {
 	return workers.Open(db)
 }
 
+// openWorkerStoreOn is openWorkerStore over a database the caller opened and migrated.
+func openWorkerStoreOn(t *testing.T, db *store.DB) *workers.Store {
+	t.Helper()
+	return workers.Open(db)
+}
+
 // twoCards is NVENC and QSV both passing their test, as a machine with both cards working reports them.
 func twoCards() []hw.FamilyReport {
 	return []hw.FamilyReport{
