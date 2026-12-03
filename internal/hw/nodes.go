@@ -99,7 +99,7 @@ func Candidates(nodes []RenderNode, nvidia string) []Candidate {
 			if n.Vendor == vendorNVIDIA {
 				continue
 			}
-			out = append(out, Candidate{Encoder: codec + "_vaapi", Family: encode.FamilyVAAPI, Codec: codec, Device: n.Path})
+			out = append(out, Candidate{Encoder: codec + "_vaapi", Family: encode.FamilyVAAPI, Codec: codec, Device: n.Path, Vendor: n.Vendor})
 		}
 	}
 	return out

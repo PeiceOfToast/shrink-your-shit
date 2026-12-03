@@ -84,8 +84,9 @@ jobs:
           if ! gh release view rebuild --repo "$repo" >/dev/null 2>&1; then
             gh release create rebuild --repo "$repo" --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "rebuild (rolling pre-release)" \
-              --notes "Rolling pre-release from the rebuild branch. Replaced on every push to rebuild. Not a release."
+              --notes "Rolling pre-release from the rebuild branch. Replaced on every push to rebuild. Not a release. Install as root (a fresh Debian container has no sudo), or put sudo before sh: wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh"
           else
-            gh release edit rebuild --repo "$repo" --prerelease --latest=false
+            gh release edit rebuild --repo "$repo" --prerelease --latest=false \
+              --notes "Rolling pre-release from the rebuild branch. Replaced on every push to rebuild. Not a release. Install as root (a fresh Debian container has no sudo), or put sudo before sh: wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh"
           fi
           gh release upload rebuild --repo "$repo" --clobber install.sh syp-linux-amd64 syp-linux-arm64 checksums.txt

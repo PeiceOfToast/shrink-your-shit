@@ -34,6 +34,8 @@ type Candidate struct {
 	Family  encode.Family
 	Codec   string
 	Device  string
+	// Vendor is the PCI vendor id of the card behind a VA-API node, like "0x8086" (Intel); empty for the others.
+	Vendor string
 }
 
 // Verdict is the answer for one candidate. Reason is plain words, set only when the encoder is not available.
@@ -43,6 +45,8 @@ type Verdict struct {
 	Reason    string
 	// NoDevice is set when the family's device is missing, so nothing was tested: the machine has no such card.
 	NoDevice bool
+	// raw is the first line of the test's own message, for the advice that quotes it. It is not shown on its own.
+	raw string
 }
 
 // Inventory is one pass's answer: every candidate, in the order they were tested.
@@ -108,7 +112,9 @@ func ProveOn(ctx context.Context, m media.Media, dir string, c Candidate, family
 		if errors.Is(tctx.Err(), context.DeadlineExceeded) {
 			return no(c, fmt.Sprintf("the test encode did not finish in %d s", int(TestTimeout.Seconds())))
 		}
-		return no(c, plainReasonOn(c, err, familyWorks))
+		v := no(c, plainReasonOn(c, err, familyWorks))
+		v.raw = firstLine(err.Error())
+		return v
 	}
 	info, err := m.Probe(ctx, out)
 	if err != nil {
@@ -170,15 +176,33 @@ func plainReason(c Candidate, err error) string {
 // plainReasonOn is plainReason for a card whose family already proved another encoder (familyWorks). The drivers say
 // "Conversion failed!" both when the card has no AV1 encoder and for failures of their own, so that reading waits for
 // proof that the card works at all.
+// intelDriverMissing says whether ffmpeg's VA-API text is the driver-missing family: the driver did not start, or it has
+// no encode entrypoint for the codec, and the iHD driver is not installed. With the driver removed, ffmpeg's device
+// setup fails as "Error parsing global options: Input/output error" (the live check on Debian 13), so that text counts
+// too. With the driver installed, the same text is the chip's own limit or a driver fault, and the install advice would
+// be wrong.
+func intelDriverMissing(low string) bool {
+	failed := strings.Contains(low, "no usable encoding entrypoint") ||
+		strings.Contains(low, "vainitialize failed") || strings.Contains(low, "no va display") ||
+		strings.Contains(low, "failed to initialise vaapi") || strings.Contains(low, "failed to initialize vaapi") ||
+		strings.Contains(low, "error parsing global options")
+	return failed && !intelDriverInstalled()
+}
+
 func plainReasonOn(c Candidate, err error, familyWorks bool) string {
 	msg := err.Error()
 	low := strings.ToLower(msg)
 	switch {
 	case strings.Contains(low, "error creating a mfx session"),
-		strings.Contains(low, "error parsing global options") && c.Family == encode.FamilyQSV:
-		return "no QSV runtime for this chip on this system"
+		strings.Contains(low, "error parsing global options") && c.Family == encode.FamilyQSV,
+		c.Family == encode.FamilyQSV && strings.Contains(low, "render"):
+		// A QSV render-node complaint is the runtime's, not the driver's; settleQSVRuntime names the packages
+		// once the pass shows a VA-API card that still converts.
+		return qsvNoRuntime
 	case strings.Contains(low, "conversion failed") && c.Codec == "av1" && familyWorks:
 		return "this card has no AV1 encoder"
+	case c.Family == encode.FamilyVAAPI && c.Vendor == vendorIntel && intelDriverMissing(low):
+		return intelDriverAdvice()
 	case strings.Contains(low, "no usable encoding entrypoint"):
 		return fmt.Sprintf("this card's VA-API driver has no %s encoder", codecName(c.Codec))
 	case strings.Contains(low, "_tramp_resolve"), strings.Contains(low, ".init.c:") && strings.Contains(low, "assertion"):

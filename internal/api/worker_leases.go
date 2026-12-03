@@ -670,7 +670,7 @@ func (s *Server) workerEvents(rs *Deps, id int64, attempt int, in []workerEventJ
 			JobID: id, Attempt: attempt, TS: workerTS(now, e.TS), Level: level, Kind: kind, Source: "worker",
 			Code: workerText(e.Code), Message: workerText(e.Message),
 			StepID: workerText(e.StepID), StepType: workerText(e.StepType), StepName: workerText(e.StepName),
-			StepIndex: e.StepIndex, DurationMS: dur,
+			StepIndex: e.StepIndex, Port: workerText(e.Port), PortLabel: workerText(e.PortLabel), DurationMS: dur,
 		})
 	}
 }

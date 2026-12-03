@@ -220,6 +220,10 @@ export interface Job {
   step: JobStepRef | null;
   // The latest progress event; null unless running.
   progress: JobProgress | null;
+  // The encoder in use, plain words from the server: "Intel QSV", "VA-API", "NVIDIA NVENC", "AMD AMF", "CPU (x265)" or
+  // "CPU (SVT-AV1)"; null until chosen. Optional until the server's goldens carry it: a required key the goldens lack
+  // fails the contract check, and an optional one passes whether or not they carry it.
+  encoder?: string | null;
   // RFC 3339 UTC times; null until the step happens. Durations are whole milliseconds.
   queuedAt: string | null;
   startedAt: string | null;
@@ -237,11 +241,25 @@ export interface JobStepRef {
 }
 
 export interface JobProgress {
+  // 0 to 100; the page shows a whole percent and never "0%" for a job with no real progress yet.
   pct: number;
-  // Page 02 says "speed" with no unit; the mock uses bytes per second.
+  // The encode speed multiple (2.3 means 2.3x); null while unknown.
   speed: number | null;
   // Milliseconds left; null while unknown.
   etaMs: number | null;
+  // Frames per second of the encode; null while unknown. Optional until the server sends it.
+  fps?: number | null;
+}
+
+// The live progress frame (kind "progress", on the global stream): the running job's latest progress.
+export interface ProgressFrame {
+  jobId: string;
+  step: JobStepRef | null;
+  pct: number;
+  speed: number | null;
+  etaMs: number | null;
+  fps?: number | null;
+  encoder?: string | null;
 }
 
 export interface JobResult {
@@ -467,7 +485,7 @@ export type Setup = { needsAccount: boolean; starting: boolean };
 export type SetupDone = { scanStarted: boolean };
 export type Health = { ok: boolean; starting: boolean; version?: string };
 
-// The first run's own reads: a starting workflow (page 05), the answers the guided page begins from,
+// The first run's own reads: a starting workflow (page 05), the answers a workflow begins from,
 // and the languages the app offers. ScanAllDone is POST /libraries/scan's answer; LibraryRemoved is
 // DELETE /libraries/{id}'s, named for what it says so the two do not borrow each other's name.
 export type Starter = { id: string; kind: string; name: string; line: string; icon: string; guided: boolean };
@@ -701,6 +719,8 @@ export interface LogEvent {
   workerId: string | null;
   // Repeats folded by the server; count is every time this line happened.
   repeat?: { count: number; firstAt: string; lastAt: string };
+  // The job step the line belongs to (JobStep.index, 1-based). Job-level lines carry none.
+  stepIndex?: number;
 }
 
 export interface LogCounts {

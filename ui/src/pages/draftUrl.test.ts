@@ -1,5 +1,5 @@
 // After a refused publish of a draft made on the page, the address bar moves to that draft (silently), so a reload opens
-// it. The editor and Guided each make that move; the node tests can't render their JSX, so the lines are pinned in source.
+// it. The editor makes that move; the node tests can't render its JSX, so the line is pinned in source.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -27,9 +27,4 @@ test("replaceUrl changes the address bar with replaceState, not pushState, and o
 test("the editor writes the draft's URL after a refused publish of a draft it made", () => {
   const page = readFileSync(new URL("./FlowEditor.tsx", import.meta.url), "utf8");
   assert.match(page, /setErr\(toErr\(e\)\);\n\s*\/\/ A refused publish of a draft made here[^\n]*\n\s*if \(madeRef\.current\) replaceUrl\(`\/workflows\/\$\{madeRef\.current\}`\);/);
-});
-
-test("Guided writes the draft's URL after a refused Save and use of a draft it made", () => {
-  const page = readFileSync(new URL("./Guided.tsx", import.meta.url), "utf8");
-  assert.match(page, /if \(madeRef\.current\) replaceUrl\(`\/workflows\/\$\{madeRef\.current\}\/guided`\);/);
 });

@@ -1,12 +1,56 @@
-import type { Job, JobOriginal, JobsActionDone } from "../api/types.ts";
-import { dayOf } from "./time.ts";
+import type { Job, JobOriginal, JobsActionDone, JobStepRef } from "../api/types.ts";
+import { dayOf, timeLeft } from "./time.ts";
+
+// A percent for the screen: a whole number from 0 to 100.
+export function pctShown(pct: number): number {
+  return Math.min(100, Math.max(0, Math.round(pct)));
+}
+
+// The converting card's pill. A job with no real percent yet says where it is in words: never "0%" while it runs.
+export function progressPill(j: { state: string; step: JobStepRef | null; progress: { pct: number } | null }): string {
+  const shown = j.progress ? pctShown(j.progress.pct) : 0;
+  if (shown > 0) return `${j.step?.name ?? "Converting"} · ${shown}%`;
+  if (j.step) return `Starting ${j.step.name}`;
+  return j.state === "waiting" ? "Waiting for a worker" : "Checking the file";
+}
+
+// "38 fps · 2.3x · 4 min left · Intel QSV": each part is left out while it is unknown; null when none is known.
+export function progressLine(
+  p: { speed?: number | null; fps?: number | null; etaMs?: number | null } | null,
+  encoder: string | null | undefined,
+): string | null {
+  const parts: string[] = [];
+  if (p?.fps != null) parts.push(`${Math.round(p.fps)} fps`);
+  if (p?.speed != null) parts.push(`${p.speed.toFixed(1)}x`);
+  const left = timeLeft(p?.etaMs ?? null);
+  if (left) parts.push(left);
+  if (encoder) parts.push(encoder);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+// The Progress column of the job list: the whole percent, or a dash until there is a real one.
+export function progressCell(p: { pct: number } | null): string {
+  const shown = p ? pctShown(p.pct) : 0;
+  return shown > 0 ? `${shown} %` : "—";
+}
 
 // Text the job list and panels build from a job's structured fields. The server sends names and numbers only.
 
-// "5.9 GB" under 10 GB, "18 GB" above. Sizes in bytes.
+// The one size rule, the server's (internal/sizes/sizes.go Bytes): base 1000, one decimal, rounded half up. The unit is
+// chosen on the rounded value, so 999,950 B reads "1.0 MB", not "1000.0 KB". Under 1 KB, whole bytes. Sizes in bytes.
+const UNITS: [number, string][] = [[1e9, "GB"], [1e6, "MB"], [1e3, "KB"]];
+// Half up to one decimal, explicitly (toFixed(1) rounds 1.25 down on some values).
+const oneDecimal = (n: number) => Math.floor(n * 10 + 0.5) / 10;
 export function sizeText(bytes: number): string {
-  const gb = bytes / 1e9;
-  return gb < 10 ? `${gb.toFixed(1)} GB` : `${Math.round(gb)} GB`;
+  const b = Math.round(bytes);
+  if (b < 1e3) return `${b} B`;
+  let i = UNITS.findIndex(([base]) => b >= base);
+  let v = oneDecimal(b / UNITS[i][0]);
+  if (v >= 1000 && i > 0) {
+    i -= 1;
+    v = oneDecimal(b / UNITS[i][0]);
+  }
+  return `${v.toFixed(1)} ${UNITS[i][1]}`;
 }
 
 // "Converting video · step 3 of 5"; "Waiting for a worker" while queued; "—" otherwise.

@@ -140,14 +140,18 @@ type StagedPart struct {
 // server checks the kind against the kinds a run may send and stores the line at its own time when the worker's is
 // not usable (review #1003, 2).
 type Event struct {
-	TS         time.Time `json:"ts"`
-	Level      string    `json:"level"`
-	Kind       string    `json:"kind,omitempty"`
-	Code       string    `json:"code,omitempty"`
-	Message    string    `json:"message"`
-	StepID     string    `json:"stepId,omitempty"`
-	StepType   string    `json:"stepType,omitempty"`
-	StepName   string    `json:"stepName,omitempty"`
-	StepIndex  int       `json:"stepIndex,omitempty"`
-	DurationMS int64     `json:"durationMs,omitempty"`
+	TS        time.Time `json:"ts"`
+	Level     string    `json:"level"`
+	Kind      string    `json:"kind,omitempty"`
+	Code      string    `json:"code,omitempty"`
+	Message   string    `json:"message"`
+	StepID    string    `json:"stepId,omitempty"`
+	StepType  string    `json:"stepType,omitempty"`
+	StepName  string    `json:"stepName,omitempty"`
+	StepIndex int       `json:"stepIndex,omitempty"`
+	// Port and PortLabel are a decision's answer ("work" or "nothing") and its words, so the server
+	// can say a remote step decided to do nothing without re-reading the database.
+	Port       string `json:"port,omitempty"`
+	PortLabel  string `json:"portLabel,omitempty"`
+	DurationMS int64  `json:"durationMs,omitempty"`
 }

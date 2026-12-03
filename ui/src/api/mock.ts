@@ -1,5 +1,7 @@
 import type { Attention, HistoryLine, Job, JobDetail, JobNeighbours, JobsActionDone, JobsPage, JobsParams, Language, LogEvent, Overview, ScanAllDone, Summary } from "./types.ts";
 import { ATTENTION, OVERVIEW, SUMMARY } from "./fixtures/index.ts";
+// Each overview read moves the fake progress on by one more point (capped at 99), so the converting cards move in ?api=mock.
+let progressTick = 0;
 import { JOBS } from "./fixtures/jobs.ts";
 import { jobDetail } from "./fixtures/jobDetail.ts";
 import { ApiError } from "./errors.ts";
@@ -80,7 +82,9 @@ export function getOverview(): Promise<Overview> {
     }
     // While the switch is off, only the files still finishing are converting; once they are done nothing is.
     const sw = workersSwitch();
-    const running = sw.paused ? OVERVIEW.running.slice(0, sw.finishing) : OVERVIEW.running;
+    const base = sw.paused ? OVERVIEW.running.slice(0, sw.finishing) : OVERVIEW.running;
+    progressTick += 1;
+    const running = base.map((j) => (j.progress ? { ...j, progress: { ...j.progress, pct: Math.min(99, j.progress.pct + progressTick) } } : j));
     return { ...OVERVIEW, running, libraries: currentLibraries(), workersOn: !sw.paused };
   });
 }
@@ -197,26 +201,27 @@ export function getJob(id: string): Promise<JobDetail> {
 }
 
 // GET /api/v2/jobs/{id}/events: the job log as flat events, oldest first. Derived from the job's logged steps: run start,
-// each step's start, its lines, and its end, then the run end.
-export function getJobEvents(id: string): Promise<LogEvent[]> {
+// every step's start (at plan time, as the server writes them), then each step's lines with their stepIndex, then the
+// step ends and the run end.
+// The mock keeps one attempt's events per job, so the attempt number is accepted and ignored.
+export function getJobEvents(id: string, _attempt?: number): Promise<LogEvent[]> {
   return respond(() => {
     const job = JOBS.find((j) => j.id === id);
     if (!job) throw new ApiError("job_not_found", "That job doesn't exist.");
     const d = jobDetail(job);
     const out: LogEvent[] = [];
     let seq = 0;
-    const push = (ts: string, level: LogEvent["level"], kind: LogEvent["kind"], message: string) =>
-      out.push({ seq: ++seq, ts, level, kind, source: job.worker, message, jobId: id, libraryId: null, workerId: null });
+    // A line that belongs to a step carries its stepIndex; run-level lines carry none.
+    const push = (ts: string, level: LogEvent["level"], kind: LogEvent["kind"], message: string, stepIndex?: number) =>
+      out.push({ seq: ++seq, ts, level, kind, source: job.worker, message, jobId: id, libraryId: null, workerId: null, ...(stepIndex ? { stepIndex } : {}) });
     const logs = d.logs ?? [];
     const first = logs[0]?.lines[0]?.time ?? job.startedAt ?? job.queuedAt ?? "";
     const last = logs[logs.length - 1]?.lines.at(-1)?.time ?? job.finishedAt ?? first;
     if (logs.length) push(first, "info", "run_start", `Run started for ${job.file}`);
-    for (const s of logs) {
-      const t = s.lines[0]?.time ?? first;
-      push(t, "info", "step_start", `${s.index}. ${s.name}`);
-      for (const l of s.lines) push(l.time, l.level === "detail" ? "info" : l.level, "note", l.text);
-      push(s.lines.at(-1)?.time ?? t, "info", "step_end", `${s.index}. ${s.name}`);
-    }
+    // As the server writes them: every step_start is at plan time, before any step runs, so a line's step is its stepIndex.
+    for (const s of logs) push(s.lines[0]?.time ?? first, "info", "step_start", `${s.index}. ${s.name}`, s.index);
+    for (const s of logs) for (const l of s.lines) push(l.time, l.level === "detail" ? "info" : l.level, "note", l.text, s.index);
+    for (const s of logs) push(s.lines.at(-1)?.time ?? s.lines[0]?.time ?? first, "info", "step_end", `${s.index}. ${s.name}`, s.index);
     if (logs.length) push(last, job.state === "failed" ? "error" : "info", "run_end", `Run ${job.state}`);
     return out;
   });

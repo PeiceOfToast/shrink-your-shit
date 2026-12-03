@@ -582,3 +582,52 @@ func TestRunReplaceSaysTheMoveSoTheAppsAreTold(t *testing.T) {
 		})
 	}
 }
+
+// A forced Save failure (the replace record does not settle) ends the save step failed, with no message of its own, so the
+// error is said once (in the run's end); the steps before it keep their status (info, done).
+func TestRunSaveFailureEndsTheSaveStepFailedAndSaysTheErrorOnce(t *testing.T) {
+	root, src, info, rev := srtRun(t)
+	rev = setReplace(t, rev)
+	m := &srtWriting{Media: &fake.Media{Probes: map[string]media.Info{src: info}}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	env := newEnv(m, sf, bus, rev, nil)
+	env.Replacer = &fakeReplacer{err: safety.ErrRecordNotSettled}
+	env.Sidecars = &fakeJournal{}
+	res := flow.Run(context.Background(), runInput(t, root, src), env)
+	if res.Outcome != flow.OutcomeFatal {
+		t.Fatalf("result = %+v, want fatal", res)
+	}
+	var saveEnd, videoEnd *events.Event
+	var saveLabel string
+	errorLines := 0
+	for i, ev := range bus.all() {
+		if ev.Kind == events.KindDecision && ev.StepID == "save" {
+			saveLabel = ev.Message
+		}
+		if ev.Kind == events.KindStepEnd && ev.StepID == "save" {
+			saveEnd = &bus.all()[i]
+		}
+		if ev.Kind == events.KindStepEnd && ev.StepID == "video" {
+			videoEnd = &bus.all()[i]
+		}
+		// The job history and the Log tab show run ends, warnings and errors, not step ends: count those.
+		visible := ev.Kind == events.KindRunEnd || ev.Kind == events.KindWarning || ev.Kind == events.KindError
+		if visible && ev.Message == res.Message && res.Message != "" {
+			errorLines++
+		}
+	}
+	if saveEnd == nil || saveEnd.Level != events.LevelError {
+		t.Fatalf("save step end = %+v, want it failed (error)", saveEnd)
+	}
+	// The step's end says the step failed; the reason belongs to the run's end alone.
+	if saveLabel == "" || saveEnd.Message != saveLabel {
+		t.Errorf("save step end says %q, want the step's own line %q", saveEnd.Message, saveLabel)
+	}
+	if videoEnd == nil || videoEnd.Level != events.LevelInfo {
+		t.Errorf("video step end = %+v, want it to keep its done status", videoEnd)
+	}
+	if errorLines != 1 {
+		t.Errorf("the error %q appears %d times, want once", res.Message, errorLines)
+	}
+}

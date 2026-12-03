@@ -1,5 +1,5 @@
 // Real client, workflows group (contract section 1): the list, create, the editor's draft, publish,
-// the check, the revisions and restore, duplicate and delete, the guided builder's answers and
+// the check, the revisions and restore, duplicate and delete, the answers and
 // preview, trying the flow on one file, the bitrate ladder, and export and import of a workflow file.
 import type * as mock from "../mock.ts";
 import { request, requestRaw, type Out } from "../http.ts";
@@ -15,13 +15,13 @@ export const putDraft: typeof mock.putDraft = (id, flow, baseRev) =>
   request<Out<typeof mock.putDraft>>("PUT", `/workflows/${encodeURIComponent(id)}/draft`, { flow, baseRev });
 export const publishFlow: typeof mock.publishFlow = (id, flow) =>
   request<Out<typeof mock.publishFlow>>("POST", `/workflows/${encodeURIComponent(id)}/publish`, { flow });
-// The editor's first save, with a flow or with the guided page's answers; either makes the draft.
+// The editor's first save, with a flow or with answers; either makes the draft.
 export const createDraft: typeof mock.createDraft = (input) => request<Out<typeof mock.createDraft>>("POST", "/workflows", input);
 export const getStepDefinitions: typeof mock.getStepDefinitions = () =>
   request<Out<typeof mock.getStepDefinitions>>("GET", "/step-definitions");
 
-// The guided builder: the answers a workflow opens on (id "new" is the defaults), the save that
-// turns them into the draft, and "What this does", which saves nothing.
+// The answers: the ones a workflow opens on (id "new" is the defaults), the save that turns them into
+// the draft, and the preview, which saves nothing.
 export const getGuideAnswers: typeof mock.getGuideAnswers = (id) =>
   request<Out<typeof mock.getGuideAnswers>>("GET", `/workflows/${encodeURIComponent(id)}/answers`);
 export const putAnswers: typeof mock.putAnswers = (id, answers, baseRev) =>
