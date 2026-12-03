@@ -45,6 +45,9 @@ type helloWireJSON struct {
 	HeartbeatSeconds    int                `json:"heartbeatSeconds"`
 	OfflineAfterSeconds int                `json:"offlineAfterSeconds"`
 	PathTests           []pathTestWireJSON `json:"pathTests,omitempty"`
+	// Test asks the machine to run the encoder test the page started; only a build whose hello said it can test
+	// is ever asked.
+	Test *remote.TestAsk `json:"test,omitempty"`
 }
 
 // pathTestWireJSON is one folder test the worker is asked to check: where the folder is on that
@@ -138,6 +141,9 @@ func (s *Server) workerJoinState(w http.ResponseWriter, r *http.Request) {
 type helloBodyJSON struct {
 	HoldingBack *workerHoldingBackJSON `json:"holdingBack"`
 	Encoders    []hw.FamilyReport      `json:"encoders,omitempty"`
+	// CanTest says this build understands a hello answer's test ask. Every hello carries it, so a machine that goes
+	// back to an older build stops being asked.
+	CanTest bool `json:"canTest,omitempty"`
 }
 
 // workerHello is the heartbeat: the token names the worker, and the time and protocol are kept. Its optional body
@@ -172,6 +178,7 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.setHolding(wk.ID, in.HoldingBack)
+	s.setCanTest(wk.ID, in.CanTest)
 	if in.Encoders != nil {
 		if err := s.workerStore(rs).SetReport(r.Context(), wk.ID, cleanReports(in.Encoders)); err != nil {
 			internalError(w)
@@ -191,6 +198,9 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		WorkerID: wk.ID, Name: wk.Name,
 		HeartbeatSeconds:    int(remote.HeartbeatEvery.Seconds()),
 		OfflineAfterSeconds: int(remote.OfflineAfter.Seconds()),
+	}
+	if runID, ok := s.runningRemoteTest(wk.ID); ok {
+		answer.Test = &remote.TestAsk{RunID: runID}
 	}
 	for _, p := range pending {
 		if err := os.WriteFile(filepath.Join(p.ServerPath, remote.ProbeName(p.ID)), []byte(remote.ProbeContent), 0o644); err != nil {
