@@ -414,6 +414,7 @@ func TestCardBitrateFlags(t *testing.T) {
 		{FamilyVAAPI, "vbr", []string{"-rc_mode:v:0", "VBR", "-b:v:0", "5000k", "-maxrate:v:0", "7000k", "-bufsize:v:0", "14000k"}},
 		{FamilyVAAPI, "cbr", []string{"-rc_mode:v:0", "CBR", "-b:v:0", "5000k", "-maxrate:v:0", "5000k", "-bufsize:v:0", "10000k"}},
 		{FamilyQSV, "vbr", []string{"-b:v:0", "5000k", "-maxrate:v:0", "7000k", "-bufsize:v:0", "14000k"}},
+		{FamilyQSV, "cbr", []string{"-b:v:0", "5000k", "-maxrate:v:0", "5000k", "-bufsize:v:0", "10000k"}},
 	} {
 		plan := basePlan(CodecHEVC)
 		plan.Video.CRF = nil
@@ -427,6 +428,9 @@ func TestCardBitrateFlags(t *testing.T) {
 			if v, _ := flagValue(res.Argv, tc.want[i]); v != tc.want[i+1] {
 				t.Errorf("%s %s: %s = %q, want %q", tc.family, tc.mode, tc.want[i], v, tc.want[i+1])
 			}
+		}
+		if _, minrate := flagValue(res.Argv, "-minrate:v:0"); minrate {
+			t.Errorf("%s %s: -minrate is set on a card: %v", tc.family, tc.mode, res.Argv)
 		}
 		_, crf := flagValue(res.Argv, "-crf")
 		_, gq := flagValue(res.Argv, "-global_quality:v:0")

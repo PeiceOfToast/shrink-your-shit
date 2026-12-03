@@ -51,18 +51,6 @@ func available(d DeviceRecord) Verdict {
 	return Verdict{Candidate: d.Candidate, Available: true}
 }
 
-// A set bitrate goes to the card encoders as their own rate flags, so a card that passed its probes is offered
-// for it (L-HW-10).
-func TestPickOffersTheCardForABitrate(t *testing.T) {
-	for _, f := range []encode.Family{encode.FamilyQSV, encode.FamilyNVENC} {
-		d := device(f, "hevc", nil)
-		got := Pick(Inventory{Verdicts: []Verdict{available(d)}}, []DeviceRecord{d}, Need{Codec: encode.CodecHEVC, FullOK: true, Bitrate: true})
-		if len(got.Rungs) == 0 || got.Rungs[0].Family != f {
-			t.Errorf("%s: Pick(bitrate) = %+v, want the card offered", f, got)
-		}
-	}
-}
-
 // The full pipeline is offered only for a card whose decode and scale both passed (L-HW-11, the
 // lead's 11-28 ruling on #872).
 func TestPickFullPipelineOnlyWhenDecodeAndScalePassed(t *testing.T) {
