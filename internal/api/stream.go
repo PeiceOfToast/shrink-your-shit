@@ -236,6 +236,10 @@ func contractKind(k events.Kind) (string, bool) {
 		return "job.queued", true
 	case events.KindPicked, events.KindRetry, events.KindRequeued, events.KindCancelled:
 		return "job.state", true
+	case events.KindRestored:
+		// An original put back from the trash: the Job page refetches the job and its library's rows
+		// (live-events-api.md v4.1).
+		return "job.state", true
 	case events.KindDone, events.KindSkipped:
 		return "job.done", true
 	case events.KindFailed:

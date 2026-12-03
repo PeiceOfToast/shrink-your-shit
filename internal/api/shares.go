@@ -124,6 +124,8 @@ func (s *Server) postShare(w http.ResponseWriter, r *http.Request) {
 		writeShareError(w, err)
 		return
 	}
+	// The shares section's list changed: the Settings page refetches it (live-events-api.md v4).
+	s.changed(s.ready.Load(), events.KindSettingsChanged, "shares")
 	// A share saved again is the same row, updated: 200 says so, where a new row is 201.
 	status := http.StatusOK
 	if created {
@@ -220,6 +222,8 @@ func (s *Server) deleteShare(w http.ResponseWriter, r *http.Request) {
 		writeShareError(w, err)
 		return
 	}
+	// The shares section's list lost a row: the Settings page refetches it (live-events-api.md v4).
+	s.changed(s.ready.Load(), events.KindSettingsChanged, "shares")
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	encode "github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
@@ -258,7 +259,7 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 	}
 	// A paired machine with no hello for a minute is offline, with the time it was last heard from
 	// (page 10). This computer is never offline.
-	if offline, since := s.workerPresence(ctx, rs, wk); offline {
+	if offline, since, _ := s.workerPresence(ctx, rs, wk); offline {
 		row.State = "offline"
 		row.Now = []workerNow{}
 		row.Since = since
@@ -358,7 +359,7 @@ func (s *Server) workerDetail(ctx context.Context, rs *Deps, wk workers.Worker) 
 	}
 	// The page is where a person looks while a worker is away: a test that ran its minute out is
 	// ended here, so it does not sit pending until the worker comes back.
-	offline, _ := s.workerPresence(ctx, rs, wk)
+	offline, _, _ := s.workerPresence(ctx, rs, wk)
 	s.sweepPathTests(ctx, rs, wk.ID, !offline)
 	libs, err := s.remoteStore(rs).Libraries(ctx, wk.ID)
 	if err != nil {
@@ -534,6 +535,9 @@ func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// The hours, the encoder order and the slots are saved: every page showing this worker refetches it
+	// (live-events-api.md v4).
+	s.changed(rs, events.KindWorkerChanged, wk.ID)
 	// The hours or the files at once may have opened work the worker was holding: let every idle
 	// slot look now rather than at its next tick.
 	if rs.Wake != nil {
