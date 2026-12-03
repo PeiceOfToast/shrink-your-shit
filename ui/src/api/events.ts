@@ -89,6 +89,8 @@ export type EventsOptions = {
   onFrame: (f: Frame) => void;
   // A resync frame, or a reconnect after a stale stream: the page refetches what it shows.
   onResync: () => void;
+  // Each time the stream opens (the first open too). Nothing reads it by default.
+  onOpen?: () => void;
   onSummary?: (s: Summary) => void;
   EventSourceCtor?: Ctor;
   clock?: () => number;
@@ -125,6 +127,7 @@ export function openEvents(opts: EventsOptions): () => void {
     es.addEventListener("open", () => {
       if (closed || source !== es) return;
       setConnection(true);
+      opts.onOpen?.();
       if (down) {
         down = false;
         opts.onResync();

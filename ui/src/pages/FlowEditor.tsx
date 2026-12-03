@@ -83,7 +83,7 @@ export function FlowEditor({ id }: { id: string }) {
     }
     const f = await api.getFlow(id);
     return { flow: f.flow, rev: f.rev, name, usedBy, defs };
-  }, [id, starter]);
+  }, [id, starter], []);
 
   if (loaded.error && !loaded.data) {
     return <p className="bad">Can't load this workflow. <button type="button" className="btn ghost sm" onClick={loaded.reload}>Try now</button></p>;

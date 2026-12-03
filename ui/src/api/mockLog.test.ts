@@ -83,3 +83,13 @@ test("a limit above 200 is answered with exactly 200 lines when the log holds mo
   assert.equal(page.items.length, 200);
   assert.ok(page.nextBefore != null, "more lines are older than the page");
 });
+
+test("the mock stream replays the stored lines after `after`, and drops debug lines unless detail is asked", async () => {
+  const { getLog } = await import("./mockLog.ts");
+  const page = await getLog({ limit: 50, detail: true });
+  const newest = page.items[page.items.length - 1].seq;
+  const got: number[] = [];
+  const off = subscribeAppEvents((e) => got.push(e.seq), { after: newest - 2 });
+  off();
+  assert.deepEqual(got, page.items.filter((e) => e.seq > newest - 2 && e.level !== "debug").map((e) => e.seq));
+});
