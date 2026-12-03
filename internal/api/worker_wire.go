@@ -14,6 +14,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
 // The worker wire (/api/worker/v2/*): what the other machine itself calls. It has its own tokens,
@@ -45,6 +46,9 @@ type helloWireJSON struct {
 	HeartbeatSeconds    int                `json:"heartbeatSeconds"`
 	OfflineAfterSeconds int                `json:"offlineAfterSeconds"`
 	PathTests           []pathTestWireJSON `json:"pathTests,omitempty"`
+	// FamilySlots is the places per card family this worker has, as the Workers page shows them: the worker gives each
+	// card family that many jobs at once. Absent means one place per card family (the worker's own default).
+	FamilySlots map[string]int `json:"familySlots,omitempty"`
 	// Test asks the machine to run the encoder test the page started; only a build whose hello said it can test
 	// is ever asked.
 	Test *remote.TestAsk `json:"test,omitempty"`
@@ -199,6 +203,13 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		HeartbeatSeconds:    int(remote.HeartbeatEvery.Seconds()),
 		OfflineAfterSeconds: int(remote.OfflineAfter.Seconds()),
 	}
+	// The places come from the same resolved setting the Workers page reads, after this hello's report is stored.
+	stored, err := s.workerStore(rs).Get(r.Context(), wk.ID)
+	if err != nil {
+		internalError(w)
+		return
+	}
+	answer.FamilySlots = familySlotsWire(s.workerFamilies(rs, stored))
 	if runID, ok := s.runningRemoteTest(wk.ID); ok {
 		answer.Test = &remote.TestAsk{RunID: runID}
 	}
@@ -410,4 +421,16 @@ func workerProtocol(r *http.Request) string {
 		v = v[:64]
 	}
 	return v
+}
+
+// familySlotsWire is each family's places by name, the shape the hello answer carries (nil when the worker has none).
+func familySlotsWire(fams []workers.Family) map[string]int {
+	if len(fams) == 0 {
+		return nil
+	}
+	out := make(map[string]int, len(fams))
+	for _, f := range fams {
+		out[f.Family] = f.Slots
+	}
+	return out
 }

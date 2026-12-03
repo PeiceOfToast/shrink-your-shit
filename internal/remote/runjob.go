@@ -29,11 +29,11 @@ func RunJob(ctx context.Context, job ClaimedJob, emit func(Event)) Result {
 // runMounted is RunJob with the running encode's position going to watch when it is not nil, and with pick as the card
 // picker for the family the lease named.
 func runMounted(ctx context.Context, job ClaimedJob, emit func(Event), watch *progressWatch, pick func(flow.Want) (flow.Attempt, error)) Result {
-	return runMountedWith(ctx, job, emit, watch, pick, flow.Run)
+	return runMountedWith(ctx, job, emit, watch, pick, nil, flow.Run)
 }
 
 // runMountedWith runs a mounted job's flow through run: the engine, or a test's own that sees the env the job is given.
-func runMountedWith(ctx context.Context, job ClaimedJob, emit func(Event), watch *progressWatch, pick func(flow.Want) (flow.Attempt, error), run FlowRunFunc) Result {
+func runMountedWith(ctx context.Context, job ClaimedJob, emit func(Event), watch *progressWatch, pick func(flow.Want) (flow.Attempt, error), gpuSlots func(encode.Family) int, run FlowRunFunc) Result {
 	id, ok := jobIDOf(job)
 	if !ok {
 		return cannotRead
@@ -46,7 +46,7 @@ func runMountedWith(ctx context.Context, job ClaimedJob, emit func(Event), watch
 		Size: job.Size, MTime: time.Unix(0, job.MTime).UTC(), FileID: job.FileID,
 		Flow: &f, StageOnly: true,
 	}
-	return resultOf(run(ctx, in, runEnv(emit, watch, pick)))
+	return resultOf(run(ctx, in, runEnv(emit, watch, pick, gpuSlots)))
 }
 
 // runJob is this machine's own run of a job: a job whose file it can see goes to the flow engine, and one from a
@@ -56,7 +56,7 @@ func (c *Client) runJob(ctx context.Context, job ClaimedJob, emit func(Event)) R
 	if noMount(job) {
 		return c.runTransfer(ctx, job, emit, &c.watch)
 	}
-	return runMountedWith(ctx, job, emit, &c.watch, c.pick(job.Family), c.flowRun)
+	return runMountedWith(ctx, job, emit, &c.watch, c.pick(job.Family), c.gpuSlots, c.flowRun)
 }
 
 // pick is the engine's card picker for the family the lease named (the encoders API doc): the rungs that family's
@@ -91,13 +91,17 @@ func jobIDOf(job ClaimedJob) (int64, bool) {
 // runEnv is the flow engine's surroundings on a paired machine: the real media tools and safety code, and the job's
 // log carried by emit. With a watch, each encode's position is reported while that encode runs, and cleared when it
 // ends.
-func runEnv(emit func(Event), watch *progressWatch, pick func(flow.Want) (flow.Attempt, error)) flow.Env {
+func runEnv(emit func(Event), watch *progressWatch, pick func(flow.Want) (flow.Attempt, error), gpuSlots func(encode.Family) int) flow.Env {
 	funcs := media.MediaFuncs{ProbeFunc: media.Probe, RunFunc: media.Run, CaptureFunc: media.Capture}
+	if gpuSlots == nil {
+		gpuSlots = onePlace
+	}
 	env := flow.Env{
 		Media:  funcs,
 		Safety: flow.RealSafety{}, Pick: pick,
 		Bus: emitter(emit),
 		Now: time.Now, Sleep: time.Sleep,
+		GPUSlots: gpuSlots,
 	}
 	if watch != nil {
 		env.Progress = watch.block
@@ -109,6 +113,21 @@ func runEnv(emit func(Event), watch *progressWatch, pick func(flow.Want) (flow.A
 			}}
 	}
 	return env
+}
+
+// onePlace is the card family's slots when the server named none: one place per family, never no limit (a -1 would
+// let two jobs on one card both run).
+func onePlace(encode.Family) int { return 1 }
+
+// gpuSlots is the card family's places as the server last named them in a hello answer. A family the answer does not
+// name, or an answer with no familySlots (an older server), gets one place.
+func (c *Client) gpuSlots(family encode.Family) int {
+	c.slotsMu.Lock()
+	defer c.slotsMu.Unlock()
+	if n, ok := c.slots[family]; ok {
+		return n
+	}
+	return 1
 }
 
 // noMount says whether a claimed job's file is not on this machine's disks: the claim carries the two calls that
@@ -157,7 +176,7 @@ func (c *Client) runTransfer(ctx context.Context, job ClaimedJob, emit func(Even
 		LibraryRoot: dir, Source: source, Size: st.Size(),
 		Flow: &f, StageOnly: true, StageBase: dir,
 	}
-	res := c.flowRun(ctx, in, runEnv(emit, watch, c.pick(job.Family)))
+	res := c.flowRun(ctx, in, runEnv(emit, watch, c.pick(job.Family), c.gpuSlots))
 	wire := resultOf(res)
 	// bigger_replaced is accepted here for the day a stage-only run can report one. Today the stage-only flow returns
 	// smaller before the size rule, so this branch is not reached by a remote run (the server's commit makes that call).
