@@ -575,15 +575,15 @@ func TestAFolderTestWithNoFolderSetEndsAtOnce(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("start = %d %s", rec.Code, rec.Body)
 	}
-	if !strings.Contains(rec.Body.String(), `"state":"failed"`) {
-		t.Errorf("start answered %s; want the test failed at once", rec.Body)
+	if !strings.Contains(rec.Body.String(), `"state":"untested"`) {
+		t.Errorf("start answered %s; want the test untested at once", rec.Body)
 	}
 	if hello := sayHello(t, e, a.Token); len(hello.PathTests) != 0 {
 		t.Errorf("the worker was asked to test a folder it does not have: %+v", hello.PathTests)
 	}
 	got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID)
-	if got.State != "failed" || !strings.Contains(got.Message, "No folder is set") {
-		t.Errorf("the test = %+v; want failed with the no-folder sentence", got)
+	if got.State != "untested" || !strings.Contains(got.Message, "No folder is set") {
+		t.Errorf("the test = %+v; want untested with the no-folder sentence", got)
 	}
 	select {
 	case ev := <-warned:
@@ -621,5 +621,31 @@ func TestTheServerLogNamesTheWorkerThatCouldNotOpen(t *testing.T) {
 	want := "Den PC can't open " + movies.Path + "."
 	if ev.Message != want {
 		t.Errorf("the log line = %q; want %q", ev.Message, want)
+	}
+}
+
+// A folder of only spaces is no folder: the save keeps it as none, so its test takes the same untested path and asks the
+// worker nothing.
+func TestAWhitespaceFolderIsNoFolderAndEndsUntested(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(id, "   ", "read_write"),
+	}})); rec.Code != http.StatusOK {
+		t.Fatalf("save the library with a blank folder = %d %s", rec.Code, rec.Body)
+	}
+	rec := startPathTest(e, cookie, a.WorkerID, movies.ID)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"untested"`) {
+		t.Errorf("start = %d %s; want untested at once", rec.Code, rec.Body)
+	}
+	if hello := sayHello(t, e, a.Token); len(hello.PathTests) != 0 {
+		t.Errorf("the worker was asked to test a blank folder: %+v", hello.PathTests)
+	}
+	if got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID); got.State != "untested" {
+		t.Errorf("the test = %+v; want untested", got)
 	}
 }
