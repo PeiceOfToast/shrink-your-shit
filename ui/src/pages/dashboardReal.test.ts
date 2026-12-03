@@ -25,7 +25,7 @@ test("Failed 24 h shows its percentage only when there were jobs in the last 24 
 });
 
 test("Freed keeps its real zero", () => {
-  assert.match(page(), /formatGB\(o\.freed\.totalBytes \/ 1e9\)/);
+  assert.match(page(), /formatSignedGB\(o\.freed\.totalBytes\)/);
 });
 
 // The time under the % is labelled as the time to convert, so it is not read as part of the shrink figure (qa-final item 7).
