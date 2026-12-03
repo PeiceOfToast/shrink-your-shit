@@ -153,6 +153,10 @@ func (s *Store) NewLibraries(ctx context.Context, workerID string) ([]NewLibrary
 // SaveLibraries replaces the worker's list with wanted, as PATCH {libraries} does. A library whose
 // folder and mode did not change keeps its test: the same mapping was proven. Any other change, and
 // every new entry, goes back to untested. Saving also marks the list seen, so newLibraries empties.
+// NoFolderMessage is the sentence a library with no folder on its worker shows: nothing to test, its files go by
+// transfer. Saving such a mapping stores it, and a test asked for it ends with it; both read this one constant.
+const NoFolderMessage = "No folder is set for this worker, so there is nothing to test: its files go by transfer."
+
 func (s *Store) SaveLibraries(ctx context.Context, workerID string, wanted []WantedLibrary) error {
 	seen := make(map[int64]bool, len(wanted))
 	for i, w := range wanted {
@@ -191,8 +195,8 @@ func (s *Store) SaveLibraries(ctx context.Context, workerID string, wanted []Wan
 				WHERE worker_id = ? AND library_id = ?`, workerID, w.LibraryID).Scan(&path, &mode)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
-				if _, err := tx.ExecContext(ctx, `INSERT INTO worker_libraries(worker_id, library_id, worker_path, mode)
-					VALUES (?, ?, ?, ?)`, workerID, w.LibraryID, w.WorkerPath, w.Mode); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO worker_libraries(worker_id, library_id, worker_path, mode, test_state, test_message)
+					VALUES (?, ?, ?, ?, ?, ?)`, workerID, w.LibraryID, w.WorkerPath, w.Mode, TestUntested, untestedMessage(w.WorkerPath)); err != nil {
 					return err
 				}
 			case err != nil:
@@ -201,8 +205,8 @@ func (s *Store) SaveLibraries(ctx context.Context, workerID string, wanted []Wan
 				// The mapping is the one that was tested: keep the test, and a probe in flight with it.
 			default:
 				if _, err := tx.ExecContext(ctx, `UPDATE worker_libraries SET worker_path = ?, mode = ?,
-					test_state = 'untested', tested_at = NULL, test_message = '', probe_id = ''
-					WHERE worker_id = ? AND library_id = ?`, w.WorkerPath, w.Mode, workerID, w.LibraryID); err != nil {
+					test_state = 'untested', tested_at = NULL, test_message = ?, probe_id = ''
+					WHERE worker_id = ? AND library_id = ?`, w.WorkerPath, w.Mode, untestedMessage(w.WorkerPath), workerID, w.LibraryID); err != nil {
 					return err
 				}
 			}
@@ -352,4 +356,12 @@ func (s *Store) ExpireTests(ctx context.Context, workerID string, before, now ti
 		return nil, err
 	}
 	return ended, nil
+}
+
+// untestedMessage is the sentence a saved mapping carries until a test: the no-folder sentence when there is no folder.
+func untestedMessage(workerPath string) string {
+	if strings.TrimSpace(workerPath) == "" {
+		return NoFolderMessage
+	}
+	return ""
 }
