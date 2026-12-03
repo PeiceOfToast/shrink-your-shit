@@ -185,8 +185,18 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, answer)
 }
 
+// What a paired machine's report may add to the page: the families this build knows, with a status the page
+// understands, and text and codec lists short enough for a page to read. The numbers are generous for a real report
+// and only bite a malformed or hostile one.
+const (
+	reportTextLimit  = 200 // characters of a label, a device name or a reason
+	reportCodecsMax  = 32  // codecs listed for one family (a card has a handful)
+	reportCodecLimit = 64  // characters of one codec's encoder name
+)
+
 // cleanReports keeps what the server can show: the families this build knows, with a status the page understands.
-// The report is a paired machine's own words on the wire, so anything else is dropped rather than listed.
+// The report is a paired machine's own words on the wire, so anything else is dropped rather than listed, and long
+// text is cut between characters rather than shown unbounded.
 func cleanReports(in []hw.FamilyReport) []hw.FamilyReport {
 	out := make([]hw.FamilyReport, 0, len(in))
 	for _, r := range in {
@@ -201,9 +211,26 @@ func cleanReports(in []hw.FamilyReport) []hw.FamilyReport {
 		default:
 			r.Status = hw.FamilyUntested
 		}
+		r.Label = clipText(r.Label, reportTextLimit)
+		r.Device = clipText(r.Device, reportTextLimit)
+		r.Reason = clipText(r.Reason, reportTextLimit)
+		if len(r.Codecs) > reportCodecsMax {
+			r.Codecs = r.Codecs[:reportCodecsMax]
+		}
+		for i := range r.Codecs {
+			r.Codecs[i].Name = clipText(r.Codecs[i].Name, reportCodecLimit)
+		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// clipText keeps s to n characters, cutting between them rather than inside one.
+func clipText(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // workerPathTest is the worker's answer to a folder test. For read_write this machine also checks for
