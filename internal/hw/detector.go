@@ -132,7 +132,7 @@ func (d *Detector) Start(ctx context.Context) {
 	}
 	d.running = true
 	d.mu.Unlock()
-	go d.pass(ctx, "", "")
+	go d.runPass(ctx, "", "", nil, nil)
 }
 
 // TestRun starts a pass over the encoders for the worker and returns the run's id at once (page 10's Test the
@@ -153,13 +153,32 @@ func (d *Detector) TestRun(workerID string) string {
 	d.running = true
 	d.test, d.hasTest = TestState{RunID: id, Running: true}, true
 	d.mu.Unlock()
-	go d.pass(ctx, id, workerID)
+	go d.runPass(ctx, id, workerID, nil, nil)
 	return id
 }
 
-// pass is one background pass: the tests, the device probes, and the answer Current serves. A run has an id, and
-// reports each verdict as a probe event of that run.
-func (d *Detector) pass(ctx context.Context, runID, workerID string) {
+// RunTest runs one pass for an encoder test another computer asked for, telling onTest each verdict and onDone the
+// finished pass, so the caller can send what the pass found back. It returns at once; false means a pass was
+// already going, and the caller may ask again later. The pass updates Current like any other, so the report this
+// machine's heartbeats carry is the one the test found. A pass cancelled before it ends calls neither: its verdicts
+// are no finding, and the caller's run is left to end another way.
+func (d *Detector) RunTest(runID string, onTest func(Verdict), onDone func(Answer)) bool {
+	d.mu.Lock()
+	if d.running {
+		d.mu.Unlock()
+		return false
+	}
+	ctx := d.base
+	d.running = true
+	d.mu.Unlock()
+	go d.runPass(ctx, runID, "", onTest, onDone)
+	return true
+}
+
+// runPass is one background pass: the tests, the device probes, and the answer Current serves. A run has an id, and
+// reports each verdict as a probe event of that run; tell and done, when set, carry the same findings to a caller
+// outside this machine (a server that asked for the test).
+func (d *Detector) runPass(ctx context.Context, runID, workerID string, tell func(Verdict), done func(Answer)) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -169,6 +188,9 @@ func (d *Detector) pass(ctx context.Context, runID, workerID string) {
 			d.probe(v, runID, workerID)
 			if v.Available && d.pauses != nil {
 				d.recordSuccess(ctx, v, workerID)
+			}
+			if tell != nil {
+				tell(v)
 			}
 		}
 	}
@@ -208,6 +230,9 @@ func (d *Detector) pass(ctx context.Context, runID, workerID string) {
 	// re-reads the worker (the encoders API doc). A startup pass changes no page that was already open.
 	if runID != "" && familyStatesChanged(prev, had, next) {
 		d.encodersChanged(workerID)
+	}
+	if done != nil {
+		done(next)
 	}
 }
 

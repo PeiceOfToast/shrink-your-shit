@@ -1,0 +1,12 @@
+{
+  "body": {
+    "error": {
+      "code": "update_worker",
+      "message": "Update this worker to test-version."
+    }
+  },
+  "method": "POST",
+  "path": "/api/v2/workers/{id}/capabilities/test",
+  "status": 426,
+  "type": "ErrorReply"
+}
