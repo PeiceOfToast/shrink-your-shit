@@ -219,8 +219,8 @@ func TestAStaleWorkerHelloStillSaysItIsOnline(t *testing.T) {
 	}
 }
 
-// TestWorkflowWritesSendFrames: every workflow write — create, publish, duplicate, delete, import and restore —
-// sends workflow.changed naming the workflow (live-events-api.md v4).
+// TestWorkflowWritesSendFrames: every workflow write — create, publish, the guided save, duplicate, delete, import
+// and restore — sends workflow.changed naming the workflow (live-events-api.md v4).
 func TestWorkflowWritesSendFrames(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
@@ -290,6 +290,15 @@ func TestWorkflowWritesSendFrames(t *testing.T) {
 	}
 	if id, _ := changedFrame(t, frames, "workflow.changed").(string); id != made.ID {
 		t.Fatalf("restore sent workflow.changed %q; want %s", id, made.ID)
+	}
+
+	// The guided page's save writes a draft revision, so the workflow changed as well.
+	if rec := e.do(http.MethodPut, "/api/v2/workflows/"+made.ID+"/answers",
+		mustJSON(t, map[string]any{"answers": guidedBuildable(5)}), write(withSession(cookie)), false); rec.Code != http.StatusOK {
+		t.Fatalf("guided save: %d %s", rec.Code, rec.Body)
+	}
+	if id, _ := changedFrame(t, frames, "workflow.changed").(string); id != made.ID {
+		t.Fatalf("guided save sent workflow.changed %q; want %s", id, made.ID)
 	}
 }
 

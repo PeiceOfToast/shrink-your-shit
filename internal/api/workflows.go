@@ -389,6 +389,8 @@ func (s *Server) putWorkflowAnswers(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		internalError(w)
 	default:
+		// The save committed a new revision; say so before the read, so a failed read cannot lose the frame.
+		s.workflowChanged(rs, id)
 		info, err := rs.Workflows.Draft(r.Context(), id)
 		if err != nil {
 			internalError(w)
