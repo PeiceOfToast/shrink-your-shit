@@ -7,14 +7,17 @@ import { getForcedState, respond } from "./mockState.ts";
 import { WORKERS } from "./fixtures/workers.ts";
 import { SUMMARY } from "./fixtures/index.ts";
 import { currentLibraries } from "./mockLibraries.ts";
+import { NO_LIBRARIES_CODE, NO_LIBRARIES_MESSAGE } from "../format/noLibrary.ts";
 
 let rows: WorkerDetail[] = WORKERS.map(copy);
 
 // A worker that asks to join after its pairing command is run. The mock asks after two seconds.
 const JOINER: WorkerDetail = {
   id: "den-pc",
-  name: "Den PC",
+  // The server names a joined worker Worker-NNN; its hostname is what the join request showed (#1073).
+  name: "Worker-001",
   address: "10.10.2.52",
+  hostname: "Den PC",
   local: false,
   state: "idle",
   since: null,
@@ -26,7 +29,8 @@ const JOINER: WorkerDetail = {
   paused: false,
   finishing: 0,
   test: null,
-  holdingBack: null,
+  // A joined worker has no library yet, so it takes no file until one is set (the server's no_libraries).
+  holdingBack: { code: NO_LIBRARIES_CODE, message: NO_LIBRARIES_MESSAGE },
   hours: null,
   encoders: [],
   libraries: [],
@@ -37,6 +41,7 @@ const summary = (w: WorkerDetail): Worker => ({
   id: w.id,
   name: w.name,
   address: w.address,
+  hostname: w.hostname,
   local: w.local,
   state: w.state,
   since: w.since,
@@ -174,14 +179,16 @@ export function patchWorker(id: string, patch: WorkerPatch): Promise<WorkerDetai
       patch.libraries.forEach((l, i) => {
         const field = `libraries[${i}].workerPath`;
         if (!known.some((k) => k.id === l.libraryId)) throw new ApiError("invalid_setting", "That library doesn't exist.", `libraries[${i}].libraryId`);
-        if (!isAbsolute(l.workerPath)) throw new ApiError("invalid_setting", "Enter the folder's full path on that machine.", field);
+        // No folder is the no-mount library: its files go by transfer, as the server stores it (workers.go).
+        const workerPath = l.workerPath.trim();
+        if (workerPath !== "" && !isAbsolute(workerPath)) throw new ApiError("invalid_setting", "Enter the folder's full path on that machine.", field);
         const old = w.libraries.find((o) => o.libraryId === l.libraryId);
-        const keep = old !== undefined && old.workerPath === l.workerPath;
+        const keep = old !== undefined && old.workerPath === workerPath;
         next.push({
           libraryId: l.libraryId,
           name: known.find((k) => k.id === l.libraryId)!.name,
           serverPath: known.find((k) => k.id === l.libraryId)!.path,
-          workerPath: l.workerPath,
+          workerPath,
           mode: l.mode,
           test: keep ? old.test : { state: "untested" },
         });
@@ -189,6 +196,11 @@ export function patchWorker(id: string, patch: WorkerPatch): Promise<WorkerDetai
       w.libraries = next;
       // Saving the list is what makes the new libraries count as seen.
       w.newLibraries = [];
+      // A remote worker with no library takes no work; one library set lifts it.
+      if (!w.local) {
+        if (next.length === 0) w.holdingBack = { code: NO_LIBRARIES_CODE, message: NO_LIBRARIES_MESSAGE };
+        else if (w.holdingBack?.code === NO_LIBRARIES_CODE) w.holdingBack = null;
+      }
     }
     if (patch.hours !== undefined) w.hours = patch.hours;
     if (patch.encoders) {
@@ -236,7 +248,7 @@ export function createPairing(): Promise<Pairing> {
 
 export function waitForJoinRequest(_pairingId: string): Promise<JoinRequest> {
   return new Promise((resolve) => {
-    setTimeout(() => resolve({ id: "join-1", name: JOINER.name, address: JOINER.address }), 2000);
+    setTimeout(() => resolve({ id: "join-1", name: JOINER.hostname, address: JOINER.address }), 2000);
   });
 }
 

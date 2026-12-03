@@ -294,7 +294,9 @@ func (s *Store) blocked(ctx context.Context, address string, now time.Time) (boo
 func (s *Store) Poll(ctx context.Context, id, secret string) (Answer, error) {
 	var stored, state, workerID, name, token string
 	var expires int64
-	err := s.db.Read().QueryRowContext(ctx, `SELECT secret_hash, state, COALESCE(worker_id, ''), name,
+	// The name an allowed machine learns is the server's Worker-NNN, read from its worker row.
+	err := s.db.Read().QueryRowContext(ctx, `SELECT secret_hash, state, COALESCE(worker_id, ''),
+		COALESCE((SELECT name FROM workers WHERE id = worker_join_requests.worker_id), ''),
 		token, expires_at FROM worker_join_requests WHERE id = ?`, id).Scan(&stored, &state, &workerID, &name, &token, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Answer{}, ErrJoinNotFound
@@ -391,9 +393,10 @@ func (s *Store) waitingRequest(ctx context.Context, pairingID string) (Pending, 
 	return p, err
 }
 
-// Allow makes the request's worker real: a name a remote worker already has replaces that row and
-// its token; a new name makes a row. The request's worker gets a fresh token, kept here only as a
-// hash; the plaintext waits on the request for the machine's poll.
+// Allow makes the request's worker real under the next Worker-NNN, keeping the joining machine's
+// hostname beside it. It always adds a worker: a join never replaces or revokes another one, and a
+// machine that joins again gets a new number, which the person removes by hand. The request's worker
+// gets a fresh token, kept here only as a hash; the plaintext waits on the request for the machine's poll.
 func (s *Store) Allow(ctx context.Context, requestID string) (string, error) {
 	now := s.now()
 	if err := s.sweep(ctx, now); err != nil {
@@ -401,10 +404,10 @@ func (s *Store) Allow(ctx context.Context, requestID string) (string, error) {
 	}
 	var workerID string
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		var name, address, protocol string
+		var hostname, address, protocol string
 		var expires int64
 		err := tx.QueryRowContext(ctx, `SELECT name, address, protocol, expires_at FROM worker_join_requests
-			WHERE id = ? AND state = 'pending'`, requestID).Scan(&name, &address, &protocol, &expires)
+			WHERE id = ? AND state = 'pending'`, requestID).Scan(&hostname, &address, &protocol, &expires)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrRequestAnswered
 		}
@@ -425,28 +428,16 @@ func (s *Store) Allow(ctx context.Context, requestID string) (string, error) {
 		} else if n != 1 {
 			return ErrRequestAnswered
 		}
-		var local int
-		err = tx.QueryRowContext(ctx, `SELECT id, local FROM workers WHERE name = ?`, name).Scan(&workerID, &local)
-		switch {
-		case err == nil && local != 0:
-			return ErrLocalWorker
-		case err == nil:
-			// The same name joins again: the old entry and its token are replaced, not added beside.
-			if _, err := tx.ExecContext(ctx, `UPDATE workers SET address = ?, last_seen = NULL, protocol = ?
-				WHERE id = ?`, address, protocol, workerID); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM worker_tokens WHERE worker_id = ?`, workerID); err != nil {
-				return err
-			}
-		case errors.Is(err, sql.ErrNoRows):
-			workerID = newID()
-			if _, err := tx.ExecContext(ctx, `INSERT INTO workers
-				(id, name, address, local, slots, gpu_slots, last_seen, protocol)
-				VALUES (?, ?, ?, 0, 1, 0, NULL, ?)`, workerID, name, address, protocol); err != nil {
-				return err
-			}
-		default:
+		// Every allow is a new worker under the next Worker-NNN. No existing row is looked up, so a join
+		// can never reuse, revoke or take over another paired worker, even one with the same hostname.
+		name, err := nextWorkerName(tx)
+		if err != nil {
+			return err
+		}
+		workerID = newID()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO workers
+			(id, name, hostname, address, local, slots, gpu_slots, last_seen, protocol)
+			VALUES (?, ?, ?, ?, 0, 1, 0, NULL, ?)`, workerID, name, hostname, address, protocol); err != nil {
 			return err
 		}
 		token, err := randomToken()

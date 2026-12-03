@@ -84,8 +84,9 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 	ids := make([]int64, 0, len(libs))
 	for _, l := range libs {
 		// A library the machine does not see (no folder of its own) has no folder test to pass: its jobs come
-		// over the wire, so the transfer itself proves the machine can run them.
-		if l.WorkerPath != "" && l.Test.State != remote.TestOK {
+		// over the wire, so the transfer itself proves the machine can run them. One with a folder is skipped
+		// until its test passed. The Workers page reads the same rule, so its reason matches this claim path.
+		if !l.Usable() {
 			continue
 		}
 		taken[l.LibraryID] = l

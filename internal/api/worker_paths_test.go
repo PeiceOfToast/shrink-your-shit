@@ -181,7 +181,7 @@ func TestFolderTestRoundTrip(t *testing.T) {
 	if files := probeFiles(t, movies.Path); len(files) != 0 {
 		t.Errorf("markers after a failed test = %v; want none", files)
 	}
-	if ev := nextPathTestEvent(t, ended); ev.Message != "Den PC can't open /mnt/movies." || ev.LibraryID != id {
+	if ev := nextPathTestEvent(t, ended); ev.Message != "Worker-001 can't open /mnt/movies." || ev.LibraryID != id {
 		t.Errorf("the failure's event = %+v", ev)
 	}
 
@@ -618,7 +618,7 @@ func TestTheServerLogNamesTheWorkerThatCouldNotOpen(t *testing.T) {
 		t.Fatalf("report = %d %s", rec.Code, rec.Body)
 	}
 	ev := nextPathTestEvent(t, ended)
-	want := "Den PC can't open " + movies.Path + "."
+	want := "Worker-001 can't open " + movies.Path + "."
 	if ev.Message != want {
 		t.Errorf("the log line = %q; want %q", ev.Message, want)
 	}

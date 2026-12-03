@@ -4,6 +4,9 @@ package remote
 
 import (
 	"database/sql"
+	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
@@ -17,6 +20,55 @@ import (
 func init() {
 	store.Register(store.Migration{Version: 19, Name: "worker-pairing", Up: createPairing})
 	store.Register(store.Migration{Version: 20, Name: "worker-libraries", Up: createWorkerLibraries})
+	store.Register(store.Migration{Version: 24, Name: "worker-names", Up: createWorkerNames})
+}
+
+// createWorkerNames is migration 24: the server names a joining worker Worker-001, Worker-002, … from
+// a counter that only goes up, so a removed worker's number is never reused. Workers paired before this
+// keep their names. The counter starts above any Worker-NNN name already in use.
+func createWorkerNames(tx *sql.Tx) error {
+	if _, err := tx.Exec(`CREATE TABLE worker_name_counter (
+		id   INTEGER PRIMARY KEY CHECK (id = 1),
+		next INTEGER NOT NULL
+	)`); err != nil {
+		return err
+	}
+	rows, err := tx.Query(`SELECT name FROM workers WHERE name LIKE 'Worker-%'`)
+	if err != nil {
+		return err
+	}
+	next := 1
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		if n, err := strconv.Atoi(strings.TrimPrefix(name, "Worker-")); err == nil && n >= next {
+			next = n + 1
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO worker_name_counter(id, next) VALUES (1, ?)`, next)
+	return err
+}
+
+// nextWorkerName takes the next Worker-NNN name inside tx. The counter moves in the same transaction
+// as the worker row, so a join that fails leaves the number free.
+func nextWorkerName(tx *sql.Tx) (string, error) {
+	var n int
+	if err := tx.QueryRow(`SELECT next FROM worker_name_counter WHERE id = 1`).Scan(&n); err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(`UPDATE worker_name_counter SET next = ? WHERE id = 1`, n+1); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Worker-%03d", n), nil
 }
 
 // createWorkerLibraries is migration 20 (remote workers PR 2): the libraries a paired machine takes,
