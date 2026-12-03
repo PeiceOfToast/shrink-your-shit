@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -735,7 +736,14 @@ func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, 
 			if err != nil {
 				return false, "workflow_missing"
 			}
-			return flow.DecideFile(rev, info)
+			queue, reason, planErr := flow.DecideFileErr(rev, info)
+			if planErr != nil {
+				// The reason code stays plan_failed; the Log says why, so a person can act on it.
+				_ = bus.Emit(events.Event{Source: "library", Level: events.LevelWarn, Kind: events.KindWarning,
+					Message:   fmt.Sprintf("Left %s alone: the workflow could not plan it: %v", f.RelPath, planErr),
+					LibraryID: strconv.FormatInt(f.LibraryID, 10)})
+			}
+			return queue, reason
 		},
 		Enqueue: func(ctx context.Context, lib library.Library, f library.File) error {
 			if lib.WorkflowID == nil {
