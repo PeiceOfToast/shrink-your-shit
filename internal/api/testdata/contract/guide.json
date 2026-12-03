@@ -70,7 +70,8 @@
       "slower": false,
       "subtitleLanguages": [],
       "subtitles": "keep_all",
-      "useGpu": true
+      "useGpu": true,
+      "whenBigger": "keep"
     },
     "languages": [
       "eng",
@@ -315,6 +316,23 @@
             "key": "folder",
             "label": "Folder",
             "type": "folder"
+          },
+          {
+            "choices": [
+              {
+                "available": true,
+                "label": "Keep the original",
+                "value": "keep"
+              },
+              {
+                "available": true,
+                "label": "Replace anyway",
+                "value": "replace"
+              }
+            ],
+            "key": "whenBigger",
+            "label": "When the new file is bigger",
+            "type": "choice"
           }
         ],
         "id": "original",
