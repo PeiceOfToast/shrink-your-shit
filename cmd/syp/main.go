@@ -265,7 +265,8 @@ func run(dataDir, listen string) error {
 		return library.ShareDownWithin(ctx, point, library.ShareProbeTimeout)
 	}
 	wk := worker.New(worker.Config{
-		Slots: configuredSlots(local), WorkerID: local.ID, DataDir: dataDir, Bus: bus, DB: db,
+		Slots: configuredSlots(local), SlotsNow: liveSlots(workerStore, configuredSlots(local)),
+		WorkerID: local.ID, DataDir: dataDir, Bus: bus, DB: db,
 		MayClaim:   mayClaim(workerStore),
 		SharePause: catalog,
 		Source:     worker.Builtin{Queue: q, DB: db, Flows: flows, Space: space},
@@ -649,6 +650,21 @@ func configuredSlots(w workers.Worker) int {
 		n += e.Slots
 	}
 	return n
+}
+
+// liveSlots is configuredSlots read as the running worker looks at its count, so a saved encoder change takes effect
+// without a restart (the review of the encoders server half). A read that fails keeps the last count: the schedule
+// was working a moment ago, and the database's problem is already said in the job log.
+func liveSlots(store *workers.Store, start int) func() int {
+	last := start
+	return func() int {
+		w, err := store.Get(context.Background(), workers.LocalID)
+		if err != nil {
+			return last
+		}
+		last = configuredSlots(w)
+		return last
+	}
 }
 
 // mayClaim says whether the built-in worker's hours allow a new job now (page 10). A read that fails
