@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -41,6 +42,45 @@ type Client struct {
 	token string
 	// watch is where the run has got to, written by the run and carried by the renew (the stall watch, L-REM-5).
 	watch progressWatch
+	// holdMu guards holdBack: why this machine takes no work now, sent with every hello (page 10). nil takes
+	// work.
+	holdMu   sync.Mutex
+	holdBack *holdingWire
+}
+
+// holding sets why this machine takes no work (nil when it takes work again), saying so in its log once per
+// change. The figures are kept fresh even while the reason does not change, so a heartbeat always carries the
+// room it has now.
+func (c *Client) holding(why *holdingWire) {
+	c.holdMu.Lock()
+	defer c.holdMu.Unlock()
+	code, had := "", ""
+	if why != nil {
+		code = why.Code
+	}
+	if c.holdBack != nil {
+		had = c.holdBack.Code
+	}
+	if code != had {
+		switch {
+		case why != nil:
+			fmt.Fprintln(c.out(), why.Message)
+		default:
+			fmt.Fprintln(c.out(), "work: taking work again.")
+		}
+	}
+	c.holdBack = why
+}
+
+// holdingBack is what this machine's last hello said, or nil when it takes work.
+func (c *Client) holdingBack() *holdingWire {
+	c.holdMu.Lock()
+	defer c.holdMu.Unlock()
+	if c.holdBack == nil {
+		return nil
+	}
+	why := *c.holdBack
+	return &why
 }
 
 // ErrJoinRefused is a join the server would not take: a wrong or expired code, a refusal, or a
@@ -182,6 +222,33 @@ func (c *Client) wait(ctx context.Context, base string, answer joinAnswer) (stat
 	}
 }
 
+// helloAnswer is what a hello's answer carries.
+type helloAnswer struct {
+	WorkerID  string         `json:"workerId"`
+	Name      string         `json:"name"`
+	PathTests []pathTestWire `json:"pathTests"`
+}
+
+// sayHello sends one hello, carrying why this machine takes no work now (null when it does), and reads the answer.
+func (c *Client) sayHello(ctx context.Context, base, token string) (helloAnswer, error) {
+	payload, err := json.Marshal(struct {
+		HoldingBack *holdingWire `json:"holdingBack"`
+	}{c.holdingBack()})
+	if err != nil {
+		return helloAnswer{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/hello", bytes.NewReader(payload))
+	if err != nil {
+		return helloAnswer{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-SYP-Worker", c.protocol())
+	var answer helloAnswer
+	err = c.do(req, &answer)
+	return answer, err
+}
+
 // heartbeat says hello now and every HeartbeatEvery. A refused token ends it for good; anything else
 // is tried again on the next beat.
 func (c *Client) heartbeat(ctx context.Context, base, token string) error {
@@ -191,17 +258,7 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 	}
 	saidUp, saidDown := false, false
 	for {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/worker/v2/hello", nil)
-		var answer struct {
-			WorkerID  string         `json:"workerId"`
-			Name      string         `json:"name"`
-			PathTests []pathTestWire `json:"pathTests"`
-		}
-		if err == nil {
-			req.Header.Set("Authorization", "Bearer "+token)
-			req.Header.Set("X-SYP-Worker", c.protocol())
-			err = c.do(req, &answer)
-		}
+		answer, err := c.sayHello(ctx, base, token)
 		switch {
 		case err == nil:
 			saidDown = false

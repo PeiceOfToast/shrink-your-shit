@@ -9,6 +9,7 @@
         "name": "Intel Quick Sync (hevc_qsv)"
       },
       "gpuSlots": 1,
+      "holdingBack": null,
       "id": "local",
       "local": true,
       "name": "This computer",

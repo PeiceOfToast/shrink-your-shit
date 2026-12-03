@@ -20,6 +20,7 @@
       "name": "Intel Quick Sync (hevc_qsv)"
     },
     "gpuSlots": 0,
+    "holdingBack": null,
     "hours": {
       "from": "22:00",
       "to": "06:00"

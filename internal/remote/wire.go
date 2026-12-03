@@ -187,3 +187,10 @@ type Event struct {
 	// Progress is a progress line's numbers, so the server can show a remote job's progress as a local one's.
 	Progress *events.Progress `json:"progress,omitempty"`
 }
+
+// holdingWire is why this machine takes no work now, sent with every hello: the code the server knows and the
+// sentence the Workers page shows. nil, in the hello's holdingBack, takes work.
+type holdingWire struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
