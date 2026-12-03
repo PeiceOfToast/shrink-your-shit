@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
@@ -161,14 +162,5 @@ func TestNoMountUploadStopsAtTheRoom(t *testing.T) {
 
 // jsonHasText reports whether the body carries s.
 func jsonHasText(body, s string) bool {
-	return len(body) > 0 && contains(body, s)
-}
-
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
+	return len(body) > 0 && strings.Contains(body, s)
 }
