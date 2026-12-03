@@ -64,6 +64,7 @@
       "includeDolbyVision": false,
       "languages": [],
       "languagesEverywhere": false,
+      "nameSuffix": "shrunk",
       "original": "next_to_original",
       "quality": 3,
       "resolution": "keep",
