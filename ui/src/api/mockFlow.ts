@@ -300,7 +300,8 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
       step("save", "file.save", {
         where,
         folder: where === "folder" ? String(a.folder ?? "") : null,
-        nameSuffix: a.nameSuffix ?? "",
+        // The suffix only names a file saved next to its original; in a folder or beside the library it is "".
+        nameSuffix: original === "next_to_original" ? (a.nameSuffix ?? "") : "",
         container: a.fileType ?? "mkv",
       }),
     ],
