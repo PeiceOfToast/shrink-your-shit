@@ -80,6 +80,17 @@ func newWorkerSlots(tx *sql.Tx) (int, error) {
 // local worker's report.
 func init() {
 	store.Register(store.Migration{Version: 21, Name: "worker-encoders", Up: addWorkerEncoders})
+	store.Register(store.Migration{Version: 23, Name: "worker-hostname", Up: addWorkerHostname})
+}
+
+// addWorkerHostname is migration 23: a worker keeps the hostname its machine joined with, beside the
+// name the server gives it. A paired worker from before this keeps its name, and its hostname is that name.
+func addWorkerHostname(tx *sql.Tx) error {
+	if _, err := tx.Exec(`ALTER TABLE workers ADD COLUMN hostname TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`UPDATE workers SET hostname = name WHERE local = 0`)
+	return err
 }
 
 func addWorkerEncoders(tx *sql.Tx) error {

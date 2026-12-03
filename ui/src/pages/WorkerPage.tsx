@@ -9,6 +9,7 @@ import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.t
 import { codecLabel, countedTotal, formEncoders, statusWords } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
 import { SEND_FILES_LINE } from "../format/noLibrary.ts";
+import { workerWhere } from "../format/workerWhere.ts";
 
 // One worker's page (pages/10-workers.md, the worker panel). Changed fields only go to the server on Save.
 
@@ -256,7 +257,7 @@ export function WorkerPage({ id }: { id: string }) {
       <div className="pagehead">
         <div style={{ minWidth: 0 }}>
           <h1>{w.name}</h1>
-          {!w.local && <div className="muted sm">{w.address}</div>}
+          {!w.local && <div className="muted sm">{workerWhere(w)}</div>}
         </div>
         <span className="sp"></span>
         <StatePill w={w} />
