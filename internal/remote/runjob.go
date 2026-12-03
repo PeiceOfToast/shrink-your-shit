@@ -222,6 +222,7 @@ func sidecarPath(staged *flow.StagedRun, k int) string {
 // not change (a permanent 4xx: the server will answer the same on every try) fails the job with a stored code, so it
 // ends rather than requeueing for ever (review2-rw4, item 1).
 func transferResult(job ClaimedJob, err error, kind string, emit func(Event)) Result {
+	var changed *changedError
 	var refused *transferError
 	switch {
 	case errors.As(err, &refused) && refused.Code == "too_large":
@@ -232,6 +233,9 @@ func transferResult(job ClaimedJob, err error, kind string, emit func(Event)) Re
 			Code: "upload.too_large", Reason: refused.Message, SizeBefore: job.Size}
 	case errors.Is(err, ErrLeaseGone):
 		return Result{}
+	case errors.As(err, &changed):
+		return Result{Verdict: string(jobs.VerdictFail), Code: "download.changed", FailedStep: "worker",
+			Reason: fmt.Sprintf("The original changed since the library was scanned: the server has %d bytes, the scan recorded %d. Scan the library again, then run the job again.", changed.Have, changed.Want)}
 	case errors.As(err, &refused) && refused.permanent():
 		return Result{Verdict: string(jobs.VerdictFail), Code: kind + ".refused",
 			Reason: refusedSentence(refused, kind), FailedStep: "worker"}

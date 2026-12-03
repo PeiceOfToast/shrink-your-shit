@@ -65,6 +65,14 @@ func (c *Client) transferHTTP() *http.Client {
 	return &http.Client{}
 }
 
+// changedError is an original whose bytes on the server are not the size the claim named: the file changed after its
+// scan, so the same answer comes back on every try. It is not asked again.
+type changedError struct{ Have, Want int64 }
+
+func (e *changedError) Error() string {
+	return fmt.Sprintf("the original is %d bytes on the server but the scan recorded %d", e.Have, e.Want)
+}
+
 // download fetches the original to dest, going on from what is already there after a drop. It answers ErrLeaseGone
 // when the job went back to the queue, and the last trouble after its retries are spent.
 func (c *Client) download(ctx context.Context, job ClaimedJob, dest string) error {
@@ -84,6 +92,7 @@ func (c *Client) download(ctx context.Context, job ClaimedJob, dest string) erro
 		}
 		err := c.downloadOnce(ctx, url, dest, job.Size)
 		var refused *transferError
+		var changed *changedError
 		switch {
 		case err == nil:
 			return nil
@@ -91,6 +100,8 @@ func (c *Client) download(ctx context.Context, job ClaimedJob, dest string) erro
 			return err
 		case errors.As(err, &refused) && refused.permanent():
 			return err // the same answer every time: the job ends rather than circling
+		case errors.As(err, &changed):
+			return err // the file changed since its scan: the same bytes every time
 		}
 		last = err
 	}
@@ -148,6 +159,11 @@ func (c *Client) downloadOnce(ctx context.Context, url, dest string, want int64)
 		if want > 0 && have == want {
 			return nil // the whole file was already here
 		}
+		if want > 0 {
+			// The server has no bytes past what is here, and what is here is not the claimed size: the file is not the
+			// one that was scanned, and a resume cannot make it so.
+			return &changedError{Have: have, Want: want}
+		}
 		return fmt.Errorf("the server has no bytes after %d", have)
 	default:
 		return transferRefusal(res)
@@ -159,6 +175,11 @@ func (c *Client) downloadOnce(ctx context.Context, url, dest string, want int64)
 	have += n
 	if cerr != nil {
 		return cerr // what arrived stays: the next try asks from its own size
+	}
+	if want > 0 && have > want {
+		// More bytes than the scan recorded: the file grew since it was scanned. A short copy is a drop, and the next
+		// try goes on from what is here.
+		return &changedError{Have: have, Want: want}
 	}
 	if want > 0 && have != want {
 		return fmt.Errorf("the download stopped at %d of %d bytes", have, want)
