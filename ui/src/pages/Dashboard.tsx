@@ -12,6 +12,7 @@ import { libraryStatus } from "../ui/libraryStatus.ts";
 import { useLiveProgress } from "../ui/useLiveProgress.ts";
 import { liveWhileRunning } from "../api/progressLive.ts";
 import { Link, navigate } from "../router.tsx";
+import { dashboardNoLibrary } from "../format/noLibrary.ts";
 
 // Built exactly as draft-b/dashboard.html (see that file for the markup this mirrors). Batch 1, 11-26.
 
@@ -164,7 +165,9 @@ function LibraryRow({ l }: { l: Library }) {
 export function Dashboard() {
   const overview = useApi(() => api.getOverview(), [], ["overview"]);
   const attention = useApi(() => api.getAttention(), [], ["overview"]);
+  const workers = useApi(() => api.getWorkers(), [], ["workers"]);
   const o = overview.data;
+  const noLibrary = o ? dashboardNoLibrary(o.waiting.count, workers.data ?? []) : null;
   const down = !!overview.error;
   const UNREACHABLE = "Can't change this while the server can't be reached";
 
@@ -234,6 +237,15 @@ export function Dashboard() {
               )}
             </div>
           </div>
+
+          {noLibrary && (
+            <div className="note">
+              <span>
+                Files are waiting, and {noLibrary.name} is idle because {noLibrary.why}.{" "}
+                <Link to={noLibrary.href}>{noLibrary.link}</Link>
+              </span>
+            </div>
+          )}
 
           {o.libraries.length === 0 ? (
             // No libraries yet: the one card, and its button goes to Libraries > Add. The other cards have nothing to show yet.
