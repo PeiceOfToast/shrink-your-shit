@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { clearLiveProgress, jobIdOf, liveProgress, liveWhileRunning, parseProgressFrame, resetLiveProgress, setLiveProgress, subscribeLiveProgress } from "./progressLive.ts";
+import { progressLine } from "../format/job.ts";
 
 test("a progress frame's data is read: a job id and a finite pct; anything else is dropped", () => {
   assert.equal(parseProgressFrame({ jobId: "j1", pct: 42, speed: 2.3, etaMs: null, fps: 38, encoder: "Intel QSV", step: null })?.pct, 42);
@@ -68,4 +69,28 @@ test("the job id of a job.* frame comes from its data; a frame without one has n
   assert.equal(jobIdOf({ jobId: "j7", message: "done" }), "j7");
   assert.equal(jobIdOf({ jobId: null }), null);
   assert.equal(jobIdOf(null), null);
+});
+
+test("a field of the wrong kind becomes null for that field; the frame is kept when its job and pct are good", () => {
+  const f = parseProgressFrame({ jobId: "j1", pct: 42, speed: "fast", etaMs: NaN, fps: Infinity, encoder: 7, step: "Video" })!;
+  assert.equal(f.jobId, "j1");
+  assert.equal(f.pct, 42);
+  assert.equal(f.speed, null);
+  assert.equal(f.etaMs, null);
+  assert.equal(f.fps, null);
+  assert.equal(f.encoder, null);
+  assert.equal(f.step, null);
+});
+
+test("a step must carry a finite index and count and a name; a partial step is null", () => {
+  const good = parseProgressFrame({ jobId: "j1", pct: 1, step: { index: 2, count: 3, name: "Audio" } })!;
+  assert.deepEqual(good.step, { index: 2, count: 3, name: "Audio" });
+  const partial = parseProgressFrame({ jobId: "j1", pct: 1, step: { index: 2, name: "Audio" } })!;
+  assert.equal(partial.step, null);
+});
+
+test("a string speed never reaches the detail line's arithmetic: the line is built without it", () => {
+  const f = parseProgressFrame({ jobId: "j1", pct: 5, speed: "2.3", fps: 30 })!;
+  assert.equal(f.speed, null);
+  assert.equal(progressLine(f, null), "30 fps");
 });
