@@ -72,3 +72,65 @@ func newWorkerSlots(tx *sql.Tx) (int, error) {
 	}
 	return slots, nil
 }
+
+// Migration 21 gives each worker its per-family encoder order and slots (the encoders API doc). Every worker that
+// exists now predates them: its old primaryEncoder, gpuSlots and files at once are written as a legacy setting,
+// which workers.Resolve reads with today's meaning, so the upgrade moves nobody's work until the person changes it.
+// The second column is where a paired machine's own report of what it found is kept; this computer's detector is the
+// local worker's report.
+func init() {
+	store.Register(store.Migration{Version: 21, Name: "worker-encoders", Up: addWorkerEncoders})
+}
+
+func addWorkerEncoders(tx *sql.Tx) error {
+	for _, s := range []string{
+		`ALTER TABLE workers ADD COLUMN encoders TEXT`,
+		`ALTER TABLE workers ADD COLUMN reported_encoders TEXT`,
+	} {
+		if _, err := tx.Exec(s); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.Query(`SELECT id, COALESCE(primary_encoder, ''), gpu_slots, slots FROM workers`)
+	if err != nil {
+		return err
+	}
+	type old struct {
+		id, primary string
+		gpu, slots  int
+	}
+	var olds []old
+	for rows.Next() {
+		var o old
+		if err := rows.Scan(&o.id, &o.primary, &o.gpu, &o.slots); err != nil {
+			rows.Close()
+			return err
+		}
+		olds = append(olds, o)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	defaultSlots, err := newWorkerSlots(tx)
+	if err != nil {
+		return err
+	}
+	for _, o := range olds {
+		// A worker still at the defaults keeps no legacy setting: it takes the new-worker defaults (every working
+		// card family on with one slot, the processor 0 when a card works). Only a worker with a chosen primary
+		// encoder, or a changed gpuSlots or files-at-once count, keeps the legacy mapping (worker-encoders-api.md).
+		if o.primary == "" && o.gpu == 1 && o.slots == defaultSlots {
+			continue
+		}
+		set := EncoderSetting{Legacy: &LegacyEncoders{Primary: FamilyOfEncoder(o.primary), GPUSlots: o.gpu, Slots: o.slots}}
+		b, err := json.Marshal(set)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE workers SET encoders = ? WHERE id = ?`, string(b), o.id); err != nil {
+			return err
+		}
+	}
+	return nil
+}

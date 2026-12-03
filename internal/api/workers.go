@@ -34,8 +34,8 @@ type workerJSON struct {
 	State          string               `json:"state"`
 	Since          *string              `json:"since"`
 	Slots          int                  `json:"slots"`
-	GPUSlots       int                  `json:"gpuSlots"`
 	GPU            *workerGPU           `json:"gpu"`
+	Encoders       []workerEncoderJSON  `json:"encoders"`
 	Now            *workerNow           `json:"now"`
 	DoneToday      int                  `json:"doneToday"`
 	Paused         bool                 `json:"paused"`
@@ -66,11 +66,23 @@ type workerNow struct {
 	Step  *stepRefJSON `json:"step"`
 }
 
-// workerEncoderJSON is one encoder the worker has; only the ones whose test passed are offered.
+// workerEncoderJSON is one encoder family as the page lists it: its label, the card it uses, whether its HEVC
+// encoder passed, the plain reason when it did not, its codecs, and the files at once it runs. The array's order is
+// the worker's preference. Families the worker does not have are not listed; the processor is always there.
 type workerEncoderJSON struct {
-	Name   string `json:"name"`
-	Label  string `json:"label"`
-	TestOk bool   `json:"testOk"`
+	Family string            `json:"family"`
+	Label  string            `json:"label"`
+	Device *string           `json:"device"`
+	Status string            `json:"status"`
+	Reason *string           `json:"reason"`
+	Codecs []workerCodecJSON `json:"codecs"`
+	Slots  int               `json:"slots"`
+}
+
+// workerCodecJSON is one codec's encoder in a family and whether its test passed.
+type workerCodecJSON struct {
+	Name string `json:"name"`
+	OK   bool   `json:"ok"`
 }
 
 // hoursJSON is the worker's hours in the server's local time. From later than To runs overnight.
@@ -83,11 +95,9 @@ type hoursJSON struct {
 // every library, so its libraries and newLibraries are always empty.
 type workerDetailJSON struct {
 	workerJSON
-	Hours          *hoursJSON          `json:"hours"`
-	PrimaryEncoder *string             `json:"primaryEncoder"`
-	Encoders       []workerEncoderJSON `json:"encoders"`
-	Libraries      []workerLibraryJSON `json:"libraries"`
-	NewLibraries   []newLibraryJSON    `json:"newLibraries"`
+	Hours        *hoursJSON          `json:"hours"`
+	Libraries    []workerLibraryJSON `json:"libraries"`
+	NewLibraries []newLibraryJSON    `json:"newLibraries"`
 }
 
 // workerLibraryJSON is one library a paired machine takes, as types.ts shapes WorkerLibrary: the
@@ -209,14 +219,13 @@ func (s *Server) testWorkerCapabilities(w http.ResponseWriter, r *http.Request) 
 
 // workerRow is one list row: the settings, and the live state from the queue.
 func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (workerJSON, error) {
+	fams := s.workerFamilies(rs, wk)
 	row := workerJSON{
 		ID: wk.ID, Name: wk.Name, Address: wk.Address, Local: wk.Local,
-		State: "idle", Slots: wk.Slots, GPUSlots: wk.GPUSlots,
+		State: "idle", Slots: workers.SumSlots(fams), GPU: workerGPUOf(fams), Encoders: encodersJSON(fams),
 	}
 	ps := pauseState(rs, wk.Local)
 	row.Paused, row.PausedGlobally, row.Finishing = ps.Paused, ps.PausedGlobally, ps.Finishing
-	gpu, _ := s.workerCard(rs, wk)
-	row.GPU = gpu
 	row.Test = workerTest(rs, wk)
 	running, err := rs.Jobs.RunningFor(ctx, wk.ID)
 	if err != nil {
@@ -269,15 +278,10 @@ func (s *Server) workerDetail(ctx context.Context, rs *Deps, wk workers.Worker) 
 	if err != nil {
 		return workerDetailJSON{}, err
 	}
-	d := workerDetailJSON{workerJSON: row, Encoders: []workerEncoderJSON{}, Libraries: []workerLibraryJSON{}, NewLibraries: []newLibraryJSON{}}
+	d := workerDetailJSON{workerJSON: row, Libraries: []workerLibraryJSON{}, NewLibraries: []newLibraryJSON{}}
 	if wk.Hours != nil {
 		d.Hours = &hoursJSON{From: wk.Hours.From, To: wk.Hours.To}
 	}
-	if wk.PrimaryEncoder != "" {
-		enc := wk.PrimaryEncoder
-		d.PrimaryEncoder = &enc
-	}
-	_, d.Encoders = s.workerCard(rs, wk)
 	if wk.Local {
 		return d, nil
 	}
@@ -310,76 +314,61 @@ func (s *Server) workerDetail(ctx context.Context, rs *Deps, wk workers.Worker) 
 	return d, nil
 }
 
-// workerCard is the card this worker encodes on and every card encoder it has, from the detector's
-// last pass. With no pass yet (or no card) both are empty, and the worker converts on the processor.
-// The card is the one its chosen encoder names, and otherwise the HEVC encoder automatic picks.
-func (s *Server) workerCard(rs *Deps, wk workers.Worker) (*workerGPU, []workerEncoderJSON) {
-	out := []workerEncoderJSON{}
-	if rs.Cards == nil {
-		return nil, out
-	}
-	ans, ok := rs.Cards.Current()
-	if !ok {
-		return nil, out
-	}
-	for _, v := range ans.Inventory.Verdicts {
-		out = append(out, workerEncoderJSON{
-			Name: v.Encoder, Label: codecLabel(v.Codec) + " · " + hw.ProductName(v.Family), TestOk: v.Available,
-		})
-	}
-	card := func(encoder string, family encode.Family) *workerGPU {
-		if encoder == "" {
-			return nil
+// workerFamilies is the families the worker has, as the page lists them: this computer's from the detector's last
+// pass, a paired machine's from its own report on pairing and each heartbeat. A worker that never reported lists the
+// processor alone. The worker's setting decides the order and the slots.
+func (s *Server) workerFamilies(rs *Deps, wk workers.Worker) []workers.Family {
+	reports := wk.Report
+	if wk.Local && rs.Cards != nil {
+		if ans, ok := rs.Cards.Current(); ok {
+			reports = hw.Reports(ans.Inventory)
 		}
-		return &workerGPU{Name: hw.ProductName(family) + " (" + encoder + ")", Family: familyName(family)}
 	}
-	// The chosen encoder, when it is one the card runs: the worker encodes on that card.
-	if wk.PrimaryEncoder != "" && wk.PrimaryEncoder != "cpu" {
-		for _, v := range ans.Inventory.Verdicts {
-			if v.Encoder == wk.PrimaryEncoder && v.Available {
-				return card(v.Encoder, v.Family), out
+	return workers.Resolve(wk.Encoders, reports, wk.Slots)
+}
+
+// encodersJSON is the workers' families as the read API carries them: the same array on the list and the detail.
+func encodersJSON(fams []workers.Family) []workerEncoderJSON {
+	out := make([]workerEncoderJSON, 0, len(fams))
+	for _, f := range fams {
+		e := workerEncoderJSON{Family: f.Family, Label: f.Label, Status: f.Status, Slots: f.Slots, Codecs: []workerCodecJSON{}}
+		if f.Device != "" {
+			device := f.Device
+			e.Device = &device
+		}
+		if f.Reason != "" {
+			reason := f.Reason
+			e.Reason = &reason
+		}
+		for _, c := range f.Codecs {
+			e.Codecs = append(e.Codecs, workerCodecJSON{Name: c.Name, OK: c.OK})
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// workerGPUOf is the card the worker will encode on: the first working family in its order that is given slots, nil
+// when it converts on the processor only. Page 10's gpu.family names that family.
+func workerGPUOf(fams []workers.Family) *workerGPU {
+	for _, f := range fams {
+		if f.Family == cpuFamilyName || f.Status != hw.FamilyOK || f.Slots <= 0 {
+			continue
+		}
+		name := hw.ProductName(encode.Family(f.Family))
+		for _, c := range f.Codecs {
+			if strings.HasPrefix(c.Name, "hevc") {
+				name += " (" + c.Name + ")"
+				break
 			}
 		}
-		return nil, out
+		return &workerGPU{Name: name, Family: f.Family}
 	}
-	// The processor is chosen, so no card is used; automatic takes the card's HEVC encoder.
-	if wk.PrimaryEncoder == "cpu" {
-		return nil, out
-	}
-	for _, d := range ans.Devices {
-		if d.Codec == "hevc" {
-			return card(d.Encoder, d.Family), out
-		}
-	}
-	for _, v := range ans.Inventory.Verdicts {
-		if v.Available && v.Codec == "hevc" {
-			return card(v.Encoder, v.Family), out
-		}
-	}
-	return nil, out
+	return nil
 }
 
-// familyName is page 10's gpu.family: the encoder name's family part (hevc_qsv gives qsv).
-func familyName(f encode.Family) string {
-	switch f {
-	case encode.FamilyQSV, encode.FamilyNVENC, encode.FamilyVAAPI, encode.FamilyAMF:
-		return string(f)
-	}
-	return ""
-}
-
-// codecLabel is the codec as a person reads it.
-func codecLabel(codec string) string {
-	switch codec {
-	case "hevc":
-		return "HEVC"
-	case "h264":
-		return "H.264"
-	case "av1":
-		return "AV1"
-	}
-	return codec
-}
+// cpuFamilyName is the processor's family in the read array.
+const cpuFamilyName = "cpu"
 
 // startOfDay is the moment today began in the server's local time, which is where "Done today" starts.
 func startOfDay(now time.Time) time.Time {
@@ -389,11 +378,14 @@ func startOfDay(now time.Time) time.Time {
 // workerPatchJSON is PATCH /workers/{id}: the settings a change may carry. A missing key leaves its
 // setting alone; the two nullable ones tell a missing key from a sent null.
 type workerPatchJSON struct {
+	Encoders  json.RawMessage `json:"encoders"`
+	Hours     json.RawMessage `json:"hours"`
+	Libraries json.RawMessage `json:"libraries"`
+	// The settings per-family slots replace. A page from before the change still sends them; they are refused
+	// rather than stored, so the two models never disagree.
 	Slots          *int            `json:"slots"`
 	GPUSlots       *int            `json:"gpuSlots"`
-	Hours          json.RawMessage `json:"hours"`
 	PrimaryEncoder json.RawMessage `json:"primaryEncoder"`
-	Libraries      json.RawMessage `json:"libraries"`
 }
 
 func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
@@ -432,18 +424,16 @@ func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
 		dropReplacedProbes(waiting, wanted)
 	}
 	if p.Slots != nil {
-		if *p.Slots < 1 {
-			writeError(w, http.StatusBadRequest, "invalid_setting", "Files at once is at least 1.", "slots", 0)
-			return
-		}
-		wk.Slots = *p.Slots
+		writeError(w, http.StatusBadRequest, "invalid_setting", "Files at once is the sum of the encoder slots now.", "slots", 0)
+		return
 	}
 	if p.GPUSlots != nil {
-		if *p.GPUSlots < 0 {
-			writeError(w, http.StatusBadRequest, "invalid_setting", "Graphics slots is 0 or more.", "gpuSlots", 0)
-			return
-		}
-		wk.GPUSlots = *p.GPUSlots
+		writeError(w, http.StatusBadRequest, "invalid_setting", "Graphics slots is set on each encoder now.", "encoders", 0)
+		return
+	}
+	if p.PrimaryEncoder != nil {
+		writeError(w, http.StatusBadRequest, "invalid_setting", "Each encoder's place in the list sets which is tried first now.", "encoders", 0)
+		return
 	}
 	if p.Hours != nil {
 		if string(p.Hours) == "null" {
@@ -457,12 +447,12 @@ func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
 			wk.Hours = &workers.Hours{From: h.From, To: h.To}
 		}
 	}
-	if p.PrimaryEncoder != nil {
-		enc, ok := s.pickEncoder(w, rs, wk, p.PrimaryEncoder)
+	if p.Encoders != nil {
+		wanted, ok := s.wantedEncoders(w, rs, wk, p.Encoders)
 		if !ok {
 			return
 		}
-		wk.PrimaryEncoder = enc
+		wk.Encoders = workers.EncoderSetting{Custom: wanted}
 	}
 	if err := s.workerStore(rs).Save(ctx, wk); err != nil {
 		var invalid *workers.InvalidError
@@ -531,31 +521,51 @@ func (s *Server) wantedLibraries(w http.ResponseWriter, ctx context.Context, rs 
 	return out, true
 }
 
-// pickEncoder reads a wanted primaryEncoder: null is automatic, "cpu" is the processor, and a name
-// must be an encoder the card passed its test on (page 10's invalid_encoder and encoder_not_working).
-func (s *Server) pickEncoder(w http.ResponseWriter, rs *Deps, wk workers.Worker, raw json.RawMessage) (string, bool) {
-	if string(raw) == "null" {
-		return "", true
+// wantedEncoders reads PATCH {encoders}: every family the worker has, exactly once, in the new preference order.
+// An unknown family is invalid_encoder on that family; a missing or duplicate one is invalid_setting on the list; a
+// slots count outside 0 to 16 is invalid_setting on that entry; and slots on a family whose test failed is refused,
+// since the scheduler would never use it.
+func (s *Server) wantedEncoders(w http.ResponseWriter, rs *Deps, wk workers.Worker, raw json.RawMessage) ([]workers.Encoder, bool) {
+	listErr := func(message string) ([]workers.Encoder, bool) {
+		writeError(w, http.StatusBadRequest, "invalid_setting", message, "encoders", 0)
+		return nil, false
 	}
-	var name string
-	if err := json.Unmarshal(raw, &name); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_encoder", "This worker has no such encoder.", "primaryEncoder", 0)
-		return "", false
+	var in []struct {
+		Family string `json:"family"`
+		Slots  *int   `json:"slots"`
 	}
-	if name == "cpu" {
-		return "cpu", true
+	if string(raw) == "null" || json.Unmarshal(raw, &in) != nil {
+		return listErr("List each encoder once, in the order they're tried.")
 	}
-	_, encoders := s.workerCard(rs, wk)
-	for _, e := range encoders {
-		if e.Name != name {
-			continue
+	have := map[string]workers.Family{}
+	for _, f := range s.workerFamilies(rs, wk) {
+		have[f.Family] = f
+	}
+	seen := map[string]bool{}
+	out := make([]workers.Encoder, 0, len(in))
+	for i, e := range in {
+		field := func(name string) string { return "encoders[" + strconv.Itoa(i) + "]." + name }
+		fam, ok := have[e.Family]
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_encoder", "This worker has no such encoder.", field("family"), 0)
+			return nil, false
 		}
-		if !e.TestOk {
-			writeError(w, http.StatusConflict, "encoder_not_working", "That encoder failed its test. Test the encoders, then pick it again.", "primaryEncoder", 0)
-			return "", false
+		if seen[e.Family] {
+			return listErr("List each encoder once, in the order they're tried.")
 		}
-		return name, true
+		seen[e.Family] = true
+		if e.Slots == nil || *e.Slots < 0 || *e.Slots > 16 {
+			writeError(w, http.StatusBadRequest, "invalid_setting", "Slots are 0 to 16.", field("slots"), 0)
+			return nil, false
+		}
+		if *e.Slots > 0 && fam.Status == hw.FamilyFailing {
+			writeError(w, http.StatusConflict, "encoder_not_working", "That encoder failed its test. Test the encoders, then try it again.", field("slots"), 0)
+			return nil, false
+		}
+		out = append(out, workers.Encoder{Family: e.Family, Slots: *e.Slots})
 	}
-	writeError(w, http.StatusBadRequest, "invalid_encoder", "This worker has no such encoder.", "primaryEncoder", 0)
-	return "", false
+	if len(seen) != len(have) {
+		return listErr("List each encoder once, in the order they're tried.")
+	}
+	return out, true
 }

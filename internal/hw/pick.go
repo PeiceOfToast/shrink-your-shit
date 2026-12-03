@@ -24,6 +24,9 @@ type Need struct {
 	// Paused reports when a card family is paused after repeated failures (pause.go), and until when.
 	// A paused family is passed over like a card that cannot take the job, and the next card is tried.
 	Paused func(family encode.Family) (until time.Time, paused bool)
+	// Family, when set, offers only that encoder family: the worker's order chose it (the encoders API
+	// doc). A card of another family is passed over even when it could take the job.
+	Family encode.Family
 }
 
 // Attempt is the rungs to try for one job, in order (L-HW-5), with the line the job log shows for the
@@ -63,6 +66,9 @@ func Pick(inv Inventory, devices []DeviceRecord, need Need) Attempt {
 	var failed, skipped []string
 	for _, d := range devices {
 		if d.Codec != string(need.Codec) {
+			continue
+		}
+		if need.Family != "" && d.Family != need.Family {
 			continue
 		}
 		name := ProductName(d.Family) + " (" + d.Encoder + ")"
@@ -109,7 +115,7 @@ func Pick(inv Inventory, devices []DeviceRecord, need Need) Attempt {
 	if len(failed) > 0 {
 		return Attempt{Reason: joinReasons(failed)}
 	}
-	if r := firstReason(inv, string(need.Codec)); r != "" {
+	if r := firstReason(inv, string(need.Codec), need.Family); r != "" {
 		return Attempt{Reason: r}
 	}
 	return Attempt{Reason: "no graphics card was found"}
@@ -139,8 +145,9 @@ func joinReasons(reasons []string) string {
 }
 
 // firstReason is the plain reason a codec has no card, from the pass's verdicts: the first candidate
-// on a family that proved another encoder (the card this machine really has), else the first one.
-func firstReason(inv Inventory, codec string) string {
+// on a family that proved another encoder (the card this machine really has), else the first one. When a
+// family was chosen, only that family's verdicts count: another card's reason would name the wrong card.
+func firstReason(inv Inventory, codec string, family encode.Family) string {
 	proven := map[encode.Family]bool{}
 	for _, v := range inv.Verdicts {
 		if v.Available {
@@ -150,6 +157,9 @@ func firstReason(inv Inventory, codec string) string {
 	first := ""
 	for _, v := range inv.Verdicts {
 		if v.Codec != codec || v.Available || v.Reason == "" {
+			continue
+		}
+		if family != "" && v.Family != family {
 			continue
 		}
 		if proven[v.Family] {
