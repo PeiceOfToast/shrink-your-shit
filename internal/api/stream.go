@@ -136,9 +136,14 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			// Progress is live only: it is never stored, so the subscription is the one way it reaches a client.
-			// It goes to a job's stream with no id line, so it never moves Last-Event-ID.
-			if e.Kind == events.KindProgress && filter.JobID != 0 {
-				data, err := json.Marshal(logLine(e))
+			// It goes to a job's stream as its log line, and to the global stream as a progress frame with the
+			// numbers. Neither has an id line, so it never moves Last-Event-ID.
+			if e.Kind == events.KindProgress && (filter.JobID != 0 || e.Progress != nil) {
+				var body any = logLine(e)
+				if filter.JobID == 0 {
+					body = progressFrameOf(e)
+				}
+				data, err := json.Marshal(body)
 				if err != nil {
 					return
 				}
@@ -241,4 +246,29 @@ func contractKind(k events.Kind) (string, bool) {
 		return string(k), true
 	}
 	return "", false
+}
+
+// progressFrame is a running job's progress on the global stream: the job, its step and the live numbers.
+type progressFrame struct {
+	JobID string     `json:"jobId"`
+	Step  *frameStep `json:"step"`
+	progressJSON
+	Encoder *string `json:"encoder"`
+}
+
+// frameStep is the step a progress frame's numbers belong to.
+type frameStep struct {
+	Index int    `json:"index"`
+	Count int    `json:"count"`
+	Name  string `json:"name"`
+}
+
+// progressFrameOf is one progress event as the global stream sends it. The caller checks the event carries progress.
+func progressFrameOf(e events.Event) progressFrame {
+	f := progressFrame{JobID: strconv.FormatInt(e.JobID, 10), progressJSON: *progressOf(*e.Progress),
+		Encoder: nonEmpty(e.Progress.Encoder)}
+	if e.StepName != "" {
+		f.Step = &frameStep{Index: e.StepIndex, Count: e.Progress.Steps, Name: e.StepName}
+	}
+	return f
 }
