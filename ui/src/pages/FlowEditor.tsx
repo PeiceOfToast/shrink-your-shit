@@ -367,6 +367,16 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
         {valueOf(F, save_, "where") === "replace" && (
           <p className="hint" style={{ margin: "0 0 8px" }}>The original goes to the trash and is kept 7 days. How long is set for all workflows in Settings › Processing.</p>
         )}
+        {valueOf(F, save_, "where") === "replace" && (
+          <Choose
+            label="When the new file is bigger"
+            choices={choicesOf(F, "whenBigger")}
+            value={valueOf(F, save_, "whenBigger")}
+            off={greyed("save", "whenBigger")}
+            hint="Replace anyway writes the new file even when it is bigger. The original still goes to the trash, so you can put it back."
+            onChange={(v) => set("save", { whenBigger: v })}
+          />
+        )}
         <Row label="Add to the file name" hint={nameExample(String(valueOf(F, save_, "container")), String(save_.nameSuffix ?? ""))}>
           <input className="inp" aria-label="Add to the file name" value={String(save_.nameSuffix ?? "")} onChange={(e) => set("save", { nameSuffix: e.target.value })} />
         </Row>
