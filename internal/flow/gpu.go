@@ -209,6 +209,7 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		argv[len(argv)-1] = staged.Path
 		e.command(argv)
 
+		e.encoder = encoderLabel(argv, rung.Vendor)
 		run, err = e.env.Media.Run(ctx, argv, e.progress(info.Format.Duration))
 		e.writeRaw(run)
 		if res := ctxStop(ctx); res.Outcome != "" {
@@ -312,14 +313,12 @@ func gpuChoice(d Decisions) (useGpu bool, ifFails string) {
 }
 
 // wantFor is what this attempt asks of a card (L-HW-9): the codec it writes, whether the output is
-// ten bits, whether HDR mastering data must survive, whether it scales, whether nothing in the
-// plan needs the processor's frames (L-HW-11), and whether it carries a set bitrate rather than a
-// quality slider.
+// ten bits, whether HDR mastering data must survive, whether it scales, and whether nothing in the
+// plan needs the processor's frames (L-HW-11).
 func wantFor(plan encode.Plan, info media.Info) Want {
 	want := Want{
-		Codec:   plan.Video.Codec,
-		Scales:  plan.Video.Scale != (encode.Scale{}),
-		Bitrate: plan.RateControl != nil,
+		Codec:  plan.Video.Codec,
+		Scales: plan.Video.Scale != (encode.Scale{}),
 	}
 	main := info.MainVideo()
 	if main == nil {

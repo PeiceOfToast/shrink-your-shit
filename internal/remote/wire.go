@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
@@ -183,4 +184,6 @@ type Event struct {
 	Port       string `json:"port,omitempty"`
 	PortLabel  string `json:"portLabel,omitempty"`
 	DurationMS int64  `json:"durationMs,omitempty"`
+	// Progress is a progress line's numbers, so the server can show a remote job's progress as a local one's.
+	Progress *events.Progress `json:"progress,omitempty"`
 }

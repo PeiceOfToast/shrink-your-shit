@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,6 +153,8 @@ type engine struct {
 	replace bool
 	// trashed are the earlier subtitles of ours a replace moved to the trash, to put back if the swap refuses.
 	trashed []trashedSub
+	// encoder is the video encoder the run chose for its encode, for the live progress.
+	encoder string
 	// decisions is the plan's answer for this file: the step refs enterStep looks up.
 	decisions Decisions
 	// cur is the step the run is in now: emit stamps the events written while it is set, so a job's
@@ -875,12 +878,18 @@ const progressLogEvery = 10 * time.Second
 // job runs, and the raw file. total is the source's length, so the line can say how far along the
 // encode is.
 func (e *engine) progress(total time.Duration) func(media.Progress) {
-	var next time.Time
+	var next, nextLive time.Time
 	return func(p media.Progress) {
 		if e.env.Progress != nil {
 			e.env.Progress(p)
 		}
 		now := e.env.now()
+		// The job's live numbers go to its events once a second, and only when the source's length is known.
+		if total > 0 && (nextLive.IsZero() || !now.Before(nextLive)) {
+			nextLive = now.Add(liveProgressEvery)
+			e.emit(events.Event{Kind: events.KindProgress, Level: events.LevelInfo,
+				Progress: liveProgressOf(p, total, e.encoder, len(e.decisions.Steps))})
+		}
 		if !next.IsZero() && now.Before(next) {
 			return
 		}
@@ -1409,4 +1418,30 @@ func (e *engine) finishSteps(res Result) {
 func (e *engine) endStepDone(p pendingStep) {
 	e.stepEvent(events.KindStepEnd, p.ref, p.name, p.index, events.LevelInfo,
 		p.decision.Reason, p.decision.Label, e.stepTime(p.ref.ID), p.decision.Detail)
+}
+
+// liveProgressEvery is how often a running encode's numbers are sent as progress events.
+const liveProgressEvery = time.Second
+
+// liveProgressOf is one progress block as the job's live numbers: the percent of the source's length, the speed,
+// the time left at that speed, the frame rate and the encoder. A speed that is not known leaves the time left at zero.
+func liveProgressOf(p media.Progress, total time.Duration, encoder string, steps int) *events.Progress {
+	pct := float64(p.OutTime) / float64(total) * 100
+	pct = math.Max(0, math.Min(100, pct))
+	lp := &events.Progress{Pct: pct, Speed: p.Speed, FPS: p.FPS, Encoder: encoder, Steps: steps}
+	if remaining := total - p.OutTime; remaining > 0 && p.Speed > 0 {
+		lp.ETAms = int64(float64(remaining) / p.Speed / float64(time.Millisecond))
+	}
+	return lp
+}
+
+// encoderLabel is the video encoder an argv names, in the encoders API's words: the value after -c:v (or -c:v:N),
+// named for the card's vendor. "" when there is none or the stream is copied.
+func encoderLabel(argv []string, vendor string) string {
+	for i := 0; i+1 < len(argv); i++ {
+		if argv[i] == "-c:v" || strings.HasPrefix(argv[i], "-c:v:") {
+			return encode.EncoderWords(argv[i+1], vendor)
+		}
+	}
+	return ""
 }
