@@ -236,6 +236,9 @@ func contractKind(k events.Kind) (string, bool) {
 	case events.KindWorkerPathTest:
 		// A folder test ended on a paired machine: the worker's page refetches that library's test.
 		return string(k), true
+	case events.KindWorkerEncoders:
+		// A test run changed a worker's encoder families: the page re-reads the worker.
+		return string(k), true
 	}
 	return "", false
 }
