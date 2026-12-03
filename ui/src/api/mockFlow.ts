@@ -27,6 +27,7 @@ export const DEFAULT_ANSWERS: Answers = {
   includeDolbyVision: false,
   original: "next_to_original",
   folder: "",
+  whenBigger: "keep",
 };
 
 // The server's changed_since text (internal/api/workflows.go writeChangedSince), for a save from a stale revision.
@@ -212,6 +213,15 @@ const GUIDE: GuideDoc = {
           ],
         },
         { key: "folder", label: "Folder", type: "folder" },
+        {
+          key: "whenBigger",
+          label: "When the new file is bigger",
+          type: "choice",
+          choices: [
+            { value: "keep", label: "Keep the original", available: true },
+            { value: "replace", label: "Replace anyway", available: true },
+          ],
+        },
       ],
     },
   ],
@@ -298,6 +308,7 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
       }),
       step("save", "file.save", {
         where,
+        whenBigger: a.whenBigger ?? "keep",
         folder: where === "folder" ? String(a.folder ?? "") : null,
         nameSuffix: "",
         container: a.fileType ?? "mkv",

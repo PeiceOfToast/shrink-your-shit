@@ -60,6 +60,7 @@ const STARTER_ANSWERS: Record<string, Record<string, unknown>> = {
     subtitleLanguages: [],
     subtitles: "keep_all",
     useGpu: true,
+    whenBigger: "keep",
   },
 };
 
