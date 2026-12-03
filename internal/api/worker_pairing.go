@@ -180,21 +180,23 @@ func (s *Server) pairingError(w http.ResponseWriter, err error) bool {
 }
 
 // workerPresence marks a remote worker offline after OfflineAfter without a hello, with the time it
-// was last heard from. A worker that has never said hello has no time to show.
-func (s *Server) workerPresence(ctx context.Context, rs *Deps, wk workers.Worker) (offline bool, since *string) {
+// was last heard from. A worker that has never said hello has no time to show. known is false when
+// the last-hello read failed: the caller cannot tell where the machine stands, so the presence loop
+// keeps the state it last knew rather than reading the error as a machine that is online.
+func (s *Server) workerPresence(ctx context.Context, rs *Deps, wk workers.Worker) (offline bool, since *string, known bool) {
 	if wk.Local {
-		return false, nil
+		return false, nil, true
 	}
 	last, ok, err := s.remoteStore(rs).Presence(ctx, wk.ID)
 	if err != nil {
-		return false, nil
+		return false, nil, false
 	}
 	if ok && rs.now().Sub(last) <= remote.OfflineAfter {
-		return false, nil
+		return false, nil, true
 	}
 	if ok {
 		at := last.UTC().Format(time.RFC3339)
 		since = &at
 	}
-	return true, since
+	return true, since, true
 }

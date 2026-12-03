@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -465,4 +466,77 @@ func TestLookAtPresenceSendsOnlyOnACrossing(t *testing.T) {
 	if id, _ := changedFrame(t, frames, "worker.changed").(string); id != a.WorkerID {
 		t.Fatalf("going offline sent worker.changed %q; want %s", id, a.WorkerID)
 	}
+}
+
+// TestLookAtPresenceKeepsTheLastStateWhenTheReadFails: a failed last-hello read says nothing about a machine — the
+// loop keeps the state it last knew and sends no frame, rather than reading the error as a crossing online.
+func TestLookAtPresenceKeepsTheLastStateWhenTheReadFails(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	e.srv.pingEvery = 20 * time.Millisecond
+	ts := streamingEnvServer(t, e)
+	frames, body := openStream(t, ts, cookie.String(), "/api/v2/events", "")
+	defer body.Close()
+	waitPing(t, frames)
+
+	// It has never said hello, so the first look records it offline without a frame.
+	ctx := context.Background()
+	offline := map[string]bool{}
+	e.srv.lookAtPresence(ctx, offline)
+	if !offline[a.WorkerID] {
+		t.Fatalf("the last state after the first look = %v; want the machine offline", offline)
+	}
+	expectNoEvent(t, frames, 200*time.Millisecond, "worker.changed")
+
+	// Its last hello is now unreadable. Read as "online", that error would look like a crossing back
+	// online; it must change neither the loop's state nor the stream.
+	if err := e.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE workers SET last_seen = 'not-a-time' WHERE id = ?`, a.WorkerID)
+		return err
+	}); err != nil {
+		t.Fatalf("break the last-hello read: %v", err)
+	}
+	e.srv.lookAtPresence(ctx, offline)
+	expectNoEvent(t, frames, 200*time.Millisecond, "worker.changed")
+	if !offline[a.WorkerID] {
+		t.Fatalf("the last state after a failed read = %v; want it kept at offline", offline)
+	}
+}
+
+// TestPairingWritesSendFrames: a request arriving, being allowed and being denied each send pairing.changed naming
+// the request; Allow also sends worker.changed for the new worker, and Deny sends no worker frame.
+func TestPairingWritesSendFrames(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	e.srv.pingEvery = 20 * time.Millisecond
+	ts := streamingEnvServer(t, e)
+	frames, body := openStream(t, ts, cookie.String(), "/api/v2/events", "")
+	defer body.Close()
+	waitPing(t, frames)
+
+	// The joining machine's POST /api/worker/v2/join is a request arriving.
+	p := createPairing(t, e, cookie)
+	j := joinAs(t, e, p.Code, "Den PC")
+	if id, _ := changedFrame(t, frames, "pairing.changed").(string); id != j.ID {
+		t.Fatalf("arrival sent pairing.changed %q; want %s", id, j.ID)
+	}
+
+	// Allow answers the request and adds the worker: both lists change.
+	row := allowRequest(t, e, cookie, j.ID)
+	collectChanged(t, frames, map[string]any{"pairing.changed": j.ID, "worker.changed": row.ID})
+
+	// Deny answers a second machine's request: the pairing list alone changes, since no worker joined.
+	p2 := createPairing(t, e, cookie)
+	j2 := joinAs(t, e, p2.Code, "Other PC")
+	if id, _ := changedFrame(t, frames, "pairing.changed").(string); id != j2.ID {
+		t.Fatalf("second arrival sent pairing.changed %q; want %s", id, j2.ID)
+	}
+	if rec := e.do(http.MethodPost, "/api/v2/workers/join-requests/"+j2.ID+"/deny", "", write(withSession(cookie)), false); rec.Code != http.StatusNoContent {
+		t.Fatalf("deny: %d %s", rec.Code, rec.Body)
+	}
+	if id, _ := changedFrame(t, frames, "pairing.changed").(string); id != j2.ID {
+		t.Fatalf("deny sent pairing.changed %q; want %s", id, j2.ID)
+	}
+	expectNoEvent(t, frames, 200*time.Millisecond, "worker.changed")
 }
