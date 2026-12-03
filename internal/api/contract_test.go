@@ -313,7 +313,7 @@ func TestContractGoldens(t *testing.T) {
 		w.do(http.MethodGet, "/api/v2/workers/local", "", withSession(wcookie), false))
 	writeGolden(t, "worker-patch", "WorkerDetail", http.MethodPatch, "/api/v2/workers/local",
 		w.do(http.MethodPatch, "/api/v2/workers/local",
-			`{"slots":2,"gpuSlots":0,"hours":{"from":"22:00","to":"06:00"},"primaryEncoder":"hevc_qsv"}`,
+			`{"encoders":[{"family":"qsv","slots":2},{"family":"cpu","slots":0}],"hours":{"from":"22:00","to":"06:00"}}`,
 			write(withSession(wcookie)), false))
 	// Test the encoders (page 10): the run's id. Its results arrive as probe events on /api/v2/events.
 	writeGolden(t, "worker-capabilities-test", "WorkerTest", http.MethodPost, "/api/v2/workers/local/capabilities/test",

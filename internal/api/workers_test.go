@@ -58,6 +58,26 @@ func qsvCards() *fakeCards {
 	}}
 }
 
+// failingCards is qsvCards after a pass whose HEVC test failed, so its family is listed but takes no jobs.
+func failingCards() *fakeCards {
+	c := qsvCards()
+	c.ans.Inventory.Verdicts[0].Available = false
+	c.ans.Inventory.Verdicts[0].Reason = "the encoder stopped"
+	return c
+}
+
+// familyOf is one entry of the read array by family name, or a failure when it is not listed.
+func familyOf(t *testing.T, list []workerEncoderJSON, family string) workerEncoderJSON {
+	t.Helper()
+	for _, e := range list {
+		if e.Family == family {
+			return e
+		}
+	}
+	t.Fatalf("families = %+v; want %q listed", list, family)
+	return workerEncoderJSON{}
+}
+
 func (e *env) getWorkerJSON(t *testing.T, cookie *http.Cookie, path string, v any) {
 	t.Helper()
 	rec := e.do(http.MethodGet, path, "", withSession(cookie), false)
@@ -88,8 +108,15 @@ func TestWorkersListShowsThisComputer(t *testing.T) {
 	if got.State != "idle" || got.Now != nil || got.DoneToday != 0 {
 		t.Errorf("state = %q now = %+v doneToday = %d; want idle, nothing running, none done", got.State, got.Now, got.DoneToday)
 	}
-	if got.Slots != 1 || got.GPUSlots != 1 {
-		t.Errorf("slots = %d gpuSlots = %d; want 1 and 1", got.Slots, got.GPUSlots)
+	// No detection pass yet: the processor is the only family, and it has the worker's files at once.
+	if got.Slots != 1 {
+		t.Errorf("slots = %d; want the one processor slot", got.Slots)
+	}
+	if len(got.Encoders) != 1 || got.Encoders[0].Family != "cpu" || got.Encoders[0].Slots != 1 || got.Encoders[0].Status != "ok" {
+		t.Errorf("encoders = %+v; want the processor with one slot", got.Encoders)
+	}
+	if cpu := got.Encoders[0]; cpu.Device != nil || cpu.Reason != nil || len(cpu.Codecs) != 3 || !cpu.Codecs[0].OK {
+		t.Errorf("processor = %+v; want no card or reason, three working codecs", cpu)
 	}
 	if got.GPU != nil {
 		t.Errorf("gpu = %+v; want no card before a detection pass", got.GPU)
@@ -97,11 +124,11 @@ func TestWorkersListShowsThisComputer(t *testing.T) {
 
 	var detail workerDetailJSON
 	e.getWorkerJSON(t, cookie, "/api/v2/workers/local", &detail)
-	if detail.Hours != nil || detail.PrimaryEncoder != nil {
-		t.Errorf("hours = %+v encoder = %v; want any time, automatic", detail.Hours, detail.PrimaryEncoder)
+	if detail.Hours != nil {
+		t.Errorf("hours = %+v; want any time", detail.Hours)
 	}
-	if len(detail.Encoders) != 0 || detail.Libraries == nil || detail.NewLibraries == nil {
-		t.Errorf("encoders = %+v libraries = %v newLibraries = %v; want none and empty lists", detail.Encoders, detail.Libraries, detail.NewLibraries)
+	if len(detail.Encoders) != 1 || detail.Encoders[0].Family != "cpu" || detail.Libraries == nil || detail.NewLibraries == nil {
+		t.Errorf("encoders = %+v libraries = %v newLibraries = %v; want the processor and empty lists", detail.Encoders, detail.Libraries, detail.NewLibraries)
 	}
 
 	rec := e.do(http.MethodGet, "/api/v2/workers/nope", "", withSession(cookie), false)
@@ -122,14 +149,14 @@ func TestWorkerSettingsArePatchedAndStored(t *testing.T) {
 		break
 	}
 
-	rec := e.patchWorker(t, cookie, `{"slots":3,"gpuSlots":0,"hours":{"from":"22:00","to":"06:00"}}`)
+	rec := e.patchWorker(t, cookie, `{"encoders":[{"family":"cpu","slots":3}],"hours":{"from":"22:00","to":"06:00"}}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH = %d %s; want 200", rec.Code, rec.Body)
 	}
 	var detail workerDetailJSON
 	decodeInto(t, rec, &detail)
-	if detail.Slots != 3 || detail.GPUSlots != 0 {
-		t.Errorf("slots = %d gpuSlots = %d; want 3 and 0", detail.Slots, detail.GPUSlots)
+	if detail.Slots != 3 || familyOf(t, detail.Encoders, "cpu").Slots != 3 {
+		t.Errorf("slots = %d encoders = %+v; want three processor slots", detail.Slots, detail.Encoders)
 	}
 	if detail.Hours == nil || detail.Hours.From != "22:00" || detail.Hours.To != "06:00" {
 		t.Errorf("hours = %+v; want 22:00 to 06:00", detail.Hours)
@@ -140,8 +167,9 @@ func TestWorkerSettingsArePatchedAndStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wk.Slots != 3 || wk.GPUSlots != 0 || wk.Hours == nil || wk.Hours.From != "22:00" || wk.Hours.To != "06:00" {
-		t.Errorf("stored = %+v; want 3 slots, 0 graphics slots, 22:00 to 06:00", wk)
+	if len(wk.Encoders.Custom) != 1 || wk.Encoders.Custom[0] != (workers.Encoder{Family: "cpu", Slots: 3}) ||
+		wk.Hours == nil || wk.Hours.From != "22:00" || wk.Hours.To != "06:00" {
+		t.Errorf("stored = %+v; want three processor slots, 22:00 to 06:00", wk)
 	}
 	select {
 	case <-e.scans.wakes:
@@ -167,12 +195,17 @@ func TestWorkerPatchRefusesWhatThePageCannotTake(t *testing.T) {
 		name, body, code, field string
 		status                  int
 	}{
-		{"no files at once", `{"slots":0}`, "invalid_setting", "slots", http.StatusBadRequest},
-		{"negative graphics slots", `{"gpuSlots":-1}`, "invalid_setting", "gpuSlots", http.StatusBadRequest},
+		{"files at once", `{"slots":3}`, "invalid_setting", "slots", http.StatusBadRequest},
+		{"graphics slots", `{"gpuSlots":0}`, "invalid_setting", "encoders", http.StatusBadRequest},
+		{"primary encoder", `{"primaryEncoder":"cpu"}`, "invalid_setting", "encoders", http.StatusBadRequest},
 		{"equal hours", `{"hours":{"from":"09:00","to":"09:00"}}`, "invalid_setting", "hours", http.StatusBadRequest},
 		{"hours missing a digit", `{"hours":{"from":"9:00","to":"06:00"}}`, "invalid_setting", "hours", http.StatusBadRequest},
 		{"libraries on this computer", `{"libraries":[]}`, "local_worker", "", http.StatusConflict},
-		{"unknown encoder", `{"primaryEncoder":"hevc_qsv"}`, "invalid_encoder", "primaryEncoder", http.StatusBadRequest},
+		{"unknown family", `{"encoders":[{"family":"h264_qsv","slots":1}]}`, "invalid_encoder", "encoders[0].family", http.StatusBadRequest},
+		{"missing family", `{"encoders":[]}`, "invalid_setting", "encoders", http.StatusBadRequest},
+		{"duplicate family", `{"encoders":[{"family":"cpu","slots":1},{"family":"cpu","slots":0}]}`, "invalid_setting", "encoders", http.StatusBadRequest},
+		{"too many slots", `{"encoders":[{"family":"cpu","slots":17}]}`, "invalid_setting", "encoders[0].slots", http.StatusBadRequest},
+		{"negative slots", `{"encoders":[{"family":"cpu","slots":-1}]}`, "invalid_setting", "encoders[0].slots", http.StatusBadRequest},
 	}
 	for _, c := range cases {
 		rec := e.patchWorker(t, cookie, c.body)
@@ -187,13 +220,14 @@ func TestWorkerPatchRefusesWhatThePageCannotTake(t *testing.T) {
 		}
 	}
 
-	// A refused change stores nothing: the earlier "slots":0 did not sneak through.
+	// A refused change stores nothing: the settings from before the refusals are still the ones stored.
 	wk, err := workers.Open(e.db).Get(context.Background(), workers.LocalID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wk.Slots != 1 || wk.GPUSlots != 1 || wk.Hours != nil || wk.PrimaryEncoder != "" {
-		t.Errorf("stored = %+v after refusals; want the defaults", wk)
+	if wk.Encoders.Custom != nil || wk.Encoders.Legacy == nil || wk.Encoders.Legacy.Slots != 1 ||
+		wk.Hours != nil || wk.Slots != 1 {
+		t.Errorf("stored = %+v after refusals; want the setting from the upgrade", wk)
 	}
 }
 
@@ -208,47 +242,73 @@ func TestWorkerShowsTheCardTheDetectorFound(t *testing.T) {
 	if detail.GPU == nil || detail.GPU.Name != "Intel Quick Sync (hevc_qsv)" || detail.GPU.Family != "qsv" {
 		t.Errorf("gpu = %+v; want the Intel card on hevc_qsv", detail.GPU)
 	}
-	want := []workerEncoderJSON{
-		{Name: "hevc_qsv", Label: "HEVC · Intel Quick Sync", TestOk: true},
-		{Name: "h264_qsv", Label: "H.264 · Intel Quick Sync", TestOk: false},
+	qsv := familyOf(t, detail.Encoders, "qsv")
+	if qsv.Label != "Intel Quick Sync" || qsv.Status != "ok" || qsv.Slots != 1 || qsv.Device == nil || *qsv.Device != "/dev/dri/renderD128" {
+		t.Errorf("qsv family = %+v; want the working card with the upgrade's graphics slot", qsv)
 	}
-	if len(detail.Encoders) != len(want) {
-		t.Fatalf("encoders = %+v; want %+v", detail.Encoders, want)
+	if len(qsv.Codecs) != 2 || qsv.Codecs[0] != (workerCodecJSON{Name: "hevc_qsv", OK: true}) || qsv.Codecs[1] != (workerCodecJSON{Name: "h264_qsv", OK: false}) {
+		t.Errorf("qsv codecs = %+v; want hevc_qsv working and h264_qsv not", qsv.Codecs)
 	}
-	for i, w := range want {
-		if detail.Encoders[i] != w {
-			t.Errorf("encoder %d = %+v; want %+v", i, detail.Encoders[i], w)
-		}
+	if cpu := familyOf(t, detail.Encoders, "cpu"); cpu.Slots != 0 || cpu.Device != nil {
+		t.Errorf("cpu family = %+v; want no processor slots while the card has one", cpu)
 	}
 
-	rec := e.patchWorker(t, cookie, `{"primaryEncoder":"hevc_qsv"}`)
+	// The order is the preference: the processor first takes its slots from the card.
+	rec := e.patchWorker(t, cookie, `{"encoders":[{"family":"cpu","slots":1},{"family":"qsv","slots":0}]}`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("pick the working encoder = %d %s; want 200", rec.Code, rec.Body)
+		t.Fatalf("put the processor first = %d %s; want 200", rec.Code, rec.Body)
 	}
 	decodeInto(t, rec, &detail)
-	if detail.PrimaryEncoder == nil || *detail.PrimaryEncoder != "hevc_qsv" || detail.GPU == nil {
-		t.Errorf("encoder = %v gpu = %+v; want hevc_qsv on the card", detail.PrimaryEncoder, detail.GPU)
+	if len(detail.Encoders) != 2 || detail.Encoders[0].Family != "cpu" || detail.GPU != nil {
+		t.Errorf("encoders = %+v gpu = %+v; want the processor first and no card in use", detail.Encoders, detail.GPU)
 	}
 
-	rec = e.patchWorker(t, cookie, `{"primaryEncoder":"h264_qsv"}`)
-	if code, message, _ := errorBody(t, rec); rec.Code != http.StatusConflict || code != "encoder_not_working" ||
-		message != "That encoder failed its test. Test the encoders, then pick it again." {
-		t.Errorf("failed encoder = %d %q %q; want 409 encoder_not_working", rec.Code, code, message)
+	rec = e.patchWorker(t, cookie, `{"encoders":[{"family":"qsv","slots":2},{"family":"cpu","slots":0}]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("give the card two slots = %d %s; want 200", rec.Code, rec.Body)
+	}
+	decodeInto(t, rec, &detail)
+	if detail.Slots != 2 || detail.Encoders[0].Family != "qsv" || detail.Encoders[0].Slots != 2 || detail.GPU == nil {
+		t.Errorf("encoders = %+v gpu = %+v; want qsv first with two slots", detail.Encoders, detail.GPU)
 	}
 
-	rec = e.patchWorker(t, cookie, `{"primaryEncoder":"hevc_nvenc"}`)
+	rec = e.patchWorker(t, cookie, `{"encoders":[{"family":"nvenc","slots":1},{"family":"qsv","slots":1},{"family":"cpu","slots":0}]}`)
 	if code, _, _ := errorBody(t, rec); rec.Code != http.StatusBadRequest || code != "invalid_encoder" {
-		t.Errorf("unknown encoder = %d %q; want 400 invalid_encoder", rec.Code, code)
+		t.Errorf("unknown family = %d %q; want 400 invalid_encoder", rec.Code, code)
+	}
+}
+
+// A family whose test failed is listed with its reason, and asking for slots on it is refused: the scheduler would
+// never give it a job.
+func TestFailingFamilyTakesNoSlots(t *testing.T) {
+	e := newEnv(t, false)
+	e.cards = failingCards()
+	e.ready()
+	cookie := e.setup()
+
+	var detail workerDetailJSON
+	e.getWorkerJSON(t, cookie, "/api/v2/workers/local", &detail)
+	qsv := familyOf(t, detail.Encoders, "qsv")
+	if qsv.Status != "failing" || qsv.Reason == nil || *qsv.Reason != "the encoder stopped" || qsv.Slots != 0 {
+		t.Errorf("qsv family = %+v; want the failed test's reason and no slots", qsv)
+	}
+	if detail.GPU != nil {
+		t.Errorf("gpu = %+v; want no card in use", detail.GPU)
+	}
+	if cpu := familyOf(t, detail.Encoders, "cpu"); cpu.Slots != 1 {
+		t.Errorf("cpu family = %+v; want the files at once, since no card works", cpu)
 	}
 
-	// The processor is always a choice, and then no card is shown.
-	rec = e.patchWorker(t, cookie, `{"primaryEncoder":"cpu"}`)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("pick the processor = %d %s; want 200", rec.Code, rec.Body)
+	rec := e.patchWorker(t, cookie, `{"encoders":[{"family":"qsv","slots":1},{"family":"cpu","slots":0}]}`)
+	if code, message, _ := errorBody(t, rec); rec.Code != http.StatusConflict || code != "encoder_not_working" ||
+		message != "That encoder failed its test. Test the encoders, then try it again." {
+		t.Errorf("slots on a failed family = %d %q %q; want 409 encoder_not_working", rec.Code, code, message)
 	}
-	decodeInto(t, rec, &detail)
-	if detail.PrimaryEncoder == nil || *detail.PrimaryEncoder != "cpu" || detail.GPU != nil {
-		t.Errorf("encoder = %v gpu = %+v; want the processor and no card", detail.PrimaryEncoder, detail.GPU)
+
+	// The failed family can still be listed off, in the person's order.
+	rec = e.patchWorker(t, cookie, `{"encoders":[{"family":"qsv","slots":0},{"family":"cpu","slots":1}]}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list the failed family off = %d %s; want 200", rec.Code, rec.Body)
 	}
 }
 
@@ -352,7 +412,8 @@ func TestCapabilitiesTestUpdatesWhatThePageReads(t *testing.T) {
 	}
 	var detail workerDetailJSON
 	e.getWorkerJSON(t, cookie, "/api/v2/workers/local", &detail)
-	if len(detail.Encoders) != 2 || !detail.Encoders[1].TestOk {
+	qsv := familyOf(t, detail.Encoders, "qsv")
+	if len(qsv.Codecs) != 2 || !qsv.Codecs[1].OK {
 		t.Errorf("encoders after the run = %+v; want h264_qsv working as the run found it", detail.Encoders)
 	}
 }
