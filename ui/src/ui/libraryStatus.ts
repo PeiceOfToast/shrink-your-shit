@@ -8,8 +8,8 @@ export function libraryStatus(l: Library): { kind: string; label: string } {
     case "watching":
       return { kind: "ok", label: "Watching" };
     case "scanning":
-      // No percent until the scan reports one: the word alone, never "0 %".
-      return { kind: "run", label: l.scanPct != null ? `Scanning · ${formatPct(pctShown(l.scanPct))}` : "Scanning" };
+      // No percent until the scan reports one above 0: the word alone, never "0 %" (the same rule as progressPill).
+      return { kind: "run", label: l.scanPct != null && pctShown(l.scanPct) > 0 ? `Scanning · ${formatPct(pctShown(l.scanPct))}` : "Scanning" };
     case "paused":
       return { kind: "warn", label: "Paused" };
     case "share_down":
