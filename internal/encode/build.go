@@ -562,9 +562,14 @@ func videoOptions(plan Plan, main media.VideoTrack, rung Rung, encoder string, r
 	case FamilyQSV:
 		if rung.Decode == DecodeHardware {
 			// The full pipeline: the decoder's frames stay on the card, so only a card filter may
-			// touch them and nothing is uploaded (L-HW-11).
-			if scaleW > 0 && scaleH > 0 {
-				filters = append(filters, qsvScale(scaleH))
+			// touch them and nothing is uploaded (L-HW-11). At ten bits the filter converts too: a
+			// decoder can hand out 8-bit NV12 frames for a ten-bit source, and the main10 encoder
+			// refuses to open on those (the H.264 hardware-decode bug).
+			switch {
+			case scaleW > 0 && scaleH > 0:
+				filters = append(filters, qsvFullScale(scaleH, depth))
+			case depth == 10:
+				filters = append(filters, "vpp_qsv=format="+uploadFormat(depth))
 			}
 		} else {
 			format := uploadFormat(depth)
@@ -580,8 +585,13 @@ func videoOptions(plan Plan, main media.VideoTrack, rung Rung, encoder string, r
 		}
 	case FamilyVAAPI:
 		if rung.Decode == DecodeHardware {
-			if scaleW > 0 && scaleH > 0 {
+			// As QSV's full pipeline: at ten bits the card converts the decoder's frames to p010 even
+			// when nothing is scaled, because the main10 encoder cannot open on NV12.
+			switch {
+			case scaleW > 0 && scaleH > 0:
 				filters = append(filters, vaapiScale(scaleH, uploadFormat(depth)))
+			case depth == 10:
+				filters = append(filters, "scale_vaapi=format="+uploadFormat(depth))
 			}
 		} else {
 			if scaleW > 0 && scaleH > 0 {
@@ -782,6 +792,17 @@ func nvencFormat(depth int) string {
 // "-2 keeps the shape" width, hence the expression.
 func qsvScale(height int) string {
 	return fmt.Sprintf("scale_qsv=w=trunc(%d*iw/ih/2+0.5)*2:h=%d", height, height)
+}
+
+// qsvFullScale is the full pipeline's scaler. At ten bits it also converts the decoder's frames to
+// p010, in the same filter: a decoder that hands out NV12 cannot feed the main10 encoder, and the
+// conversion has to stay on the card (L-HW-11).
+func qsvFullScale(height, depth int) string {
+	f := qsvScale(height)
+	if depth == 10 {
+		f += ":format=" + uploadFormat(depth)
+	}
+	return f
 }
 
 // vaapiScale is the card's scaler for the full pipeline: the width follows the height (-2, even),
