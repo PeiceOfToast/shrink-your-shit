@@ -323,3 +323,14 @@ func TestPickUsesTheCardWhenThePauseCannotBeRead(t *testing.T) {
 		t.Errorf("warnings = %d after a minute, want the same error said again", len(sink.seen))
 	}
 }
+
+// The card rung carries its device's PCI vendor, so VA-API can name its maker on the dashboard (#1027).
+func TestPickCardRungCarriesTheVendor(t *testing.T) {
+	for _, vendor := range []string{"0x8086", "0x1002"} {
+		d := device(encode.FamilyVAAPI, "hevc", func(d *DeviceRecord) { d.Vendor = vendor })
+		got := Pick(Inventory{Verdicts: []Verdict{available(d)}}, []DeviceRecord{d}, Need{Codec: encode.CodecHEVC, FullOK: true})
+		if len(got.Rungs) == 0 || got.Rungs[0].Vendor != vendor {
+			t.Errorf("vendor %s: Pick rungs = %+v, want the card rung to carry the vendor", vendor, got.Rungs)
+		}
+	}
+}
