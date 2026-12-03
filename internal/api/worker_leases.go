@@ -869,9 +869,9 @@ func (s *Server) leaseStoppedMessage(ctx context.Context, rs *Deps, workerID str
 	name := s.workerName(ctx, rs, workerID)
 	times := strconv.Itoa(jobs.LeaseLostCap) + " times in a row"
 	if n == 1 {
-		return name + ": 1 file was stopped: its worker stopped answering " + times + "."
+		return name + ": 1 file was stopped: it lost contact with its worker " + times + "."
 	}
-	return name + ": " + strconv.Itoa(n) + " files were stopped: its worker stopped answering " + times + "."
+	return name + ": " + strconv.Itoa(n) + " files were stopped: they lost contact with their worker " + times + "."
 }
 
 // leaseExpiredMessage says, in one line, how many files a named worker's lapse put back in the queue.
