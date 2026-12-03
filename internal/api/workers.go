@@ -199,9 +199,10 @@ func (s *Server) findWorker(w http.ResponseWriter, r *http.Request, rs *Deps) (w
 	return wk, true
 }
 
-// testWorkerCapabilities re-runs the encoder pass for this computer's worker (page 10's Test the encoders). The
-// pass runs in the background and the page watches the probe events; one run at a time, so a click while one is
-// going gets that run's id rather than a second pass. Only this computer's encoders can be tested here.
+// testWorkerCapabilities re-runs the encoder pass for a worker (page 10's Test the encoders). The pass runs in the
+// background and the page watches the probe events; one run at a time, so a click while one is going gets that
+// run's id rather than a second pass. This computer's pass runs here; a paired machine's runs there, and a machine
+// whose hello did not say it can test is told to update rather than left waiting on a run it cannot run.
 func (s *Server) testWorkerCapabilities(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	wk, ok := s.findWorker(w, r, rs)
@@ -209,8 +210,19 @@ func (s *Server) testWorkerCapabilities(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !wk.Local {
-		writeError(w, http.StatusConflict, "worker_offline",
-			"This worker isn't connected to this computer, so its encoders can't be tested from here.", "", 0)
+		if offline, _ := s.workerPresence(r.Context(), rs, wk); offline {
+			writeError(w, http.StatusConflict, "worker_offline",
+				"This worker isn't connected to this computer, so its encoders can't be tested from here.", "", 0)
+			return
+		}
+		// A machine that is here but whose build cannot run the test is told to update, rather than handed a run
+		// it cannot hear about.
+		if !s.canTestOf(wk.ID) {
+			writeError(w, http.StatusUpgradeRequired, "update_worker",
+				"Update this worker to "+s.version+".", "", 0)
+			return
+		}
+		writeJSON(w, http.StatusOK, workerTestJSON{RunID: s.startRemoteTest(wk.ID, rs.now())})
 		return
 	}
 	if rs.Cards == nil {
@@ -238,7 +250,6 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 		return workerJSON{}, err
 	}
 	row.Paused, row.PausedGlobally, row.Finishing = ps.Paused, ps.PausedGlobally, ps.Finishing
-	row.Test = workerTest(rs, wk)
 	running, err := rs.Jobs.RunningFor(ctx, wk.ID)
 	if err != nil {
 		return workerJSON{}, err
@@ -263,6 +274,12 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 	if !wk.Local && row.State != "offline" {
 		row.HoldingBack = s.holdingOf(wk.ID)
 	}
+	// A run the page is waiting on ends when its machine goes away: there is no presence loop to say so, and the
+	// row's own read is what keeps the page from waiting on a run that will never post again.
+	if !wk.Local && row.State == "offline" {
+		s.endRemoteTest(wk.ID, "", rs.now())
+	}
+	row.Test = s.workerTest(rs, wk)
 	done, err := rs.Jobs.DoneSince(ctx, wk.ID, startOfDay(rs.now()))
 	if err != nil {
 		return workerJSON{}, err
@@ -320,10 +337,17 @@ func holdingMessage(s string) string {
 	return s
 }
 
-// workerTest is where this computer's latest encoder test stands, or nil before the first run. A remote worker's
-// encoders are not tested here, so its item never carries one.
-func workerTest(rs *Deps, wk workers.Worker) *workerTestStateJSON {
-	if !wk.Local || rs.Cards == nil {
+// workerTest is where a worker's latest encoder test stands, or nil before the first run: this computer's from its
+// detector, a paired machine's from the run the server is waiting on.
+func (s *Server) workerTest(rs *Deps, wk workers.Worker) *workerTestStateJSON {
+	if !wk.Local {
+		st, ok := s.remoteTestState(wk.ID)
+		if !ok {
+			return nil
+		}
+		return st
+	}
+	if rs.Cards == nil {
 		return nil
 	}
 	st, ok := rs.Cards.Test()
