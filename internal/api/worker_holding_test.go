@@ -155,15 +155,71 @@ func TestAPairedMachineWithNoLibrariesSaysSo(t *testing.T) {
 	}
 	sayHolding(t, e, a.Token, "")
 
-	// A library on its list is work it can take, so the reason goes.
+	// A library with a folder on its list is work it can take only once its folder test passed: until then the row
+	// says so, with the code for libraries that are all unusable rather than the one for an empty list.
 	lib := addTestLibrary(t, e, "Movies")
-	rec = patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
-		libraryEntry(strconv.FormatInt(lib.ID, 10), "/mnt/movies", "read"),
-	}}))
+	movies := libraryEntry(strconv.FormatInt(lib.ID, 10), "/mnt/movies", "read")
+	rec = patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{movies}}))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("save the libraries = %d %s", rec.Code, rec.Body)
 	}
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack == nil ||
+		row.HoldingBack.Code != holdingNoUsableLibraries || row.HoldingBack.Message != noUsableLibrariesMessage {
+		t.Fatalf("a machine whose library has not passed its test = %+v; want no_usable_libraries", row)
+	}
+
+	// Its test passes: the reason goes.
+	if rec := startPathTest(e, cookie, a.WorkerID, lib.ID); rec.Code != http.StatusOK {
+		t.Fatalf("start the folder test = %d %s", rec.Code, rec.Body)
+	}
+	hello := sayHello(t, e, a.Token)
+	if len(hello.PathTests) != 1 {
+		t.Fatalf("the hello's folder tests = %+v; want one", hello.PathTests)
+	}
+	if rec := reportPathTest(e, a.Token, hello.PathTests[0].ID, true, ""); rec.Code != http.StatusOK {
+		t.Fatalf("pass the folder test = %d %s", rec.Code, rec.Body)
+	}
 	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack != nil {
-		t.Fatalf("a machine with a library = %+v; want holdingBack null", row)
+		t.Fatalf("a machine whose library passed = %+v; want holdingBack null", row)
+	}
+
+	// A test that fails takes the work away again, with the same sentence.
+	if rec := startPathTest(e, cookie, a.WorkerID, lib.ID); rec.Code != http.StatusOK {
+		t.Fatalf("start the folder test again = %d %s", rec.Code, rec.Body)
+	}
+	hello = sayHello(t, e, a.Token)
+	if len(hello.PathTests) != 1 {
+		t.Fatalf("the second hello's folder tests = %+v; want one", hello.PathTests)
+	}
+	if rec := reportPathTest(e, a.Token, hello.PathTests[0].ID, false, "This worker can't open /mnt/movies."); rec.Code != http.StatusOK {
+		t.Fatalf("fail the folder test = %d %s", rec.Code, rec.Body)
+	}
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack == nil ||
+		row.HoldingBack.Code != holdingNoUsableLibraries {
+		t.Fatalf("a machine whose library test failed = %+v; want no_usable_libraries", row)
+	}
+
+	// A library that comes over the wire has no folder test to pass, so the machine can take its work now.
+	incoming := addTestLibrary(t, e, "Incoming")
+	rec = patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(strconv.FormatInt(incoming.ID, 10), "", "read"),
+	}}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save the transfer library = %d %s", rec.Code, rec.Body)
+	}
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack != nil {
+		t.Fatalf("a machine with a library that comes over the wire = %+v; want holdingBack null", row)
+	}
+
+	// Removing that library leaves the worker's mapping row behind (worker_libraries has no foreign key), but the
+	// list the claim reads joins libraries, so the row is not a library the machine takes: the page says
+	// no_libraries again rather than claiming work it cannot take.
+	rec = e.do(http.MethodDelete, "/api/v2/libraries/"+strconv.FormatInt(incoming.ID, 10), "", write(withSession(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("remove the library = %d %s", rec.Code, rec.Body)
+	}
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack == nil ||
+		row.HoldingBack.Code != holdingNoLibraries || row.HoldingBack.Message != noLibrariesMessage {
+		t.Fatalf("a machine whose only library was removed = %+v; want no_libraries", row)
 	}
 }

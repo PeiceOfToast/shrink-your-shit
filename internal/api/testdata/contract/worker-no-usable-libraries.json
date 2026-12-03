@@ -1,0 +1,64 @@
+{
+  "body": {
+    "address": "10.0.0.1",
+    "doneToday": 0,
+    "encoders": [
+      {
+        "codecs": [
+          {
+            "name": "libx265",
+            "ok": true
+          },
+          {
+            "name": "libx264",
+            "ok": true
+          },
+          {
+            "name": "libsvtav1",
+            "ok": true
+          }
+        ],
+        "device": null,
+        "family": "cpu",
+        "label": "CPU (x265)",
+        "reason": null,
+        "slots": 1,
+        "status": "ok"
+      }
+    ],
+    "finishing": 0,
+    "gpu": null,
+    "holdingBack": {
+      "code": "no_usable_libraries",
+      "message": "Not taking work: no library has passed its folder test."
+    },
+    "hours": null,
+    "id": "$DIR",
+    "libraries": [
+      {
+        "libraryId": "1",
+        "mode": "read",
+        "name": "Movies",
+        "serverPath": "$DIR",
+        "test": {
+          "state": "untested"
+        },
+        "workerPath": "/mnt/movies"
+      }
+    ],
+    "local": false,
+    "name": "Den PC",
+    "newLibraries": [],
+    "now": [],
+    "paused": false,
+    "pausedGlobally": false,
+    "since": null,
+    "slots": 1,
+    "state": "idle",
+    "test": null
+  },
+  "method": "GET",
+  "path": "/api/v2/workers/{id}",
+  "status": 200,
+  "type": "WorkerDetail"
+}
