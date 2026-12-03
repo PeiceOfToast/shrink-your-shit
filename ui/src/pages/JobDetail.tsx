@@ -1,4 +1,4 @@
-import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, putBackSizesText, sizeText } from "../format/job.ts";
+import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, putBackSizesText, sizeBar, sizeText } from "../format/job.ts";
 import { clock, clockPrecise, duration, timeLeft } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatPct } from "../api/format.ts";
@@ -308,7 +308,7 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
 
 function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: () => void }) {
   // The track is the original size; the fill is how much the new file takes of it.
-  const ratio = d.sizeAfterBytes != null ? Math.max(0, Math.min(1, d.sizeAfterBytes / d.sizeBeforeBytes)) : 0;
+  const bar = sizeBar(d.sizeBeforeBytes, d.sizeAfterBytes, d.putBack != null);
   return (
     <>
       {d.failure && (
@@ -337,8 +337,8 @@ function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: (
             <span className="sm tnum">
               {d.putBack ? putBackSizesText(d.sizeBeforeBytes, d.sizeAfterBytes) : `${sizeText(d.sizeBeforeBytes)} → ${d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "—"}`}
             </span>
-            <div className="jd-bar" role="img" aria-label={`Size ${sizeText(d.sizeBeforeBytes)} before, ${d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "not yet"} after`}>
-              <span style={{ width: `${ratio * 100}%` }} />
+            <div className={`jd-bar${bar.undone ? " undone" : ""}`} role="img" aria-label={bar.label}>
+              <span style={{ width: `${bar.ratio * 100}%` }} />
             </div>
           </div>
         </section>
