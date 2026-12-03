@@ -31,6 +31,7 @@ import (
 type workerJSON struct {
 	ID       string              `json:"id"`
 	Name     string              `json:"name"`
+	Hostname string              `json:"hostname"`
 	Address  string              `json:"address"`
 	Local    bool                `json:"local"`
 	State    string              `json:"state"`
@@ -272,7 +273,7 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk workers.Worker, withLibraries map[string][]remote.WorkerLibrary) (workerJSON, error) {
 	fams := s.workerFamilies(rs, wk)
 	row := workerJSON{
-		ID: wk.ID, Name: wk.Name, Address: wk.Address, Local: wk.Local,
+		ID: wk.ID, Name: wk.Name, Hostname: wk.Hostname, Address: wk.Address, Local: wk.Local,
 		State: "idle", Slots: workers.SumSlots(fams), GPU: workerGPUOf(fams), Encoders: encodersJSON(fams),
 		Now: []workerNow{},
 	}
@@ -339,7 +340,7 @@ func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk worker
 // This is the trust boundary.
 func (s *Server) setHolding(workerID string, h *workerHoldingBackJSON) {
 	var keep *workerHoldingBackJSON
-	if h != nil && h.Code == holdingLowDisk {
+	if h != nil && (h.Code == holdingLowDisk || h.Code == "missing_tool") {
 		if message := holdingMessage(h.Message); message != "" {
 			keep = &workerHoldingBackJSON{Code: h.Code, Message: message}
 		}

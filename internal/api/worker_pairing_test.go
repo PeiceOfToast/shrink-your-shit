@@ -222,14 +222,14 @@ func TestPairingEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &row); err != nil {
 		t.Fatal(err)
 	}
-	if row.Name != "Den PC" || row.Local || row.Address != "10.0.0.1" || row.State != "offline" || row.Since != nil {
+	if row.Name != "Worker-001" || row.Hostname != "Den PC" || row.Local || row.Address != "10.0.0.1" || row.State != "offline" || row.Since != nil {
 		t.Fatalf("allowed row = %+v", row)
 	}
 	writeGolden(t, "worker-allow", "Worker", http.MethodPost, "/api/v2/workers/join-requests/{id}/allow", rec, row.ID)
 
 	// The machine's poll collects its token, and its hello makes it online.
 	a := collectedToken(t, e, j)
-	if a.State != "allowed" || a.WorkerID != row.ID || a.Name != "Den PC" || a.Token == "" || a.API != remote.Protocol {
+	if a.State != "allowed" || a.WorkerID != row.ID || a.Name != "Worker-001" || a.Token == "" || a.API != remote.Protocol {
 		t.Fatalf("the allowed answer = %+v", a)
 	}
 	helloAt := e.clock.Now().UTC().Format(time.RFC3339)
@@ -243,7 +243,7 @@ func TestPairingEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &hello); err != nil {
 		t.Fatal(err)
 	}
-	if hello.WorkerID != row.ID || hello.Name != "Den PC" ||
+	if hello.WorkerID != row.ID || hello.Name != "Worker-001" ||
 		hello.HeartbeatSeconds != int(remote.HeartbeatEvery.Seconds()) ||
 		hello.OfflineAfterSeconds != int(remote.OfflineAfter.Seconds()) {
 		t.Fatalf("hello answer = %+v", hello)
@@ -286,6 +286,27 @@ func TestPairingEndToEnd(t *testing.T) {
 	}
 	writeGolden(t, "worker-holding", "WorkerDetail", http.MethodGet, "/api/v2/workers/{id}", rec, row.ID)
 
+	// A machine that cannot start a tool says so the same way. The code is a contract change, so a golden pins it
+	// beside low_disk's.
+	rec = e.do(http.MethodPost, "/api/worker/v2/hello",
+		mustJSON(t, map[string]any{"holdingBack": map[string]string{"code": "missing_tool", "message": "Not taking work: ffprobe not found."}}),
+		map[string]string{"Authorization": "Bearer " + a.Token, "X-SYP-Worker": "1.2; api=1"}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hello with a missing tool = %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(http.MethodGet, "/api/v2/workers/"+row.ID, "", withSession(cookie), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the worker's row = %d %s", rec.Code, rec.Body)
+	}
+	var noTool workerJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &noTool); err != nil {
+		t.Fatal(err)
+	}
+	if noTool.HoldingBack == nil || noTool.HoldingBack.Code != "missing_tool" ||
+		noTool.HoldingBack.Message != "Not taking work: ffprobe not found." {
+		t.Fatalf("the worker's row holdingBack = %+v; want missing_tool", noTool.HoldingBack)
+	}
+	writeGolden(t, "worker-missing-tool", "WorkerDetail", http.MethodGet, "/api/v2/workers/{id}", rec, row.ID)
 	// A library on the machine's list that has not passed its folder test is not work it can take either: its row
 	// says so with the code for that, and a second golden pins it (page 10).
 	movies := addTestLibrary(t, e, "Movies")
@@ -296,7 +317,7 @@ func TestPairingEndToEnd(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("save the libraries = %d %s", rec.Code, rec.Body)
 	}
-	// The machine's own low_disk reason from above wins still, so a hello with none lets the library reason show.
+	// The machine's own reason from above (missing_tool) would win still, so a hello with none lets the library reason show.
 	rec = e.do(http.MethodPost, "/api/worker/v2/hello", "",
 		map[string]string{"Authorization": "Bearer " + a.Token, "X-SYP-Worker": "1.2; api=1"}, false)
 	if rec.Code != http.StatusOK {

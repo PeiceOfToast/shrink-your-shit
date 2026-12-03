@@ -50,6 +50,7 @@
       "name": "Intel Quick Sync (hevc_qsv)"
     },
     "holdingBack": null,
+    "hostname": "",
     "hours": {
       "from": "22:00",
       "to": "06:00"
