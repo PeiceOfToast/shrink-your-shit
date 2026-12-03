@@ -35,7 +35,6 @@ type workerJSON struct {
 	State          string                 `json:"state"`
 	Since          *string                `json:"since"`
 	Slots          int                    `json:"slots"`
-	GPUSlots       int                    `json:"gpuSlots"`
 	GPU            *workerGPU             `json:"gpu"`
 	Encoders       []workerEncoderJSON    `json:"encoders"`
 	Now            *workerNow             `json:"now"`

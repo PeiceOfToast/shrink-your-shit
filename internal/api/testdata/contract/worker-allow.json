@@ -28,7 +28,6 @@
     ],
     "finishing": 0,
     "gpu": null,
-    "gpuSlots": 0,
     "holdingBack": null,
     "id": "$DIR",
     "local": false,
