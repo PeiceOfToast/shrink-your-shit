@@ -265,20 +265,16 @@ func cardQualityOffset(family Family, codec Codec, quality int) int {
 	return cardQualityOffsets["qsv"][strconv.Itoa(quality)]
 }
 
-// EncoderWords is an encoder's name in the encoders API's words, for the dashboard. vendor is the card's PCI vendor
-// id (VA-API names its maker from it: 0x8086 Intel, 0x1002 AMD). copy (no encode) gives "", and a name it does not
-// know is given back as it was.
-func EncoderWords(name, vendor string) string {
-	switch {
-	case name == "" || name == string(CodecCopy):
-		return ""
-	case strings.HasSuffix(name, "_qsv"):
-		return "Intel Quick Sync"
-	case strings.HasSuffix(name, "_nvenc"):
+// FamilyWords is a card family's name in the words the dashboard and the doc use: the one table both the encoders API
+// and the hardware report read. vendor is the card's PCI vendor id (VA-API names its maker from it: 0x8086 Intel, 0x1002
+// AMD). A family it does not know is given back as it was.
+func FamilyWords(family Family, vendor string) string {
+	switch family {
+	case FamilyNVENC:
 		return "NVIDIA NVENC"
-	case strings.HasSuffix(name, "_amf"):
-		return "AMD AMF"
-	case strings.HasSuffix(name, "_vaapi"):
+	case FamilyQSV:
+		return "Intel Quick Sync"
+	case FamilyVAAPI:
 		switch vendor {
 		case "0x8086":
 			return "Intel VA-API"
@@ -286,8 +282,30 @@ func EncoderWords(name, vendor string) string {
 			return "AMD VA-API"
 		}
 		return "VA-API"
-	case name == "libx265":
+	case FamilyAMF:
+		return "AMD AMF"
+	case FamilyCPU:
 		return "CPU (x265)"
+	}
+	return string(family)
+}
+
+// EncoderWords is an encoder's name in the encoders API's words, for the dashboard. vendor is the card's PCI vendor
+// id (see FamilyWords). copy (no encode) gives "", and a name it does not know is given back as it was.
+func EncoderWords(name, vendor string) string {
+	switch {
+	case name == "" || name == string(CodecCopy):
+		return ""
+	case strings.HasSuffix(name, "_qsv"):
+		return FamilyWords(FamilyQSV, vendor)
+	case strings.HasSuffix(name, "_nvenc"):
+		return FamilyWords(FamilyNVENC, vendor)
+	case strings.HasSuffix(name, "_amf"):
+		return FamilyWords(FamilyAMF, vendor)
+	case strings.HasSuffix(name, "_vaapi"):
+		return FamilyWords(FamilyVAAPI, vendor)
+	case name == "libx265":
+		return FamilyWords(FamilyCPU, "")
 	case name == "libx264":
 		return "CPU (x264)"
 	case name == "libsvtav1":
