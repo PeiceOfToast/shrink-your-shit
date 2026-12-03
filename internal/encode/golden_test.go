@@ -306,6 +306,30 @@ func goldenCases() []goldenCase {
 			rung: c.rung,
 		})
 	}
+	// Full card pipeline, eight bits in and ten out (QSV and VA-API): the decoder's eight-bit frames convert to p010 on the
+	// card, with or without a scale.
+	for _, f := range cardFamilies {
+		if f.family != FamilyQSV && f.family != FamilyVAAPI {
+			continue
+		}
+		for _, scale := range scales {
+			name := strings.Join([]string{f.name, "hevc", "8to10", scale.name, "full"}, "-")
+			plan := Plan{
+				Video: VideoPlan{
+					Codec: CodecHEVC, CRF: intp(22), Preset: "normal", Quality: 3, Scale: scale.scale, BitDepth: Depth10,
+				},
+				Container: ContainerMKV,
+				Output:    "out.mkv",
+			}
+			cases = append(cases, goldenCase{
+				name:    name,
+				summary: strings.Join([]string{f.name, "hevc", "8 to 10", scale.name, "full"}, " "),
+				plan:    plan,
+				info:    goldenInfo(8, "bt709"),
+				rung:    fullRung(f.family, CodecHEVC, f.device),
+			})
+		}
+	}
 	return cases
 }
 
