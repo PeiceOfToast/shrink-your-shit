@@ -123,7 +123,7 @@ func Pick(inv Inventory, devices []DeviceRecord, need Need) Attempt {
 	if len(failed) > 0 {
 		return Attempt{Reason: joinReasons(failed)}
 	}
-	if r := firstReason(inv, string(need.Codec)); r != "" {
+	if r := firstReason(inv, string(need.Codec), need.Family); r != "" {
 		return Attempt{Reason: r}
 	}
 	return Attempt{Reason: "no graphics card was found"}
@@ -153,8 +153,9 @@ func joinReasons(reasons []string) string {
 }
 
 // firstReason is the plain reason a codec has no card, from the pass's verdicts: the first candidate
-// on a family that proved another encoder (the card this machine really has), else the first one.
-func firstReason(inv Inventory, codec string) string {
+// on a family that proved another encoder (the card this machine really has), else the first one. When a
+// family was chosen, only that family's verdicts count: another card's reason would name the wrong card.
+func firstReason(inv Inventory, codec string, family encode.Family) string {
 	proven := map[encode.Family]bool{}
 	for _, v := range inv.Verdicts {
 		if v.Available {
@@ -164,6 +165,9 @@ func firstReason(inv Inventory, codec string) string {
 	first := ""
 	for _, v := range inv.Verdicts {
 		if v.Codec != codec || v.Available || v.Reason == "" {
+			continue
+		}
+		if family != "" && v.Family != family {
 			continue
 		}
 		if proven[v.Family] {

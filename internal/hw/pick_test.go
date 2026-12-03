@@ -181,6 +181,26 @@ func TestPickNoCardUsesTheProbeReason(t *testing.T) {
 	}
 }
 
+// When the worker's order chose a family, the no-card reason comes from that family's own verdict: another card's
+// reason would name a card the job was not going to use.
+func TestPickNoCardNamesTheChosenFamilysReason(t *testing.T) {
+	inv := Inventory{Verdicts: []Verdict{
+		{Candidate: Candidate{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc"}, Available: true},
+		{Candidate: Candidate{Encoder: "av1_nvenc", Family: encode.FamilyNVENC, Codec: "av1"},
+			Reason: "NVIDIA's card has no AV1 encoder"},
+		{Candidate: Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Available: true},
+		{Candidate: Candidate{Encoder: "av1_qsv", Family: encode.FamilyQSV, Codec: "av1"},
+			Reason: "this card has no AV1 encoder"},
+	}}
+	got := Pick(inv, nil, Need{Codec: encode.CodecAV1, Family: encode.FamilyQSV})
+	if len(got.Rungs) != 0 || !strings.Contains(got.Reason, "no AV1 encoder") {
+		t.Fatalf("attempt = %+v, want no rung and a no-AV1 reason", got)
+	}
+	if strings.Contains(got.Reason, "NVIDIA") {
+		t.Errorf("reason = %q; want the chosen Intel family's reason, not NVIDIA's", got.Reason)
+	}
+}
+
 // The friendly names are L-HW-7's.
 func TestProductName(t *testing.T) {
 	cases := map[encode.Family]string{
