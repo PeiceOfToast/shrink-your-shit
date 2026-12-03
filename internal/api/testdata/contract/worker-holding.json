@@ -32,11 +32,12 @@
       "code": "low_disk",
       "message": "The jobs disk is nearly full."
     },
+    "hostname": "Den PC",
     "hours": null,
     "id": "$DIR",
     "libraries": [],
     "local": false,
-    "name": "Den PC",
+    "name": "Worker-001",
     "newLibraries": [],
     "now": [],
     "paused": false,

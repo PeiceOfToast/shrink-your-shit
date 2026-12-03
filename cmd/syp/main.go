@@ -53,8 +53,10 @@ func main() {
 	if len(os.Args) >= 2 && os.Args[1] == "helper" {
 		os.Exit(helper.Main(os.Args[2:]))
 	}
-	// A second machine joins with the command page 10 shows, then heartbeats (page 10's Add worker).
+	// A second machine joins with the command page 10 shows, then heartbeats (page 10's Add worker). It finds ffmpeg
+	// and ffprobe the way the server does: $SYP_FFMPEG_DIR, then the install location, then PATH.
 	if len(os.Args) >= 2 && os.Args[1] == "worker" {
+		media.SetToolDir(media.ResolveToolDir(""))
 		if err := runWorker(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "syp:", err)
 			os.Exit(1)
@@ -64,16 +66,12 @@ func main() {
 	fs := flag.NewFlagSet("syp", flag.ContinueOnError)
 	dataDir := fs.String("data", "", "the data folder (required)")
 	listen := fs.String("listen", "127.0.0.1:8484", "the address to serve on")
-	ffmpegDir := fs.String("ffmpeg", "", "the folder with ffmpeg and ffprobe (default: $SYP_FFMPEG_DIR, then PATH)")
+	ffmpegDir := fs.String("ffmpeg", "", "the folder with ffmpeg and ffprobe (default: $SYP_FFMPEG_DIR, then "+media.InstallToolDir+", then PATH)")
 	if err := fs.Parse(os.Args[1:]); err != nil || *dataDir == "" {
 		fmt.Fprintln(os.Stderr, "usage: syp version | syp helper [-socket <path>] | syp worker --join <address> [--work <dir>] <code> | syp -data <dir> [-listen <addr>] [-ffmpeg <dir>]")
 		os.Exit(2)
 	}
-	dir := *ffmpegDir
-	if dir == "" {
-		dir = os.Getenv("SYP_FFMPEG_DIR")
-	}
-	media.SetToolDir(dir)
+	media.SetToolDir(media.ResolveToolDir(*ffmpegDir))
 	if err := run(*dataDir, *listen); err != nil {
 		fmt.Fprintln(os.Stderr, "syp:", err)
 		os.Exit(1)

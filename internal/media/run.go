@@ -312,6 +312,53 @@ var toolDir string
 // SetToolDir makes media use <dir>/ffmpeg and <dir>/ffprobe. An empty dir keeps the PATH lookup.
 func SetToolDir(dir string) { toolDir = dir }
 
+// InstallToolDir is where the installer puts ffmpeg and ffprobe (deploy/install.sh). A worker started by hand, or by a
+// unit that sets no SYP_FFMPEG_DIR, still finds them there.
+const InstallToolDir = "/opt/syp/ffmpeg"
+
+// installToolDir is a variable so a test can stand in for the install location on a machine that has none.
+var installToolDir = InstallToolDir
+
+// ResolveToolDir is the folder to take ffmpeg and ffprobe from: the folder given, else $SYP_FFMPEG_DIR, else the
+// install location when it holds both, else "" for the PATH lookup. The server and `syp worker` both call it, so the
+// two find the tools the same way.
+func ResolveToolDir(dir string) string {
+	if dir == "" {
+		dir = os.Getenv("SYP_FFMPEG_DIR")
+	}
+	if dir != "" {
+		return dir
+	}
+	if HasTools(installToolDir) {
+		return installToolDir
+	}
+	return ""
+}
+
+// HasTools is whether dir holds both ffmpeg and ffprobe, found the way a run would find them.
+func HasTools(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	for _, name := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(filepath.Join(dir, name)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// MissingTool is the first of ffmpeg and ffprobe a run could not start, or "" when both are there. It looks through
+// tool(), so the tool folder is where it looks, exactly as the runs do.
+func MissingTool() string {
+	for _, name := range []string{"ffmpeg", "ffprobe"} {
+		if _, err := exec.LookPath(tool(name)); err != nil {
+			return name
+		}
+	}
+	return ""
+}
+
 // tool is the program to run for name. Only ffmpeg and ffprobe come from toolDir; anything else is left to PATH.
 func tool(name string) string {
 	if toolDir == "" || (name != "ffmpeg" && name != "ffprobe") {

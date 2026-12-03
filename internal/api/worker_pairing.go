@@ -96,8 +96,8 @@ func (s *Server) waitJoinRequest(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, joinRequestJSON{ID: p.ID, Name: p.Name, Address: p.Address})
 }
 
-// allowJoinRequest adds the worker, replaces the entry of a remote worker with the same name, and
-// answers its list row, which is what the page navigates to.
+// allowJoinRequest adds the worker under its server-assigned name and answers its list row, which is
+// what the page navigates to.
 func (s *Server) allowJoinRequest(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	ctx := r.Context()

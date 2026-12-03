@@ -39,7 +39,7 @@ func TestAnIdleOrOfflineWorkerMarshalsNowAsAnEmptyList(t *testing.T) {
 	cookie := e.setup()
 	pairWorker(t, e, cookie, "Den PC") // no hello: offline, running nothing
 	now := nowRaw(t, e, cookie)
-	for _, name := range []string{"This computer", "Den PC"} {
+	for _, name := range []string{"This computer", "Worker-001"} {
 		got, ok := now[name]
 		if !ok {
 			t.Fatalf("no worker named %q in %v", name, now)
