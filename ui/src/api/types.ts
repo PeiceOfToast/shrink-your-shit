@@ -242,7 +242,7 @@ export interface JobStepRef {
 
 export interface JobProgress {
   pct: number;
-  // Page 02 says "speed" with no unit; the mock uses bytes per second.
+  // The encode speed multiple (2.3 means 2.3x); null while unknown.
   speed: number | null;
   // Milliseconds left; null while unknown.
   etaMs: number | null;
