@@ -433,7 +433,9 @@ func keepAsIs(set AudioSettings, codec string, outChannels, targetKbps int, t me
 	if losslessAudio[t.Codec] {
 		return false, ""
 	}
-	if t.BitRate == 0 || t.BitRate <= int64(targetKbps)*1000 {
+	// A track whose rate is unknown is not shown to be small, so it converts: copying it would leave a surround track
+	// the probe could not measure in the output as it is (a 5.1 EAC3 track of unknown rate was copied in a 1080->720 shrink).
+	if t.BitRate > 0 && t.BitRate <= int64(targetKbps)*1000 {
 		if t.Channels <= 2 {
 			return true, smallKeptNote
 		}

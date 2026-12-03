@@ -1,0 +1,67 @@
+package steps
+
+import (
+	"testing"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
+)
+
+// A 1080p to 720p shrink of a Matroska file whose overall rate is 1.10 Mb/s, with a 5.1 EAC3 track, must aim the
+// picture below what the file carries after its audio. The reported job aimed at the whole 1.10 Mb/s and copied the
+// audio on top, so the output came out bigger than the source.
+func TestShrinkTo720AimsThePictureBelowTheSourceAfterItsAudio(t *testing.T) {
+	cases := []struct {
+		name     string
+		audioBps int64
+		want     float64 // Mb/s the picture may use: the overall rate less the audio
+	}{
+		{"audio rate known (640 kb/s)", 640_000, 0.464},
+		{"audio rate unknown (the codec's usual 576 kb/s)", 0, 0.528},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			set := videoSettings("hevc", 3)
+			set.RateControl = ptr("vbr")
+			set.BitrateLevel = "high"
+			info := probeInfo("h264", 1920, 1080)
+			info.Format.BitRate = 1_104_000
+			info.Video[0].BitRate = 0
+			info.Audio = []media.AudioTrack{{Index: 1, Codec: "eac3", Channels: 6, BitRate: c.audioBps}}
+			info.Subtitles = nil
+
+			rate := ladderPlan(t, set, info, encode.Scale{Width: 1280, Height: 720})
+			if !almost(rate.AvgMbps, c.want) {
+				t.Fatalf("picture rate = %v Mb/s, want %v", rate.AvgMbps, c.want)
+			}
+			// The picture and the track it leaves room for add up to the source's overall rate at most: the picture never
+			// takes the audio's share. The audio conversion then writes it smaller still, so the output is not bigger.
+			audio := 0.640
+			if c.audioBps == 0 {
+				audio = 0.576
+			}
+			if rate.AvgMbps+audio > 1.104+1e-9 {
+				t.Errorf("picture %v + audio %v = %v Mb/s, more than the source's 1.104", rate.AvgMbps, audio, rate.AvgMbps+audio)
+			}
+		})
+	}
+}
+
+// A surround track whose rate the probe does not give is converted, not copied: a copy would keep a track nobody can
+// show is small. This is the default case (channels "source"), which copied the reported job's 5.1 EAC3 track.
+func TestSurroundOfUnknownRateIsConvertedNotCopied(t *testing.T) {
+	track := media.AudioTrack{Index: 1, Codec: "eac3", Channels: 6, BitRate: 0}
+	entry, note, convert := trackPlan(AudioSettings{Format: "aac", Channels: "source"}, "aac", track)
+	if !convert || entry.Action != encode.StreamConvert || note != "" {
+		t.Fatalf("plan = %+v (note %q, convert %v); want a conversion to AAC", entry, note, convert)
+	}
+}
+
+// A small track with a known rate, the same codec as the target and no change still copies: the rule is only the
+// unknown-rate case.
+func TestSmallKnownRateTrackStillCopies(t *testing.T) {
+	track := media.AudioTrack{Index: 2, Codec: "aac", Channels: 2, BitRate: 128_000}
+	if _, _, convert := trackPlan(AudioSettings{Format: "aac", Channels: "source"}, "aac", track); convert {
+		t.Fatal("a stereo AAC track of 128 kb/s was converted; want it copied as before")
+	}
+}
