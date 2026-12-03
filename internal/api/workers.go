@@ -48,6 +48,17 @@ type workerJSON struct {
 	HoldingBack    *workerHoldingBackJSON `json:"holdingBack"`
 }
 
+// The codes a worker row's holdingBack carries (page 10). low_disk is the machine's own, from its hello; no_libraries
+// is the server's, for a paired machine that has no library on its list yet, and a hello's code wins over it.
+const (
+	holdingLowDisk     = "low_disk"
+	holdingNoLibraries = "no_libraries"
+)
+
+// noLibrariesMessage is what the row says for a paired machine with no library: nothing on its list means no work it
+// may take. page 10 shows it as the reason the machine is holding back.
+const noLibrariesMessage = "Not taking work: no libraries yet."
+
 // workerHoldingBackJSON is why a paired machine takes no work now (page 10): a known code and the machine's own
 // sentence, from its last hello. nil for this computer, for one that is offline, and for one that takes work.
 type workerHoldingBackJSON struct {
@@ -160,9 +171,14 @@ func (s *Server) listWorkers(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	withLibraries, err := s.remoteStore(rs).WorkersWithLibraries(ctx)
+	if err != nil {
+		internalError(w)
+		return
+	}
 	out := make([]workerJSON, 0, len(list))
 	for _, wk := range list {
-		row, err := s.workerRow(ctx, rs, wk)
+		row, err := s.workerRowWithLibraries(ctx, rs, wk, withLibraries)
 		if err != nil {
 			internalError(w)
 			return
@@ -240,8 +256,14 @@ func (s *Server) testWorkerCapabilities(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, workerTestJSON{RunID: id})
 }
 
-// workerRow is one list row: the settings, and the live state from the queue.
+// workerRow is one worker's row: the settings, and the live state from the queue.
 func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (workerJSON, error) {
+	return s.workerRowWithLibraries(ctx, rs, wk, nil)
+}
+
+// workerRowWithLibraries is workerRow for a pass over many workers. withLibraries names the machines that take a
+// library, so that pass asks once; nil asks for this worker alone.
+func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk workers.Worker, withLibraries map[string]bool) (workerJSON, error) {
 	fams := s.workerFamilies(rs, wk)
 	row := workerJSON{
 		ID: wk.ID, Name: wk.Name, Address: wk.Address, Local: wk.Local,
@@ -279,6 +301,17 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 	// holds back (its own worker gate is not on this wire).
 	if !wk.Local && row.State != "offline" {
 		row.HoldingBack = s.holdingOf(wk.ID)
+		// A paired machine takes work only from the libraries on its own list, so with none it takes nothing and the
+		// row says why. A reason from the machine's hello wins, and a paused worker already says why.
+		if row.HoldingBack == nil && !row.Paused {
+			takes, err := s.workerTakesAnyLibrary(ctx, rs, wk.ID, withLibraries)
+			if err != nil {
+				return workerJSON{}, err
+			}
+			if !takes {
+				row.HoldingBack = &workerHoldingBackJSON{Code: holdingNoLibraries, Message: noLibrariesMessage}
+			}
+		}
 	}
 	// A run the page is waiting on ends when its machine goes away: there is no presence loop to say so, and the
 	// row's own read is what keeps the page from waiting on a run that will never post again.
@@ -299,7 +332,7 @@ func (s *Server) workerRow(ctx context.Context, rs *Deps, wk workers.Worker) (wo
 // characters go and the rest is capped (L-REM-6). This is the trust boundary.
 func (s *Server) setHolding(workerID string, h *workerHoldingBackJSON) {
 	var keep *workerHoldingBackJSON
-	if h != nil && h.Code == "low_disk" {
+	if h != nil && h.Code == holdingLowDisk {
 		if message := holdingMessage(h.Message); message != "" {
 			keep = &workerHoldingBackJSON{Code: h.Code, Message: message}
 		}
@@ -314,6 +347,15 @@ func (s *Server) setHolding(workerID string, h *workerHoldingBackJSON) {
 		s.holds = map[string]workerHoldingBackJSON{}
 	}
 	s.holds[workerID] = *keep
+}
+
+// workerTakesAnyLibrary is whether the paired machine has a library on its list. A worker list passes the machines it
+// read once (withLibraries); one worker's row asks for it alone.
+func (s *Server) workerTakesAnyLibrary(ctx context.Context, rs *Deps, workerID string, withLibraries map[string]bool) (bool, error) {
+	if withLibraries != nil {
+		return withLibraries[workerID], nil
+	}
+	return s.remoteStore(rs).TakesAnyLibrary(ctx, workerID)
 }
 
 // holdingOf is what a worker's last hello said, if it said anything.

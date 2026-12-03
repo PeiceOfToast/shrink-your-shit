@@ -143,11 +143,16 @@ func (s *Server) allWorkers(w http.ResponseWriter, r *http.Request, pause bool) 
 		internalError(w)
 		return
 	}
+	withLibraries, err := s.remoteStore(rs).WorkersWithLibraries(ctx)
+	if err != nil {
+		internalError(w)
+		return
+	}
 	out := make([]workerJSON, 0, len(list))
 	for _, wk := range list {
 		// Every worker's row moved: pause for all is one change per worker (live-events-api.md v4).
 		s.changed(rs, events.KindWorkerChanged, wk.ID)
-		row, err := s.workerRow(ctx, rs, wk)
+		row, err := s.workerRowWithLibraries(ctx, rs, wk, withLibraries)
 		if err != nil {
 			internalError(w)
 			return

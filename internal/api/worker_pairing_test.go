@@ -249,6 +249,22 @@ func TestPairingEndToEnd(t *testing.T) {
 		t.Fatalf("hello answer = %+v", hello)
 	}
 
+	// The machine takes work only from the libraries on its list, and it has none yet: its row says so, and a
+	// contract golden pins that non-null holdingBack (page 10). A reason from its hello wins over it, below.
+	rec = e.do(http.MethodGet, "/api/v2/workers/"+row.ID, "", withSession(cookie), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("a machine with no libraries = %d %s", rec.Code, rec.Body)
+	}
+	var noLibraries workerJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &noLibraries); err != nil {
+		t.Fatal(err)
+	}
+	if noLibraries.HoldingBack == nil || noLibraries.HoldingBack.Code != holdingNoLibraries ||
+		noLibraries.HoldingBack.Message != noLibrariesMessage {
+		t.Fatalf("a machine with no libraries = %+v; want no_libraries", noLibraries.HoldingBack)
+	}
+	writeGolden(t, "worker-no-libraries", "WorkerDetail", http.MethodGet, "/api/v2/workers/{id}", rec, row.ID)
+
 	// A heartbeat can say why the machine takes no work: its own row carries it, and a contract golden pins the
 	// non-null holdingBack the wire sends (page 10).
 	rec = e.do(http.MethodPost, "/api/worker/v2/hello",
