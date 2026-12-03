@@ -4,6 +4,7 @@ import { navigate, Link, useLocation } from "../router.tsx";
 import { api, formatCount, type Job, type JobCounts, type JobState } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { useLiveProgress } from "../ui/useLiveProgress.ts";
+import { liveWhileRunning } from "../api/progressLive.ts";
 
 // Built exactly as draft-b/jobs.html. The only addition is the row click (opens /jobs/:id, with the list's filter kept).
 
@@ -27,12 +28,14 @@ export const PILL: Record<JobState, { cls: string; label: string }> = {
 
 // The Progress column: the live frame when one has come, else the overview's copy; a dash until a real percent.
 function ProgressCell({ j }: { j: Job }) {
-  const live = useLiveProgress(j.id);
+  const live = liveWhileRunning(j.state, useLiveProgress(j.id));
   return <td className="num tnum" data-l="Progress">{progressCell(live ?? j.progress)}</td>;
 }
 
 export function JobRow({ j, filter }: { j: Job; filter: string }) {
   const open = () => navigate(`/jobs/${j.id}${filter}`);
+  // A running job's step follows its live frame, like the card; the overview's step is the fallback.
+  const live = liveWhileRunning(j.state, useLiveProgress(j.id));
   return (
     <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>
       <td className="full">
@@ -44,7 +47,7 @@ export function JobRow({ j, filter }: { j: Job; filter: string }) {
         <span className="muted sm">{[j.library, j.workflow, j.worker].filter(Boolean).join(" · ")}</span>
       </td>
       <td data-l="Step">
-        <span className="nowrap">{jobStepText(j)}</span>
+        <span className="nowrap">{jobStepText({ ...j, step: live?.step ?? j.step })}</span>
       </td>
       <ProgressCell j={j} />
       <td className="num tnum" data-l="When">{jobWhen(j)}</td>
