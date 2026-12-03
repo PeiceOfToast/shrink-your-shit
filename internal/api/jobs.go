@@ -562,7 +562,7 @@ func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJ
 	done := j.State == jobs.Done
 	out := jobDetailJSON{
 		Job: head, Path: j.Path, Workflow: head.Workflow, Worker: head.Worker, Attempt: j.Attempt,
-		StartedAt: head.StartedAt, TookMs: head.TookMs, SizeBeforeBytes: derefInt(j.SizeBefore),
+		StartedAt: head.StartedAt, TookMs: head.TookMs, SizeBeforeBytes: s.sizeBeforeOf(ctx, d, j),
 		SizeAfterBytes: j.SizeAfter, FinishedAt: head.FinishedAt, OutputPath: nonEmpty(j.OutputPath),
 		SkipReason: nonEmpty(j.SkipReason), Steps: s.steps(ctx, d, j), Logs: []any{}, Media: []any{}, History: hist,
 	}
@@ -621,4 +621,20 @@ func failedStepName(steps []stepJSON, id string) string {
 		}
 	}
 	return id
+}
+
+// sizeBeforeOf is a job's size before the run: the one its run wrote, or while it runs, the size the library
+// recorded for its file.
+func (s *Server) sizeBeforeOf(ctx context.Context, d *jobDeps, j jobs.Job) int64 {
+	if j.SizeBefore != nil {
+		return *j.SizeBefore
+	}
+	if j.State != jobs.Running {
+		return 0
+	}
+	n, err := d.queue.SourceSize(ctx, j.ID)
+	if err != nil {
+		return 0
+	}
+	return n
 }

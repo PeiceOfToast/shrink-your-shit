@@ -1,6 +1,7 @@
 package flow
 
 import (
+	"io"
 	"math"
 	"sync"
 	"testing"
@@ -64,8 +65,9 @@ func TestEncoderLabelIsTheVideoCodecArgument(t *testing.T) {
 		argv []string
 		want string
 	}{
-		{[]string{"ffmpeg", "-i", "in.mkv", "-c:v:0", "hevc_qsv", "-c:a", "copy", "out.mkv"}, "hevc_qsv"},
-		{[]string{"ffmpeg", "-c:v", "libx265", "out.mkv"}, "libx265"},
+		{[]string{"ffmpeg", "-i", "in.mkv", "-c:v:0", "hevc_qsv", "-c:a", "copy", "out.mkv"}, "Intel Quick Sync"},
+		{[]string{"ffmpeg", "-c:v", "libx265", "out.mkv"}, "CPU x265"},
+		{[]string{"ffmpeg", "-i", "in.mkv", "-c:v", "copy", "out.mkv"}, ""},
 		{[]string{"ffmpeg", "-i", "in.mkv", "out.mkv"}, ""},
 	} {
 		if got := encoderLabel(tc.argv); got != tc.want {
@@ -91,4 +93,33 @@ func (r *progressRecorder) all() []events.Event {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]events.Event(nil), r.got...)
+}
+
+// The engine's progress reaches a bus subscriber as a progress event with the plain encoder name and the step count:
+// the leg the global stream reads from.
+func TestEngineProgressReachesABusSubscriberWithItsNumbers(t *testing.T) {
+	bus, err := events.New(events.Options{Stderr: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close(t.Context())
+	ch, cancel := bus.Subscribe(events.Filter{})
+	defer cancel()
+	start := time.Unix(2000, 0)
+	e := &engine{in: RunInput{JobID: 9}, env: Env{Bus: bus, Now: func() time.Time { return start }},
+		encoder: encoderLabel([]string{"ffmpeg", "-c:v:0", "hevc_nvenc", "out.mkv"})}
+	e.decisions = Decisions{Steps: []StepDecision{{}, {}, {}}}
+	e.cur = stepMark{ID: "s2", Name: "Encode", Index: 2}
+	e.progress(10 * time.Second)(media.Progress{OutTime: 5 * time.Second, Speed: 2, FPS: 50})
+	select {
+	case ev := <-ch:
+		if ev.Kind != events.KindProgress || ev.JobID != 9 || ev.StepName != "Encode" || ev.StepIndex != 2 {
+			t.Fatalf("event = %+v; want the job's progress at step 2", ev)
+		}
+		if ev.Progress == nil || ev.Progress.Pct != 50 || ev.Progress.Encoder != "NVIDIA NVENC" || ev.Progress.Steps != 3 {
+			t.Errorf("progress = %+v; want 50%%, NVIDIA NVENC, 3 steps", ev.Progress)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no progress event reached the subscriber")
+	}
 }

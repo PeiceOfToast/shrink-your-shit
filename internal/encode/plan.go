@@ -5,6 +5,7 @@ package encode
 import (
 	"errors"
 	"strconv"
+	"strings"
 )
 
 // The four ways Build can refuse or stop. Callers use errors.Is, and the message is a sentence
@@ -258,4 +259,26 @@ func cardQualityOffset(family Family, codec Codec, quality int) int {
 		return 0
 	}
 	return cardQualityOffsets["qsv"][strconv.Itoa(quality)]
+}
+
+// EncoderWords is an encoder's name in plain words for the dashboard: the card or the processor it runs on. copy
+// (no encode) gives "", and a name it does not know is given back as it was.
+func EncoderWords(name string) string {
+	switch {
+	case name == "" || name == string(CodecCopy):
+		return ""
+	case strings.HasSuffix(name, "_qsv"):
+		return "Intel Quick Sync"
+	case strings.HasSuffix(name, "_nvenc"):
+		return "NVIDIA NVENC"
+	case strings.HasSuffix(name, "_vaapi"):
+		return "VA-API"
+	case name == "libx265":
+		return "CPU x265"
+	case name == "libx264":
+		return "CPU x264"
+	case name == "libsvtav1":
+		return "CPU SVT-AV1"
+	}
+	return name
 }

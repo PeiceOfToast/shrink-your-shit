@@ -1,0 +1,47 @@
+{
+  "body": {
+    "counts": {
+      "all": 3,
+      "done": 1,
+      "failed": 1,
+      "running": 1,
+      "skipped": 0,
+      "waiting": 0
+    },
+    "items": [
+      {
+        "encoder": "Intel Quick Sync",
+        "file": "one.mkv",
+        "finishedAt": null,
+        "id": "1",
+        "library": "Clips",
+        "progress": {
+          "etaMs": 90000,
+          "fps": 24,
+          "pct": 42,
+          "speed": 1.5
+        },
+        "queuedAt": "2026-11-27T04:00:00.000Z",
+        "result": {
+          "failedStep": null,
+          "outcome": null,
+          "reason": null,
+          "sizeAfter": null,
+          "sizeBefore": 0,
+          "warnings": 0
+        },
+        "startedAt": "2026-11-27T04:00:00.000Z",
+        "state": "running",
+        "step": null,
+        "tookMs": null,
+        "worker": "local",
+        "workflow": "Shrink"
+      }
+    ],
+    "next": null
+  },
+  "method": "GET",
+  "path": "/api/v2/jobs?state=running",
+  "status": 200,
+  "type": "JobsPage"
+}
