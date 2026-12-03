@@ -708,3 +708,72 @@ func TestNoCardIsNotAFailedCard(t *testing.T) {
 		t.Fatalf("inventory = %+v, CardFound = %v; want a failed test on a found card", inv, inv.CardFound())
 	}
 }
+
+// A test the person asked for that changes what the Workers page would list says so on the app's stream, so an open
+// page re-reads the worker (the encoders API doc).
+func TestATestRunThatChangesTheFamiliesIsAnnounced(t *testing.T) {
+	dir := t.TempDir()
+	cands := []Candidate{{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"}}
+	m := &fake.Media{
+		Runs:   []fake.RunScript{{}},
+		Probes: map[string]media.Info{outFor(dir, cands[0]): {Video: []media.VideoTrack{{Codec: "h264", Encoder: "Lavc61 h264_qsv"}}}},
+	}
+	sink := &eventSink{}
+	d := NewDetector(m, dir, cands, sink)
+	d.TestRun("local")
+	waitInventory(t, d)
+	waitIdle(t, d)
+	got := waitKind(t, sink, events.KindWorkerEncoders, 1)
+	if got[0].WorkerID != "local" || got[0].Source != "hw" {
+		t.Errorf("the encoders event = %+v; want worker local, source hw", got[0])
+	}
+}
+
+// The startup pass lists the families on the page but changes no page that was already open, so it stays off the
+// stream (the encoders API doc).
+func TestTheStartupPassStaysOffTheStream(t *testing.T) {
+	dir := t.TempDir()
+	cands := []Candidate{{Encoder: "h264_qsv", Family: encode.FamilyQSV, Codec: "h264", Device: "/dev/dri/renderD128"}}
+	m := &fake.Media{
+		Runs:   []fake.RunScript{{}},
+		Probes: map[string]media.Info{outFor(dir, cands[0]): {Video: []media.VideoTrack{{Codec: "h264", Encoder: "Lavc61 h264_qsv"}}}},
+	}
+	sink := &eventSink{}
+	d := NewDetector(m, dir, cands, sink)
+	d.Start(context.Background())
+	waitInventory(t, d)
+	waitIdle(t, d)
+	time.Sleep(20 * time.Millisecond) // the pass's last emit runs after it is marked idle
+	if got := sink.kinds(events.KindWorkerEncoders); len(got) != 0 {
+		t.Errorf("the startup pass said the encoders changed %d times; want none", len(got))
+	}
+}
+
+// kinds is the sink's events of one kind.
+func (s *eventSink) kinds(k events.Kind) []events.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []events.Event
+	for _, e := range s.seen {
+		if e.Kind == k {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// waitKind waits until the sink has n events of a kind.
+func waitKind(t *testing.T, s *eventSink, k events.Kind, n int) []events.Event {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		got := s.kinds(k)
+		if len(got) >= n {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s events = %d, want %d", k, len(got), n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

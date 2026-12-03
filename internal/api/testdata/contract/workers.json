@@ -3,12 +3,54 @@
     {
       "address": "",
       "doneToday": 0,
+      "encoders": [
+        {
+          "codecs": [
+            {
+              "name": "hevc_qsv",
+              "ok": true
+            },
+            {
+              "name": "h264_qsv",
+              "ok": false
+            }
+          ],
+          "device": "/dev/dri/renderD128",
+          "family": "qsv",
+          "label": "Intel Quick Sync",
+          "reason": null,
+          "slots": 1,
+          "status": "ok"
+        },
+        {
+          "codecs": [
+            {
+              "name": "libx265",
+              "ok": true
+            },
+            {
+              "name": "libx264",
+              "ok": true
+            },
+            {
+              "name": "libsvtav1",
+              "ok": true
+            }
+          ],
+          "device": null,
+          "family": "cpu",
+          "label": "CPU (x265)",
+          "reason": null,
+          "slots": 0,
+          "status": "ok"
+        }
+      ],
       "finishing": 0,
       "gpu": {
         "family": "qsv",
         "name": "Intel Quick Sync (hevc_qsv)"
       },
-      "gpuSlots": 1,
+      "gpuSlots": 0,
       "holdingBack": null,
       "id": "local",
       "local": true,

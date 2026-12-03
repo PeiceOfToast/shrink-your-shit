@@ -12,7 +12,6 @@ export const WORKERS: WorkerDetail[] = [
     state: "converting",
     since: null,
     slots: 2,
-    gpuSlots: 2,
     gpu: { name: "Intel (QSV)", family: "qsv" },
     now: { jobId: "j1", file: "Dune.Part.Two.2024.2160p.REMUX.mkv", step: { index: 3, count: 5, name: "Converting video" } },
     doneToday: 9,
@@ -20,15 +19,21 @@ export const WORKERS: WorkerDetail[] = [
     test: null,
     holdingBack: null,
     hours: null,
-    primaryEncoder: null,
     encoders: [
-      { name: "hevc_qsv", label: "Graphics card · HEVC", testOk: true },
-      { name: "h264_qsv", label: "Graphics card · H.264", testOk: false },
+      {
+        family: "qsv", label: "Intel Quick Sync", device: "/dev/dri/renderD128", status: "ok", reason: null,
+        codecs: [{ name: "hevc_qsv", ok: true }, { name: "h264_qsv", ok: false }], slots: 2,
+      },
+      {
+        family: "cpu", label: "CPU (x265)", device: null, status: "ok", reason: null,
+        codecs: [{ name: "libx265", ok: true }, { name: "libx264", ok: true }, { name: "libsvtav1", ok: true }], slots: 0,
+      },
     ],
     libraries: [],
     newLibraries: [],
   },
   {
+    // A remote worker with no card: the processor only. It converts one file at a time.
     id: "nas-box",
     name: "NAS box",
     address: "10.10.2.30",
@@ -36,7 +41,6 @@ export const WORKERS: WorkerDetail[] = [
     state: "converting",
     since: null,
     slots: 1,
-    gpuSlots: 0,
     gpu: null,
     now: { jobId: "j2", file: "The.Bear.S03E04.1080p.WEB-DL.mkv", step: { index: 4, count: 5, name: "Checking the result" } },
     doneToday: 5,
@@ -44,8 +48,12 @@ export const WORKERS: WorkerDetail[] = [
     test: null,
     holdingBack: null,
     hours: null,
-    primaryEncoder: "cpu",
-    encoders: [],
+    encoders: [
+      {
+        family: "cpu", label: "CPU (x265)", device: null, status: "ok", reason: null,
+        codecs: [{ name: "libx265", ok: true }, { name: "libx264", ok: true }, { name: "libsvtav1", ok: true }], slots: 1,
+      },
+    ],
     libraries: [
       { libraryId: "movies", name: "Movies", serverPath: "/media/movies", workerPath: "/volume1/media/movies", mode: "read_write", test: { state: "ok", at: minsAgo(3) } },
       { libraryId: "tv", name: "TV Shows", serverPath: "/media/tv", workerPath: "/volume1/media/tv", mode: "read_write", test: { state: "untested" } },
@@ -53,6 +61,7 @@ export const WORKERS: WorkerDetail[] = [
     newLibraries: [{ libraryId: "home-videos", name: "Home videos" }],
   },
   {
+    // A remote worker whose NVIDIA card fails its test (the reason sentence shows), and whose Intel card works.
     id: "office-pc",
     name: "Office PC",
     address: "10.10.2.41",
@@ -60,16 +69,32 @@ export const WORKERS: WorkerDetail[] = [
     state: "offline",
     since: minsAgo(95),
     slots: 1,
-    gpuSlots: 1,
-    gpu: { name: "NVIDIA (NVENC)", family: "nvenc" },
+    gpu: { name: "Intel UHD Graphics (QSV)", family: "qsv" },
     now: null,
     doneToday: 0,
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
     holdingBack: null,
     hours: { from: "09:00", to: "17:00" },
-    primaryEncoder: null,
-    encoders: [],
+    encoders: [
+      {
+        family: "nvenc", label: "NVIDIA NVENC", device: "NVIDIA RTX 3060", status: "failing",
+        reason: "The NVIDIA driver is too old for this card. Update the driver, then test again.",
+        codecs: [{ name: "hevc_nvenc", ok: false }, { name: "h264_nvenc", ok: false }], slots: 0,
+      },
+      {
+        family: "qsv", label: "Intel Quick Sync", device: "/dev/dri/renderD128", status: "ok", reason: null,
+        codecs: [{ name: "hevc_qsv", ok: true }, { name: "h264_qsv", ok: true }], slots: 1,
+      },
+      {
+        family: "amf", label: "AMD AMF", device: "AMD Radeon RX 6600", status: "untested", reason: null,
+        codecs: [{ name: "hevc_amf", ok: false }], slots: 0,
+      },
+      {
+        family: "cpu", label: "CPU (x265)", device: null, status: "ok", reason: null,
+        codecs: [{ name: "libx265", ok: true }, { name: "libx264", ok: true }, { name: "libsvtav1", ok: true }], slots: 0,
+      },
+    ],
     libraries: [],
     newLibraries: [],
   },

@@ -77,6 +77,9 @@ const (
 	// KindWorkerPathTest is a folder test ending on a paired machine (page 10): the worker's page
 	// refetches that library's test.
 	KindWorkerPathTest Kind = "worker.path_test"
+	// KindWorkerEncoders is a test run that changed what a worker's encoders list would show (the encoders API
+	// doc): the page re-reads the worker.
+	KindWorkerEncoders Kind = "worker.encoders"
 )
 
 var knownKinds = map[Kind]bool{
@@ -91,6 +94,7 @@ var knownKinds = map[Kind]bool{
 	KindDone: true, KindSkipped: true, KindFailed: true,
 	KindWorkerJoined:   true,
 	KindWorkerPathTest: true,
+	KindWorkerEncoders: true,
 }
 
 // jobKinds are kept in the job's own record (keep "job") rather than only in the log.

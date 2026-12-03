@@ -4,14 +4,44 @@
     "doneToday": 0,
     "encoders": [
       {
-        "label": "HEVC · Intel Quick Sync",
-        "name": "hevc_qsv",
-        "testOk": true
+        "codecs": [
+          {
+            "name": "hevc_qsv",
+            "ok": true
+          },
+          {
+            "name": "h264_qsv",
+            "ok": false
+          }
+        ],
+        "device": "/dev/dri/renderD128",
+        "family": "qsv",
+        "label": "Intel Quick Sync",
+        "reason": null,
+        "slots": 2,
+        "status": "ok"
       },
       {
-        "label": "H.264 · Intel Quick Sync",
-        "name": "h264_qsv",
-        "testOk": false
+        "codecs": [
+          {
+            "name": "libx265",
+            "ok": true
+          },
+          {
+            "name": "libx264",
+            "ok": true
+          },
+          {
+            "name": "libsvtav1",
+            "ok": true
+          }
+        ],
+        "device": null,
+        "family": "cpu",
+        "label": "CPU (x265)",
+        "reason": null,
+        "slots": 0,
+        "status": "ok"
       }
     ],
     "finishing": 0,
@@ -33,7 +63,6 @@
     "now": null,
     "paused": false,
     "pausedGlobally": false,
-    "primaryEncoder": "hevc_qsv",
     "since": null,
     "slots": 2,
     "state": "idle",

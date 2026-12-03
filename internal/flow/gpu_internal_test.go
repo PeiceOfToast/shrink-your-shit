@@ -193,3 +193,20 @@ func TestPickFromAnswerBridgesThePlansNeeds(t *testing.T) {
 		t.Errorf("PickFromAnswer(no card) = %+v, want no rungs and a reason", none)
 	}
 }
+
+// The worker's order chose a family, and a card of another family does not take the job even when
+// the pass lists it first (the encoders API doc).
+func TestPickFromAnswerUsesTheChosenFamily(t *testing.T) {
+	ans := hw.Answer{Devices: []hw.DeviceRecord{
+		{Candidate: hw.Candidate{Encoder: "hevc_nvenc", Family: encode.FamilyNVENC, Codec: "hevc"}, Decode: true, Scale: true},
+		{Candidate: hw.Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Decode: true, Scale: true},
+	}}
+	got := PickFromAnswer(ans, Want{Codec: encode.CodecHEVC, Family: encode.FamilyQSV}, nil)
+	if len(got.Rungs) == 0 || got.Rungs[0].Family != encode.FamilyQSV {
+		t.Fatalf("PickFromAnswer(Family qsv) = %+v, want a QSV rung", got)
+	}
+	got = PickFromAnswer(ans, Want{Codec: encode.CodecHEVC, Family: encode.FamilyNVENC}, nil)
+	if len(got.Rungs) == 0 || got.Rungs[0].Family != encode.FamilyNVENC {
+		t.Fatalf("PickFromAnswer(Family nvenc) = %+v, want an NVENC rung", got)
+	}
+}

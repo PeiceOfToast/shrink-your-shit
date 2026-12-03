@@ -93,31 +93,33 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		}
 	}
 
-	// L-HW-8: the card's places are one count for the whole process. A job the card's rungs will encode takes
-	// one before the first encode and gives it back when the card is done with it: on every return from here,
-	// and before the processor rung when the ladder steps down to it. With the setting at 0 the processor
-	// converts the file and the log says why, exactly as when no card could take it.
+	// L-HW-8: each card family's places are one count for the whole process (the encoders API doc). A job the
+	// card's rungs will encode takes one of that family's before the first encode and gives it back when the card
+	// is done with it: on every return from here, and before the processor rung when the ladder steps down to it.
+	// With the family's setting at 0 the processor converts the file and the log says why, exactly as when no
+	// card could take it.
 	var giveBack func()
-	if hasCardRung(card.Rungs) {
+	if family := cardFamily(card.Rungs); family != "" {
+		// The family's own places (the encoders API doc): NVENC's two and QSV's one are separate counts.
 		limit := -1 // no limit set (a try-on-one-file run, a test): the card takes every job, counted
 		if e.env.GPUSlots != nil {
-			limit = e.env.GPUSlots()
+			limit = e.env.GPUSlots(family)
 		}
 		if limit == 0 {
-			e.warn("the graphics slots are set to 0, so the processor does the encoding")
+			e.warn("The " + hw.ProductName(family) + " slots are set to 0, so the processor does the encoding")
 			card = Attempt{}
 			if stop {
 				return Result{
 					Outcome: OutcomeFatal, Reason: "encode.gpu_unavailable",
-					Message:    "The graphics slots are set to 0, and this step stops rather than use the processor.",
+					Message:    "The " + strings.ToLower(hw.ProductName(family)) + " slots are set to 0, and this step stops rather than use the processor.",
 					FailedStep: e.encodeOwner(d), NextAction: stopNextAction,
 				}
 			}
 		} else {
-			if limit > 0 && hw.Running() >= limit {
-				e.warn(fmt.Sprintf("waiting for a graphics slot (%d of %d in use)", hw.Running(), limit))
+			if limit > 0 && hw.Running(string(family)) >= limit {
+				e.warn(fmt.Sprintf("waiting for a %s slot (%d of %d in use)", hw.ProductName(family), hw.Running(string(family)), limit))
 			}
-			slot, err := hw.TakeSlot(ctx, limit)
+			slot, err := hw.TakeSlot(ctx, string(family), limit)
 			if err != nil {
 				if res := ctxStop(ctx); res.Outcome != "" {
 					return res
@@ -283,15 +285,16 @@ func namesProcessor(rungs []encode.Rung) bool {
 	return false
 }
 
-// hasCardRung says whether any rung encodes on the graphics card. A processor-only attempt (a worker with
-// no detector, a try-on-one-file run) has none, so it takes no place on the card (L-HW-8).
-func hasCardRung(rungs []encode.Rung) bool {
+// cardFamily is the family the attempt's card rungs encode on: the first rung that is not the processor. A
+// processor-only attempt (a worker with no detector, a try-on-one-file run) has none, so it takes no place on any
+// card (L-HW-8), and "" is returned.
+func cardFamily(rungs []encode.Rung) encode.Family {
 	for _, r := range rungs {
 		if r.Family != encode.FamilyCPU {
-			return true
+			return r.Family
 		}
 	}
-	return false
+	return ""
 }
 
 // gpuChoice is the video step's graphics setting: whether a card may be used and what happens when

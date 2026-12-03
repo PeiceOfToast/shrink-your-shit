@@ -11,6 +11,7 @@ export function formatBytes(bytes: number): string {
   return gb >= 100 ? `${Math.round(gb)} GB` : `${gb.toFixed(0)} GB`;
 }
 
+// A whole percent with a no-break space before the %, so the % never wraps onto its own line.
 export function formatPct(n: number): string {
-  return `${n} %`;
+  return `${Math.round(n)} %`;
 }
