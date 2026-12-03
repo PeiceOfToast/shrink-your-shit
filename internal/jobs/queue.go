@@ -755,7 +755,7 @@ func (q *Queue) failLeaseLost(ctx context.Context, id int64, n int) error {
 	}
 	return q.finish(ctx, id, attempt, "", Result{
 		Verdict: VerdictFail, FailedStep: "worker", Code: "worker.lease_lost",
-		Reason:     fmt.Sprintf("The worker stopped answering %d times in a row without a result, so the job was stopped.", n),
+		Reason:     fmt.Sprintf("This job lost contact with its worker %d times in a row without a result, so it was stopped.", n),
 		NextAction: "Check that the worker is running and can reach this server, then press Retry.",
 	})
 }

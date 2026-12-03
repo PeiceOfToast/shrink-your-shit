@@ -235,7 +235,7 @@ func transferResult(job ClaimedJob, err error, kind string, emit func(Event)) Re
 		return Result{}
 	case errors.As(err, &changed):
 		return Result{Verdict: string(jobs.VerdictFail), Code: "download.changed", FailedStep: "worker",
-			Reason: fmt.Sprintf("The original changed since the library was scanned: the server has %d bytes, the scan recorded %d. Scan the library again, then run the job again.", changed.Have, changed.Want)}
+			Reason: fmt.Sprintf("The original changed since the library was scanned (the scan recorded %d bytes). Scan the library again, then run the job again.", changed.Want)}
 	case errors.As(err, &refused) && refused.permanent():
 		return Result{Verdict: string(jobs.VerdictFail), Code: kind + ".refused",
 			Reason: refusedSentence(refused, kind), FailedStep: "worker"}

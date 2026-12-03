@@ -522,9 +522,9 @@ func TestAJobTheCapEndsIsLoggedAsStopped(t *testing.T) {
 		if rec := workerRead(e, cookie); rec.Code != http.StatusOK {
 			t.Fatalf("workers read %d = %d %s", n, rec.Code, rec.Body)
 		}
-		want, code := "Den PC: 1 file went back to the queue: its worker stopped answering.", "worker.lease_expired"
+		want, code := a.Name+": 1 file went back to the queue: its worker stopped answering.", "worker.lease_expired"
 		if n == jobs.LeaseLostCap {
-			want, code = "Den PC: 1 file was stopped: its worker stopped answering 3 times in a row.", "worker.lease_stopped"
+			want, code = a.Name+": 1 file was stopped: it lost contact with its worker 3 times in a row.", "worker.lease_stopped"
 		}
 		warn := nextLeaseEvent(t, warnings, events.KindWarning)
 		if warn.Code != code || warn.Message != want || warn.Level != events.LevelWarn {
