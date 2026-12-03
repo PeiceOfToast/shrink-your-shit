@@ -4,6 +4,8 @@ package api
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -149,5 +151,49 @@ func TestHelloDropsAFamilyTheServerDoesNotKnow(t *testing.T) {
 	}
 	if len(d.Encoders) != 2 || d.Encoders[0].Family != "qsv" {
 		t.Fatalf("the page's encoders = %+v, want qsv then the processor", d.Encoders)
+	}
+}
+
+// TestHelloKeepsTheReportToWhatAPageReads: a paired machine's report is its own words, so a huge label, device name,
+// reason or codec list is cut to a page-sized bound instead of stored and shown unbounded.
+func TestHelloKeepsTheReportToWhatAPageReads(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	long := strings.Repeat("x", 5000)
+	codecs := make([]map[string]any, 0, 40)
+	for i := 0; i < 40; i++ {
+		codecs = append(codecs, map[string]any{"name": strings.Repeat("c", 200) + strconv.Itoa(i), "ok": i%2 == 0})
+	}
+	body := mustJSON(t, map[string]any{"encoders": []map[string]any{
+		{"family": "qsv", "label": long, "device": long, "status": "failing", "reason": long,
+			"codecs": codecs},
+	}})
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body,
+		map[string]string{"Authorization": "Bearer " + a.Token}, false); rec.Code != http.StatusOK {
+		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+	}
+	d := workerDetailOf(t, e, cookie, a.WorkerID)
+	qsv := d.Encoders[0]
+	if qsv.Family != "qsv" {
+		t.Fatalf("the first family = %q, want qsv", qsv.Family)
+	}
+	if len([]rune(qsv.Label)) > reportTextLimit {
+		t.Errorf("label is %d characters, want at most %d", len([]rune(qsv.Label)), reportTextLimit)
+	}
+	if qsv.Device == nil || len([]rune(*qsv.Device)) > reportTextLimit {
+		t.Errorf("device = %v, want at most %d characters", qsv.Device, reportTextLimit)
+	}
+	if qsv.Reason == nil || len([]rune(*qsv.Reason)) > reportTextLimit {
+		t.Errorf("reason = %v, want at most %d characters", qsv.Reason, reportTextLimit)
+	}
+	if len(qsv.Codecs) != reportCodecsMax {
+		t.Errorf("codecs = %d, want the list cut to %d", len(qsv.Codecs), reportCodecsMax)
+	}
+	for _, c := range qsv.Codecs {
+		if len([]rune(c.Name)) > reportCodecLimit {
+			t.Errorf("codec name is %d characters, want at most %d", len([]rune(c.Name)), reportCodecLimit)
+			break
+		}
 	}
 }
