@@ -113,11 +113,14 @@ section.card > .field + .field{margin-top:14px}
 
 /* Workers list: the phone card. Line 1 is name and state chip; line 2 is address · graphics card · Now. */
 table.tbl.wkr td.wk-sub{display:none}
+table.tbl.wkr .wk-hold-phone{display:none}
 @media (max-width:900px){
   table.tbl.wkr tr{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;padding:10px 14px}
   table.tbl.wkr td.wk-name{order:1;flex:1 1 0;min-width:0}
   table.tbl.wkr td.wk-state{order:2;flex:none}
   table.tbl.wkr td.wk-sub{display:block;order:3;flex:1 0 100%;margin-top:2px}
+  table.tbl.wkr td.wk-state .wk-hold{display:none}
+  table.tbl.wkr .wk-hold-phone{display:block;margin-top:2px;overflow-wrap:anywhere}
   table.tbl.wkr td.wk-slots,table.tbl.wkr td.wk-gpu,table.tbl.wkr td.wk-now,table.tbl.wkr td.wk-done,table.tbl.wkr .wk-addr{display:none}
 }
 

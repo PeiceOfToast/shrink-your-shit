@@ -13,6 +13,7 @@ import { holdingBackLine } from "../format/holdingBack.ts";
 function WorkerRow({ w }: { w: Worker }) {
   const open = () => navigate(`/workers/${w.id}`);
   const where = w.local ? "this computer" : w.address;
+  const hold = holdingBackLine(w.holdingBack);
   return (
     <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>
       <td className="wk-name">
@@ -21,7 +22,7 @@ function WorkerRow({ w }: { w: Worker }) {
       </td>
       <td className="wk-state">
         <StatePill w={w} />
-        {holdingBackLine(w.holdingBack) && <div className="muted sm">{holdingBackLine(w.holdingBack)}</div>}
+        {hold && <div className="muted sm wk-hold">{hold}</div>}
       </td>
       <td className="num tnum wk-slots">{filesAtOnce(w)}</td>
       <td className="wk-gpu">{encoderSummary(w.encoders)}</td>
@@ -48,6 +49,7 @@ function WorkerRow({ w }: { w: Worker }) {
         {" · "}
         {encoderSummary(w.encoders)}
         {w.now && ` · Now: ${w.now.file}`}
+        {hold && <div className="wk-hold-phone">{hold}</div>}
       </td>
     </tr>
   );
