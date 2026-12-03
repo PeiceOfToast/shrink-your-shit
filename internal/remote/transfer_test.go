@@ -19,6 +19,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 )
 
 // The bytes half of a no-mount job: a download goes on from what it already has, an upload goes on from the offset
@@ -366,5 +367,117 @@ func TestARunWhoseResultIsTooLargeKeepsTheOriginal(t *testing.T) {
 	}
 	if !warned {
 		t.Fatalf("the job's log = %+v; want a line saying why the original was kept", said)
+	}
+}
+
+// aStagedSmallerRun is a FlowRun that makes a smaller file, for the tests that only care what the wire does with it.
+func aStagedSmallerRun(_ context.Context, in flow.RunInput, _ flow.Env) flow.Result {
+	staged := filepath.Join(in.StageBase, "staged.mkv")
+	_ = os.WriteFile(staged, []byte("smaller"), 0o600)
+	return flow.Result{Outcome: flow.OutcomeSmaller, SizeBefore: 14, SizeAfter: 7,
+		Staged: &flow.StagedRun{Folder: in.StageBase, Path: staged, Name: "one.mkv", SizeBefore: 14, SizeAfter: 7}}
+}
+
+// TestAnUploadRefusedForGoodFailsTheJobWithItsCode: a 4xx the server will answer the same way every time (a part it
+// cannot name, a source it cannot read) is not asked for again and not left to the lease, which would requeue the job
+// for ever: the job ends failed, with the wire's code and the server's own sentence (review2-rw4, item 1).
+func TestAnUploadRefusedForGoodFailsTheJobWithItsCode(t *testing.T) {
+	shortTransfer(t)
+	var puts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			_, _ = w.Write([]byte("original bytes"))
+		case http.MethodHead:
+			w.Header().Set("Upload-Offset", "0")
+			w.WriteHeader(http.StatusOK)
+		case http.MethodPut:
+			puts++
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"invalid_request","message":"An upload part is video, or sub with a subtitle's index."}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{Address: srv.URL, WorkDir: t.TempDir()}
+	c.token = "test-token"
+	c.FlowRun = aStagedSmallerRun
+	res := c.runJob(context.Background(), aNoMountJob(), nil)
+
+	if res.Verdict != string(jobs.VerdictFail) || res.Code != "upload.refused" {
+		t.Fatalf("the result = %+v; want the job failed with upload.refused", res)
+	}
+	if !strings.Contains(res.Reason, "An upload part is video") {
+		t.Fatalf("the reason = %q; want the server's own sentence", res.Reason)
+	}
+	if puts != 1 {
+		t.Fatalf("%d puts; a permanent refusal is not asked again", puts)
+	}
+}
+
+// TestADownloadRefusedForGoodFailsTheJobWithItsCode: the same rule on the way in. A 403 that names why the original
+// cannot be read ends the job at once; the run never starts.
+func TestADownloadRefusedForGoodFailsTheJobWithItsCode(t *testing.T) {
+	shortTransfer(t)
+	var gets int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		gets++
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`{"error":{"code":"invalid_request","message":"The original is no longer there."}}`))
+	}))
+	defer srv.Close()
+
+	c := &Client{Address: srv.URL, WorkDir: t.TempDir()}
+	c.token = "test-token"
+	ran := false
+	c.FlowRun = func(context.Context, flow.RunInput, flow.Env) flow.Result {
+		ran = true
+		return aStagedSmallerRun(context.Background(), flow.RunInput{}, flow.Env{})
+	}
+	res := c.runJob(context.Background(), aNoMountJob(), nil)
+
+	if res.Verdict != string(jobs.VerdictFail) || res.Code != "download.refused" {
+		t.Fatalf("the result = %+v; want the job failed with download.refused", res)
+	}
+	if res.Reason != "The original is no longer there." {
+		t.Fatalf("the reason = %q; want the server's own sentence", res.Reason)
+	}
+	if ran || gets != 1 {
+		t.Fatalf("the run ran = %v after %d gets; a permanent refusal ends the job at once", ran, gets)
+	}
+}
+
+// TestAServerTroubleLeavesTheJobToItsLease: a 5xx is not a refusal, so it stays what it was: nothing is reported and
+// the lease puts the job back, to be tried again.
+func TestAServerTroubleLeavesTheJobToItsLease(t *testing.T) {
+	shortTransfer(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			_, _ = w.Write([]byte("original bytes"))
+		case http.MethodHead:
+			w.Header().Set("Upload-Offset", "0")
+			w.WriteHeader(http.StatusOK)
+		case http.MethodPut:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"upload_interrupted","message":"The upload was interrupted."}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{Address: srv.URL, WorkDir: t.TempDir()}
+	c.token = "test-token"
+	c.FlowRun = aStagedSmallerRun
+	res := c.runJob(context.Background(), aNoMountJob(), nil)
+	if res.Verdict != "" {
+		t.Fatalf("the result = %+v; a server's trouble is not reported and the lease puts the job back", res)
 	}
 }

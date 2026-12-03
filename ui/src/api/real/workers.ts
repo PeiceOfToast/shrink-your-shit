@@ -1,11 +1,9 @@
 // Real client, workers group (contract section 1): the list, one worker, its own settings (PATCH), the pause, resume and
-// all-workers calls, and Add worker (pairing, join requests) and Remove. Testing a worker's folder or the encoders has no
-// route yet, so those answer with a plain sentence and send nothing.
+// all-workers calls, the encoder test, and Add worker (pairing, join requests) and Remove. Testing a worker's folder has no
+// route yet, so that answers with a plain sentence and sends nothing.
 import type * as mock from "../mock.ts";
 import { request, type Out } from "../http.ts";
 import { ApiError } from "../errors.ts";
-
-const notYet = (message: string): Promise<never> => Promise.reject(new ApiError("not_yet", message));
 
 export const getWorkers: typeof mock.getWorkers = () => request<Out<typeof mock.getWorkers>>("GET", "/workers");
 export const getWorker: typeof mock.getWorker = (id) =>
@@ -66,7 +64,8 @@ export const waitForPathTest: typeof mock.waitForPathTest = (id, libraryId, sign
     };
     look();
   });
-export const testEncoders: typeof mock.testEncoders = () => notYet("Testing the encoders isn't connected yet.");
+export const testEncoders: typeof mock.testEncoders = (id) =>
+  request<{ runId: string }>("POST", `/workers/${encodeURIComponent(id)}/capabilities/test`);
 export const drainAllWorkers: typeof mock.drainAllWorkers = () =>
   request<Out<typeof mock.drainAllWorkers>>("POST", "/workers/all/drain");
 export const startAllWorkers: typeof mock.startAllWorkers = () =>

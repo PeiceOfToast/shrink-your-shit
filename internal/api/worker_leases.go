@@ -67,6 +67,9 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	if !s.workerVersion(w, r, true) {
+		return
+	}
 	s.sweepLeases(ctx)
 	if !s.workerMayClaim(ctx, rs, wk.ID) {
 		writeJSON(w, http.StatusOK, claimWireJSON{})
@@ -265,6 +268,46 @@ func (s *Server) workerMayClaim(ctx context.Context, rs *Deps, id string) bool {
 	return wk.AllowsWork(rs.now())
 }
 
+// leaseProgress is one lease's run as the stall watch knows it: the position it last reported, and when that
+// position last moved.
+type leaseProgress struct {
+	pos   remote.Progress
+	moved time.Time
+}
+
+// stalledProgress judges a renew's progress (L-REM-5). The first position starts the clock; a different position
+// moves it; the same position still there StallAfter later is a frozen encode. A renew with no progress is a run
+// between encodes, and is not judged. Moving back counts as movement: a ladder that restarts a rung is working.
+func (s *Server) stalledProgress(lease string, p *remote.Progress, now time.Time) bool {
+	s.progMu.Lock()
+	defer s.progMu.Unlock()
+	if s.prog == nil {
+		s.prog = map[string]leaseProgress{}
+	}
+	if p == nil {
+		delete(s.prog, lease)
+		return false
+	}
+	last, ok := s.prog[lease]
+	if !ok || last.pos != *p {
+		s.prog[lease] = leaseProgress{pos: *p, moved: now}
+		return false
+	}
+	return now.Sub(last.moved) >= remote.StallAfter
+}
+
+// forgetProgress drops a lease's stall state: its run finished, was put back, or its lease expired.
+func (s *Server) forgetProgress(lease string) {
+	s.progMu.Lock()
+	delete(s.prog, lease)
+	s.progMu.Unlock()
+}
+
+// stallWhy is the line a frozen run's job carries when the stall watch puts it back.
+func stallWhy() string {
+	return fmt.Sprintf("Stopped: no progress for %s. The job went back to waiting.", remote.StallAfter)
+}
+
 // workerRenew is POST /api/worker/v2/renew: the worker extends its lease and says how the run is going. A renew on
 // a lease taken back is 409 lease_gone before any of its events are written: a job that is no longer this
 // worker's must not gain lines from a run the server has already put back.
@@ -287,6 +330,9 @@ func (s *Server) workerRenew(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	if !s.workerVersion(w, r, true) {
+		return
+	}
 	var in renewWireJSON
 	if !decode(w, r, &in) {
 		return
@@ -299,10 +345,26 @@ func (s *Server) workerRenew(w http.ResponseWriter, r *http.Request) {
 	until := rs.now().Add(remote.LeaseFor)
 	if err := rs.Jobs.RenewLease(ctx, jobID, attempt, in.LeaseID, until); err != nil {
 		if errors.Is(err, jobs.ErrLeaseGone) {
+			s.forgetProgress(in.LeaseID)
 			writeLeaseGone(w)
 			return
 		}
 		internalError(w)
+		return
+	}
+	// The stall watch: a run that says where it is, and where it was StallAfter ago, is frozen. The job goes back to
+	// waiting and this renew answers lease_gone, which is how the worker stops the encode; its lines, like any run
+	// the server put back, are not written.
+	if s.stalledProgress(in.LeaseID, in.Progress, rs.now()) {
+		if err := rs.Jobs.Requeue(ctx, jobID, stallWhy()); err != nil {
+			var changed *jobs.ErrChangedSince
+			if !errors.As(err, &changed) {
+				internalError(w)
+				return
+			}
+		}
+		s.forgetProgress(in.LeaseID)
+		writeLeaseGone(w)
 		return
 	}
 	s.workerEvents(rs, jobID, attempt, in.Events)
@@ -370,6 +432,9 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	if !s.workerVersion(w, r, true) {
+		return
+	}
 	var in finishWireJSON
 	if !decode(w, r, &in) {
 		return
@@ -378,6 +443,8 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// The run is over: the stall watch has nothing left to judge, whatever the fence answers below.
+	defer s.forgetProgress(in.LeaseID)
 	s.sweepLeases(ctx)
 	// A staged report is checked before the fence and the log: a report that does not describe a staging folder in
 	// the job's library gains no lines and does not hold the job any longer, and it is answered as a bad request.
@@ -385,7 +452,10 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	uploadFolder := ""
 	staged := in.Result.Staged != nil
 	if staged {
-		if in.Result.Verdict != string(jobs.VerdictDone) || in.Result.Outcome != string(flow.OutcomeSmaller) {
+		// A bigger_replaced report is accepted too: the commit applies the size rule itself from the workflow's stored
+		// revision, so a bigger file is placed only when that workflow replaces even a bigger result.
+		if in.Result.Verdict != string(jobs.VerdictDone) ||
+			(in.Result.Outcome != string(flow.OutcomeSmaller) && in.Result.Outcome != string(flow.OutcomeBiggerReplaced)) {
 			writeError(w, http.StatusBadRequest, "invalid_request",
 				"A staged file comes with a run that made nothing smaller, so it cannot be committed.", "staged", 0)
 			return
@@ -420,6 +490,7 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	until := rs.now().Add(hold)
 	if err := rs.Jobs.RenewLease(ctx, jobID, attempt, in.LeaseID, until); err != nil {
 		if errors.Is(err, jobs.ErrLeaseGone) {
+			s.forgetProgress(in.LeaseID)
 			writeLeaseGone(w)
 			return
 		}
@@ -747,6 +818,7 @@ func (s *Server) sweepLeases(ctx context.Context) {
 	// A no-mount worker uploads into a folder beside the job's source, named for the lease. A worker that vanished
 	// never says finish, so whatever it sent waits there until this sweep removes it.
 	for _, e := range expired {
+		s.forgetProgress(e.LeaseID)
 		if e.Path == "" || !remote.IsLeaseID(e.LeaseID) {
 			continue
 		}

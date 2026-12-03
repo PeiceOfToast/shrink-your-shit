@@ -5,6 +5,7 @@ import { minsAgo } from "./fixtures/clock.ts";
 import { clockPrecise } from "../format/time.ts";
 import { notifySummaryChanged } from "./summaryBus.ts";
 import { ApiError } from "./errors.ts";
+import type { EventsOptions } from "./events.ts";
 
 export const LOG_PAGE_SIZE = 20;
 
@@ -171,14 +172,26 @@ export function getLogDownload(params: LogParams = {}): Promise<string> {
   });
 }
 
+// What the page passes when it follows the log (the real client reads the same options; see real/log.ts).
+export type LogFollow = {
+  after?: number;
+  detail?: boolean;
+  onResync?: () => void;
+  open?: (o: EventsOptions) => () => void;
+};
+
 // The events stream while the page follows the log: one new line every few seconds.
-export function subscribeAppEvents(cb: (e: LogEvent) => void): () => void {
+export function subscribeAppEvents(cb: (e: LogEvent) => void, follow: LogFollow = {}): () => void {
+  const shows = (e: LogEvent) => follow.detail || e.level !== "debug";
+  // As the server does: the stored lines after `after` come first, then the live ones.
+  if (follow.after !== undefined) all().filter((e) => e.seq > (follow.after ?? 0) && shows(e)).forEach(cb);
   let i = 0;
   const timer = setInterval(() => {
     const x = LIVE[i++ % LIVE.length];
     const e = { ...toEvent({ ...x, ago: 0 }, nextSeq++), ts: new Date().toISOString() };
     streamed = [...streamed, e];
-    cb(e);
+    if (shows(e)) cb(e);
+    if (e.level === "warn" || e.level === "error") notifySummaryChanged();
   }, 4000);
   return () => clearInterval(timer);
 }

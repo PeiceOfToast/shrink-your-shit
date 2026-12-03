@@ -29,6 +29,8 @@ func TestDoneEventSaysWhatHappened(t *testing.T) {
 			"60% smaller · 6.0 GB freed"},
 		{"a bigger file is kept", Result{Verdict: VerdictDone, Outcome: "bigger_kept", SizeBefore: 10_000_000, SizeAfter: 10_800_000}, 0,
 			"8% bigger · original kept"},
+		{"a bigger file replaced anyway", Result{Verdict: VerdictDone, Outcome: "bigger_replaced", SizeBefore: 10_000_000, SizeAfter: 10_800_000}, 0,
+			"8% bigger · replaced anyway"},
 		{"kept by a check, with its reason", Result{Verdict: VerdictDone, Outcome: "bigger_kept", SizeBefore: 10_000_000, Reason: keptReason}, 0,
 			"Original kept · " + keptReason},
 		{"one warning", Result{Verdict: VerdictDone, Outcome: "smaller", SizeBefore: 10_000_000, SizeAfter: 2_700_000}, 1,

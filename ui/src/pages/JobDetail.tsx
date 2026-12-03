@@ -61,8 +61,8 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
     const job = await api.getJob(id);
     if (!isReal("events")) return job;
     return { ...job, logs: logsFromEvents(job.steps, await api.getJobEvents(id, job.attempt)) };
-  }, [id]);
-  const nb = useApi(() => api.getJobNeighbours(id, listState ?? "all"), [id, listState]);
+  }, [id], ["jobs"]);
+  const nb = useApi(() => api.getJobNeighbours(id, listState ?? "all"), [id, listState], ["jobs"]);
   // The tab the reader picked stays put while ‹ › walks the list. Until they pick one, failed and running jobs open on Log.
   const [picked, setPicked] = useState<Tab | null>(null);
   // A "log" link on Steps opens the Log tab scrolled to that step.
@@ -308,7 +308,9 @@ function Fact({ label, value }: { label: string; value: ReactNode }) {
 
 function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: () => void }) {
   // The track is the original size; the fill is how much the new file takes of it.
-  const bar = sizeBar(d.sizeBeforeBytes, d.sizeAfterBytes, d.putBack != null);
+  // One bar for the two outcomes with no saving (put back, and a file replaced although bigger): full and neutral.
+  const replacedBigger = d.job.result.outcome === "bigger_replaced";
+  const bar = sizeBar(d.sizeBeforeBytes, d.sizeAfterBytes, d.putBack != null, d.job.result.outcome === "bigger_replaced");
   return (
     <>
       {d.failure && (
@@ -336,6 +338,7 @@ function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: (
           <div className="jd-bar-wrap">
             <span className="sm tnum">
               {d.putBack ? putBackSizesText(d.sizeBeforeBytes, d.sizeAfterBytes) : `${sizeText(d.sizeBeforeBytes)} → ${d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "—"}`}
+              {!d.putBack && replacedBigger && d.sizeAfterBytes != null ? `, ${sizeText(d.sizeAfterBytes - d.sizeBeforeBytes)} bigger` : ""}
             </span>
             <div className={`jd-bar${bar.undone ? " undone" : ""}`} role="img" aria-label={bar.label}>
               <span style={{ width: `${bar.ratio * 100}%` }} />

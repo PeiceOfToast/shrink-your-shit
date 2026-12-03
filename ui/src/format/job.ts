@@ -69,12 +69,22 @@ export function putBackSizesText(before: number, after: number | null): string {
 
 // The job page's size bar: the share of the original that the new file takes. A put-back job has no saving, so its bar
 // is full and neutral and its label says the sizes are undone (never a green "smaller" bar).
-export function sizeBar(before: number, after: number | null, putBack: boolean): { ratio: number; label: string; undone: boolean } {
+export function sizeBar(before: number, after: number | null, putBack: boolean, replacedBigger = false): { ratio: number; label: string; undone: boolean } {
   if (putBack) {
     return { ratio: 1, undone: true, label: `Put back: was ${sizeText(before)}, ${after != null ? sizeText(after) : "—"} undone` };
   }
+  if (replacedBigger) {
+    // A replace-anyway job kept a bigger file: no saving, so the same full neutral bar, labelled with the growth.
+    return { ratio: 1, undone: true, label: after != null ? `Replaced: the new file is ${sizeText(after - before)} bigger` : "Replaced: the new file is bigger" };
+  }
   const ratio = after != null && before > 0 ? Math.max(0, Math.min(1, after / before)) : 0;
   return { ratio, undone: false, label: `Size ${sizeText(before)} before, ${after != null ? sizeText(after) : "not yet"} after` };
+}
+
+// The job line for a file replaced although it came out bigger (the user chose it). Calm, and it names the real growth.
+export function replacedBiggerText(before: number, after: number | null): string {
+  if (after == null) return "Replaced (you chose to replace anyway)";
+  return `Replaced; the new file is ${sizeText(after - before)} bigger (you chose to replace anyway)`;
 }
 
 // "41% smaller · 5.9 GB freed", "8% bigger · original kept", "about 18 GB saving" while running,
@@ -98,6 +108,8 @@ export function jobResultText(job: Job): string {
       // A check kept the original: say so, then the reason (the user can tell nothing was converted).
       return r.reason ? `Original kept · ${r.reason}${warn}` : `Original kept${warn}`;
     }
+    case "bigger_replaced":
+      return replacedBiggerText(r.sizeBefore, r.sizeAfter);
     case "skipped":
       return `${r.reason ?? "Skipped"}${warn}`;
     case "failed":

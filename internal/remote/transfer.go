@@ -41,6 +41,21 @@ func (e *transferError) Error() string {
 	return fmt.Sprintf("the server answered %d", e.Status)
 }
 
+// permanent says whether asking again cannot help: a 4xx the server will answer the same way. The wire's own races
+// are not permanent — a 409 (the offset moved under the call), 408 and 429 (try later) — nor is a part past its room,
+// which has its own answer. 5xx and a dropped connection are the server's trouble, and the lease puts the job back.
+func (e *transferError) permanent() bool {
+	switch {
+	case e.Status < 400 || e.Status >= 500:
+		return false
+	case e.Status == http.StatusRequestTimeout, e.Status == http.StatusConflict, e.Status == http.StatusTooManyRequests:
+		return false
+	case e.Code == "too_large":
+		return false
+	}
+	return true
+}
+
 // transferHTTP is the client the bytes calls use. A large file takes longer than a JSON call, so there is no
 // whole-request timeout; the run's context ends a transfer whose lease went.
 func (c *Client) transferHTTP() *http.Client {
@@ -68,11 +83,14 @@ func (c *Client) download(ctx context.Context, job ClaimedJob, dest string) erro
 			}
 		}
 		err := c.downloadOnce(ctx, url, dest, job.Size)
+		var refused *transferError
 		switch {
 		case err == nil:
 			return nil
 		case errors.Is(err, ErrLeaseGone), ctx.Err() != nil:
 			return err
+		case errors.As(err, &refused) && refused.permanent():
+			return err // the same answer every time: the job ends rather than circling
 		}
 		last = err
 	}
@@ -179,8 +197,8 @@ func (c *Client) uploadPart(ctx context.Context, job ClaimedJob, file, part stri
 			return nil
 		case errors.Is(err, ErrLeaseGone), ctx.Err() != nil:
 			return err
-		case errors.As(err, &refused) && refused.Code == "too_large":
-			return err // the room is gone: asking again cannot help
+		case errors.As(err, &refused) && (refused.Code == "too_large" || refused.permanent()):
+			return err // the room is gone, or the answer will not change: asking again cannot help
 		}
 		last = err
 	}

@@ -119,14 +119,14 @@ func jobState(s jobs.State) string {
 	return string(s)
 }
 
-// outcomeOf is result.outcome, the contract's four values (types.ts JobResult): "smaller" or "bigger_kept" for a
-// done job, "skipped" or "failed" for one that ended so, and null otherwise. The stored outcome is a flow code
+// outcomeOf is result.outcome, the contract's values (types.ts JobResult): "smaller", "bigger_kept" or
+// "bigger_replaced" for a done job, "skipped" or "failed" for one that ended so, and null otherwise. The stored outcome is a flow code
 // only on rows the older remote path wrote; those map here, so the page never sees a flow code. A job with no
 // stored outcome is named by its state, which is how the page shows the reason sentence beside it (page 02's
 // Result column).
 func outcomeOf(j jobs.Job) string {
 	switch j.Outcome {
-	case "smaller", "bigger_kept":
+	case "smaller", "bigger_kept", "bigger_replaced":
 		return j.Outcome
 	case "skip":
 		return "skipped"
