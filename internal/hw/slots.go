@@ -48,6 +48,22 @@ func (s *Slot) Release() {
 	})
 }
 
+// TryTakeSlot takes a place on family if one is free now, and never waits. It answers false for a full family and for
+// limit 0 (no place at all). A negative limit takes a place with no limit, as TakeSlot does. The picker uses it so the
+// choice of family and the taking of its place are one step: a place it returns is held for the job that was given it.
+func TryTakeSlot(family string, limit int) (*Slot, bool) {
+	if limit == 0 {
+		return nil, false
+	}
+	slots.Lock()
+	defer slots.Unlock()
+	if limit > 0 && slots.running[family] >= limit {
+		return nil, false
+	}
+	slots.running[family]++
+	return &Slot{family: family}, true
+}
+
 // TakeSlot waits while the family's places are all in use and then takes one. limit is the family's slots: 0 means
 // no encode on it at all, which reports ErrNoGraphicsSlots so the caller can put the job on the processor and say
 // why; a negative limit means no limit is set (the family takes every job, still counted). The error is the job
