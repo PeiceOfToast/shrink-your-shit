@@ -58,7 +58,8 @@ export function startLiveWire(opts: { reloadSummary: () => void; open?: Opener; 
         const id = jobIdOf(f.data);
         if (id) clearLiveProgress(id);
       }
-      if (f.kind === "summary") summarySoon();
+      // The queue counts and the new-errors count both sit in the status line: a frame for either reloads it.
+      if (f.kind === "summary" || f.kind === "log.counts") summarySoon();
       const views = viewsFor(f.kind, f.data);
       if (views.length > 0) viewsSoon(views);
     },
