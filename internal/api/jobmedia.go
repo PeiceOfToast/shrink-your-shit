@@ -83,11 +83,37 @@ func mediaRowList(before media.Tracks, after *media.Tracks) []mediaRowJSON {
 		Before: before.SizeBytes, After: intOrNil(sizeAfter),
 		Changed: sizeAfter != nil && *sizeAfter != before.SizeBytes,
 	})
+	if row, ok := bitrateRow(before.BitRate, after); ok {
+		out = append(out, row)
+	}
 
 	out = append(out, videoRows(before, after)...)
 	out = append(out, audioRows(before.Audio, audioOf(after), after != nil)...)
 	out = append(out, subtitleRows(before.Subtitles, subtitlesOf(after), after != nil)...)
 	return out
+}
+
+// bitrateRow is the file's overall bitrate, General after Size. It is left out when the original has no
+// bitrate to show. A result with no bitrate leaves After empty, and changed only when the shown values differ.
+func bitrateRow(before int64, after *media.Tracks) (mediaRowJSON, bool) {
+	if before <= 0 {
+		return mediaRowJSON{}, false
+	}
+	row := mediaRowJSON{Group: "General", Field: "Bitrate", Before: bitrateDisplay(before)}
+	if after != nil && after.BitRate > 0 {
+		shown := bitrateDisplay(after.BitRate)
+		row.After = shown
+		row.Changed = shown != row.Before
+	}
+	return row, true
+}
+
+// bitrateDisplay is a bitrate in bits per second as the page shows it: Mb/s from a megabit up, one decimal, else kb/s.
+func bitrateDisplay(bps int64) string {
+	if bps >= 1_000_000 {
+		return strconv.FormatFloat(float64(bps)/1_000_000, 'f', 1, 64) + " Mb/s"
+	}
+	return strconv.FormatInt((bps+500)/1000, 10) + " kb/s"
 }
 
 // videoRows is the picture's two rows: the codec and the resolution, from the main video track, which is the first

@@ -63,6 +63,13 @@
         "kind": "bytes"
       },
       {
+        "after": "950 kb/s",
+        "before": "8.2 Mb/s",
+        "changed": true,
+        "field": "Bitrate",
+        "group": "General"
+      },
+      {
         "after": "HEVC",
         "before": "H.264",
         "changed": true,
