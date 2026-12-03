@@ -473,17 +473,24 @@ export function publishedFlowOf(id: string): Flow | undefined {
   return docFor(id).published;
 }
 
+// The flow of a row: the starter, or for the replace-anyway row a save that replaces the original even when bigger.
+function flowOfRow(row: { id: string; name: string }): Flow {
+  if (row.id !== "replace-anyway") return starterFlow(row.name);
+  const flow = starterFlow(row.name);
+  return { ...flow, steps: flow.steps.map((st) => (st.type === "file.save" ? { ...st, settings: { ...st.settings, where: "replace", nameSuffix: "", whenBigger: "replace" } } : st)) };
+}
+
 function docFor(id: string): Doc {
   const hit = DOCS.get(id);
   if (hit) return hit;
   const row = peekWorkflowRow(id);
   if (!row) throw new ApiError("workflow_not_found", "That workflow doesn't exist.");
   const doc: Doc = {
-    flow: starterFlow(row.name),
+    flow: flowOfRow(row),
     answers: { ...STARTER_ANSWERS },
     rev: 1,
     fitsGuided: row.fitsGuided,
-    published: row.state === "published" ? starterFlow(row.name) : undefined,
+    published: row.state === "published" ? flowOfRow(row) : undefined,
   };
   DOCS.set(id, doc);
   return doc;
