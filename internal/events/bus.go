@@ -59,6 +59,14 @@ type Bus struct {
 	pending    map[int64]int      // job events accepted by the db sink and not yet committed; guarded by mu
 	live       map[int64]Progress // a job's latest progress while it runs; cleared when it ends; guarded by mu
 	closed     bool
+
+	// cMu guards changed: when each (kind, id) last sent a live frame, and the newest one waiting in a burst.
+	cMu     sync.Mutex
+	changed map[changedKey]*changedState
+	// changeEvery and countEvery are the windows a changed frame is coalesced in; zero takes changedEvery and
+	// countsEvery. They are fields so a test can shorten them.
+	changeEvery time.Duration
+	countEvery  time.Duration
 }
 
 // sink receives events on its own goroutine. write is only called from that goroutine.
@@ -120,6 +128,7 @@ func New(opts Options) (*Bus, error) {
 		jobSeq:  map[int64]int64{},
 		pending: map[int64]int{},
 		live:    map[int64]Progress{},
+		changed: map[changedKey]*changedState{},
 	}
 	b.cond = sync.NewCond(&b.mu)
 	if opts.DB != nil {
@@ -299,6 +308,7 @@ func (b *Bus) Close(ctx context.Context) error {
 		delete(b.subs, id)
 	}
 	b.mu.Unlock()
+	b.stopChanged()
 
 	var first error
 	for _, r := range b.sinks {

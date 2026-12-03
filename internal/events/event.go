@@ -80,6 +80,18 @@ const (
 	// KindWorkerEncoders is a test run that changed what a worker's encoders list would show (the encoders API
 	// doc): the page re-reads the worker.
 	KindWorkerEncoders Kind = "worker.encoders"
+	// The live "changed" frames (live-events-api.md v3): a page refetches what it shows. One names a thing (its id)
+	// or the whole page (null). They are live only — never stored — so a reconnect refetches everything instead of
+	// replaying them, and the System log keeps only the lines a person reads.
+	KindWorkerChanged   Kind = "worker.changed"
+	KindHealthChanged   Kind = "health.changed"
+	KindSettingsChanged Kind = "settings.changed"
+	KindSummary         Kind = "summary"
+	KindWorkflowChanged Kind = "workflow.changed"
+	KindNotifyChanged   Kind = "notify.changed"
+	KindPairingChanged  Kind = "pairing.changed"
+	KindTrashChanged    Kind = "trash.changed"
+	KindLogCounts       Kind = "log.counts"
 )
 
 var knownKinds = map[Kind]bool{
@@ -95,6 +107,9 @@ var knownKinds = map[Kind]bool{
 	KindWorkerJoined:   true,
 	KindWorkerPathTest: true,
 	KindWorkerEncoders: true,
+	KindWorkerChanged:  true, KindHealthChanged: true, KindSettingsChanged: true, KindSummary: true,
+	KindWorkflowChanged: true, KindNotifyChanged: true, KindPairingChanged: true, KindTrashChanged: true,
+	KindLogCounts: true,
 }
 
 // jobKinds are kept in the job's own record (keep "job") rather than only in the log.

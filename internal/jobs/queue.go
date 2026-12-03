@@ -931,6 +931,9 @@ func (q *Queue) emit(kind events.Kind, level events.Level, id int64, attempt int
 	if q.bus == nil {
 		return nil
 	}
+	// Every transition passes here after its commit, so it is also where the shell's counts move (live-events-api.md
+	// v3): the summary frame asks the page to refetch them.
+	q.bus.Changed(events.KindSummary, "")
 	return q.bus.Emit(events.Event{
 		JobID:     id,
 		Attempt:   attempt,
