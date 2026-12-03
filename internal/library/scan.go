@@ -95,6 +95,39 @@ type scanCall struct {
 	done   chan struct{}
 	result ScanResult
 	err    error
+	// progressDone and progressTotal count the settled files the scan has decided. The total is
+	// zero until the settle step has answered how many those are (guarded by Scanner.mu).
+	progressDone, progressTotal int
+}
+
+// ScanStatus is whether a library's scan is running and how far its settled files have got.
+// Total is zero until the scan knows how many files it must decide, so Done/Total is meaningless
+// before then.
+type ScanStatus struct {
+	Running     bool
+	Done, Total int
+}
+
+// Status reports the running scan of one library, if any. It reads the scanner's own record, so it
+// is true from the moment Scan takes the library until the scan returns.
+func (s *Scanner) Status(libID int64) ScanStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	call, ok := s.running[libID]
+	if !ok {
+		return ScanStatus{}
+	}
+	return ScanStatus{Running: true, Done: call.progressDone, Total: call.progressTotal}
+}
+
+// progress applies change to a running scan's record, under the scanner's lock. A nil call changes nothing.
+func (s *Scanner) progress(call *scanCall, change func(*scanCall)) {
+	if call == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	change(call)
 }
 
 // scanFile is one file as the walk saw it. refuse is why a guard leaves the file alone; such a
@@ -128,7 +161,7 @@ func (s *Scanner) Scan(ctx context.Context, lib Library) (ScanResult, error) {
 	s.running[lib.ID] = call
 	s.mu.Unlock()
 
-	call.result, call.err = s.scan(ctx, lib)
+	call.result, call.err = s.scan(ctx, lib, call)
 
 	s.mu.Lock()
 	delete(s.running, lib.ID)
@@ -137,8 +170,8 @@ func (s *Scanner) Scan(ctx context.Context, lib Library) (ScanResult, error) {
 	return call.result, call.err
 }
 
-func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
-	res := ScanResult{SkippedBy: map[string]int{}}
+func (s *Scanner) scan(ctx context.Context, lib Library, call *scanCall) (res ScanResult, err error) {
+	res = ScanResult{SkippedBy: map[string]int{}}
 	if s.Catalog == nil || s.Prober == nil || s.Decide == nil || s.Enqueue == nil {
 		return res, errors.New("scan: the scanner needs a catalog, a prober, a Decide and an Enqueue")
 	}
@@ -182,6 +215,26 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 		Source: "library", Level: events.LevelInfo, Kind: events.KindScanStart, Message: "Scanning " + lib.Name,
 		LibraryID: strconv.FormatInt(lib.ID, 10),
 	})
+	// A scan that ends after its start always sends scan.end, so the Libraries page refetches. A failure is
+	// logged as one at error level. A context cancel (shutdown) is a stop: the next scan picks up from the
+	// catalog, so it is logged at info without a failure.
+	defer func() {
+		switch {
+		case errors.Is(err, context.Canceled):
+			s.event(events.Event{
+				Source: "library", Level: events.LevelInfo, Kind: events.KindScanEnd,
+				Message:   fmt.Sprintf("Scan of %s stopped", lib.Name),
+				LibraryID: strconv.FormatInt(lib.ID, 10),
+			})
+		case err != nil:
+			s.event(events.Event{
+				Source: "library", Level: events.LevelError, Kind: events.KindScanEnd,
+				Message:   fmt.Sprintf("Scan of %s failed: %v", lib.Name, err),
+				LibraryID: strconv.FormatInt(lib.ID, 10),
+				Data:      map[string]any{"failed": true, "error": err.Error()},
+			})
+		}
+	}()
 
 	seen, complete, err := s.walk(ctx, lib, root, &res)
 	// The share is asked again before the catalog is believed: a mount detached while the walk ran
@@ -300,7 +353,8 @@ func (s *Scanner) scan(ctx context.Context, lib Library) (ScanResult, error) {
 		if err != nil {
 			return res, err
 		}
-		if err := s.decide(ctx, lib, settled, &res); err != nil {
+		s.progress(call, func(c *scanCall) { c.progressTotal = len(settled) })
+		if err := s.decide(ctx, lib, settled, &res, call); err != nil {
 			return res, err
 		}
 	}
@@ -499,7 +553,8 @@ func (s *Scanner) settle(ctx context.Context, lib Library, root string, candidat
 
 // decide probes each settled file, asks the injected Decide, and enqueues or skips it. A file the
 // prober or the enqueue refuses is a skip with a reason, not a failed scan.
-func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res *ScanResult) error {
+// call is the running scan whose progress the decisions count into; nil when no scan is running (QueueFiles).
+func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res *ScanResult, call *scanCall) error {
 	every := s.ProgressEvery
 	if every == 0 {
 		every = DefaultProgressEvery
@@ -534,6 +589,7 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 					LibraryID: strconv.FormatInt(lib.ID, 10),
 				})
 			}
+			s.progress(call, func(c *scanCall) { c.progressDone++ })
 			continue
 		}
 
@@ -565,6 +621,7 @@ func (s *Scanner) decide(ctx context.Context, lib Library, files []scanFile, res
 			}
 		}
 
+		s.progress(call, func(c *scanCall) { c.progressDone++ })
 		if every > 0 && (i+1)%every == 0 {
 			s.event(events.Event{
 				Source: "library", Level: events.LevelInfo, Kind: events.KindScanProgress,
@@ -630,7 +687,7 @@ func (s *Scanner) QueueFiles(ctx context.Context, lib Library) (int, error) {
 	}
 	res := ScanResult{SkippedBy: map[string]int{}}
 	// The caller has just saved the workflow: Decide reads the library's workflow from the catalog.
-	if err := s.decide(ctx, lib, files, &res); err != nil {
+	if err := s.decide(ctx, lib, files, &res, nil); err != nil {
 		return res.Queued, err
 	}
 	return res.Queued, nil
