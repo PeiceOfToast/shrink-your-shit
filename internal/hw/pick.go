@@ -98,12 +98,12 @@ func Pick(inv Inventory, devices []DeviceRecord, need Need) Attempt {
 			failed = append(failed, name+" could not scale")
 			continue
 		}
-		card := encode.Rung{Encoder: d.Encoder, Family: d.Family, Decode: encode.DecodeSoftware, Device: d.Device}
+		card := encode.Rung{Encoder: d.Encoder, Family: d.Family, Decode: encode.DecodeSoftware, Device: d.Device, Vendor: d.Vendor}
 		rungs := []encode.Rung{card}
 		full := false
 		if need.FullOK && d.Decode && d.Scale && (d.Family == encode.FamilyQSV || d.Family == encode.FamilyVAAPI) {
 			card.Decode = encode.DecodeHardware
-			rungs = []encode.Rung{card, {Encoder: d.Encoder, Family: d.Family, Decode: encode.DecodeSoftware, Device: d.Device}}
+			rungs = []encode.Rung{card, {Encoder: d.Encoder, Family: d.Family, Decode: encode.DecodeSoftware, Device: d.Device, Vendor: d.Vendor}}
 			full = true
 		}
 		line := "Encoding on " + name

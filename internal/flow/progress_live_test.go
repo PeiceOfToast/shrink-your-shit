@@ -66,11 +66,12 @@ func TestEncoderLabelIsTheVideoCodecArgument(t *testing.T) {
 		want string
 	}{
 		{[]string{"ffmpeg", "-i", "in.mkv", "-c:v:0", "hevc_qsv", "-c:a", "copy", "out.mkv"}, "Intel Quick Sync"},
-		{[]string{"ffmpeg", "-c:v", "libx265", "out.mkv"}, "CPU x265"},
+		{[]string{"ffmpeg", "-c:v", "libx265", "out.mkv"}, "CPU (x265)"},
+		{[]string{"ffmpeg", "-c:v", "hevc_vaapi", "out.mkv"}, "VA-API"},
 		{[]string{"ffmpeg", "-i", "in.mkv", "-c:v", "copy", "out.mkv"}, ""},
 		{[]string{"ffmpeg", "-i", "in.mkv", "out.mkv"}, ""},
 	} {
-		if got := encoderLabel(tc.argv); got != tc.want {
+		if got := encoderLabel(tc.argv, ""); got != tc.want {
 			t.Errorf("encoderLabel(%v) = %q; want %q", tc.argv, got, tc.want)
 		}
 	}
@@ -107,7 +108,7 @@ func TestEngineProgressReachesABusSubscriberWithItsNumbers(t *testing.T) {
 	defer cancel()
 	start := time.Unix(2000, 0)
 	e := &engine{in: RunInput{JobID: 9}, env: Env{Bus: bus, Now: func() time.Time { return start }},
-		encoder: encoderLabel([]string{"ffmpeg", "-c:v:0", "hevc_nvenc", "out.mkv"})}
+		encoder: encoderLabel([]string{"ffmpeg", "-c:v:0", "hevc_nvenc", "out.mkv"}, "")}
 	e.decisions = Decisions{Steps: []StepDecision{{}, {}, {}}}
 	e.cur = stepMark{ID: "s2", Name: "Encode", Index: 2}
 	e.progress(10 * time.Second)(media.Progress{OutTime: 5 * time.Second, Speed: 2, FPS: 50})
