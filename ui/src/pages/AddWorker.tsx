@@ -5,6 +5,7 @@ import { useApi } from "../api/useApi.ts";
 import { useKeys } from "../ui/useKeys.ts";
 import { clock } from "../format/time.ts";
 import { errorText } from "./workerParts.tsx";
+import { SEND_FILES_LINE, libraryPageHref } from "../format/noLibrary.ts";
 
 // Add worker (page 10): shows the command to run on the other machine, then waits for its join request.
 // A join request is answered with Allow or Deny; the worker appears only after Allow.
@@ -121,7 +122,14 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
               {joined && (
                 <div className="note">
                   <span>
-                    <b>{joined.name} joined.</b>
+                    <b>{joined.name} joined.</b>{" "}
+                    {joined.local ? null : (
+                      <>
+                        Choose which libraries it can work on.
+                        <br />
+                        <span className="muted sm">{SEND_FILES_LINE}</span>
+                      </>
+                    )}
                   </span>
                 </div>
               )}
@@ -143,8 +151,8 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
         <div className="ovf">
           <span className="sp"></span>
           {joined && (
-            <button type="button" className="btn primary sm" onClick={() => navigate(`/workers/${joined.id}`)}>
-              Open its page
+            <button type="button" className="btn primary sm" onClick={() => navigate(joined.local ? `/workers/${joined.id}` : libraryPageHref(joined.id))}>
+              {joined.local ? "Open its page" : "Choose libraries"}
             </button>
           )}
         </div>
