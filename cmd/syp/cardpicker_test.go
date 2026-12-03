@@ -51,16 +51,26 @@ func cardAnswer(t *testing.T, hevc []string, failures map[string]string) hw.Answ
 	return hw.Answer{Inventory: inv, Devices: devs}
 }
 
-// pickerOf is cardPicker over fixed stubs.
-func pickerOf(answer hw.Answer, fams []workers.Family) func(flow.Want) (flow.Attempt, error) {
-	return cardPicker(func() (hw.Answer, bool) { return answer, true }, nil,
+// pickerOf is cardPicker over fixed stubs. A place the picker reserves is held until the test ends: the places are one
+// count for the whole process, so a test that leaves one taken would change the next test's picks.
+func pickerOf(t *testing.T, answer hw.Answer, fams []workers.Family) func(flow.Want) (flow.Attempt, error) {
+	t.Helper()
+	base := cardPicker(func() (hw.Answer, bool) { return answer, true }, nil,
 		func() ([]workers.Family, error) { return fams, nil })
+	return func(want flow.Want) (flow.Attempt, error) {
+		got, err := base(want)
+		if got.Slot != nil {
+			slot := got.Slot
+			t.Cleanup(slot.Release)
+		}
+		return got, err
+	}
 }
 
 // The first family in the person's order takes the job, and once its places are full the next one with a place does.
 func TestCardPickerWalksTheOrderToAFreePlace(t *testing.T) {
 	fams := []workers.Family{fam("nvenc", hw.FamilyOK, 2), fam("qsv", hw.FamilyOK, 1), fam("cpu", hw.FamilyOK, 0)}
-	pick := pickerOf(cardAnswer(t, []string{"nvenc", "qsv"}, nil), fams)
+	pick := pickerOf(t, cardAnswer(t, []string{"nvenc", "qsv"}, nil), fams)
 	got, err := pick(flow.Want{Codec: encode.CodecHEVC})
 	if err != nil || len(got.Rungs) == 0 || got.Rungs[0].Family != encode.FamilyNVENC {
 		t.Fatalf("first pick = %+v (%v), want NVIDIA first in the order", got, err)
@@ -85,7 +95,7 @@ func TestCardPickerWalksTheOrderToAFreePlace(t *testing.T) {
 // A family whose test failed gets nothing, whatever its slots: the next family in order takes the job.
 func TestCardPickerGivesAFailingFamilyNoJob(t *testing.T) {
 	fams := []workers.Family{fam("nvenc", hw.FamilyFailing, 1), fam("qsv", hw.FamilyOK, 1), fam("cpu", hw.FamilyOK, 0)}
-	got, err := pickerOf(cardAnswer(t, []string{"nvenc", "qsv"}, nil), fams)(flow.Want{Codec: encode.CodecHEVC})
+	got, err := pickerOf(t, cardAnswer(t, []string{"nvenc", "qsv"}, nil), fams)(flow.Want{Codec: encode.CodecHEVC})
 	if err != nil || len(got.Rungs) == 0 || got.Rungs[0].Family != encode.FamilyQSV {
 		t.Fatalf("pick = %+v (%v), want Intel Quick Sync, not the failing NVIDIA", got, err)
 	}
@@ -94,7 +104,7 @@ func TestCardPickerGivesAFailingFamilyNoJob(t *testing.T) {
 // The processor family with a place is the processor: the job is not given a card rung.
 func TestCardPickerTakesTheProcessorsPlace(t *testing.T) {
 	fams := []workers.Family{fam("qsv", hw.FamilyOK, 0), fam("cpu", hw.FamilyOK, 2)}
-	got, err := pickerOf(cardAnswer(t, []string{"qsv"}, nil), fams)(flow.Want{Codec: encode.CodecHEVC})
+	got, err := pickerOf(t, cardAnswer(t, []string{"qsv"}, nil), fams)(flow.Want{Codec: encode.CodecHEVC})
 	if err != nil || len(got.Rungs) != 0 || got.Reason != "" {
 		t.Fatalf("pick = %+v (%v), want the empty processor attempt", got, err)
 	}
@@ -108,7 +118,7 @@ func TestCardPickerFallsBackToTheCardsOwnReason(t *testing.T) {
 		"qsv":   "this card has no AV1 encoder",
 		"nvenc": "NVIDIA's card has no AV1 encoder",
 	})
-	got, err := pickerOf(answer, fams)(flow.Want{Codec: encode.CodecAV1})
+	got, err := pickerOf(t, answer, fams)(flow.Want{Codec: encode.CodecAV1})
 	if err != nil || len(got.Rungs) != 0 {
 		t.Fatalf("pick = %+v (%v), want no rung for AV1", got, err)
 	}
@@ -121,7 +131,7 @@ func TestCardPickerFallsBackToTheCardsOwnReason(t *testing.T) {
 // the processor converts it (and the worker's live count of 0 keeps the job from being claimed at all).
 func TestCardPickerTakesNoRungFromAnOffFamily(t *testing.T) {
 	fams := []workers.Family{fam("qsv", hw.FamilyOK, 0), fam("cpu", hw.FamilyOK, 0)}
-	got, err := pickerOf(cardAnswer(t, []string{"qsv"}, nil), fams)(flow.Want{Codec: encode.CodecHEVC})
+	got, err := pickerOf(t, cardAnswer(t, []string{"qsv"}, nil), fams)(flow.Want{Codec: encode.CodecHEVC})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +152,7 @@ func TestCardPickerTakesNoRungFromAFailingFamily(t *testing.T) {
 			Decode10: true, HDRSurvives: true}},
 	}
 	fams := []workers.Family{fam("nvenc", hw.FamilyFailing, 1), fam("cpu", hw.FamilyOK, 0)}
-	got, err := pickerOf(answer, fams)(flow.Want{Codec: encode.CodecH264})
+	got, err := pickerOf(t, answer, fams)(flow.Want{Codec: encode.CodecH264})
 	if err != nil {
 		t.Fatal(err)
 	}

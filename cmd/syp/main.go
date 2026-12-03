@@ -361,6 +361,8 @@ func run(dataDir, listen string) error {
 			return ready, ans.Inventory.CardFound(), true
 		},
 		Emit: bus,
+		// A check's status changed: the page showing the health section refetches it (live-events-api.md v4).
+		Changed: func() { bus.Changed(events.KindHealthChanged, "") },
 	})
 	doctor.Start(ctx)
 	// A detector that could not be built leaves the card answers nil, not a nil pointer behind the
@@ -422,6 +424,9 @@ func run(dataDir, listen string) error {
 	// A paired machine's lease that runs out puts its job back to waiting, even when the worker is gone and
 	// nobody is looking at a page (page 10).
 	go srv.RemoteLeasesLoop(ctx)
+	// A paired machine that goes quiet crosses to offline (and back when it says hello again): the
+	// Workers page refetches that row without the person pressing anything (live-events-api.md v4).
+	go srv.PresenceLoop(ctx)
 	fmt.Fprintln(os.Stderr, "syp serving on", ln.Addr())
 
 	var runErr error
@@ -505,6 +510,8 @@ func sweepTrashOnce(ctx context.Context, j *safety.Journal, bus *events.Bus) {
 		var rep safety.TrashSweepReport
 		rep, err = safety.SweepTrash(ctx, j, time.Now(), days)
 		if rep.Purged > 0 {
+			// The Trash page refetches the list without the purged originals (live-events-api.md v4).
+			bus.Changed(events.KindTrashChanged, "")
 			_ = bus.Emit(events.Event{Level: events.LevelInfo, Kind: events.KindWarning,
 				Source: "safety", Code: "trash.swept",
 				Message: fmt.Sprintf("%d original(s) left the trash after %d days.", rep.Purged, days)})
@@ -615,20 +622,36 @@ func cardPicker(current func() (hw.Answer, bool), paused func(encode.Family) (ti
 			free[f.Family] = f.Slots > 0 && f.Slots > hw.Running(f.Family)
 		}
 		// A family with a place first, then one without: the job waits for the place rather than the processor
-		// taking work a card family was given (the family's slots say how many it may run at once).
+		// taking work a card family was given (the family's slots say how many it may run at once). A card family's
+		// place is taken in the same step as the choice, so a second job picked in the same window is passed over a
+		// family whose last place this one has taken; the second pass only names a full family, and the flow waits in
+		// TakeSlot for its place, as before.
 		for _, wantFree := range []bool{true, false} {
 			for _, f := range fams {
-				if f.Status != hw.FamilyOK || f.Slots <= 0 || free[f.Family] != wantFree {
+				if f.Status != hw.FamilyOK || f.Slots <= 0 {
 					continue
 				}
 				if f.Family == string(encode.FamilyCPU) {
+					if free[f.Family] != wantFree {
+						continue
+					}
 					// The processor's place: no card rung, so the engine converts on the processor.
 					return flow.Attempt{}, nil
 				}
 				want.Family = encode.Family(f.Family)
-				if got := flow.PickFromAnswer(ans, want, paused); len(got.Rungs) > 0 {
+				got := flow.PickFromAnswer(ans, want, paused)
+				if len(got.Rungs) == 0 {
+					continue
+				}
+				if !wantFree {
 					return got, nil
 				}
+				slot, ok := hw.TryTakeSlot(f.Family, f.Slots)
+				if !ok {
+					continue
+				}
+				got.Slot = slot
+				return got, nil
 			}
 		}
 		// No family in the person's list can take this job: the card's own order answers, but only with its reason.
@@ -708,6 +731,9 @@ func workerEnv(flows *flow.Store, bus *events.Bus, db *store.DB, pick func(flow.
 	env.Replacer = flow.RealReplacer{Journal: safety.NewJournal(db)}
 	env.LoadRevision = loadRevisionFor(flows, db)
 	env.Bus = bus
+	// A replace that put an original in the trash folder: the Settings > Trash page refetches it
+	// (live-events-api.md v4).
+	env.Trashed = func() { bus.Changed(events.KindTrashChanged, "") }
 	env.Sidecars = jobs.SidecarJournal{DB: db}
 	return env
 }
@@ -717,6 +743,7 @@ func workerEnv(flows *flow.Store, bus *events.Bus, db *store.DB, pick func(flow.
 // the workflow has work for it; the reasons it is left alone are stored on the file's row. Each
 // queued job wakes the worker, so it starts before the scan has finished.
 func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, bus *events.Bus, wake func()) *library.Scanner {
+	var unplanned unplannedLog
 	return &library.Scanner{
 		Catalog: catalog,
 		Bus:     bus,
@@ -735,7 +762,10 @@ func newScanner(catalog *library.Catalog, flows *flow.Store, queue *jobs.Queue, 
 			if err != nil {
 				return false, "workflow_missing"
 			}
-			return flow.DecideFile(rev, info)
+			queue, reason, planErr := flow.DecideFileErr(rev, info)
+			// The reason code stays plan_failed; the Log says why, once per file, so a person can act on it.
+			unplanned.observe(bus, f.LibraryID, f.RelPath, planErr)
+			return queue, reason
 		},
 		Enqueue: func(ctx context.Context, lib library.Library, f library.File) error {
 			if lib.WorkflowID == nil {
