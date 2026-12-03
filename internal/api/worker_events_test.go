@@ -137,9 +137,11 @@ func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 		Events: []remote.Event{
 			// The second step starts first in the log: steps are paired by their index, and listed in start order.
 			{TS: t0.Add(40 * time.Second), Kind: "step_start", StepIndex: 1, StepName: "Audio", StepType: "copy"},
-			{TS: t0.Add(45 * time.Second), Kind: "step_end", StepIndex: 1, StepName: "Audio", StepType: "copy"},
+			{TS: t0.Add(45 * time.Second), Kind: "step_end", StepIndex: 1, StepName: "Audio", StepType: "copy", DurationMS: 5000},
 			{TS: t0, Kind: "step_start", StepIndex: 0, StepName: "Encode", StepType: "encode"},
-			{TS: t0.Add(30 * time.Second), Kind: "step_end", StepIndex: 0, StepName: "Encode", StepType: "encode"},
+			// The ends are written together when the run finishes, so each end's time is the run's last moment:
+			// the end says how long its own step worked.
+			{TS: t0.Add(45 * time.Second), Kind: "step_end", StepIndex: 0, StepName: "Encode", StepType: "encode", DurationMS: 30000},
 			// The Audio step decided to do nothing: the page says so instead of calling it done.
 			{TS: t0.Add(42 * time.Second), Kind: "decision", StepIndex: 1, StepName: "Audio", Port: "nothing",
 				Message: "Copying the sound"},

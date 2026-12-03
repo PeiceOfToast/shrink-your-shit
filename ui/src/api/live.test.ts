@@ -161,3 +161,14 @@ test("a job's end or retry (job.* frames) clears its live progress, so an old at
   stop();
   resetLiveProgress();
 });
+
+test("a resync clears the live store: a job retried while the stream was down keeps no old entry", () => {
+  resetLiveProgress();
+  const { made, open } = opener();
+  const stop = startLiveWire({ reloadSummary: () => {}, open, schedule: () => {} });
+  setLiveProgress(parseProgressFrame({ jobId: "j1", pct: 80 })!);
+  made.opts!.onResync();
+  assert.equal(liveProgress("j1"), undefined);
+  stop();
+  resetLiveProgress();
+});

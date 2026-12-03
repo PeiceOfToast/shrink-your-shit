@@ -71,6 +71,10 @@ type fakeSafety struct {
 	placedTo    string
 	sourceCalls int
 	gotSource   media.Info
+	// The result check's call: which file it read, and the original's probe it checked it against.
+	verifyCalls int
+	gotVerify   safety.Staged
+	gotVerifyAt media.Info
 }
 
 func (f *fakeSafety) Stage(base, dst string, _ int64) (safety.Staged, error) {
@@ -98,6 +102,9 @@ func (f *fakeSafety) Stage(base, dst string, _ int64) (safety.Staged, error) {
 func (f *fakeSafety) Verify(ctx context.Context, c safety.Checker, rec safety.Recorder, st safety.Staged, src media.Info, want safety.Want, timeout time.Duration) (safety.Verdict, error) {
 	f.gotRecorder = rec
 	f.gotWant = want
+	f.verifyCalls++
+	f.gotVerify = st
+	f.gotVerifyAt = src
 	return f.verify, f.verifyE
 }
 
@@ -595,6 +602,18 @@ func TestRunKeepsTheOriginalWhenTheResultIsNotSmaller(t *testing.T) {
 	if size.SizeBefore != 1 || size.SizeAfter != 7 || !strings.Contains(size.Message, "1 B") || !strings.Contains(size.Message, "7 B") {
 		t.Errorf("size event = %+v; want both sizes, 1 B and 7 B", *size)
 	}
+	// The run's end keeps its sentence here: the job's decision line says "N% bigger · original kept",
+	// so the reason the size rule kept it is not said anywhere else.
+	var runEnd *events.Event
+	for _, e := range bus.all() {
+		if e.Kind == events.KindRunEnd {
+			e := e
+			runEnd = &e
+		}
+	}
+	if runEnd == nil || runEnd.Message != res.Message {
+		t.Errorf("run end = %+v; want the size rule's sentence %q", runEnd, res.Message)
+	}
 }
 
 func TestRunCancelMidEncodeIsCancelledAndCleansUp(t *testing.T) {
@@ -645,8 +664,9 @@ func TestRunEncodeFailureIsFatalWithKeyLines(t *testing.T) {
 		t.Errorf("raw file = %q, want ffmpeg's tail", raw.String())
 	}
 	// The failure's key line is in the log under the step that failed; without it the Video block
-	// ends without a reason. The sentence is said once, by the run's own end line (#1005), which is
-	// stamped with the failed step so the page shows it with that step.
+	// ends without a reason. The tool's own words are said once, by the run's own end line (#1005),
+	// which is stamped with the failed step so the page shows it with that step; the card gets a
+	// sentence instead (res.Message).
 	var keyLines, failureSentences []events.Event
 	for _, e := range bus.all() {
 		if e.Kind != events.KindError || e.StepID != "video" {
@@ -675,9 +695,9 @@ func TestRunEncodeFailureIsFatalWithKeyLines(t *testing.T) {
 		t.Fatalf("run end events = %+v; want one", ends)
 	}
 	end := ends[0]
-	if end.Message != res.Message || end.Level != events.LevelError ||
+	if end.Message != "ffmpeg exited 1" || end.Level != events.LevelError ||
 		end.StepIndex != 1 || end.StepID != "video" || end.StepName != "Video" {
-		t.Errorf("run end = %+v; want the failure sentence once, under the failed step at error level", end)
+		t.Errorf("run end = %+v; want the tool's own words once, under the failed step at error level", end)
 	}
 	if _, err := os.Stat(sf.staged[0].Folder); !os.IsNotExist(err) {
 		t.Errorf("staging folder still there after a failure")
@@ -930,7 +950,8 @@ func setAudio(t *testing.T, f flow.Flow, audio string) flow.Flow {
 	return f
 }
 
-// A video encode failure ends the video step failed with the error sentence; the save step, which did not run, has no end.
+// A video encode failure ends the video step failed with the step's own line; the save step, which did
+// not run, has no end. The reason is the run's end line alone, not a second copy here.
 func TestRunVideoEncodeFailureEndsVideoFailedAndNotSave(t *testing.T) {
 	root, src, info := libraryFile(t, "clip.mkv", "h264")
 	m := &fake.Media{
@@ -944,8 +965,12 @@ func TestRunVideoEncodeFailureEndsVideoFailedAndNotSave(t *testing.T) {
 		t.Fatalf("result = %+v, want fatal in the video step", res)
 	}
 	var videoEnd *events.Event
+	var videoLabel string
 	saveEnded := false
 	for i, ev := range bus.all() {
+		if ev.Kind == events.KindDecision && ev.StepID == "video" {
+			videoLabel = ev.Message
+		}
 		if ev.Kind == events.KindStepEnd && ev.StepID == "video" {
 			videoEnd = &bus.all()[i]
 		}
@@ -953,8 +978,8 @@ func TestRunVideoEncodeFailureEndsVideoFailedAndNotSave(t *testing.T) {
 			saveEnded = true
 		}
 	}
-	if videoEnd == nil || videoEnd.Level != events.LevelError || videoEnd.Message != res.Message {
-		t.Errorf("video step end = %+v, want it failed with the error sentence", videoEnd)
+	if videoEnd == nil || videoEnd.Level != events.LevelError || videoLabel == "" || videoEnd.Message != videoLabel {
+		t.Errorf("video step end = %+v, want it failed with the step's own line %q", videoEnd, videoLabel)
 	}
 	if saveEnded {
 		t.Errorf("the save step has an end, but it did not run")

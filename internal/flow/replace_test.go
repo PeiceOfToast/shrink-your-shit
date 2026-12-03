@@ -599,8 +599,12 @@ func TestRunSaveFailureEndsTheSaveStepFailedAndSaysTheErrorOnce(t *testing.T) {
 		t.Fatalf("result = %+v, want fatal", res)
 	}
 	var saveEnd, videoEnd *events.Event
+	var saveLabel string
 	errorLines := 0
 	for i, ev := range bus.all() {
+		if ev.Kind == events.KindDecision && ev.StepID == "save" {
+			saveLabel = ev.Message
+		}
 		if ev.Kind == events.KindStepEnd && ev.StepID == "save" {
 			saveEnd = &bus.all()[i]
 		}
@@ -616,8 +620,9 @@ func TestRunSaveFailureEndsTheSaveStepFailedAndSaysTheErrorOnce(t *testing.T) {
 	if saveEnd == nil || saveEnd.Level != events.LevelError {
 		t.Fatalf("save step end = %+v, want it failed (error)", saveEnd)
 	}
-	if saveEnd.Message != res.Message {
-		t.Errorf("save step end says %q, want the error sentence on the failed step", saveEnd.Message)
+	// The step's end says the step failed; the reason belongs to the run's end alone.
+	if saveLabel == "" || saveEnd.Message != saveLabel {
+		t.Errorf("save step end says %q, want the step's own line %q", saveEnd.Message, saveLabel)
 	}
 	if videoEnd == nil || videoEnd.Level != events.LevelInfo {
 		t.Errorf("video step end = %+v, want it to keep its done status", videoEnd)

@@ -216,17 +216,56 @@ type workflowReader interface {
 	Revision(ctx context.Context, id int64, rev int) (flow.Revision, error)
 }
 
-// latestStepOf is the step a running job reached last, with the workflow's step count. nil when no
-// step has started or the event store is not there. The Workers page ("Now") and the Jobs list share it.
+// workKinds are the lines a run writes while a step works, with that step on them. A plan's own
+// lines (step_start, decision, and the note lines it writes with them) carry a step too, but they
+// are all written before any step does anything, so they cannot say where the run is.
+var workKinds = map[events.Kind]bool{
+	events.KindCommand: true, events.KindProgress: true, events.KindSize: true,
+	events.KindMove: true, events.KindWarning: true, events.KindError: true,
+	events.KindProbe: true,
+}
+
+// latestStepOf is the step a running job is in, with the workflow's step count. nil when no step
+// has started or the event store is not there. The Workers page ("Now") and the Jobs list share it.
 func latestStepOf(ctx context.Context, bus *events.Bus, flows workflowReader, j jobs.Job) *stepRefJSON {
 	if bus == nil {
 		return nil
 	}
-	evs, _, err := bus.Query(ctx, events.Filter{JobID: j.ID, Kind: events.KindStepStart}, events.Page{Limit: 1, Newest: true})
-	if err != nil || len(evs) == 0 {
+	starts, _, err := bus.Query(ctx, events.Filter{JobID: j.ID, Kind: events.KindStepStart}, events.Page{Limit: 1, Newest: true})
+	if err != nil || len(starts) == 0 {
 		return nil
 	}
-	ref := &stepRefJSON{Index: evs[0].StepIndex, Name: evs[0].StepName}
+	// Every step_start is written when the steps are planned, so the newest one is the last planned
+	// step, not the step the run is in (a Job row said "Save" while Video encoded). The step is the
+	// one the run's newest working line belongs to — of the current attempt: an earlier attempt's
+	// error line under Save must not name Save while the new attempt checks the original.
+	var ref *stepRefJSON
+	evs, _, err := bus.Query(ctx, events.Filter{JobID: j.ID, Attempt: j.Attempt}, events.Page{Limit: 50, Newest: true})
+	if err == nil {
+		for _, e := range evs {
+			if e.StepIndex == 0 || !workKinds[e.Kind] {
+				continue
+			}
+			ref = &stepRefJSON{Index: e.StepIndex, Name: e.StepName}
+			break
+		}
+	}
+	if ref == nil {
+		// No working line yet: the run is still checking the original before its first step. Name the
+		// first step with work to do, which is the one that will do it.
+		decs, _, derr := bus.Query(ctx, events.Filter{JobID: j.ID, Kind: events.KindDecision}, events.Page{Limit: 50})
+		if derr == nil {
+			for _, e := range onAttempt(decs, j.Attempt) {
+				if e.Port == "work" {
+					ref = &stepRefJSON{Index: e.StepIndex, Name: e.StepName}
+					break
+				}
+			}
+		}
+	}
+	if ref == nil {
+		ref = &stepRefJSON{Index: starts[0].StepIndex, Name: starts[0].StepName}
+	}
 	// The revision this job ran, not the workflow's current one: a publish since it was queued
 	// may have changed the step count.
 	rev := j.WorkflowRev
@@ -501,11 +540,37 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 			nothing[e.StepIndex] = true
 		}
 	}
+	// A running job shows only the steps that have begun. Every step_start is written when the plan is
+	// made, so listing them all would say Audio and Save are running before they start. The step the run
+	// is in is its newest working line's (latestStepOf); the steps before it have finished, and the ones
+	// after it are left out until they begin.
+	running := 0
+	if j.State == jobs.Running {
+		if ref := latestStepOf(ctx, d.bus, d.flows, j); ref != nil {
+			running = ref.Index
+		}
+	}
+	// A step after the one the run failed in never began: whatever its plan-time decision said, it did
+	// not do that, so it is skipped rather than "nothing".
+	failedIndex := 0
+	if j.FailedStep != "" {
+		for _, st := range starts {
+			if st.StepID == j.FailedStep {
+				failedIndex = st.StepIndex
+				break
+			}
+		}
+	}
 	out := []stepJSON{}
 	for _, st := range starts {
+		if running > 0 && st.StepIndex > running {
+			continue
+		}
 		step := stepJSON{Index: st.StepIndex, Name: st.StepName, id: st.StepID}
 		if end, ok := endBy[st.StepIndex]; ok {
-			ms := end.TS.Sub(st.TS).Milliseconds()
+			// The end carries the step's own time (it starts when the step starts and the run's end
+			// writes it), not the distance between the two end lines, which share the run's last moment.
+			ms := end.DurationMS
 			step.DurationMs = &ms
 			step.Outcome = "done"
 			// A step whose decision was "nothing" did no work: the page says "Nothing to do", not "Done".
@@ -517,10 +582,25 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 				step.Outcome = "failed"
 			}
 		} else if j.State == jobs.Running {
-			step.Outcome = "running"
+			// Its end is written when the run finishes, so a step before the one the run is in has finished
+			// without one; only the step the run is in is still going.
+			switch {
+			case st.StepIndex == running:
+				step.Outcome = "running"
+			case nothing[st.StepIndex]:
+				step.Outcome = "nothing"
+			default:
+				step.Outcome = "done"
+			}
 		} else if j.FailedStep != "" && j.FailedStep == st.StepID {
 			// The run failed at this step (matched by its id, the name the engine stores in failed_step).
 			step.Outcome = "failed"
+		} else if failedIndex > 0 && st.StepIndex > failedIndex {
+			// The run failed before this step began; it never did its decision.
+			step.Outcome = "skipped"
+		} else if nothing[st.StepIndex] {
+			// The step decided it had nothing to do, and the run ended before any step began.
+			step.Outcome = "nothing"
 		} else {
 			step.Outcome = "skipped"
 		}
@@ -549,16 +629,11 @@ func (s *Server) kindEvents(ctx context.Context, d *jobDeps, id int64, kind even
 // detail builds the job's detail page data.
 func (s *Server) detail(ctx context.Context, d *jobDeps, j jobs.Job) (jobDetailJSON, error) {
 	head := s.view(ctx, d, j)
-	evs, err := s.jobEvents(ctx, d, j.ID)
+	evs, err := s.jobEvents(ctx, d, j.ID, 0)
 	if err != nil {
 		return jobDetailJSON{}, err
 	}
-	hist := []historyJSON{}
-	for _, e := range evs {
-		if historyKinds[e.Kind] && e.Level != events.LevelDebug {
-			hist = append(hist, historyJSON{Time: timeJSON2(e.TS), Level: string(e.Level), Text: e.Message})
-		}
-	}
+	hist := historyFrom(evs)
 	done := j.State == jobs.Done
 	out := jobDetailJSON{
 		Job: head, Path: j.Path, Workflow: head.Workflow, Worker: head.Worker, Attempt: j.Attempt,

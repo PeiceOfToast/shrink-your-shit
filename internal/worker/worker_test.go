@@ -183,6 +183,32 @@ func TestSettleMapsEveryOutcome(t *testing.T) {
 	}
 }
 
+// A run that failed or skipped still knows the original's size: the job row keeps it, so the failure
+// card's "before" is not 0 and the list can say what the file weighed.
+func TestSettleKeepsTheSourceSizeForAFinishedJob(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		res  flow.Result
+		want jobs.Verdict
+	}{
+		{"failed", flow.Result{Outcome: flow.OutcomeFatal, Reason: "encode.failed", Message: "The video encoder stopped unexpectedly (ffmpeg exit 255).", SizeBefore: 1234}, jobs.VerdictFail},
+		{"skipped", flow.Result{Outcome: flow.OutcomeSkip, Reason: "already_hevc", Message: "Already HEVC.", SizeBefore: 1234}, jobs.VerdictSkip},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, end := Settle(c.res, false)
+			if end != EndFinish || got.Verdict != c.want {
+				t.Fatalf("settle = %+v, %v; want a finished %s", got, end, c.want)
+			}
+			if got.SizeBefore != 1234 {
+				t.Errorf("size before = %d; want the run's 1234", got.SizeBefore)
+			}
+			if got.Reason != c.res.Message {
+				t.Errorf("reason = %q; want the run's sentence %q", got.Reason, c.res.Message)
+			}
+		})
+	}
+}
+
 func TestPanicFailsTheJobAndTheSlotCarriesOn(t *testing.T) {
 	src := &fakeSource{queue: []Work{job(1), job(2)}}
 	bus := &recorder{}

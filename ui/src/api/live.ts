@@ -1,7 +1,7 @@
 // The live wiring (shell and job log). Behind the events flag: the app calls these only when isReal("events").
 import { openEvents, type EventsOptions, type Frame } from "./events.ts";
 import { refreshAll } from "./refresh.ts";
-import { clearLiveProgress, jobIdOf, parseProgressFrame, setLiveProgress } from "./progressLive.ts";
+import { clearLiveProgress, jobIdOf, parseProgressFrame, resetLiveProgress, setLiveProgress } from "./progressLive.ts";
 
 type Opener = (o: EventsOptions) => () => void;
 type Schedule = (fn: () => void, ms: number) => unknown;
@@ -44,6 +44,8 @@ export function startLiveWire(opts: { reloadSummary: () => void; open?: Opener; 
       else if (f.kind.startsWith("job.") || f.kind.startsWith("scan.") || f.kind === "library.changed") pagesSoon();
     },
     onResync: () => {
+      // The stream may have missed job frames: no live entry from before the resync is kept (a retry may have happened).
+      resetLiveProgress();
       summarySoon();
       pagesSoon();
     },

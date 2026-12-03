@@ -3,6 +3,7 @@
 package remote
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
@@ -23,17 +24,40 @@ type ClaimAnswer struct {
 // ClaimedJob is one job as the machine gets it: what it runs, the lease it must renew, the file as the scan
 // recorded it, and the revision's flow. Path and the library's WorkerPath are this machine's own folders; the
 // server translated them, so the worker never carries a mapping of its own.
+//
+// A job in a library this machine does not see has no Path: Transfer carries the calls that fetch the original
+// and send the result back instead, and Name is the original's own name, so the downloaded copy keeps its type.
 type ClaimedJob struct {
 	ID         string          `json:"id"`
 	Attempt    int             `json:"attempt"`
 	LeaseID    string          `json:"leaseId"`
 	LeaseUntil string          `json:"leaseUntil"`
 	Path       string          `json:"path"`
+	Name       string          `json:"name,omitempty"`
+	Transfer   *Transfer       `json:"transfer,omitempty"`
 	Library    ClaimedLibrary  `json:"library"`
 	Size       int64           `json:"size"`
 	MTime      int64           `json:"mtime"` // unix nanoseconds
 	FileID     string          `json:"fileId"`
 	Workflow   ClaimedWorkflow `json:"workflow"`
+}
+
+// Transfer is a no-mount job's two calls: File answers the original's bytes (a GET that resumes with Range),
+// and Upload takes the result's parts (a HEAD for the bytes already there, then a PUT at that offset). Both are
+// paths on the server, and both carry the lease they belong to.
+type Transfer struct {
+	File   string `json:"file"`
+	Upload string `json:"upload"`
+}
+
+// TransferFile is the download path for a lease's job.
+func TransferFile(id string, attempt int, lease string) string {
+	return "/api/worker/v2/file/" + id + "/" + strconv.Itoa(attempt) + "/" + lease
+}
+
+// TransferUpload is the upload path for a lease's job.
+func TransferUpload(id string, attempt int, lease string) string {
+	return "/api/worker/v2/upload/" + id + "/" + strconv.Itoa(attempt) + "/" + lease
 }
 
 // ClaimedLibrary is the library a claimed job is in: its name, and the folder on each side of the mapping.
