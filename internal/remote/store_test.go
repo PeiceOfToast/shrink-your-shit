@@ -288,63 +288,83 @@ func TestExpiredJoinTokenIsCleared(t *testing.T) {
 	}
 }
 
-func TestSameNameReplacesTheOldWorker(t *testing.T) {
-	s, db, _ := newTestStore(t)
+// allowNew joins host from address, allows it, and returns the worker id and name its poll learns.
+func allowNew(t *testing.T, s *Store, host, address string) (string, string, string) {
+	t.Helper()
 	ctx := context.Background()
-	first, _ := joinPair(t, s, "Den PC", "10.0.0.2")
-	if _, err := s.Allow(ctx, first.ID); err != nil {
+	j, _ := joinPair(t, s, host, address)
+	if _, err := s.Allow(ctx, j.ID); err != nil {
 		t.Fatal(err)
 	}
-	one, err := s.Poll(ctx, first.ID, first.Secret)
+	a, err := s.Poll(ctx, j.ID, j.Secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _ := joinPair(t, s, "Den PC", "10.0.0.9")
-	if _, err := s.Allow(ctx, second.ID); err != nil {
-		t.Fatal(err)
-	}
-	two, err := s.Poll(ctx, second.ID, second.Secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if two.WorkerID != one.WorkerID {
-		t.Fatalf("same name made a second worker: %s then %s", one.WorkerID, two.WorkerID)
-	}
-	list, err := workers.Open(db).List(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var named []workers.Worker
-	for _, wk := range list {
-		if wk.Name == "Den PC" {
-			named = append(named, wk)
+	return a.WorkerID, a.Name, a.Token
+}
+
+// The server names each allowed worker in join order, and a removed worker's number is not reused.
+func TestWorkerNamesCountUpAndNeverReuse(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	id1, name1, _ := allowNew(t, s, "Den PC", "10.0.0.1")
+	id2, name2, _ := allowNew(t, s, "Den PC", "10.0.0.2")
+	_, name3, _ := allowNew(t, s, "Shed", "10.0.0.3")
+	for want, got := range map[string]string{"Worker-001": name1, "Worker-002": name2, "Worker-003": name3} {
+		if want != got {
+			t.Fatalf("joined as %q, want %q", got, want)
 		}
 	}
-	if len(named) != 1 {
-		t.Fatalf("%d workers named Den PC, want 1", len(named))
+	if err := s.Remove(ctx, id2); err != nil {
+		t.Fatal(err)
 	}
-	if named[0].Address != "10.0.0.9" {
-		t.Fatalf("address = %q, want the second join's", named[0].Address)
+	_, name4, _ := allowNew(t, s, "Den PC", "10.0.0.4")
+	if name4 != "Worker-004" {
+		t.Fatalf("after removing Worker-002 the next join is %q, want Worker-004", name4)
 	}
-	// The old token is dead and the new one works.
-	if _, err := s.Hello(ctx, one.Token, ""); !errors.Is(err, ErrBadToken) {
-		t.Fatalf("the replaced worker's token = %v, want ErrBadToken", err)
+	if id1 == "" {
+		t.Fatal("first worker has no id")
 	}
-	if _, err := s.Hello(ctx, two.Token, ""); err != nil {
-		t.Fatalf("the new token: %v", err)
+}
+
+// Two machines with the same hostname make two workers, and both tokens keep working: a join never
+// takes over or revokes another paired worker.
+func TestSameHostnameMakesTwoWorkers(t *testing.T) {
+	s, db, _ := newTestStore(t)
+	ctx := context.Background()
+	idA, nameA, tokA := allowNew(t, s, "syp-test", "10.0.0.2")
+	idB, nameB, tokB := allowNew(t, s, "syp-test", "10.0.0.9")
+	if idA == idB || nameA == nameB {
+		t.Fatalf("two joins from one hostname made %s/%s and %s/%s", idA, nameA, idB, nameB)
+	}
+	if _, err := s.Hello(ctx, tokA, ""); err != nil {
+		t.Fatalf("the first worker's token was revoked: %v", err)
+	}
+	if _, err := s.Hello(ctx, tokB, ""); err != nil {
+		t.Fatalf("the second worker's token: %v", err)
+	}
+	// Both rows keep the hostname the machines joined with, under their own addresses.
+	for _, id := range []string{idA, idB} {
+		var host, addr string
+		if err := db.Read().QueryRow(`SELECT hostname, address FROM workers WHERE id = ?`, id).Scan(&host, &addr); err != nil {
+			t.Fatal(err)
+		}
+		if host != "syp-test" {
+			t.Fatalf("worker %s hostname = %q, want syp-test", id, host)
+		}
 	}
 }
 
 func TestPresenceAndRemove(t *testing.T) {
 	s, _, c := newTestStore(t)
 	ctx := context.Background()
-	// This computer's own worker is never removable, and a join cannot take its name.
+	// This computer's own worker is never removable.
 	if err := s.Remove(ctx, workers.LocalID); !errors.Is(err, ErrLocalWorker) {
 		t.Fatalf("remove local = %v, want ErrLocalWorker", err)
 	}
-	local, _ := joinPair(t, s, "This computer", "10.0.0.2")
-	if _, err := s.Allow(ctx, local.ID); !errors.Is(err, ErrLocalWorker) {
-		t.Fatalf("allow the local name = %v, want ErrLocalWorker", err)
+	// A join from a machine called like this computer gets a Worker-NNN of its own; the local worker is untouched.
+	if _, name, _ := allowNew(t, s, "This computer", "10.0.0.2"); name == "This computer" {
+		t.Fatalf("a join took the local worker's name")
 	}
 
 	j, _ := joinPair(t, s, "Den PC", "10.0.0.2")

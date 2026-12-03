@@ -4,6 +4,7 @@ package hw
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -199,5 +200,25 @@ func TestHDRReadSaysTheBudgetEndedIt(t *testing.T) {
 	rec := Probe(context.Background(), probeMedia(dir, c, 240, "Lavc61.3.100 hevc_vaapi"), dir, c)
 	if got := rec.Reasons["hdr"]; !strings.Contains(got, "ran out of its") {
 		t.Errorf("hdr reason = %q; want the budget", got)
+	}
+}
+
+// A machine without ffmpeg or ffprobe reads as the missing tool, not as a driver refusing the card. That is the
+// answer the page's Test the encoders gets on a machine whose tools the worker cannot start.
+func TestAMissingToolReadsAsTheTool(t *testing.T) {
+	c := Candidate{Encoder: "libx265", Family: encode.FamilyCPU, Codec: "hevc"}
+	run := fmt.Errorf("run ffmpeg: %w: exec: \"ffmpeg\": executable file not found in $PATH", media.ErrFFmpegMissing)
+	if got := plainReasonOn(c, run, false); got != "ffmpeg was not found; check the folder it is in" {
+		t.Errorf("a missing ffmpeg = %q; want the tool's own sentence", got)
+	}
+
+	dir := t.TempDir()
+	m := &fake.Media{
+		Runs:        []fake.RunScript{{}},
+		ProbeErrors: map[string]error{outFor(dir, c): fmt.Errorf("probe: %w", media.ErrFFprobeMissing)},
+	}
+	v := Prove(context.Background(), m, dir, c)
+	if v.Available || v.Reason != "ffprobe was not found; check the folder it is in" {
+		t.Errorf("a missing ffprobe after the test encode = %+v; want the tool's own sentence", v)
 	}
 }
