@@ -52,6 +52,9 @@ type Result struct {
 	Message    string
 	FailedStep string
 	NextAction string
+	// RawMessage is what the run's log line says when it differs from Message: a failed encode's
+	// ffmpeg output, which the person can read in the log while the card gets Message's sentence.
+	RawMessage string
 	// KeyLines is ffmpeg's tail when it failed, so the job's failure card can show the lines that
 	// matter without reading the raw file.
 	KeyLines []string
@@ -154,6 +157,14 @@ type engine struct {
 	// cur is the step the run is in now: emit stamps the events written while it is set, so a job's
 	// log puts each line under the step it belongs to.
 	cur stepMark
+	// stepSince is when the current step became the run's; zero when no step is current. stepSpent is
+	// the time each step has had so far, so a step's end carries its own time and not the whole job's
+	// (the ends are written together when the run finishes).
+	stepSince time.Time
+	stepSpent map[string]time.Duration
+	// stepped is true once the run entered a step. A run that ended before any step began (the
+	// original's check kept it) ended none of them, so none gets an end saying it did work.
+	stepped bool
 }
 
 // stepMark is one step's identity, as the step events carry it.
@@ -165,7 +176,28 @@ type stepMark struct {
 // enterStep makes the named step the one the run is in. An id the plan never decided clears the
 // mark: the line belongs to the job, not a step.
 func (e *engine) enterStep(id string) {
+	e.closeStep()
 	e.cur = e.stepMarkFor(id)
+	if e.cur.Index > 0 {
+		e.stepSince = e.env.now()
+		e.stepped = true
+	}
+}
+
+// closeStep adds the current step's open span to its time, so the step that is left stops counting.
+func (e *engine) closeStep() {
+	if e.cur.Index > 0 && !e.stepSince.IsZero() {
+		if e.stepSpent == nil {
+			e.stepSpent = map[string]time.Duration{}
+		}
+		e.stepSpent[e.cur.ID] += e.env.now().Sub(e.stepSince)
+	}
+	e.stepSince = time.Time{}
+}
+
+// stepTime is the time the step has had: its own work, not the run's.
+func (e *engine) stepTime(id string) time.Duration {
+	return e.stepSpent[id]
 }
 
 // stepMarkFor is the plan's step with this id, zero when the plan has none.
@@ -181,6 +213,11 @@ func (e *engine) stepMarkFor(id string) stepMark {
 func (e *engine) run(ctx context.Context) (res Result) {
 	e.started = e.env.now()
 	defer func() {
+		// The original's size is the scan's, known before any step works: a run that failed before the
+		// save still says how big the file was, for the card's "before" and the list's estimate.
+		if res.SizeBefore == 0 {
+			res.SizeBefore = e.in.Size
+		}
 		// The failed step's end carries the sentence too, but the job history and the Log tab show run ends and not step
 		// ends, so the sentence is one visible line (the run's end).
 		e.finishSteps(res)
@@ -601,20 +638,17 @@ func (e *engine) plan(ctx context.Context, rev Revision, info media.Info) (Decis
 		if st, ok := stepByType(ref.Type); ok {
 			name = st.Def().Name
 		}
-		started := e.env.now()
 		e.stepEvent(events.KindStepStart, ref, name, i+1, events.LevelInfo, "", stepSentence(i+1, name), 0, nil)
 
 		step, settings, err := decodeStep(ref)
 		if err != nil {
-			dur := e.env.now().Sub(started)
-			e.stepEvent(events.KindStepEnd, ref, name, i+1, events.LevelError, "setting.invalid", err.Error(), dur, nil)
+			e.stepEvent(events.KindStepEnd, ref, name, i+1, events.LevelError, "setting.invalid", err.Error(), 0, nil)
 			return d, plan, fatal("invalid_settings", err.Error(), ref.ID, NextFixSettings)
 		}
 		decision, err := step.Plan(settings, PlanInput{Info: info, Env: e.env}, &plan)
-		dur := e.env.now().Sub(started)
 		if err != nil {
 			pe := planError(ref.ID, err)
-			e.stepEvent(events.KindStepEnd, ref, name, i+1, events.LevelError, pe.Code, pe.Message, dur, nil)
+			e.stepEvent(events.KindStepEnd, ref, name, i+1, events.LevelError, pe.Code, pe.Message, 0, nil)
 			return d, plan, Result{Outcome: OutcomeFatal, Reason: pe.Code, Message: pe.Message,
 				FailedStep: pe.Step, NextAction: orDefault(pe.NextAction, nextForPlan(pe.Code))}
 		}
@@ -627,7 +661,7 @@ func (e *engine) plan(ctx context.Context, rev Revision, info media.Info) (Decis
 		}
 		// The end is written once the run's outcome is known (finishSteps): a step is not Done while the file is
 		// still being encoded, and the step a failed run stopped at is the one that says so.
-		e.planned = append(e.planned, pendingStep{ref: ref, name: name, index: i + 1, decision: decision, dur: dur})
+		e.planned = append(e.planned, pendingStep{ref: ref, name: name, index: i + 1, decision: decision})
 	}
 	return d, plan, Result{}
 }
@@ -928,6 +962,19 @@ func (e *engine) runStart() {
 // failureKeyLines is how many of ffmpeg's tail lines the failed step's block carries.
 const failureKeyLines = 20
 
+// keyLineLevel reads a tool's own stderr line at the level it names: x265 writes "[info]" lines beside the
+// encode (its version and build), and ffmpeg tags warnings. A line that names no level is a real error —
+// it is there because the run failed.
+func keyLineLevel(line string) events.Level {
+	switch {
+	case strings.Contains(line, "[info]"):
+		return events.LevelInfo
+	case strings.Contains(line, "[warning]"), strings.Contains(line, "[warn]"):
+		return events.LevelWarn
+	}
+	return events.LevelError
+}
+
 func (e *engine) runEnd(res Result) {
 	// The run's own end line is the job's, not the current step's: the step's lines were stamped as
 	// they happened.
@@ -936,8 +983,8 @@ func (e *engine) runEnd(res Result) {
 	// The failure sentence stays the run end's one visible line (#1005): it is not written again.
 	mark := e.stepMarkFor(res.FailedStep)
 	if mark.Index > 0 {
-		failed := func(message string) events.Event {
-			return events.Event{Kind: events.KindError, Level: events.LevelError,
+		failed := func(message string, level events.Level) events.Event {
+			return events.Event{Kind: events.KindError, Level: level,
 				StepID: mark.ID, StepType: mark.Type, StepName: mark.Name, StepIndex: mark.Index,
 				Message: message}
 		}
@@ -945,7 +992,7 @@ func (e *engine) runEnd(res Result) {
 			if i == failureKeyLines {
 				break
 			}
-			e.emit(failed(line))
+			e.emit(failed(line, keyLineLevel(line)))
 		}
 	}
 	level := events.LevelInfo
@@ -955,9 +1002,19 @@ func (e *engine) runEnd(res Result) {
 	case OutcomeMayPass, OutcomeCancelled, OutcomeRequeue:
 		level = events.LevelWarn
 	}
+	// The run's end says the failure in the tool's own words when there are some (the card shows the
+	// sentence); otherwise it says the message. A check that kept the original says why in the job's
+	// decision line ("Original kept · <reason>"), so its run end says nothing.
+	message := res.Message
+	if res.RawMessage != "" {
+		message = res.RawMessage
+	}
+	if res.Outcome == OutcomeBiggerKept && res.SizeAfter == 0 {
+		message = ""
+	}
 	end := events.Event{
 		Kind: events.KindRunEnd, Level: level,
-		Message: res.Message, Reason: res.Reason, NextAction: res.NextAction,
+		Message: message, Reason: res.Reason, NextAction: res.NextAction,
 		SizeBefore: res.SizeBefore, SizeAfter: res.SizeAfter,
 		DurationMS: e.env.now().Sub(e.started).Milliseconds(),
 		Data: map[string]any{
@@ -1293,14 +1350,16 @@ type pendingStep struct {
 	name     string
 	index    int
 	decision Decision
-	dur      time.Duration
 }
 
 // finishSteps writes each planned step's end from the run's outcome. A success (or a run that may pass, or skip) ends every
-// step done. A fatal run ends the step it failed at (FailedStep) failed with the error sentence, ends the steps before it done,
-// and leaves the steps after it unended: they did not run. A run that was cancelled or requeued ends no step done, since it
-// did not finish: when the encode finished, its steps before the save are done; the save step stays unended.
+// step done — unless the run ended before any step began, as a check that keeps the original does: those steps get no end,
+// which the page reads as skipped. A fatal run ends the step it failed at (FailedStep) failed with the error sentence, ends
+// the steps before it done, and leaves the steps after it unended: they did not run. A run that was cancelled or requeued
+// ends no step done, since it did not finish: when the encode finished, its steps before the save are done; the save step
+// stays unended.
 func (e *engine) finishSteps(res Result) {
+	e.closeStep()
 	switch res.Outcome {
 	case OutcomeCancelled, OutcomeRequeue:
 		// A finished encode means the video and audio steps are done; a run stopped during the encode ends none. The save
@@ -1330,12 +1389,16 @@ func (e *engine) finishSteps(res Result) {
 			case i < failed:
 				e.endStepDone(p)
 			case i == failed:
-				e.stepEvent(events.KindStepEnd, p.ref, p.name, p.index, events.LevelError, res.Reason, res.Message, p.dur, p.decision.Detail)
+				// The end says the step failed; the reason is the run's end line alone, not a second copy here.
+				e.stepEvent(events.KindStepEnd, p.ref, p.name, p.index, events.LevelError, res.Reason, p.decision.Label, e.stepTime(p.ref.ID), p.decision.Detail)
 				return
 			default:
 				return
 			}
 		}
+		return
+	}
+	if !e.stepped {
 		return
 	}
 	for _, p := range e.planned {
@@ -1345,5 +1408,5 @@ func (e *engine) finishSteps(res Result) {
 
 func (e *engine) endStepDone(p pendingStep) {
 	e.stepEvent(events.KindStepEnd, p.ref, p.name, p.index, events.LevelInfo,
-		p.decision.Reason, p.decision.Label, p.dur, p.decision.Detail)
+		p.decision.Reason, p.decision.Label, e.stepTime(p.ref.ID), p.decision.Detail)
 }

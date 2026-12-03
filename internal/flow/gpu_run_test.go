@@ -591,3 +591,125 @@ func TestThePausedCardIsNamedWhenAnotherCardTakesTheFile(t *testing.T) {
 	}
 	t.Errorf("notes = %q, want %q among them", said(bus, events.KindNote), want)
 }
+
+// A failed encode's reason is said once, as the run's end under the failed step, and the failure card gets
+// a sentence a person can read. ffmpeg's own words stay in the log; the failed step's end says only that
+// the step failed, so the same text is not written three times.
+func TestAnEncoderFailureIsSaidOnceAndInPlainWords(t *testing.T) {
+	const last = "encoded 189 frames in 5.25s (35.99 fps), 3654.90 kb/s, Avg QP:27.79"
+	raw := "run ffmpeg: ffmpeg exited with code 1: x265 [info]: HEVC encoder version 3.5\n" + last
+	res, _, _, bus := ladderRun(t, "", processorRungs(), []fake.RunScript{
+		failRun("x265 [info]: HEVC encoder version 3.5", last),
+	})
+	if res.Outcome != flow.OutcomeFatal || res.Reason != "encode.failed" {
+		t.Fatalf("result = %+v, want a fatal encode.failed", res)
+	}
+	want := "The video encoder stopped unexpectedly (ffmpeg exit 1)."
+	if res.Message != want {
+		t.Errorf("message = %q, want the sentence %q", res.Message, want)
+	}
+
+	// The failed step ends failed with the step's own line, not the reason again.
+	var failedEnd *events.Event
+	var label string
+	for i, e := range bus.all() {
+		if e.Kind == events.KindDecision && e.StepID == "video" {
+			label = e.Message
+		}
+		if e.Kind == events.KindStepEnd && e.Level == events.LevelError {
+			failedEnd = &bus.all()[i]
+		}
+	}
+	if failedEnd == nil || failedEnd.StepID != "video" {
+		t.Fatalf("failed step ends = %+v, want the Video step's", failedEnd)
+	}
+	if label == "" || failedEnd.Message != label {
+		t.Errorf("failed step end says %q, want the step's own line %q", failedEnd.Message, label)
+	}
+
+	// The run's end carries ffmpeg's words, under the step that failed, and nothing else repeats them.
+	var runEnds []events.Event
+	repeats := 0
+	for _, e := range bus.all() {
+		if e.Kind == events.KindRunEnd {
+			runEnds = append(runEnds, e)
+		}
+		if e.Message == raw {
+			repeats++
+		}
+	}
+	if len(runEnds) != 1 {
+		t.Fatalf("run ends = %+v, want one", runEnds)
+	}
+	if runEnds[0].Message != raw {
+		t.Errorf("run end = %q, want ffmpeg's own words %q", runEnds[0].Message, raw)
+	}
+	if runEnds[0].StepID != "video" || runEnds[0].StepIndex != 1 {
+		t.Errorf("run end step = %q/%d, want the failed Video step", runEnds[0].StepID, runEnds[0].StepIndex)
+	}
+	if repeats != 1 {
+		t.Errorf("ffmpeg's words appear %d times, want once (the run's end)", repeats)
+	}
+}
+
+// An encoder's stderr line is read at its own level: x265's "[info]" lines are detail, not errors, so a
+// single failure does not fill the step's block with twenty-two "errors".
+func TestEncoderStderrLinesKeepTheirOwnLevel(t *testing.T) {
+	lines := []string{
+		"x265 [info]: HEVC encoder version 3.5",
+		"x265 [info]: build info [Linux][GCC 12.2.0]",
+		"[libx265 @ 0x55] [warning] some setting was ignored",
+		"Conversion failed!",
+	}
+	_, _, _, bus := ladderRun(t, "", processorRungs(), []fake.RunScript{failRun(lines...)})
+	levelOf := map[string]events.Level{}
+	for _, e := range bus.all() {
+		if e.Kind == events.KindError {
+			levelOf[e.Message] = e.Level
+		}
+	}
+	for _, line := range lines[:2] {
+		if got, ok := levelOf[line]; !ok || got != events.LevelInfo {
+			t.Errorf("%q = %q (present %v), want info: the tool's own level", line, got, ok)
+		}
+	}
+	if got := levelOf[lines[2]]; got != events.LevelWarn {
+		t.Errorf("%q = %q, want warning: the tool's own level", lines[2], got)
+	}
+	if got := levelOf[lines[3]]; got != events.LevelError {
+		t.Errorf("%q = %q, want error: a line with no level of its own is the failure", lines[3], got)
+	}
+}
+
+// A run that failed still knows how big the original was: the size comes from the scan, before any step
+// works, so the failure card's "before" is not 0.
+func TestAFailedRunStillKnowsTheOriginalsSize(t *testing.T) {
+	res, _, _, _ := ladderRun(t, "", processorRungs(), []fake.RunScript{failRun("Conversion failed!")})
+	if res.Outcome != flow.OutcomeFatal {
+		t.Fatalf("result = %+v, want a fatal run", res)
+	}
+	if res.SizeBefore == 0 {
+		t.Errorf("size before = 0; want the scanned original's size")
+	}
+}
+
+// An encode killed by a signal (OOM, SIGKILL) stopped unexpectedly; it did not fail to start, so the
+// sentence must not say it "did not run".
+func TestAKilledEncoderStoppedUnexpectedly(t *testing.T) {
+	res, _, _, _ := ladderRun(t, "", processorRungs(), []fake.RunScript{{
+		Result: media.Result{ExitCode: -1, KeyLines: []string{"signal: killed"}},
+		Err:    fmt.Errorf("run ffmpeg: signal: killed"),
+	}})
+	if res.Outcome != flow.OutcomeFatal || res.Reason != "encode.failed" {
+		t.Fatalf("result = %+v, want a fatal encode.failed", res)
+	}
+	if want := "The video encoder stopped unexpectedly (killed)."; res.Message != want {
+		t.Errorf("message = %q, want %q", res.Message, want)
+	}
+}
+
+// processorRungs is a picker that offers only the processor, so a failing encode ends the run with
+// encode.failed instead of stepping down a ladder.
+func processorRungs() func(flow.Want) (flow.Attempt, error) {
+	return pickRungs(encode.Rung{Encoder: "libx265", Family: encode.FamilyCPU})
+}
