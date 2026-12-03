@@ -13,6 +13,7 @@ import (
 	"time"
 
 	encode "github.com/PeiceOfToast/shrink-your-shit/internal/encode"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/pathmap"
@@ -463,6 +464,9 @@ func (s *Server) patchWorker(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// The hours, the encoder order and the slots are saved: every page showing this worker refetches it
+	// (live-events-api.md v4).
+	s.changed(rs, events.KindWorkerChanged, wk.ID)
 	// The hours or the files at once may have opened work the worker was holding: let every idle
 	// slot look now rather than at its next tick.
 	if rs.Wake != nil {

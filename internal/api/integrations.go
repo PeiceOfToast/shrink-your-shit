@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/notify"
 )
 
@@ -152,6 +153,7 @@ func (s *Server) postIntegration(w http.ResponseWriter, r *http.Request) {
 		writeIntegrationError(w, err)
 		return
 	}
+	s.changed(rs, events.KindSettingsChanged, "connections")
 	writeJSON(w, http.StatusCreated, integrationOf(it))
 }
 
@@ -187,6 +189,7 @@ func (s *Server) patchIntegration(w http.ResponseWriter, r *http.Request) {
 		writeIntegrationError(w, err)
 		return
 	}
+	s.changed(rs, events.KindSettingsChanged, "connections")
 	writeJSON(w, http.StatusOK, integrationOf(it))
 }
 
@@ -205,6 +208,7 @@ func (s *Server) deleteIntegration(w http.ResponseWriter, r *http.Request) {
 		writeIntegrationError(w, err)
 		return
 	}
+	s.changed(rs, events.KindSettingsChanged, "connections")
 	w.WriteHeader(http.StatusNoContent)
 }
 

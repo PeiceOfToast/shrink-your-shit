@@ -118,6 +118,9 @@ func (s *Server) allowJoinRequest(w http.ResponseWriter, r *http.Request) {
 		Level: events.LevelInfo, Kind: events.KindWorkerJoined, Code: "worker.joined",
 		Source: "workers", WorkerID: wk.ID, Message: wk.Name + " joined.",
 	})
+	// Allow changes the pairing list and the workers list (live-events-api.md v4).
+	s.changed(rs, events.KindPairingChanged, r.PathValue("id"))
+	s.changed(rs, events.KindWorkerChanged, wk.ID)
 	row, err := s.workerRow(ctx, rs, wk)
 	if err != nil {
 		internalError(w)
@@ -133,6 +136,8 @@ func (s *Server) denyJoinRequest(w http.ResponseWriter, r *http.Request) {
 	if !s.pairingError(w, err) {
 		return
 	}
+	// Deny changes the pairing list alone: no worker joined (live-events-api.md v4).
+	s.changed(rs, events.KindPairingChanged, r.PathValue("id"))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -150,6 +155,8 @@ func (s *Server) removeWorker(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		internalError(w)
 	default:
+		// Remove changes the workers list alone: no pairing request was answered (live-events-api.md v4).
+		s.changed(rs, events.KindWorkerChanged, r.PathValue("id"))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

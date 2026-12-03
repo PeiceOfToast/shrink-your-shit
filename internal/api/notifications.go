@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/notify"
 )
 
@@ -146,6 +147,8 @@ func (s *Server) patchNotifications(w http.ResponseWriter, r *http.Request) {
 		writeNotifyError(w, err)
 		return
 	}
+	// The notifications section was saved (live-events-api.md v4).
+	s.changed(rs, events.KindSettingsChanged, "notifications")
 	page, err := s.notificationsPage(r, rs.Notify)
 	if err != nil {
 		internalError(w)
@@ -187,6 +190,7 @@ func (s *Server) postNotifyTarget(w http.ResponseWriter, r *http.Request) {
 		writeNotifyError(w, err)
 		return
 	}
+	s.notifyTargetChanged(rs, t.ID)
 	writeJSON(w, http.StatusCreated, targetJSON(t))
 }
 
@@ -229,6 +233,7 @@ func (s *Server) patchNotifyTarget(w http.ResponseWriter, r *http.Request) {
 		writeNotifyError(w, err)
 		return
 	}
+	s.notifyTargetChanged(rs, t.ID)
 	writeJSON(w, http.StatusOK, targetJSON(t))
 }
 
@@ -252,6 +257,7 @@ func (s *Server) deleteNotifyTarget(w http.ResponseWriter, r *http.Request) {
 		writeNotifyError(w, err)
 		return
 	}
+	s.notifyTargetChanged(rs, id)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -317,9 +323,18 @@ func (s *Server) postNotifyTest(w http.ResponseWriter, r *http.Request) {
 			internalError(w)
 			return
 		}
+		// The saved target's last-send result moved: the notifications page refetches it (live-events-api.md v4).
+		s.notifyTargetChanged(rs, body.ID)
 	}
 	writeJSON(w, http.StatusOK, struct {
 		OK      bool   `json:"ok"`
 		Message string `json:"message"`
 	}{ok, said})
+}
+
+// notifyTargetChanged sends the two frames a target's add, edit, remove or test sends: notify.changed for the
+// target's row, and settings.changed notifications for the section around it (live-events-api.md v4).
+func (s *Server) notifyTargetChanged(rs *Deps, id string) {
+	s.changed(rs, events.KindNotifyChanged, id)
+	s.changed(rs, events.KindSettingsChanged, "notifications")
 }

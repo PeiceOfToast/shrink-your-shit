@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow/steps"
 )
@@ -234,6 +235,7 @@ func (s *Server) createWorkflow(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	s.workflowChanged(rs, id)
 	writeJSON(w, http.StatusCreated, struct {
 		ID  string `json:"id"`
 		Rev int    `json:"rev"`
@@ -560,6 +562,7 @@ func (s *Server) putWorkflowDraft(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		internalError(w)
 	default:
+		s.workflowChanged(rs, id)
 		writeJSON(w, http.StatusOK, struct {
 			Rev int `json:"rev"`
 		}{Rev: rev})
@@ -610,6 +613,7 @@ func (s *Server) publishWorkflow(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		internalError(w)
 	default:
+		s.workflowChanged(rs, id)
 		writeJSON(w, http.StatusOK, struct {
 			Rev       int  `json:"rev"`
 			Published bool `json:"published"`
@@ -665,6 +669,7 @@ func (s *Server) restoreWorkflow(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		internalError(w)
 	default:
+		s.workflowChanged(rs, id)
 		writeJSON(w, http.StatusOK, struct {
 			Rev int `json:"rev"`
 		}{Rev: newRev})
@@ -698,6 +703,7 @@ func (s *Server) duplicateWorkflow(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	s.workflowChanged(rs, copied.ID)
 	writeJSON(w, http.StatusOK, workflowRowOf(flow.ListItem{
 		Workflow: copied, DraftAhead: true, Flow: info.Flow, Answers: info.Answers,
 	}, uses[copied.ID]))
@@ -744,11 +750,18 @@ func (s *Server) deleteWorkflow(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	s.workflowChanged(rs, id)
 	writeJSON(w, http.StatusOK, deleteWorkflowJSON{OK: true})
 }
 
 func writeWorkflowNotFound(w http.ResponseWriter) {
 	writeError(w, http.StatusNotFound, "workflow_not_found", "That workflow doesn't exist.", "", 0)
+}
+
+// workflowChanged sends the frame a workflow's add, edit, publish, restore, duplicate or remove sends
+// (live-events-api.md v4): the page that shows the workflow refetches it.
+func (s *Server) workflowChanged(rs *Deps, id int64) {
+	s.changed(rs, events.KindWorkflowChanged, strconv.FormatInt(id, 10))
 }
 
 // pathID reads a positive integer path value.
