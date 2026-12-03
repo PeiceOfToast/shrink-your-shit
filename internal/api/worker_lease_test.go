@@ -89,11 +89,16 @@ func enqueueJob(t *testing.T, e *env, lib library.Library, name string) (int64, 
 	return id, path
 }
 
+// workerAuth is a worker call's headers: its token, and the api level every build of this wire sends. A call
+// without the level is a build this server cannot take, so the gate would answer it 426 (L-REM-2).
+func workerAuth(token string) map[string]string {
+	return map[string]string{"Authorization": "Bearer " + token, "X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}
+}
+
 // claimAs is the worker's claim call.
 func claimAs(t *testing.T, e *env, token string) *httptest.ResponseRecorder {
 	t.Helper()
-	return e.do(http.MethodPost, "/api/worker/v2/claim", "",
-		map[string]string{"Authorization": "Bearer " + token}, false)
+	return e.do(http.MethodPost, "/api/worker/v2/claim", "", workerAuth(token), false)
 }
 
 // claimed reads a claim's answer.
@@ -112,15 +117,13 @@ func claimed(t *testing.T, rec *httptest.ResponseRecorder) remote.ClaimAnswer {
 // renewAs is the worker's renew call.
 func renewAs(t *testing.T, e *env, token string, body any) *httptest.ResponseRecorder {
 	t.Helper()
-	return e.do(http.MethodPost, "/api/worker/v2/renew", mustJSON(t, body),
-		map[string]string{"Authorization": "Bearer " + token}, false)
+	return e.do(http.MethodPost, "/api/worker/v2/renew", mustJSON(t, body), workerAuth(token), false)
 }
 
 // finishAs is the worker's finish call.
 func finishAs(t *testing.T, e *env, token string, body any) *httptest.ResponseRecorder {
 	t.Helper()
-	return e.do(http.MethodPost, "/api/worker/v2/finish", mustJSON(t, body),
-		map[string]string{"Authorization": "Bearer " + token}, false)
+	return e.do(http.MethodPost, "/api/worker/v2/finish", mustJSON(t, body), workerAuth(token), false)
 }
 
 // claimBody is one claim's job as a renew or finish names it.

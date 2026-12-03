@@ -17,12 +17,12 @@ export const QUALITY_NAMES = ["Smallest file", "Smaller", "Balanced", "Better qu
 
 // The server's bitrate ladder, which carries the Quality slider's numbers. null until it has loaded.
 export function useBitrateLadder(): BitrateLadder | null {
-  return useApi(() => api.getBitrateLadder(), []).data ?? null;
+  return useApi(() => api.getBitrateLadder(), [], []).data ?? null;
 }
 
 // The graphics-card families the workers have, for a Quality line. `useGpu` false (Graphics card Off) gives none, so the line shows only the processor CRF. null while the workers load.
 export function useCardFamilies(useGpu: boolean): GpuFamily[] {
-  const workers = useApi(() => api.getWorkers(), []).data;
+  const workers = useApi(() => api.getWorkers(), [], ["workers"]).data;
   // The sample cards would add made-up GPU lines: only while the workers group is sample data.
   if (!useGpu || !workers || sampleOnly("workers")) return [];
   return cardFamilies(workers);

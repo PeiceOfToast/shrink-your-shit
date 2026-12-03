@@ -9,7 +9,7 @@ const dayMonth = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { da
 // Settings > Trash (page 11): the originals kept after a conversion, newest first. Put back asks first, then puts the
 // original back and removes the converted file. A refusal is one sentence in that file's row.
 export function Trash() {
-  const list = useApi(() => api.getTrash(), []);
+  const list = useApi(() => api.getTrash(), [], ["settings:trash"]);
   const [asking, setAsking] = useState<TrashItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<Record<string, { code: string; message: string }>>({});

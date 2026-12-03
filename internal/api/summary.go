@@ -17,6 +17,8 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/worker"
 )
 
 // Attention is one row of GET /attention, the shape types.ts names. action and link are null: a replace row has no
@@ -119,8 +121,14 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		}
 		out.NewErrors = counts[events.LevelError]
 	}
-	// workers.paused is the all-workers pause only: a worker's own pause shows on its own row.
-	ps := pauseState(rs, true)
+	// workers.paused is the all-workers pause only: a worker's own pause shows on its own row. It is the stored flag
+	// whether this process runs a worker or not, so a server of paired machines answers it the same.
+	ps := worker.Status{}
+	if rs.Pauser != nil {
+		ps = rs.Pauser.Status()
+	} else if rs.DB != nil {
+		ps.PausedGlobally = settings.Get(ctx, rs.DB, worker.AllKey, false)
+	}
 	out.Workers.Paused = ps.PausedGlobally
 	out.Workers.Finishing = ps.Finishing
 	writeJSON(w, http.StatusOK, out)
