@@ -1176,3 +1176,72 @@ func TestScanStatusReportsAScanInFlight(t *testing.T) {
 		t.Errorf("status after the scan = %+v, want not running", got)
 	}
 }
+
+// TestQueueFilesDoesNotCountIntoARunningScan: a workflow save runs QueueFiles while a scan is deciding its own file.
+// The save's decisions are not the scan's, so the scan's progress does not move for them.
+func TestQueueFilesDoesNotCountIntoARunningScan(t *testing.T) {
+	st := newScanTest(t)
+	for _, name := range []string{"a.mp4", "b.mp4", "c.mp4"} {
+		st.write(name, "0123456789")
+	}
+	if _, err := st.scanner.Scan(context.Background(), st.lib); err != nil {
+		t.Fatalf("first scan: %v", err)
+	}
+
+	st.write("d.mp4", "0123456789")
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	st.decide = func(f File, _ media.Info) (bool, string) {
+		if f.RelPath == "d.mp4" {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		}
+		return true, ""
+	}
+	scanErr := make(chan error, 1)
+	go func() {
+		_, err := st.scanner.Scan(context.Background(), st.lib)
+		scanErr <- err
+	}()
+	<-entered
+
+	if _, err := st.scanner.QueueFiles(context.Background(), st.lib); err != nil {
+		t.Fatalf("queue files: %v", err)
+	}
+	during := st.scanner.Status(st.lib.ID)
+	close(release)
+	if err := <-scanErr; err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if !during.Running || during.Done != 0 || during.Total != 1 {
+		t.Errorf("status while the scan decides its one file = %+v, want running with 0 of 1 done", during)
+	}
+}
+
+// TestScanFailureAfterStartEndsItsScanEvent: a scan that fails after scan.start still sends scan.end, marked as
+// a failure at error level, so the page refetches and the log does not show a finished scan.
+func TestScanFailureAfterStartEndsItsScanEvent(t *testing.T) {
+	st := newScanTest(t)
+	st.write("a.mp4", "0123456789")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	st.onSleep = cancel // cancelled in the settle wait, after scan.start
+
+	_, err := st.scanner.Scan(ctx, st.lib)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("scan error = %v, want context.Canceled", err)
+	}
+	if got := len(st.events.ofKind(events.KindScanStart)); got != 1 {
+		t.Fatalf("scan.start events = %d, want 1", got)
+	}
+	ends := st.events.ofKind(events.KindScanEnd)
+	if len(ends) != 1 {
+		t.Fatalf("scan.end events = %d, want 1 failure frame", len(ends))
+	}
+	if ends[0].Level != events.LevelError || ends[0].Data["failed"] != true {
+		t.Errorf("scan.end = level %v data %v; want error level with failed=true", ends[0].Level, ends[0].Data)
+	}
+}
