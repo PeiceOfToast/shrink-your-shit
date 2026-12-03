@@ -67,6 +67,16 @@ export function putBackSizesText(before: number, after: number | null): string {
   return `was ${sizeText(before)} → ${after != null ? sizeText(after) : "—"}, undone`;
 }
 
+// The job page's size bar: the share of the original that the new file takes. A put-back job has no saving, so its bar
+// is full and neutral and its label says the sizes are undone (never a green "smaller" bar).
+export function sizeBar(before: number, after: number | null, putBack: boolean): { ratio: number; label: string; undone: boolean } {
+  if (putBack) {
+    return { ratio: 1, undone: true, label: `Put back: was ${sizeText(before)}, ${after != null ? sizeText(after) : "—"} undone` };
+  }
+  const ratio = after != null && before > 0 ? Math.max(0, Math.min(1, after / before)) : 0;
+  return { ratio, undone: false, label: `Size ${sizeText(before)} before, ${after != null ? sizeText(after) : "not yet"} after` };
+}
+
 // "41% smaller · 5.9 GB freed", "8% bigger · original kept", "about 18 GB saving" while running,
 // the one-line reason for a failure. "—" when there is nothing to say yet.
 export function jobResultText(job: Job): string {
