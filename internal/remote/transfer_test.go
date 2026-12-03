@@ -481,3 +481,42 @@ func TestAServerTroubleLeavesTheJobToItsLease(t *testing.T) {
 		t.Fatalf("the result = %+v; a server's trouble is not reported and the lease puts the job back", res)
 	}
 }
+
+// TestAnUnwritableLibraryEndsTheJobWithItsReason: the server's permanent refusal of a part (its library is read-only)
+// is asked once, and the run reports a failed job with the server's sentence, so the job ends instead of going back
+// to the queue for ever.
+func TestAnUnwritableLibraryEndsTheJobWithItsReason(t *testing.T) {
+	shortTransfer(t)
+	var puts int
+	const sentence = "The server can't write to /srv/lib: check the folder's permissions."
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodHead:
+			w.Header().Set("Upload-Offset", "0")
+			w.WriteHeader(http.StatusOK)
+		case http.MethodPut:
+			puts++
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":{"code":"library_not_writable","message":"` + sentence + `"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{Address: srv.URL}
+	c.token = "test-token"
+	file := filepath.Join(t.TempDir(), "out.mkv")
+	if err := os.WriteFile(file, []byte("abcdef"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	job := ClaimedJob{Transfer: &Transfer{Upload: "/upload"}}
+	err := c.uploadPart(context.Background(), job, file, "video", 0)
+	res := transferResult(job, err, "upload", nil)
+	if res.Verdict != "fail" || res.Code != "upload.refused" || res.Reason != sentence {
+		t.Fatalf("the result = %+v; want a failed job with upload.refused and the server's sentence", res)
+	}
+	if puts != 1 {
+		t.Fatalf("%d puts; a refusal that will not change is asked once", puts)
+	}
+}

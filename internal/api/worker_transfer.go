@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
@@ -91,11 +93,17 @@ func (s *Server) workerUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+		if unwritableFolder(w, err, source) {
+			return
+		}
 		internalError(w)
 		return
 	}
 	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
+		if unwritableFolder(w, err, source) {
+			return
+		}
 		internalError(w)
 		return
 	}
@@ -225,6 +233,19 @@ func transferPart(w http.ResponseWriter, r *http.Request, job jobs.Job, source s
 	}
 	writeError(w, http.StatusBadRequest, "invalid_request", "An upload part is video, or sub with a subtitle's index.", "part", 0)
 	return "", 0, false
+}
+
+// unwritableFolder answers a staging write the library's folder will not take (permission denied, or a read-only
+// filesystem). The answer is the same on every try until someone changes the folder, so it is a permanent 403 the
+// worker reports as the job's failure, with the sentence to act on. Any other write error stays a 500: the server's
+// trouble, which the lease puts the job back for.
+func unwritableFolder(w http.ResponseWriter, err error, source string) bool {
+	if !errors.Is(err, fs.ErrPermission) && !errors.Is(err, syscall.EROFS) {
+		return false
+	}
+	writeError(w, http.StatusForbidden, "library_not_writable",
+		"The server can't write to "+filepath.Dir(source)+": check the folder's permissions.", "", 0)
+	return true
 }
 
 // transferFolder is where a no-mount job's uploaded parts wait for the commit: a private staging folder beside the

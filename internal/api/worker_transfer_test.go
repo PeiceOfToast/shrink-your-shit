@@ -164,3 +164,27 @@ func TestNoMountUploadStopsAtTheRoom(t *testing.T) {
 func jsonHasText(body, s string) bool {
 	return len(body) > 0 && strings.Contains(body, s)
 }
+
+// TestNoMountUploadToAReadOnlyLibraryEndsWithAReason: the library's folder cannot take the staging folder, so the
+// upload is a permanent 403 with a sentence the job can carry, not a 500 the worker goes round on. The original is
+// untouched and nothing is staged.
+func TestNoMountUploadToAReadOnlyLibraryEndsWithAReason(t *testing.T) {
+	c := newNomountCase(t, "0123456789")
+	if err := os.Chmod(c.lib.Path, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(c.lib.Path, 0o755) })
+	code, _, body := c.transfer(http.MethodPut, c.partPath("video", 0), "abc", map[string]string{"Upload-Offset": "0"})
+	if code != http.StatusForbidden || !jsonHasText(body, `"code":"library_not_writable"`) {
+		t.Fatalf("the upload into a read-only library = %d %s; want 403 library_not_writable", code, body)
+	}
+	if !jsonHasText(body, "check the folder's permissions") {
+		t.Errorf("the refusal carries no sentence to act on: %s", body)
+	}
+	if got, err := os.ReadFile(c.source); err != nil || string(got) != "0123456789" {
+		t.Fatalf("the original after the refusal = %q, %v; want it untouched", got, err)
+	}
+	if _, err := os.Stat(c.partFile(t, "out.mkv")); err == nil {
+		t.Fatal("a part was staged into a read-only library")
+	}
+}
