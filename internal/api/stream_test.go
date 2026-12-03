@@ -201,7 +201,7 @@ func TestStreamRefusesWithoutSignInAndUnknownJobs(t *testing.T) {
 }
 
 // The global stream names the lifecycle the way the UI listens for it: queued, state changes, job.done and
-// job.failed. A job's log kinds stay off it.
+// job.failed. A job's log kinds stay off it. The live changed frames are the other thing a page listens for.
 func TestGlobalStreamSpeaksTheContractNames(t *testing.T) {
 	f := newJobsFixture(t)
 	ts := streamServer(t, f)
@@ -219,7 +219,8 @@ func TestGlobalStreamSpeaksTheContractNames(t *testing.T) {
 				t.Fatal("the stream ended early")
 			}
 			seen[fr.event] = true
-			if fr.event != "ping" && !strings.HasPrefix(fr.event, "job.") && !strings.HasPrefix(fr.event, "scan.") {
+			if fr.event != "ping" && !strings.HasPrefix(fr.event, "job.") && !strings.HasPrefix(fr.event, "scan.") &&
+				!events.IsChanged(events.Kind(fr.event)) {
 				t.Errorf("the global stream sent %q; want a contract name", fr.event)
 			}
 		case <-time.After(200 * time.Millisecond):
