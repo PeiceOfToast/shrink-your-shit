@@ -5,7 +5,6 @@ package safety
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
@@ -114,32 +113,6 @@ func (j *Journal) SetState(ctx context.Context, id int64, state string) error {
 			WHERE id = ?`, append(args, id)...)
 		return err
 	})
-}
-
-// JobOriginal is the latest journal row's state and the time it last moved: for a settled swap, when its original
-// entered the trash.
-type JobOriginal struct {
-	State string
-	At    time.Time
-}
-
-// OriginalOf is what the journal says became of a job's original (page 05's Original line): the latest row's state,
-// which is done while the trash holds the copy and purged once it is gone. ok is false when the job wrote no row: it
-// never replaced its original.
-func (j *Journal) OriginalOf(ctx context.Context, jobID int64) (JobOriginal, bool, error) {
-	var out JobOriginal
-	var updated int64
-	err := j.db.Read().QueryRowContext(ctx,
-		`SELECT state, updated_at FROM replace_journal WHERE job_id = ? ORDER BY id DESC LIMIT 1`, jobID).
-		Scan(&out.State, &updated)
-	if errors.Is(err, sql.ErrNoRows) {
-		return JobOriginal{}, false, nil
-	}
-	if err != nil {
-		return JobOriginal{}, false, err
-	}
-	out.At = time.Unix(updated, 0)
-	return out, true, nil
 }
 
 // Moving lists the rows whose swap has not been settled, the ones recovery must decide.
