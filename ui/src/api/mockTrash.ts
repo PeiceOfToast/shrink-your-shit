@@ -10,6 +10,8 @@ let items: TrashItem[] = [
   { id: "t-changed", file: "Dune.2024.mkv", library: "Movies", trashedAt: "2026-11-26T09:30:00Z", daysLeft: 6, jobId: null, beforeBytes: null, afterBytes: null, convertedAt: null },
   { id: "t-taken", file: "Holiday.mkv", library: "Home videos", trashedAt: "2026-11-25T18:45:00Z", daysLeft: 5, jobId: null, beforeBytes: null, afterBytes: null, convertedAt: null },
   { id: "t-old", file: "Old.Show.S01E02.mkv", library: "TV Shows", trashedAt: "2026-11-21T08:00:00Z", daysLeft: 1, jobId: null, beforeBytes: null, afterBytes: null, convertedAt: null },
+  // A job with its journal row: the put-back confirm names the file and both sizes.
+  { id: "t-dune", file: "Dune.Part.One.2021.1080p.mkv", library: "Movies", trashedAt: "2026-11-26T12:00:00Z", daysLeft: 6, jobId: 13, beforeBytes: 1.3e9, afterBytes: 340e6, convertedAt: "2026-11-26T11:20:00Z" },
 ];
 
 // The sample items for the three refusals. Each one answers with its code and sentence.

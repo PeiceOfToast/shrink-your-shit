@@ -1,5 +1,5 @@
 import { jobWhen } from "../format/time.ts";
-import { jobResultText, jobResultTone, jobStepText, progressCell } from "../format/job.ts";
+import { jobResultText, jobResultTone, jobStepText, progressCell, putBackSizesText } from "../format/job.ts";
 import { navigate, Link, useLocation } from "../router.tsx";
 import { api, formatCount, type Job, type JobCounts, type JobState } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
@@ -53,6 +53,12 @@ export function JobRow({ j, filter }: { j: Job; filter: string }) {
       <td className="num tnum" data-l="When">{jobWhen(j)}</td>
       <td className="num tnum" data-l="Result">
         <span className={jobResultTone(j)}>{jobResultText(j)}</span>
+        {j.putBack && (
+          <>
+            <br />
+            <span className="muted sm">{putBackSizesText(j.result.sizeBefore, j.result.sizeAfter)}</span>
+          </>
+        )}
       </td>
     </tr>
   );
