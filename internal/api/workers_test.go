@@ -105,7 +105,7 @@ func TestWorkersListShowsThisComputer(t *testing.T) {
 	if got.ID != "local" || got.Name != "This computer" || !got.Local || got.Address != "" {
 		t.Errorf("worker = %+v; want this computer, local, no address", got)
 	}
-	if got.State != "idle" || got.Now != nil || got.DoneToday != 0 {
+	if got.State != "idle" || len(got.Now) != 0 || got.DoneToday != 0 {
 		t.Errorf("state = %q now = %+v doneToday = %d; want idle, nothing running, none done", got.State, got.Now, got.DoneToday)
 	}
 	// No detection pass yet: the processor is the only family, and it has the worker's files at once.
@@ -322,7 +322,7 @@ func TestWorkerShowsTheRunningJobAndTodaysWork(t *testing.T) {
 	if len(list) != 1 || list[0].DoneToday != 1 {
 		t.Fatalf("workers = %+v; want one row, one job done today", list)
 	}
-	if list[0].State != "idle" || list[0].Now != nil {
+	if list[0].State != "idle" || len(list[0].Now) != 0 {
 		t.Errorf("state = %q now = %+v with nothing claimed; want idle", list[0].State, list[0].Now)
 	}
 
@@ -332,10 +332,10 @@ func TestWorkerShowsTheRunningJobAndTodaysWork(t *testing.T) {
 	}
 	var d workerDetailJSON
 	f.e.getWorkerJSON(t, f.cookie, "/api/v2/workers/local", &d)
-	if d.State != "converting" || d.Now == nil {
+	if d.State != "converting" || len(d.Now) != 1 {
 		t.Fatalf("state = %q now = %+v while converting; want the running job", d.State, d.Now)
 	}
-	if d.Now.JobID != fmt.Sprint(j.ID) || d.Now.File != "one.mkv" || d.Now.Step != nil {
+	if d.Now[0].JobID != fmt.Sprint(j.ID) || d.Now[0].File != "one.mkv" || d.Now[0].Step != nil {
 		t.Errorf("now = %+v; want job %d on one.mkv with no step started yet", d.Now, j.ID)
 	}
 
@@ -365,7 +365,7 @@ func TestWorkerShowsTheRunningJobAndTodaysWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.e.getWorkerJSON(t, f.cookie, "/api/v2/workers", &list)
-	if list[0].State != "idle" || list[0].Now != nil || list[0].DoneToday != 2 {
+	if list[0].State != "idle" || len(list[0].Now) != 0 || list[0].DoneToday != 2 {
 		t.Errorf("after finishing = %+v; want idle and two done today", list[0])
 	}
 }
