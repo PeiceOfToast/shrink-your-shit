@@ -249,6 +249,27 @@ func TestPairingEndToEnd(t *testing.T) {
 		t.Fatalf("hello answer = %+v", hello)
 	}
 
+	// A heartbeat can say why the machine takes no work: its own row carries it, and a contract golden pins the
+	// non-null holdingBack the wire sends (page 10).
+	rec = e.do(http.MethodPost, "/api/worker/v2/hello",
+		mustJSON(t, map[string]any{"holdingBack": map[string]string{"code": "low_disk", "message": "The jobs disk is nearly full."}}),
+		map[string]string{"Authorization": "Bearer " + a.Token, "X-SYP-Worker": "1.2; api=1"}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hello with holdingBack = %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(http.MethodGet, "/api/v2/workers/"+row.ID, "", withSession(cookie), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the worker's own row = %d %s", rec.Code, rec.Body)
+	}
+	var held workerJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &held); err != nil {
+		t.Fatal(err)
+	}
+	if held.HoldingBack == nil || held.HoldingBack.Code != "low_disk" || held.HoldingBack.Message != "The jobs disk is nearly full." {
+		t.Fatalf("the worker's row holdingBack = %+v", held.HoldingBack)
+	}
+	writeGolden(t, "worker-holding", "WorkerDetail", http.MethodGet, "/api/v2/workers/{id}", rec, row.ID)
+
 	// While it says hello the row is idle, and this computer's own worker is never offline.
 	list := findWorker(t, e, cookie, row.ID)
 	if list == nil || list.State != "idle" || list.Since != nil {
