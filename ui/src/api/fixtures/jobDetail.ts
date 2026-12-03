@@ -116,6 +116,8 @@ export function jobDetail(job: Job): JobDetail {
       : done
         ? [{ time: finishedAt ?? base, level: "info" as const, text: "Finished · original moved to the trash" }]
         : []),
+    // The server's History line for a put-back (RestoredSentence in internal/safety/trash.go).
+    ...(job.putBack ? [{ time: job.putBack.at, level: "info" as const, text: "Original restored" }] : []),
   ];
   return {
     job,
@@ -133,7 +135,9 @@ export function jobDetail(job: Job): JobDetail {
     writtenAt: done ? finishedAt : null,
     outputPath: done ? path : null,
     timeLeftMs: job.state === "running" ? 180_000 : null,
-    original: done && finishedAt
+    original: job.putBack
+      ? { action: "restored", until: null }
+      : done && finishedAt
       ? { action: "trashed", until: trashUntil(finishedAt) }
       : { action: job.state === "running" ? "not_yet" : "not_touched", until: null },
     failure: failed

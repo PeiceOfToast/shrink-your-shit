@@ -1,4 +1,4 @@
-import type { Attention, HistoryLine, Job, JobDetail, JobNeighbours, JobsActionDone, JobsPage, JobsParams, Language, LogEvent, Overview, ScanAllDone, Summary } from "./types.ts";
+import type { Attention, HistoryLine, Job, JobDetail, JobNeighbours, JobsActionDone, JobsPage, JobsParams, Language, LogEvent, OnDisk, Overview, ScanAllDone, Summary } from "./types.ts";
 import { ATTENTION, OVERVIEW, SUMMARY } from "./fixtures/index.ts";
 // Each overview read moves the fake progress on by one more point (capped at 99), so the converting cards move in ?api=mock.
 let progressTick = 0;
@@ -197,6 +197,27 @@ export function getJob(id: string): Promise<JobDetail> {
     const job = JOBS.find((j) => j.id === id);
     if (!job) throw new ApiError("job_not_found", "That job doesn't exist.");
     return jobDetail(job);
+  });
+}
+
+// GET /api/v2/jobs/{id}/on-disk: the final path as it is now. A put-back job's original is in place; a replaced job's
+// converted file is there. A job that never replaced a file answers 409 not_replace.
+export function getOnDisk(id: string): Promise<OnDisk> {
+  return respond(() => {
+    const job = JOBS.find((j) => j.id === id);
+    if (!job) throw new ApiError("job_not_found", "That job doesn't exist.");
+    const replaced = job.result.sizeAfter != null && (job.result.outcome === "smaller" || job.result.outcome === "bigger_kept");
+    if (job.putBack == null && !replaced) throw new ApiError("not_replace", "This job didn't replace a file.");
+    const put = job.putBack != null;
+    return {
+      checkedAt: new Date().toISOString(),
+      path: `/media/${job.library.toLowerCase()}/${job.file}`,
+      exists: true,
+      sizeBytes: put ? job.result.sizeBefore : job.result.sizeAfter,
+      modifiedAt: job.finishedAt,
+      video: put ? { codec: "h264", width: 1920, height: 1080 } : { codec: "hevc", width: 1440, height: 720 },
+      matches: put ? "original" : "result",
+    };
   });
 }
 
