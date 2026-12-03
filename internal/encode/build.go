@@ -499,6 +499,10 @@ func videoOptions(plan Plan, main media.VideoTrack, rung Rung, encoder string, r
 		pixelFormat = "yuv420p10le"
 	}
 	argv := []string{"-c:v:0", encoder}
+	if family == FamilyQSV && rung.LowPower {
+		// This card's HEVC encoder only encodes in low-power mode (Gen12); the probe proved it this way.
+		argv = append(argv, "-low_power:v:0", "1")
+	}
 	if family == FamilyVAAPI {
 		// VA-API's encoders have no speed setting: the driver picks its own pace (L-HW-13). A
 		// choice the person made is said out loud rather than silently dropped.

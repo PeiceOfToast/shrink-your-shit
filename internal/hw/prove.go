@@ -36,6 +36,9 @@ type Candidate struct {
 	Device  string
 	// Vendor is the PCI vendor id of the card behind a VA-API node, like "0x8086" (Intel); empty for the others.
 	Vendor string
+	// LowPower is set for a QSV HEVC encoder that only encodes in low-power mode (Gen12, EncSliceLP): its test and
+	// its encodes pass -low_power 1. It is set only after the default mode failed and low-power passed.
+	LowPower bool
 }
 
 // Verdict is the answer for one candidate. Reason is plain words, set only when the encoder is not available.
@@ -76,6 +79,22 @@ func Prove(ctx context.Context, m media.Media, dir string, c Candidate) Verdict 
 // driver's "Conversion failed!" on AV1 apart from the rest: on a card that works for something else it means the card
 // has no AV1 encoder, and on a card that proved nothing it does not.
 func ProveOn(ctx context.Context, m media.Media, dir string, c Candidate, familyWorks bool) Verdict {
+	v := proveOne(ctx, m, dir, c, familyWorks)
+	if v.Available || v.NoDevice || ctx.Err() != nil || c.Family != encode.FamilyQSV || c.Codec != string(encode.CodecHEVC) || c.LowPower {
+		return v
+	}
+	// A HEVC QSV encoder that failed in its default mode may be one that only encodes in low-power mode (Gen12).
+	// The same encoder in low-power mode decides; a card that fails both keeps the default mode's answer.
+	lp := c
+	lp.LowPower = true
+	if w := proveOne(ctx, m, dir, lp, familyWorks); w.Available {
+		return w
+	}
+	return v
+}
+
+// proveOne is one test encode of a candidate in the mode it names.
+func proveOne(ctx context.Context, m media.Media, dir string, c Candidate, familyWorks bool) Verdict {
 	switch c.Family {
 	case encode.FamilyVAAPI:
 		if _, err := os.Stat(c.Device); err != nil {
@@ -159,7 +178,7 @@ func testArgs(c Candidate, out string) []string {
 	switch c.Family {
 	case encode.FamilyQSV:
 		return append([]string{"-y", "-init_hw_device", "qsv=qsv:hw", "-filter_hw_device", "qsv"},
-			append(src, "-vf", "format=nv12,hwupload=extra_hw_frames=64", "-c:v", c.Encoder, out)...)
+			append(append(src, "-vf", "format=nv12,hwupload=extra_hw_frames=64", "-c:v", c.Encoder), append(lowPowerArgs(c), out)...)...)
 	case encode.FamilyVAAPI:
 		return append([]string{"-y", "-vaapi_device", c.Device}, append(src, "-vf", "format=nv12,hwupload", "-c:v", c.Encoder, out)...)
 	}
