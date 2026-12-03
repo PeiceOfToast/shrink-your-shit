@@ -58,8 +58,10 @@ export function startLiveWire(opts: { reloadSummary: () => void; open?: Opener; 
         const id = jobIdOf(f.data);
         if (id) clearLiveProgress(id);
       }
-      // The queue counts and the new-errors count both sit in the status line: a frame for either reloads it.
-      if (f.kind === "summary" || f.kind === "log.counts") summarySoon();
+      // The queue counts and the new-errors count both sit in the status line: a frame for either reloads it. A job or
+      // worker frame changes "converting N of M workers" too, so it reloads the line in the same window as the pages
+      // (live check de038408: the line trailed /summary by up to 2.7 s when it waited for the next summary frame).
+      if (f.kind === "summary" || f.kind === "log.counts" || f.kind.startsWith("job.") || f.kind === "worker.changed") summarySoon();
       const views = viewsFor(f.kind, f.data);
       if (views.length > 0) viewsSoon(views);
     },
