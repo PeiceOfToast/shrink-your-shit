@@ -77,6 +77,7 @@ test("the new kinds map to the pages that show them", () => {
   assert.deepEqual(viewsFor("notify.changed", { id: "t-1" }), ["settings:notifications"]);
   assert.deepEqual(viewsFor("pairing.changed", { id: "req-1" }), ["pairing"]);
   assert.deepEqual(viewsFor("trash.changed", { id: null }), ["settings:trash", "overview"]);
+  assert.deepEqual(viewsFor("log.counts", { id: null }), []);
 });
 
 test("no frame for 45 s is stale; 44.9 s is not", () => {

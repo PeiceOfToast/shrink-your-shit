@@ -175,3 +175,17 @@ test("a resync clears the live store: a job retried while the stream was down ke
   stop();
   resetLiveProgress();
 });
+
+test("a log.counts frame reloads the status line's counts, and no page", () => {
+  const o = opener();
+  const s = scheduler();
+  let summary = 0;
+  let overview = 0;
+  const off = onRefresh(() => overview++, ["overview"]);
+  startLiveWire({ reloadSummary: () => summary++, open: o.open, schedule: s.schedule });
+  o.made.opts!.onFrame(frame("log.counts"));
+  s.flush();
+  assert.equal(summary, 1, "the status line reloads its new-errors count");
+  assert.equal(overview, 0, "no page refetches for it");
+  off();
+});

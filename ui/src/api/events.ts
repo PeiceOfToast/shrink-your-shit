@@ -12,7 +12,7 @@ export const KINDS = [
   "job.queued", "job.state", "job.done", "job.failed",
   "scan.start", "scan.progress", "scan.end", "library.changed",
   "worker.changed", "worker.encoders", "health.changed", "settings.changed", "workflow.changed", "notify.changed",
-  "pairing.changed", "trash.changed",
+  "pairing.changed", "trash.changed", "log.counts",
   "summary", "resync",
   "run_start", "step_start", "step_end", "probe", "decision", "run_end", "progress",
   "worker.encoders",
@@ -62,6 +62,8 @@ export function viewsFor(kind: string, data?: unknown): string[] {
   if (kind === "notify.changed") return ["settings:notifications"];
   if (kind === "pairing.changed") return ["pairing"];
   // The Dashboard shows the saving still in the trash.
+  // A warn or error line was written: the status line's new-errors count is read again (live.ts), on every page.
+  if (kind === "log.counts") return [];
   if (kind === "trash.changed") return ["settings:trash", "overview"];
   if (kind === "resync") return ["all"];
   return [];
