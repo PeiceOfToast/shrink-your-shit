@@ -697,6 +697,52 @@ func TestScanFollowsARenameAfterTheMountChangedNumber(t *testing.T) {
 	}
 }
 
+// TestScanDoesNotFollowARewrittenFileAfterTheMountChangedNumber: the inode fallback is for a file
+// that was renamed while the device number changed under it. A file that was also rewritten is not
+// the old row's file, even on the same inode: its old row is gone and the file at the new path is
+// new. The size and the mtime are each checked, so either difference stops the fallback.
+func TestScanDoesNotFollowARewrittenFileAfterTheMountChangedNumber(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, path string)
+	}{
+		{"another size", func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("0123456789abcdef"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"another mtime", func(t *testing.T, path string) {
+			when := testNow().Add(time.Hour)
+			if err := os.Chtimes(path, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScanTest(t)
+			st.write("before.mp4", "0123456789")
+			st.run()
+			st.remount("before.mp4")
+			after := filepath.Join(st.dir, "after.mp4")
+			if err := os.Rename(filepath.Join(st.dir, "before.mp4"), after); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(t, after)
+
+			res := st.run()
+			if res.New != 1 || res.Gone != 1 || res.Changed != 0 {
+				t.Fatalf("scan = %+v; want the rewritten file new and its old row gone, not followed by inode", res)
+			}
+			if f := st.row("before.mp4"); f.State != Gone {
+				t.Errorf("old row = %+v, want gone; the file at the new path is not it", f)
+			}
+			if f := st.row("after.mp4"); f.State != Queued {
+				t.Errorf("new row = %+v, want queued as a new file", f)
+			}
+		})
+	}
+}
+
 func TestSecondScanJoinsTheFirst(t *testing.T) {
 	st := newScanTest(t)
 	st.write("clip.mp4", "0123456789")
