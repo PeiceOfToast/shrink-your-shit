@@ -95,8 +95,8 @@ func TestLeaseSweepNamesEachWorkerInItsOwnLine(t *testing.T) {
 		got[nextLeaseEvent(t, warnings, events.KindWarning).Message] = true
 	}
 	for _, want := range []string{
-		"Den PC: 1 file went back to the queue: its worker stopped answering.",
-		"Shed PC: 1 file went back to the queue: its worker stopped answering.",
+		"Worker-001: 1 file went back to the queue: its worker stopped answering.",
+		"Worker-002: 1 file went back to the queue: its worker stopped answering.",
 	} {
 		if !got[want] {
 			t.Errorf("no line %q; got %v", want, got)
