@@ -23,7 +23,7 @@ export function settingsPatch(server: SettingsData, draft: SettingsData, groups:
 
 // The shared load, edit and save for the settings that GET /api/v2/settings returns.
 export function useSettingsForm(key: string, groups: SettingsGroup[]) {
-  const s = useApi(() => api.getSettings(), []);
+  const s = useApi(() => api.getSettings(), [], [`settings:${key}`]);
   const d = useDraft(s.data);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<FieldProblem | null>(null);

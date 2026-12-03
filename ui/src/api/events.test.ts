@@ -53,12 +53,30 @@ test("a frame parses to its seq, kind and JSON data; bad JSON is dropped", () =>
 });
 
 test("each kind refreshes the right views; progress refreshes none", () => {
-  assert.deepEqual(viewsFor("job.done"), ["jobs", "overview"]);
+  assert.deepEqual(viewsFor("job.done"), ["jobs", "overview", "workers", "worker"]);
   assert.deepEqual(viewsFor("scan.progress"), ["libraries", "overview"]);
-  assert.deepEqual(viewsFor("library.changed"), ["libraries", "overview"]);
-  assert.deepEqual(viewsFor("summary"), ["summary"]);
+  assert.deepEqual(viewsFor("library.changed"), ["libraries", "overview", "settings:shares"]);
+  assert.deepEqual(viewsFor("summary"), ["overview"]);
   assert.deepEqual(viewsFor("resync"), ["all"]);
   assert.deepEqual(viewsFor("progress"), []);
+});
+
+test("a job frame with a library also refreshes that library's list; one without doesn't", () => {
+  assert.deepEqual(viewsFor("job.done", { id: "j-1", libraryId: "lib-1" }), ["jobs", "overview", "workers", "worker", "libraries"]);
+  assert.deepEqual(viewsFor("job.failed", { id: "j-1", libraryId: null }), ["jobs", "overview", "workers", "worker"]);
+});
+
+test("the new kinds map to the pages that show them", () => {
+  assert.deepEqual(viewsFor("worker.changed", { id: "w-1" }), ["workers", "worker"]);
+  assert.deepEqual(viewsFor("worker.encoders", { id: "w-1" }), ["workers", "worker"]);
+  assert.deepEqual(viewsFor("health.changed", { id: null }), ["settings:health", "overview"]);
+  assert.deepEqual(viewsFor("settings.changed", { id: "access" }), ["settings:access"]);
+  assert.deepEqual(viewsFor("settings.changed", { id: "backup" }), ["settings:backup"]);
+  assert.deepEqual(viewsFor("settings.changed", {}), []);
+  assert.deepEqual(viewsFor("workflow.changed", { id: "wf-1" }), ["workflows"]);
+  assert.deepEqual(viewsFor("notify.changed", { id: "t-1" }), ["settings:notifications"]);
+  assert.deepEqual(viewsFor("pairing.changed", { id: "req-1" }), ["pairing"]);
+  assert.deepEqual(viewsFor("trash.changed", { id: null }), ["settings:trash"]);
 });
 
 test("no frame for 45 s is stale; 44.9 s is not", () => {

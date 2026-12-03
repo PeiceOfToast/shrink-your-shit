@@ -1,6 +1,6 @@
 // The live wiring (shell and job log). Behind the events flag: the app calls these only when isReal("events").
-import { openEvents, type EventsOptions, type Frame } from "./events.ts";
-import { refreshAll } from "./refresh.ts";
+import { openEvents, viewsFor, type EventsOptions, type Frame } from "./events.ts";
+import { refreshAll, refreshViews } from "./refresh.ts";
 import { clearLiveProgress, jobIdOf, parseProgressFrame, resetLiveProgress, setLiveProgress } from "./progressLive.ts";
 
 type Opener = (o: EventsOptions) => () => void;
@@ -21,12 +21,30 @@ export function coalesce(fn: () => void, ms = REFRESH_WINDOW_MS, schedule: Sched
   };
 }
 
-// The shell's stream: a summary frame reloads the status line; job, scan and library frames refresh every open page;
-// a resync (or a reconnect after a stale stream) does both.
+// Frames inside one window refresh the union of their views, once: each view's pages load one time, not once per frame.
+export function batchViews(run: (views: string[]) => void, ms = REFRESH_WINDOW_MS, schedule: Schedule = (f, m) => setTimeout(f, m)): (views: readonly string[]) => void {
+  let pending = new Set<string>();
+  let armed = false;
+  return (views) => {
+    views.forEach((v) => pending.add(v));
+    if (armed) return;
+    armed = true;
+    schedule(() => {
+      armed = false;
+      const batch = [...pending];
+      pending = new Set<string>();
+      run(batch);
+    }, ms);
+  };
+}
+
+// The shell's stream: a summary frame reloads the status line; every other frame refreshes the pages whose views it
+// names (viewsFor); a resync (or a reconnect after a stale stream) refreshes every open page.
 export function startLiveWire(opts: { reloadSummary: () => void; open?: Opener; schedule?: Schedule }): () => void {
   const open = opts.open ?? openEvents;
   const summarySoon = coalesce(opts.reloadSummary, REFRESH_WINDOW_MS, opts.schedule);
-  const pagesSoon = coalesce(refreshAll, REFRESH_WINDOW_MS, opts.schedule);
+  const viewsSoon = batchViews(refreshViews, REFRESH_WINDOW_MS, opts.schedule);
+  const allSoon = coalesce(refreshAll, REFRESH_WINDOW_MS, opts.schedule);
   return open({
     onFrame: (f: Frame) => {
       // Live progress goes to the store the cards read; it refreshes no page (viewsFor says so too).
@@ -41,14 +59,14 @@ export function startLiveWire(opts: { reloadSummary: () => void; open?: Opener; 
         if (id) clearLiveProgress(id);
       }
       if (f.kind === "summary") summarySoon();
-      // A worker's encoder families changed (a test the person asked for): the open pages read again, the Worker page too.
-      else if (f.kind.startsWith("job.") || f.kind.startsWith("scan.") || f.kind === "library.changed" || f.kind === "worker.encoders") pagesSoon();
+      const views = viewsFor(f.kind, f.data);
+      if (views.length > 0) viewsSoon(views);
     },
     onResync: () => {
       // The stream may have missed job frames: no live entry from before the resync is kept (a retry may have happened).
       resetLiveProgress();
       summarySoon();
-      pagesSoon();
+      allSoon();
     },
   });
 }

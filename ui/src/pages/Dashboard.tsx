@@ -162,8 +162,8 @@ function LibraryRow({ l }: { l: Library }) {
 }
 
 export function Dashboard() {
-  const overview = useApi(() => api.getOverview(), []);
-  const attention = useApi(() => api.getAttention(), []);
+  const overview = useApi(() => api.getOverview(), [], ["overview"]);
+  const attention = useApi(() => api.getAttention(), [], ["overview"]);
   const o = overview.data;
   const down = !!overview.error;
   const UNREACHABLE = "Can't change this while the server can't be reached";

@@ -1,4 +1,5 @@
 // Workers for the mock. Writes change an in-memory copy, so a session behaves like the app.
+import { emitMockFrame } from "./mockEvents.ts";
 import type { EncoderFamily, JoinRequest, Pairing, Worker, WorkerDetail, WorkerLibrary } from "./types.ts";
 import { countedSlots } from "../format/encoders.ts";
 import { ApiError } from "./errors.ts";
@@ -190,6 +191,7 @@ export function patchWorker(id: string, patch: WorkerPatch): Promise<WorkerDetai
       // The worker's files at once leave out the failing and untested families (the server's sum).
       w.slots = w.encoders.reduce((n, e) => n + countedSlots(e), 0);
     }
+    emitMockFrame("worker.changed", { id });
     return copy(w);
   });
 }
@@ -202,6 +204,7 @@ function setOwnPause(id: string, paused: boolean): Promise<Worker> {
     if (w.state === "offline") throw new ApiError("worker_offline", "This worker is offline.");
     w.paused = paused;
     w.since = paused ? new Date().toISOString() : null;
+    emitMockFrame("worker.changed", { id });
     return summary(w);
   });
 }
@@ -236,6 +239,8 @@ export function waitForJoinRequest(_pairingId: string): Promise<JoinRequest> {
 export function allowJoinRequest(_requestId: string): Promise<Worker> {
   return respond(() => {
     if (!rows.some((r) => r.id === JOINER.id)) rows = [...rows, copy(JOINER)];
+    emitMockFrame("pairing.changed", { id: _requestId });
+    emitMockFrame("worker.changed", { id: JOINER.id });
     return summary(find(JOINER.id));
   });
 }
@@ -251,6 +256,7 @@ export function removeWorker(id: string): Promise<void> {
     if (w.local) throw new ApiError("local_worker", "This computer can't be removed.");
     if (w.state !== "offline") throw new ApiError("online", "Stop the worker before you remove it.");
     rows = rows.filter((r) => r.id !== id);
+    emitMockFrame("worker.changed", { id });
   });
 }
 

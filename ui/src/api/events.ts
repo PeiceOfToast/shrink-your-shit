@@ -6,10 +6,13 @@ import { setConnection } from "./connection.ts";
 
 export type Frame = { seq: number; kind: string; data: unknown };
 
-// The kinds stage 1 emits (workshop's answer, Q2), plus the job-log kinds on ?job= and the live progress frame.
+// The kinds the server sends (workshop's answer, Q2), plus the job-log kinds on ?job= and the live progress frame. The
+// "changed" kinds carry {id} (contract: slices/15-rebuild/live-events-api.md): the page refetches what it shows.
 export const KINDS = [
   "job.queued", "job.state", "job.done", "job.failed",
   "scan.start", "scan.progress", "scan.end", "library.changed",
+  "worker.changed", "worker.encoders", "health.changed", "settings.changed", "workflow.changed", "notify.changed",
+  "pairing.changed", "trash.changed",
   "summary", "resync",
   "run_start", "step_start", "step_end", "probe", "decision", "run_end", "progress",
   "worker.encoders",
@@ -27,11 +30,36 @@ export function parseFrame(id: string, kind: string, data: string): Frame | null
   return { seq: Number.isFinite(seq) ? seq : 0, kind, data: parsed };
 }
 
-// Which views a frame refreshes. progress is live only: it is never stored, and it refreshes no page.
-export function viewsFor(kind: string): string[] {
-  if (kind.startsWith("job.")) return ["jobs", "overview"];
-  if (kind.startsWith("scan.") || kind === "library.changed") return ["libraries", "overview"];
-  if (kind === "summary") return ["summary"];
+// The id a "changed" frame names (null when it names none).
+function idOf(data: unknown): string | null {
+  const id = (data as { id?: unknown } | null)?.id;
+  return typeof id === "string" ? id : null;
+}
+
+// Which views a frame refreshes; a page's useApi names the views it shows. A job frame that names a library also
+// refreshes the libraries (their file lists). progress is live only: it is never stored, and it refreshes no page.
+// settings.changed names its section: "settings:<section>" (general, processing, appearance, connections, notifications,
+// shares, access, backup, trash, health).
+export function viewsFor(kind: string, data?: unknown): string[] {
+  if (kind.startsWith("job.")) {
+    const lib = (data as { libraryId?: unknown } | null)?.libraryId;
+    return ["jobs", "overview", "workers", "worker", ...(typeof lib === "string" ? ["libraries"] : [])];
+  }
+  if (kind.startsWith("scan.")) return ["libraries", "overview"];
+  // Shares are edited on the library page and listed in Settings > Shares.
+  if (kind === "library.changed") return ["libraries", "overview", "settings:shares"];
+  // The queue counts are the overview's; the status line reloads through reloadSummary.
+  if (kind === "summary") return ["overview"];
+  if (kind === "worker.changed" || kind === "worker.encoders") return ["workers", "worker"];
+  if (kind === "health.changed") return ["settings:health", "overview"];
+  if (kind === "settings.changed") {
+    const id = idOf(data);
+    return id ? [`settings:${id}`] : [];
+  }
+  if (kind === "workflow.changed") return ["workflows"];
+  if (kind === "notify.changed") return ["settings:notifications"];
+  if (kind === "pairing.changed") return ["pairing"];
+  if (kind === "trash.changed") return ["settings:trash"];
   if (kind === "resync") return ["all"];
   return [];
 }
@@ -95,6 +123,8 @@ export function openEvents(opts: EventsOptions): () => void {
     });
     es.addEventListener("error", () => {
       if (closed || source !== es) return;
+      // The stream is down: the status line says so until it opens or a frame arrives again.
+      setConnection(false);
       down = true;
       es.close();
       source = null;

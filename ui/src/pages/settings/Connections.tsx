@@ -153,7 +153,7 @@ function AddConn({ onAdded }: { onAdded: () => void }) {
 }
 
 export function Connections() {
-  const list = useApi(() => api.getIntegrations(), []);
+  const list = useApi(() => api.getIntegrations(), [], ["settings:connections"]);
   const data = list.data;
   return (
     <>

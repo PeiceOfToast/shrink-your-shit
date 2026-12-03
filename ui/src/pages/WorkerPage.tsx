@@ -35,9 +35,9 @@ const settingsOf = (w: WorkerDetail): Settings => ({
 const SETTING_FIELDS = ["hours"];
 
 export function WorkerPage({ id }: { id: string }) {
-  const worker = useApi(() => api.getWorker(id), [id]);
-  const libs = useApi(() => api.getLibraries(), []);
-  const jobs = useApi(() => api.getJobs({ worker: id }), [id]);
+  const worker = useApi(() => api.getWorker(id), [id], ["worker"]);
+  const libs = useApi(() => api.getLibraries(), [], ["libraries"]);
+  const jobs = useApi(() => api.getJobs({ worker: id }), [id], ["jobs"]);
   // The all-workers switch changes pausedGlobally here, so the page reads the worker again when it changes.
   useEffect(() => onSummaryChanged(worker.reload), [worker.reload]);
   const [saved, setSaved] = useState<Settings | null>(null);

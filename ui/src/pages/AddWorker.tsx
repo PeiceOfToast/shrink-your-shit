@@ -9,7 +9,7 @@ import { errorText } from "./workerParts.tsx";
 // Add worker (page 10): shows the command to run on the other machine, then waits for its join request.
 // A join request is answered with Allow or Deny; the worker appears only after Allow.
 export function AddWorker({ onClose }: { onClose: () => void }) {
-  const pair = useApi(() => api.createPairing(), []);
+  const pair = useApi(() => api.createPairing(), [], ["pairing"]);
   const [request, setRequest] = useState<JoinRequest | null>(null);
   const [joined, setJoined] = useState<Worker | null>(null);
   const [denied, setDenied] = useState(false);
