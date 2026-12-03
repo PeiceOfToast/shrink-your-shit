@@ -1,12 +1,5 @@
-import { jobActionText, jobResultText, jobResultTone, originalText } from "../format/job.ts";
+import { jobActionText, jobResultText, jobResultTone, originalText, sizeText } from "../format/job.ts";
 import { clock, clockPrecise, duration, timeLeft } from "../format/time.ts";
-import { formatGB } from "../api/index.ts";
-
-// Sizes read as GB in the job panel; bytes come from the server.
-const gb = (bytes: number) => formatGB(bytes / 1e9);
-// Media rows: text as is; durations (ms) and sizes (bytes) formatted here.
-const mediaValue = (r: MediaRow, v: string | number) =>
-  r.kind === "duration" ? duration(Number(v)) : r.kind === "bytes" ? gb(Number(v)) : String(v);
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, isReal, startJobWire, type Job, type JobDetail as Detail, type LogLine, type LogStep, type MediaRow, type StepOutcome } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
@@ -15,6 +8,10 @@ import { useKeys } from "../ui/useKeys.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
 import { PILL } from "./Jobs.tsx";
 import { LEVEL_LABEL, copyText, logFileName, logText, logsFromEvents, saveText } from "./logParts.ts";
+
+// Media rows: text as is; durations (ms) and sizes (bytes) formatted here.
+const mediaValue = (r: MediaRow, v: string | number) =>
+  r.kind === "duration" ? duration(Number(v)) : r.kind === "bytes" ? sizeText(Number(v)) : String(v);
 
 // The job panel over the Jobs list (page 03). Opens at /jobs/:id; /jobs/:id/log opens the Log tab.
 type Tab = "summary" | "log" | "steps" | "before" | "history";
@@ -61,7 +58,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
   const detail = useApi(async () => {
     const job = await api.getJob(id);
     if (!isReal("events")) return job;
-    return { ...job, logs: logsFromEvents(job.steps, await api.getJobEvents(id)) };
+    return { ...job, logs: logsFromEvents(job.steps, await api.getJobEvents(id, job.attempt)) };
   }, [id]);
   const nb = useApi(() => api.getJobNeighbours(id, listState ?? "all"), [id, listState]);
   // The tab the reader picked stays put while ‹ › walks the list. Until they pick one, failed and running jobs open on Log.
@@ -332,8 +329,8 @@ function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: (
             <Fact label="Workflow" value={<Link to="/workflows">{d.workflow}</Link>} />
           </div>
           <div className="jd-bar-wrap">
-            <span className="sm tnum">{gb(d.sizeBeforeBytes)} → {d.sizeAfterBytes != null ? gb(d.sizeAfterBytes) : "—"}</span>
-            <div className="jd-bar" role="img" aria-label={`Size ${gb(d.sizeBeforeBytes)} before, ${d.sizeAfterBytes != null ? gb(d.sizeAfterBytes) : "not yet"} after`}>
+            <span className="sm tnum">{sizeText(d.sizeBeforeBytes)} → {d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "—"}</span>
+            <div className="jd-bar" role="img" aria-label={`Size ${sizeText(d.sizeBeforeBytes)} before, ${d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "not yet"} after`}>
               <span style={{ width: `${ratio * 100}%` }} />
             </div>
           </div>

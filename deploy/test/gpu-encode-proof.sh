@@ -247,10 +247,16 @@ fi
 
 # The notes the brief asks the installer to print, per machine.
 if [ "$GPU" = intel ] && [ "$TEMPLATE" = debian13 ]; then
-  if grep -q 'non-free Intel media driver' "$WORK/install.out"; then
-    pass "the installer printed the two steps that enable non-free's Intel media driver"
+  # Debian 13 keeps the Intel media driver in its main section: the installer takes it, and asks for no non-free steps.
+  if grep -q 'non-free' "$WORK/install.out"; then
+    fail "the installer asked for non-free on Debian 13, where the Intel driver is in main"
   else
-    fail "the installer did not print the non-free Intel driver steps on Debian 13 with Intel"
+    pass "the installer asked for no non-free steps on Debian 13"
+  fi
+  if ct 'dpkg -s intel-media-va-driver >/dev/null 2>&1 && dpkg -s libvpl2 >/dev/null 2>&1'; then
+    pass "the installer put intel-media-va-driver and the oneVPL runtime libvpl2 in place"
+  else
+    fail "intel-media-va-driver or libvpl2 is not installed on Debian 13 with Intel"
   fi
   if grep -q 'older than Tiger Lake' "$WORK/install.out"; then
     pass "the installer said this pre-Tiger Lake chip has no Quick Sync here and VA-API is used"
@@ -284,25 +290,6 @@ if [ "$GPU" = amd ]; then
     fail "the installer asked an AMD machine for the Intel driver (L-HW-22)"
   else
     pass "no Intel driver is asked for on an AMD-only machine (L-HW-22)"
-  fi
-fi
-
-# Debian 13 shows the non-free steps but does not take them (the script never edits apt sources): this follows
-# them by hand, the way the note tells a person to, so the VA-API proof has its driver.
-if [ "$GPU" = intel ] && [ "$TEMPLATE" = debian13 ]; then
-  step "Following the installer's non-free steps by hand"
-  # The template's Components line is "contrib main", not "main", so non-free is appended to
-  # whatever is there; an older sources.list gets it appended to each deb line instead. The single
-  # quotes keep every $ and \1 for the remote shell.
-  # shellcheck disable=SC2016
-  ct 'f=/etc/apt/sources.list.d/debian.sources; if [ -f "$f" ]; then sed -i -E "s/^(Components: .*[^ ])$/\1 non-free/" "$f"; grep "^Components:" "$f"; else sed -i -E "s/^(deb .*[^ ])$/\1 non-free/" /etc/apt/sources.list; grep "^deb" /etc/apt/sources.list; fi' \
-    || fail "could not add non-free to the apt sources"
-  if ct 'export DEBIAN_FRONTEND=noninteractive; (apt-get update && apt-get install -y intel-media-va-driver-non-free) >/root/apt.log 2>&1'; then
-    pass "intel-media-va-driver-non-free is installed from non-free"
-  else
-    say "$(ct 'tail -15 /root/apt.log')"
-    fail "the non-free Intel driver did not install; the VA-API proof cannot run"
-    exit 1
   fi
 fi
 
