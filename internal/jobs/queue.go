@@ -811,7 +811,7 @@ func (q *Queue) Retry(ctx context.Context, id int64) error {
 			// while the new attempt has not written one (L-Q-3).
 			set: `, tries = 0, next_try_at = NULL, finished_at = NULL, outcome = NULL,
 				failed_step = NULL, failure_code = NULL, reason = NULL, next_action = NULL, skip_reason = NULL,
-				output_path = NULL, size_before = NULL, size_after = NULL, workflow_rev = NULL, top = 0`,
+				output_path = NULL, size_before = NULL, size_after = NULL, top = 0`,
 		})
 	})
 	if err != nil {

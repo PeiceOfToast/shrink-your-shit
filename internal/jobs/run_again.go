@@ -18,9 +18,10 @@ func (e *ErrNotRunnable) Error() string {
 }
 
 // RunAgain puts a finished job (done or skipped) back to waiting on the same row, to convert the file at its path as it
-// is now, with the workflow as published now. The old output details are cleared, as Retry clears them (L-Q-3). The
-// file's one open job is this row, so a scan that finds the file does not queue it again (Enqueue answers with it).
-func (q *Queue) RunAgain(ctx context.Context, id int64) error {
+// is now. The job pins rev, the workflow's revision published as the person asks (0 leaves it unpinned, as a job with
+// no published revision always was). The old output details are cleared, as Retry clears them (L-Q-3). The file's one
+// open job is this row, so a scan that finds the file does not queue it again (Enqueue answers with it).
+func (q *Queue) RunAgain(ctx context.Context, id int64, rev int) error {
 	var libraryID int64
 	var attempt int
 	err := q.db.Tx(ctx, func(tx *sql.Tx) error {
@@ -48,10 +49,15 @@ func (q *Queue) RunAgain(ctx context.Context, id int64) error {
 		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
+		var pin any
+		if rev > 0 {
+			pin = rev
+		}
 		return move(tx, id, verbRerun, Waiting, change{
 			set: `, tries = 0, next_try_at = NULL, finished_at = NULL, outcome = NULL,
 				failed_step = NULL, failure_code = NULL, reason = NULL, next_action = NULL, skip_reason = NULL,
-				output_path = NULL, size_before = NULL, size_after = NULL, workflow_rev = NULL, top = 0`,
+				output_path = NULL, size_before = NULL, size_after = NULL, workflow_rev = ?, top = 0`,
+			args: []any{pin},
 		})
 	})
 	if err != nil {

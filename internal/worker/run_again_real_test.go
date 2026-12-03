@@ -123,7 +123,11 @@ func TestRealRunAgainConvertsTheCurrentFileAndReplacesSafely(t *testing.T) {
 
 	// Run again on the done job: the same row goes back to waiting and the worker finishes it, now as a replace.
 	replaceNow.Store(true)
-	if err := s.q.RunAgain(ctx, s.jobID); err != nil {
+	wf, err := s.flows.Get(ctx, s.wfID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.q.RunAgain(ctx, s.jobID, wf.CurrentRev); err != nil {
 		t.Fatalf("run again: %v", err)
 	}
 	second := waitSettled(t, s)
