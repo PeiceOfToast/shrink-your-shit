@@ -145,6 +145,12 @@ export function followsBottom(prevNewest: number | undefined, newest: number | u
   return follow && !paused && (newest !== prevNewest || !wasOn);
 }
 
+// The Follow button while paused: how many lines arrived since the page was scrolled up.
+export function pausedLabel(newLines: number): string {
+  if (newLines <= 0) return "Paused · jump to newest";
+  return `Paused · ${newLines} new ${newLines === 1 ? "line" : "lines"}`;
+}
+
 // The scrollTop that keeps the same distance from the bottom after lines are added above.
 export function keptScrollTop(scrollHeight: number, distanceFromBottom: number): number {
   return scrollHeight - distanceFromBottom;

@@ -5,6 +5,7 @@ import { minsAgo } from "./fixtures/clock.ts";
 import { clockPrecise } from "../format/time.ts";
 import { notifySummaryChanged } from "./summaryBus.ts";
 import { ApiError } from "./errors.ts";
+import type { EventsOptions } from "./events.ts";
 
 export const LOG_PAGE_SIZE = 20;
 
@@ -171,8 +172,16 @@ export function getLogDownload(params: LogParams = {}): Promise<string> {
   });
 }
 
+// What the page passes when it follows the log (the real client reads the same options; see real/log.ts).
+export type LogFollow = {
+  after?: number;
+  detail?: boolean;
+  onResync?: () => void;
+  open?: (o: EventsOptions) => () => void;
+};
+
 // The events stream while the page follows the log: one new line every few seconds.
-export function subscribeAppEvents(cb: (e: LogEvent) => void): () => void {
+export function subscribeAppEvents(cb: (e: LogEvent) => void, _follow: LogFollow = {}): () => void {
   let i = 0;
   const timer = setInterval(() => {
     const x = LIVE[i++ % LIVE.length];

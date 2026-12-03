@@ -78,6 +78,11 @@ type Ctor = new (url: string) => EventSourceLike;
 
 export type EventsOptions = {
   job?: string;
+  // The stream's address (default: /api/v2/events, or ?job=). A function is read on each (re)open, so a resumed
+  // stream asks for the lines after the last one it delivered.
+  url?: string | (() => string);
+  // The event kinds to listen for (default: KINDS). resync is always listened for.
+  kinds?: readonly string[];
   onFrame: (f: Frame) => void;
   // A resync frame, or a reconnect after a stale stream: the page refetches what it shows.
   onResync: () => void;
@@ -94,7 +99,8 @@ export type EventsOptions = {
 export function openEvents(opts: EventsOptions): () => void {
   const Ctor: Ctor = opts.EventSourceCtor ?? (globalThis.EventSource as unknown as Ctor);
   const clock = opts.clock ?? (() => Date.now());
-  const url = "/api/v2/events" + (opts.job ? `?job=${encodeURIComponent(opts.job)}` : "");
+  const defaultUrl = "/api/v2/events" + (opts.job ? `?job=${encodeURIComponent(opts.job)}` : "");
+  const urlFor = (): string => (typeof opts.url === "function" ? opts.url() : opts.url ?? defaultUrl);
   let source: EventSourceLike | null = null;
   let lastFrameAt = clock();
   let closed = false;
@@ -108,7 +114,7 @@ export function openEvents(opts: EventsOptions): () => void {
   });
 
   const attach = () => {
-    const es = new Ctor(url);
+    const es = new Ctor(urlFor());
     source = es;
     lastFrameAt = clock();
     // The stream opening, a ping or a frame is the server answering: the connection is up again, with no click needed.
@@ -138,7 +144,7 @@ export function openEvents(opts: EventsOptions): () => void {
       lastFrameAt = clock();
       setConnection(true);
     });
-    for (const kind of KINDS) {
+    for (const kind of new Set([...(opts.kinds ?? KINDS), "resync"])) {
       es.addEventListener(kind, (e) => {
         if (closed || source !== es) return;
         lastFrameAt = clock();
