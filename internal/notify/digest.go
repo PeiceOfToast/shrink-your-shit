@@ -219,7 +219,7 @@ func (d *Digest) finishedCount(ctx context.Context, since time.Time) (converted,
 func (d *Digest) batchOf(ctx context.Context, since time.Time) (digestCounts, error) {
 	var c digestCounts
 	rows, err := d.DB.Read().QueryContext(ctx,
-		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after FROM jobs
+		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after, `+safety.PutBackSQL("jobs.id")+` FROM jobs
 			WHERE finished_at > ? AND state IN (?, ?)`,
 		since.UnixMilli(), string(jobs.Done), string(jobs.Failed))
 	if err != nil {
@@ -231,14 +231,16 @@ func (d *Digest) batchOf(ctx context.Context, since time.Time) (digestCounts, er
 		var id int64
 		var state, outcome string
 		var before, after sql.NullInt64
-		if err := rows.Scan(&id, &state, &outcome, &before, &after); err != nil {
+		var putBack int
+		if err := rows.Scan(&id, &state, &outcome, &before, &after, &putBack); err != nil {
 			return c, fmt.Errorf("read the finished jobs: %w", err)
 		}
 		switch jobs.State(state) {
 		case jobs.Done:
 			c.converted++
 			done[id] = true
-			if outcome == "smaller" && before.Valid && after.Valid {
+			// A job put back saved nothing now: its original is in place again.
+			if outcome == "smaller" && before.Valid && after.Valid && putBack == 0 {
 				if s := before.Int64 - after.Int64; s > 0 {
 					c.saved += s
 				}
