@@ -51,6 +51,7 @@
         "name": "Intel Quick Sync (hevc_qsv)"
       },
       "holdingBack": null,
+      "hostname": "",
       "id": "local",
       "local": true,
       "name": "This computer",
