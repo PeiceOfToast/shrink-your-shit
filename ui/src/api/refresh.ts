@@ -17,6 +17,12 @@ export function refreshViews(views: readonly string[]): void {
   });
 }
 
+// useApi keys its views as one string (joined by |). undefined = every frame (no views named); [] = no frame at all.
+export function viewsFromKey(key: string | undefined): string[] | undefined {
+  if (key === undefined) return undefined;
+  return key === "" ? [] : key.split("|");
+}
+
 export function refreshAll(): void {
   listeners.forEach((l) => l.cb());
 }

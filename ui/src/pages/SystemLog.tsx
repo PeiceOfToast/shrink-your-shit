@@ -118,7 +118,7 @@ export function SystemLog() {
   const q = query.get("q") ?? "";
   const since = query.get("since") ?? "";
   // The time of the last line the person saw, for the "New errors since" hint (Summary.seenAt).
-  const summary = useApi(() => api.getSummary(), []);
+  const summary = useApi(() => api.getSummary(), [], []);
   const sinceAt = since ? summary.data?.seenAt ?? null : null;
   const detail = query.get("detail") === "1";
   const paramKey = query.toString();
@@ -139,8 +139,9 @@ export function SystemLog() {
     };
   };
 
-  const log = useApi(() => api.getLog({ ...paramsFor(), limit: api.LOG_PAGE_SIZE }), [paramKey]);
-  const sources = useApi(() => api.getLogSources(), []);
+  // The log's lines arrive on its own stream, so a frame of another kind never refetches the list (a resync does).
+  const log = useApi(() => api.getLog({ ...paramsFor(), limit: api.LOG_PAGE_SIZE }), [paramKey], []);
+  const sources = useApi(() => api.getLogSources(), [], []);
 
   const [older, setOlder] = useState<LogEvent[]>([]);
   // The cursor for the next older page: undefined until an older page is loaded (then the first page's nextBefore is used).

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { onForcedStateChange } from "./mock.ts";
 import { connectionAfterError, setConnection } from "./connection.ts";
 import { ApiError } from "./errors.ts";
-import { onRefresh } from "./refresh.ts";
+import { onRefresh, viewsFromKey } from "./refresh.ts";
 
 export interface ApiState<T> {
   data?: T;
@@ -21,8 +21,8 @@ export function useApi<T>(load: () => Promise<T>, deps: unknown[] = [], views?: 
 
   useEffect(() => onForcedStateChange(() => setTick((t) => t + 1)), []);
   // A live event or a resync asks the mounted loads that show it to run again.
-  const viewKey = views?.join("|");
-  useEffect(() => onRefresh(() => setTick((t) => t + 1), viewKey ? viewKey.split("|") : undefined), [viewKey]);
+  const viewKey = views ? views.join("|") : undefined;
+  useEffect(() => onRefresh(() => setTick((t) => t + 1), viewsFromKey(viewKey)), [viewKey]);
 
   useEffect(() => {
     let alive = true;

@@ -2,7 +2,7 @@
 // refreshes all; a burst of frames in one window runs one refresh per view.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { onRefresh, refreshAll, refreshViews } from "./refresh.ts";
+import { onRefresh, refreshAll, refreshViews, viewsFromKey } from "./refresh.ts";
 import { batchViews } from "./live.ts";
 
 test("a frame refreshes only the loads that show one of its views, and untagged loads on every frame", () => {
@@ -18,6 +18,26 @@ test("a frame refreshes only the loads that show one of its views, and untagged 
   refreshViews(["jobs", "overview"]);
   assert.deepEqual(ran, ["jobs", "untagged"]);
   off.forEach((f) => f());
+});
+
+test("a load with no views is refreshed by a frame only when it names none (undefined), never with []", () => {
+  const ran: string[] = [];
+  const off = [
+    onRefresh(() => ran.push("none"), viewsFromKey("")),
+    onRefresh(() => ran.push("every"), viewsFromKey(undefined)),
+  ];
+  refreshViews(["jobs"]);
+  assert.deepEqual(ran, ["every"]);
+  ran.length = 0;
+  refreshAll();
+  assert.deepEqual(ran, ["none", "every"], "a resync still refreshes a load with []");
+  off.forEach((f) => f());
+});
+
+test("useApi's view key reads back to the same views", () => {
+  assert.equal(viewsFromKey(undefined), undefined);
+  assert.deepEqual(viewsFromKey(""), []);
+  assert.deepEqual(viewsFromKey("jobs|overview"), ["jobs", "overview"]);
 });
 
 test("a resync refreshes every load; an unsubscribed load stops", () => {
