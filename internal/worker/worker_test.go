@@ -438,6 +438,89 @@ func TestFilesAtOnceRunThatManyJobsAtOnce(t *testing.T) {
 	})
 }
 
+// A saved slot count resizes the running worker with no restart: a raised count starts more files at once, and a
+// lowered one lets the running files finish and then starts no more than the new count.
+func TestFilesAtOnceFollowASavedCount(t *testing.T) {
+	var live atomic.Int64
+	live.Store(1)
+	src := &fakeSource{}
+	started := make(chan int64, 8)
+	release := make(chan struct{})
+	var running atomic.Int64
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		running.Add(1)
+		defer running.Add(-1)
+		started <- in.JobID
+		<-release
+		return flow.Result{Outcome: flow.OutcomeSmaller}
+	}
+	// A tick of an hour: only the saved count's wake can start a slot inside the test's time.
+	w := New(Config{Slots: 1, SlotsNow: func() int { return int(live.Load()) }, Source: src, Run: run, Tick: time.Hour})
+	stop := start(t, w)
+	defer stop()
+
+	for id := int64(1); id <= 4; id++ {
+		src.push(job(id))
+	}
+	w.Wake()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a job never started with one slot saved")
+	}
+	select {
+	case id := <-started:
+		t.Fatalf("job %d started with one slot saved; the count did not hold it", id)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	// The person saves 3: the running worker starts two more files at once.
+	live.Store(3)
+	w.Wake()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("a raised slot count did not start another file")
+		}
+	}
+	// The person saves 1 again while the three run: each finishes its file, and then no more than one runs at a time,
+	// even with more files waiting than the count.
+	live.Store(1)
+	for i := 0; i < 3; i++ {
+		release <- struct{}{}
+	}
+	waitFor(t, "the three files to finish", func() bool {
+		f, _, _, _ := src.snapshot()
+		return len(f) == 3
+	})
+	src.push(job(5))
+	src.push(job(6))
+	w.Wake()
+	waitFor(t, "a file to run with one slot saved", func() bool { return running.Load() == 1 })
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if n := running.Load(); n > 1 {
+			t.Fatalf("%d files ran at once with one slot saved; the lowered count did not hold them", n)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		f, _, _, _ := src.snapshot()
+		if len(f) == 6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the waiting files never finished: %d done", len(f))
+		}
+		select {
+		case release <- struct{}{}:
+		case <-time.After(10 * time.Millisecond): // no file is waiting for its token this moment
+		}
+	}
+}
+
 // Outside its hours the worker takes no new job; a job already running still finishes, and the next look
 // after the hours open picks up the work waiting (page 10's "a running job finishes").
 func TestHoursHoldNewJobsAndLetRunningOnesFinish(t *testing.T) {
