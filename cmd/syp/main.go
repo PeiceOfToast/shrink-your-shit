@@ -274,6 +274,12 @@ func run(dataDir, listen string) error {
 		Source:     worker.Builtin{Queue: q, DB: db, Flows: flows, Space: space},
 		Run:        flow.Run, Env: env,
 	})
+	// The detector's pass decides the families the worker's files at once is the sum of, so a pass that finds a card
+	// changes the count. Wake the idle slots when a pass ends: a file queued during the startup pass must start then,
+	// not at the supervisor's next tick. Wired before Run so a pass that already finished is read by the first look.
+	if cards != nil {
+		cards.WithWake(wk.Wake)
+	}
 	// The summary (page 11's Summary) reads the clock and the queue on its own tick: it reports the quiet
 	// after the work, which no single bus event says. A tick reads the database, so a stop waits for Run to
 	// return before the store closes.
