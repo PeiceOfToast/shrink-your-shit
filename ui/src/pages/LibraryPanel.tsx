@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { navigate, Link } from "../router.tsx";
 import { api, formatCount, formatSignedGB, type LibraryDetail, type LibraryPatch, type Watch } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
+import { keepEdits } from "./keepEdits.ts";
 import { libraryStatus } from "../ui/libraryStatus.ts";
 import { useKeys } from "../ui/useKeys.ts";
 import { FolderBrowser } from "./FolderBrowser.tsx";
@@ -42,12 +43,14 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
   const sum = useApi(() => (wfId ? api.getFlow(wfId) : Promise.resolve(null)), [wfId], ["workflows"]);
   const prev = useApi(() => (wfId ? api.getPreview(id, wfId) : Promise.resolve(null)), [wfId, id], ["libraries"]);
 
+  // A live frame (a scan) reloads the library: what the person changed and hasn't saved stays (keepEdits).
   useEffect(() => {
     if (lib.data) {
       const f = toForm(lib.data);
-      setForm(f);
+      setForm(keepEdits(form, saved, f));
       setSaved(f);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lib.data]);
 
   // A library with no workflow opens with focus on the workflow dropdown.
