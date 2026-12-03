@@ -27,6 +27,9 @@ type Need struct {
 	// Paused reports when a card family is paused after repeated failures (pause.go), and until when.
 	// A paused family is passed over like a card that cannot take the job, and the next card is tried.
 	Paused func(family encode.Family) (until time.Time, paused bool)
+	// Family, when set, offers only that encoder family: the worker's order chose it (the encoders API
+	// doc). A card of another family is passed over even when it could take the job.
+	Family encode.Family
 }
 
 // Attempt is the rungs to try for one job, in order (L-HW-5), with the line the job log shows for the
@@ -71,6 +74,9 @@ func Pick(inv Inventory, devices []DeviceRecord, need Need) Attempt {
 	var failed, skipped []string
 	for _, d := range devices {
 		if d.Codec != string(need.Codec) {
+			continue
+		}
+		if need.Family != "" && d.Family != need.Family {
 			continue
 		}
 		name := ProductName(d.Family) + " (" + d.Encoder + ")"
