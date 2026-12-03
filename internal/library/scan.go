@@ -215,10 +215,18 @@ func (s *Scanner) scan(ctx context.Context, lib Library, call *scanCall) (res Sc
 		Source: "library", Level: events.LevelInfo, Kind: events.KindScanStart, Message: "Scanning " + lib.Name,
 		LibraryID: strconv.FormatInt(lib.ID, 10),
 	})
-	// A scan that fails after its start says so on scan.end, so the Libraries page refetches and the log shows an
-	// error, not a finished scan. The frame is the one the page already refetches on; nothing else reads its data.
+	// A scan that ends after its start always sends scan.end, so the Libraries page refetches. A failure is
+	// logged as one at error level. A context cancel (shutdown) is a stop: the next scan picks up from the
+	// catalog, so it is logged at info without a failure.
 	defer func() {
-		if err != nil {
+		switch {
+		case errors.Is(err, context.Canceled):
+			s.event(events.Event{
+				Source: "library", Level: events.LevelInfo, Kind: events.KindScanEnd,
+				Message:   fmt.Sprintf("Scan of %s stopped", lib.Name),
+				LibraryID: strconv.FormatInt(lib.ID, 10),
+			})
+		case err != nil:
 			s.event(events.Event{
 				Source: "library", Level: events.LevelError, Kind: events.KindScanEnd,
 				Message:   fmt.Sprintf("Scan of %s failed: %v", lib.Name, err),
