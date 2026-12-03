@@ -23,7 +23,7 @@ const (
 // cancelled run then goes back to waiting instead of being cancelled, because the person did not ask for it.
 func Settle(res flow.Result, stopping bool) (jobs.Result, End) {
 	switch res.Outcome {
-	case flow.OutcomeSmaller, flow.OutcomeBiggerKept:
+	case flow.OutcomeSmaller, flow.OutcomeBiggerKept, flow.OutcomeBiggerReplaced:
 		return jobs.Result{
 			Verdict: jobs.VerdictDone, Outcome: string(res.Outcome),
 			Reason: res.Message, NextAction: res.NextAction,

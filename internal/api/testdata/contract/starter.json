@@ -17,7 +17,8 @@
       "slower": false,
       "subtitleLanguages": [],
       "subtitles": "keep_all",
-      "useGpu": true
+      "useGpu": true,
+      "whenBigger": "keep"
     },
     "guided": true,
     "icon": "flow",

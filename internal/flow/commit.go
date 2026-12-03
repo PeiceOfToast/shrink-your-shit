@@ -107,12 +107,6 @@ func (e *engine) commit(ctx context.Context, in CommitInput) Result {
 			}
 		}
 
-		// The size rule is the server's: the machine measured the file, and this process measures it again.
-		if got.Size >= e.in.Size {
-			return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, SizeAfter: got.Size,
-				Reason: "size.not_smaller", Message: "The new file is not smaller, so the original was kept."}
-		}
-
 		// The revision the job ran, read here: it decides whether step 8 replaces the original or writes beside it.
 		rev, err := e.revision(ctx)
 		if err != nil {
@@ -121,7 +115,14 @@ func (e *engine) commit(ctx context.Context, in CommitInput) Result {
 			}
 			return fatal("invalid_flow", err.Error(), "", NextOpenWorkflow)
 		}
-		e.replace = saveReplaces(rev.Flow)
+		e.setSaveMode(rev.Flow)
+
+		// The size rule is the server's: the machine measured the file, and this process measures it again. It is
+		// read after the save mode, so a replace-anyway workflow is not refused here.
+		if e.notSmaller(got.Size) {
+			return Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, SizeAfter: got.Size,
+				Reason: "size.not_smaller", Message: "The new file is not smaller, so the original was kept."}
+		}
 
 		// The staging folder sits beside the destination, so the file takes the name the machine chose in the same
 		// folder. The server checked that folder is inside the library before it got here.
@@ -160,7 +161,7 @@ func (e *engine) checkUploaded(ctx context.Context, w StagedRun) (encode.Plan, [
 		}
 		return fail(fatal("invalid_flow", err.Error(), "", NextOpenWorkflow))
 	}
-	e.replace = saveReplaces(rev.Flow)
+	e.setSaveMode(rev.Flow)
 	decisions, plan, err := PlanFile(rev, info, e.env)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -211,7 +212,7 @@ func (e *engine) checkUploaded(ctx context.Context, w StagedRun) (encode.Plan, [
 		return fail(Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, Reason: "staged.gone",
 			Message: "The new file is no longer there, so the original was kept."})
 	}
-	if got.Size >= e.in.Size {
+	if e.notSmaller(got.Size) {
 		return fail(Result{Outcome: OutcomeBiggerKept, SizeBefore: e.in.Size, SizeAfter: got.Size,
 			Reason: "size.not_smaller", Message: "The new file is not smaller, so the original was kept."})
 	}

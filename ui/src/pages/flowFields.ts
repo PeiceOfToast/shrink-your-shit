@@ -159,7 +159,7 @@ export const DRAWN: Record<"video.convert" | "audio.tracks" | "file.save", StepF
     },
   },
   "file.save": {
-    fields: ["container", "where", "folder", "nameSuffix"],
+    fields: ["container", "where", "folder", "nameSuffix", "whenBigger"],
     choices: {
       container: [
         { value: "mkv", label: "MKV" },
@@ -172,8 +172,12 @@ export const DRAWN: Record<"video.convert" | "audio.tracks" | "file.save", StepF
         { value: "next_to", label: "Next to the original" },
         { value: "folder", label: "A different folder" },
       ],
+      whenBigger: [
+        { value: "keep", label: "Keep the original" },
+        { value: "replace", label: "Replace anyway" },
+      ],
     },
-    defaults: { container: "mkv", where: "next_to", folder: "", nameSuffix: "" },
+    defaults: { container: "mkv", where: "next_to", folder: "", nameSuffix: "", whenBigger: "keep" },
   },
 };
 

@@ -7,7 +7,8 @@ const H = 64;
 const TOP = 6;
 const BASE = H - 6;
 
-export function Bars({ series }: { series: Series[] }) {
+// negativeLabel names a day whose total went down (a replaced-bigger file): it draws no bar, and the label is its tooltip.
+export function Bars({ series, negativeLabel }: { series: Series[]; negativeLabel?: (v: number) => string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [W, setW] = useState(600);
 
@@ -31,6 +32,15 @@ export function Bars({ series }: { series: Series[] }) {
     const x = i * bw + (bw - barW) / 2;
     if (series[0].v[i] == null) {
       rects.push(<rect key={`${i}-empty`} x={x} y={BASE - 2} width={barW} height={2} fill="var(--border)" />);
+      continue;
+    }
+    const first = series[0].v[i] ?? 0;
+    if (first < 0) {
+      rects.push(
+        <rect key={`${i}-neg`} x={x} y={BASE - 1} width={barW} height={1} fill="transparent">
+          <title>{negativeLabel ? negativeLabel(first) : ""}</title>
+        </rect>,
+      );
       continue;
     }
     let y = BASE;
