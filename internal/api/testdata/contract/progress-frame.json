@@ -1,6 +1,6 @@
 {
   "body": {
-    "encoder": "hevc_qsv",
+    "encoder": "Intel Quick Sync",
     "etaMs": 90000,
     "fps": 24,
     "jobId": "42",

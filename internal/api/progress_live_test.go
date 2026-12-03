@@ -38,7 +38,7 @@ func emitLiveProgress(t *testing.T, f *jobsFixture, id int64) {
 	t.Helper()
 	if err := f.e.bus.Emit(events.Event{JobID: id, Kind: events.KindProgress, Level: events.LevelInfo, Source: "flow",
 		StepIndex: 1, StepName: "Encode",
-		Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "hevc_qsv", Steps: 3}}); err != nil {
+		Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "Intel Quick Sync", Steps: 3}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -49,7 +49,7 @@ func TestRunningJobsShowTheirLiveProgress(t *testing.T) {
 	f := newJobsFixture(t)
 	id := claimWaitingJob(t, f)
 	emitLiveProgress(t, f, id)
-	want := liveProgressWire{Pct: ptrF(42), Speed: ptrF(1.5), EtaMs: ptrI(90000), FPS: ptrF(24), Encoder: ptrS("hevc_qsv")}
+	want := liveProgressWire{Pct: ptrF(42), Speed: ptrF(1.5), EtaMs: ptrI(90000), FPS: ptrF(24), Encoder: ptrS("Intel Quick Sync")}
 
 	var page struct {
 		Items []struct {
@@ -101,8 +101,8 @@ func checkLive(t *testing.T, where string, p *liveProgressWire, enc *string, wan
 		p.EtaMs == nil || *p.EtaMs != *want.EtaMs || p.FPS == nil || *p.FPS != *want.FPS {
 		t.Errorf("%s: progress = %+v; want pct 42, speed 1.5, etaMs 90000, fps 24", where, p)
 	}
-	if enc == nil || *enc != "hevc_qsv" {
-		t.Errorf("%s: encoder = %v; want hevc_qsv", where, enc)
+	if enc == nil || *enc != "Intel Quick Sync" {
+		t.Errorf("%s: encoder = %v; want Intel Quick Sync", where, enc)
 	}
 }
 
@@ -135,7 +135,7 @@ func TestGlobalStreamSendsTheProgressFrame(t *testing.T) {
 	if fmt.Sprint(m["jobId"]) != strconv.FormatInt(id, 10) {
 		t.Errorf("jobId = %v; want %d", m["jobId"], id)
 	}
-	if m["pct"] != 42.0 || m["fps"] != 24.0 || m["speed"] != 1.5 || m["etaMs"] != 90000.0 || m["encoder"] != "hevc_qsv" {
+	if m["pct"] != 42.0 || m["fps"] != 24.0 || m["speed"] != 1.5 || m["etaMs"] != 90000.0 || m["encoder"] != "Intel Quick Sync" {
 		t.Errorf("progress frame = %s; want pct, speed, etaMs, fps and encoder", got.data)
 	}
 	step, _ := m["step"].(map[string]any)
@@ -152,7 +152,7 @@ func TestAWorkersProgressReachesTheLiveProgress(t *testing.T) {
 		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
 		Events: []remote.Event{{
 			TS: e.clock.Now(), Level: "info", Kind: "progress", Message: "Encoded 42%",
-			Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "hevc_qsv"},
+			Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "Intel Quick Sync"},
 		}},
 	})
 	if rec.Code != 200 {
@@ -160,7 +160,7 @@ func TestAWorkersProgressReachesTheLiveProgress(t *testing.T) {
 	}
 	id, _ := strconv.ParseInt(c.Job.ID, 10, 64)
 	p, ok := e.bus.LiveProgress(id)
-	if !ok || p.Pct != 42 || p.Encoder != "hevc_qsv" || p.FPS != 24 {
+	if !ok || p.Pct != 42 || p.Encoder != "Intel Quick Sync" || p.FPS != 24 {
 		t.Errorf("worker progress = %+v, %v; want the worker's numbers", p, ok)
 	}
 }
@@ -173,7 +173,7 @@ func ptrS(v string) *string   { return &v }
 // the UI's ProgressFrame type is checked against the real shape.
 func TestContractProgressFrameGolden(t *testing.T) {
 	e := events.Event{JobID: 42, StepIndex: 1, StepName: "Encode",
-		Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "hevc_qsv", Steps: 3}}
+		Progress: &events.Progress{Pct: 42, Speed: 1.5, ETAms: 90000, FPS: 24, Encoder: "Intel Quick Sync", Steps: 3}}
 	body, err := json.Marshal(progressFrameOf(e))
 	if err != nil {
 		t.Fatal(err)
@@ -182,4 +182,27 @@ func TestContractProgressFrameGolden(t *testing.T) {
 	rec.Code = http.StatusOK
 	rec.Body.Write(body)
 	writeGolden(t, "progress-frame", "ProgressFrame", http.MethodGet, "/api/v2/events", rec)
+}
+
+// A running job's item on the Jobs list has a golden of its own: the live progress, the encoder and the step.
+func TestContractRunningJobsGolden(t *testing.T) {
+	f := newJobsFixture(t)
+	id := claimWaitingJob(t, f)
+	emitLiveProgress(t, f, id)
+	rec := f.get("/api/v2/jobs?state=running")
+	writeGolden(t, "jobs-running", "JobsPage", http.MethodGet, "/api/v2/jobs?state=running", rec)
+}
+
+// A running job's detail carries its source size as sizeBeforeBytes: the size is only written when the run ends,
+// so while it runs the size comes from the file the library recorded.
+func TestRunningJobDetailShowsItsSourceSize(t *testing.T) {
+	f := newJobsFixture(t)
+	id := claimWaitingJob(t, f)
+	var detail struct {
+		SizeBeforeBytes int64 `json:"sizeBeforeBytes"`
+	}
+	decodeInto(t, f.get(fmt.Sprintf("/api/v2/jobs/%d", id)), &detail)
+	if detail.SizeBeforeBytes != 1000 {
+		t.Errorf("running job sizeBeforeBytes = %d; want the source's 1000", detail.SizeBeforeBytes)
+	}
 }

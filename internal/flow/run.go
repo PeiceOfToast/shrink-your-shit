@@ -1372,11 +1372,12 @@ func liveProgressOf(p media.Progress, total time.Duration, encoder string, steps
 	return lp
 }
 
-// encoderLabel is the video encoder an argv names: the value after -c:v (or -c:v:N). "" when there is none.
+// encoderLabel is the video encoder an argv names, in plain words: the value after -c:v (or -c:v:N), as the
+// dashboard shows it. "" when there is none or the stream is copied.
 func encoderLabel(argv []string) string {
 	for i := 0; i+1 < len(argv); i++ {
 		if argv[i] == "-c:v" || strings.HasPrefix(argv[i], "-c:v:") {
-			return argv[i+1]
+			return encode.EncoderWords(argv[i+1])
 		}
 	}
 	return ""
