@@ -115,6 +115,17 @@ func optInt(n sql.NullInt64) *int64 {
 	return &v
 }
 
+// SourceSize is the size of a job's file as the library recorded it. Its run writes the job's own size only when it
+// ends, so a running job reads this. It is 0 when the library has not recorded the file.
+func (q *Queue) SourceSize(ctx context.Context, id int64) (int64, error) {
+	var size int64
+	err := q.db.Read().QueryRowContext(ctx, `SELECT `+fileSize+` FROM jobs WHERE id = ?`, id).Scan(&size)
+	if err == sql.ErrNoRows {
+		return 0, ErrNotFound
+	}
+	return size, err
+}
+
 // Get returns job id.
 func (q *Queue) Get(ctx context.Context, id int64) (Job, error) {
 	j, err := scanJob(q.db.Read().QueryRowContext(ctx, `SELECT `+jobColumns+` FROM jobs WHERE id = ?`, id))

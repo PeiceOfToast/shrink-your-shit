@@ -270,7 +270,7 @@ func (f flowEmitter) Emit(e events.Event) error {
 		f(Event{
 			TS: e.TS, Level: string(e.Level), Kind: string(e.Kind), Code: e.Code, Message: e.Message,
 			StepID: e.StepID, StepType: e.StepType, StepName: e.StepName, StepIndex: e.StepIndex,
-			Port: e.Port, PortLabel: e.PortLabel, DurationMS: e.DurationMS,
+			Port: e.Port, PortLabel: e.PortLabel, DurationMS: e.DurationMS, Progress: e.Progress,
 		})
 	}
 	return nil

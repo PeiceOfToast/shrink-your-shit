@@ -734,9 +734,16 @@ func (s *Server) workerEvents(rs *Deps, id int64, attempt int, in []workerEventJ
 		if dur < 0 {
 			dur = 0
 		}
+		var progress *events.Progress
+		if e.Progress != nil {
+			p := *e.Progress
+			p.Encoder = workerText(p.Encoder)
+			progress = &p
+		}
 		_ = rs.Events.Emit(events.Event{
 			JobID: id, Attempt: attempt, TS: workerTS(now, e.TS), Level: level, Kind: kind, Source: "worker",
-			Code: workerText(e.Code), Message: workerText(e.Message),
+			Progress: progress,
+			Code:     workerText(e.Code), Message: workerText(e.Message),
 			StepID: workerText(e.StepID), StepType: workerText(e.StepType), StepName: workerText(e.StepName),
 			StepIndex: e.StepIndex, Port: workerText(e.Port), PortLabel: workerText(e.PortLabel), DurationMS: dur,
 		})
