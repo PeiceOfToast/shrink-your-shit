@@ -401,15 +401,39 @@ func TestVAAPINeedsItsRenderNode(t *testing.T) {
 	}
 }
 
-// TestRateControlOnACardIsRefused: the bitrate flags are not part of this stage, and a number the
-// person chose is not silently dropped (L-HW-10 keeps quality only).
-func TestRateControlOnACardIsRefused(t *testing.T) {
-	plan := basePlan(CodecHEVC)
-	plan.Video.CRF = nil
-	plan.RateControl = &RateControl{Mode: "vbr", AvgMbps: 5, MaxMbps: 7}
-	for _, f := range cardFamilies {
-		if _, err := Build(plan, baseInfo(), cardRung(f.family, CodecHEVC, f.device)); !errors.Is(err, ErrNotBuiltYet) {
-			t.Errorf("%s: error = %v, want ErrNotBuiltYet", f.name, err)
+// TestCardBitrateFlags: a set bitrate reaches the card encoders as their own rate-control flags, the same average
+// and at-most as the processor's, with the mode each card takes.
+func TestCardBitrateFlags(t *testing.T) {
+	for _, tc := range []struct {
+		family Family
+		mode   string
+		want   []string
+	}{
+		{FamilyNVENC, "vbr", []string{"-rc:v:0", "vbr", "-b:v:0", "5000k", "-maxrate:v:0", "7000k", "-bufsize:v:0", "14000k"}},
+		{FamilyNVENC, "cbr", []string{"-rc:v:0", "cbr", "-b:v:0", "5000k", "-maxrate:v:0", "5000k", "-bufsize:v:0", "10000k"}},
+		{FamilyVAAPI, "vbr", []string{"-rc_mode:v:0", "VBR", "-b:v:0", "5000k", "-maxrate:v:0", "7000k", "-bufsize:v:0", "14000k"}},
+		{FamilyVAAPI, "cbr", []string{"-rc_mode:v:0", "CBR", "-b:v:0", "5000k", "-maxrate:v:0", "5000k", "-bufsize:v:0", "10000k"}},
+		{FamilyQSV, "vbr", []string{"-b:v:0", "5000k", "-maxrate:v:0", "7000k", "-bufsize:v:0", "14000k"}},
+	} {
+		plan := basePlan(CodecHEVC)
+		plan.Video.CRF = nil
+		plan.RateControl = &RateControl{Mode: tc.mode, AvgMbps: 5, MaxMbps: 7}
+		device := ""
+		if tc.family == FamilyVAAPI {
+			device = "/dev/dri/renderD128"
+		}
+		res := buildOK(t, plan, baseInfo(), cardRung(tc.family, CodecHEVC, device))
+		for i := 0; i+1 < len(tc.want); i += 2 {
+			if v, _ := flagValue(res.Argv, tc.want[i]); v != tc.want[i+1] {
+				t.Errorf("%s %s: %s = %q, want %q", tc.family, tc.mode, tc.want[i], v, tc.want[i+1])
+			}
+		}
+		_, crf := flagValue(res.Argv, "-crf")
+		_, gq := flagValue(res.Argv, "-global_quality:v:0")
+		_, cq := flagValue(res.Argv, "-cq:v:0")
+		_, qp := flagValue(res.Argv, "-qp:v:0")
+		if crf || gq || cq || qp {
+			t.Errorf("%s %s: a quality flag is set beside the bitrate: %v", tc.family, tc.mode, res.Argv)
 		}
 	}
 }

@@ -509,14 +509,12 @@ func videoOptions(plan Plan, main media.VideoTrack, rung Rung, encoder string, r
 		argv = append(argv, "-preset:v:0", preset)
 	}
 	if plan.RateControl != nil {
-		if family != FamilyCPU {
-			// The card families' bitrate flags are not part of this stage; refusing keeps a number
-			// the person chose from being ignored (L-HW-10 is quality-only for now).
-			return nil, fmt.Errorf("%w: a bitrate on a %s card", ErrNotBuiltYet, family)
-		}
 		rate, err := rateArgs(plan.Video.Codec, *plan.RateControl)
 		if err != nil {
 			return nil, err
+		}
+		if family != FamilyCPU {
+			rate = cardRateArgs(family, plan.RateControl.Mode, rate)
 		}
 		argv = append(argv, rate...)
 	} else {
@@ -1003,4 +1001,24 @@ func mainVideo(info media.Info) (media.VideoTrack, bool) {
 		}
 	}
 	return media.VideoTrack{}, false
+}
+
+// cardRateArgs turns the processor's rate flags into a card's: the same average and at-most, with the mode the
+// card takes. The card encoders take no minimum rate, so the processor's -minrate is dropped. QSV has no mode
+// flag of its own: its rate follows the average and at-most alone.
+func cardRateArgs(family Family, mode string, rate []string) []string {
+	var out []string
+	for i := 0; i+1 < len(rate); i += 2 {
+		if rate[i] == "-minrate:v:0" {
+			continue
+		}
+		out = append(out, rate[i], rate[i+1])
+	}
+	switch family {
+	case FamilyNVENC:
+		return append([]string{"-rc:v:0", mode}, out...)
+	case FamilyVAAPI:
+		return append([]string{"-rc_mode:v:0", strings.ToUpper(mode)}, out...)
+	}
+	return out
 }

@@ -437,36 +437,33 @@ func TestACardRungBuildRefusesIsSkipped(t *testing.T) {
 	}
 }
 
-// TestABitrateJobConvertsOnTheProcessor: a set bitrate is not built for the card encoders yet
-// (L-HW-10), so the picker refuses the card and the processor converts the file. This must not fail
-// the job: the processor is the encoder that honours the number the person chose (B1, #880).
-func TestABitrateJobConvertsOnTheProcessor(t *testing.T) {
+// TestABitrateJobConvertsOnTheCard: a set bitrate goes to the card encoder as its rate flags (L-HW-10), so a card
+// that passed its tests converts the file with the number the person chose, and the processor is not run.
+func TestABitrateJobConvertsOnTheCard(t *testing.T) {
 	vbr := `{"format":"hevc","quality":3,"useGpu":true,"ifGpuFails":"cpu","rateControl":"vbr","bitrateLevel":"custom","avgMbps":4,"maxMbps":6}`
 	res, m, _, bus := ladderRun(t, vbr, qsvPicker(), []fake.RunScript{{}})
 	if res.Outcome != flow.OutcomeSmaller {
-		t.Fatalf("outcome = %q (%s: %s), want the processor to convert it", res.Outcome, res.Reason, res.Message)
+		t.Fatalf("outcome = %q (%s: %s), want the card to convert it", res.Outcome, res.Reason, res.Message)
 	}
-	if n := len(m.Argvs()); n != 1 || !strings.Contains(strings.Join(m.Argvs()[0], " "), "libx265") {
-		t.Fatalf("ran %v, want one encode on the processor", m.Argvs())
+	argv := strings.Join(m.Argvs()[0], " ")
+	if n := len(m.Argvs()); n != 1 || !strings.Contains(argv, "hevc_qsv") || strings.Contains(argv, "libx265") {
+		t.Fatalf("ran %v, want one encode on the card", m.Argvs())
 	}
-	want := "Converting on the processor: a set bitrate isn't built for the graphics card yet."
-	if got := said(bus, events.KindWarning); len(got) != 1 || got[0] != want {
-		t.Errorf("warnings = %q, want %q", got, want)
+	if !strings.Contains(argv, "-maxrate:v:0 6000k") || !strings.Contains(argv, "-b:v:0 4000k") {
+		t.Errorf("argv = %s, want the chosen average and at-most", argv)
+	}
+	if got := said(bus, events.KindWarning); len(got) != 0 {
+		t.Errorf("warnings = %q, want none", got)
 	}
 }
 
-// TestABitrateJobStopsWhenTheStepDoes: the same bitrate under ifGpuFails: stop stops with the plain
+// TestABitrateJobStopsWhenTheStepDoes: with no card to take a set bitrate, ifGpuFails: stop stops with the plain
 // reason and leaves the original alone, rather than failing with plan wording (B1, #880).
 func TestABitrateJobStopsWhenTheStepDoes(t *testing.T) {
 	vbrStop := `{"format":"hevc","quality":3,"useGpu":true,"ifGpuFails":"stop","rateControl":"vbr","bitrateLevel":"custom","avgMbps":4,"maxMbps":6}`
-	res, m, sf, _ := ladderRun(t, vbrStop, qsvPicker(), nil)
+	res, m, sf, _ := ladderRun(t, vbrStop, pickReason("no graphics card passed its tests"), nil)
 	if res.Outcome != flow.OutcomeFatal || res.Reason != "encode.gpu_unavailable" {
 		t.Fatalf("result = %+v, want the no-card stop", res)
-	}
-	want := "No graphics card can convert this file: a set bitrate isn't built for the graphics card yet. " +
-		"This step stops instead of using the processor, so the original was left as it is."
-	if res.Message != want {
-		t.Errorf("message = %q, want %q", res.Message, want)
 	}
 	if n := len(m.Argvs()); n != 0 {
 		t.Errorf("ran %d encodes, want none", n)
@@ -476,20 +473,16 @@ func TestABitrateJobStopsWhenTheStepDoes(t *testing.T) {
 	}
 }
 
-// TestACardRungBuildHasNoFlagsForFallsBack: the picker refuses a set bitrate, but a card rung that
-// still reaches Build is the ladder's safety net: it is skipped with a note, never fatal.
-func TestACardRungBuildHasNoFlagsForFallsBack(t *testing.T) {
+// TestACardRungWithABitrateConvertsOnTheCard: a hybrid card rung takes a set bitrate through its own flags, so the
+// card converts the file and the processor does not run.
+func TestACardRungWithABitrateConvertsOnTheCard(t *testing.T) {
 	vbr := `{"format":"hevc","quality":3,"useGpu":true,"ifGpuFails":"cpu","rateControl":"vbr","bitrateLevel":"custom","avgMbps":4,"maxMbps":6}`
-	res, m, _, bus := ladderRun(t, vbr, pickRungs(hybridRung()), []fake.RunScript{{}})
+	res, m, _, _ := ladderRun(t, vbr, pickRungs(hybridRung()), []fake.RunScript{{}})
 	if res.Outcome != flow.OutcomeSmaller {
-		t.Fatalf("outcome = %q (%s: %s), want the processor to convert it", res.Outcome, res.Reason, res.Message)
+		t.Fatalf("outcome = %q (%s: %s), want the card to convert it", res.Outcome, res.Reason, res.Message)
 	}
-	if n := len(m.Argvs()); n != 1 || !strings.Contains(strings.Join(m.Argvs()[0], " "), "libx265") {
-		t.Fatalf("ran %v, want one encode on the processor", m.Argvs())
-	}
-	want := "The graphics card's hevc_qsv cannot do this yet (a bitrate on a qsv card); the next rung converts it."
-	if got := said(bus, events.KindWarning); len(got) != 1 || got[0] != want {
-		t.Errorf("warnings = %q, want %q", got, want)
+	if n := len(m.Argvs()); n != 1 || !strings.Contains(strings.Join(m.Argvs()[0], " "), "hevc_qsv") {
+		t.Fatalf("ran %v, want one encode on the card", m.Argvs())
 	}
 }
 
