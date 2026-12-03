@@ -172,3 +172,70 @@ func TestRunReplaceAnywayStillRefusesAFailedOutputCheck(t *testing.T) {
 		t.Errorf("the swap was asked for although the output check refused")
 	}
 }
+
+// Replace anyway on the mounted commit: a staged file that changed after the worker made it is still refused, bigger
+// or not, and nothing is swapped in.
+func TestCommitReplaceAnywayStillRefusesAChangedStagedFile(t *testing.T) {
+	root, src, _ := libraryFile(t, "clip.mkv", "h264")
+	stagedFolder, err := os.MkdirTemp(root, ".out.*.syp-tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagedPath := filepath.Join(stagedFolder, "out.mkv")
+	if err := os.WriteFile(stagedPath, bytes.Repeat([]byte("x"), 1000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ident, err := safety.Identify(stagedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The file changes after the worker made it: its size no longer matches the identity it reported.
+	if err := os.WriteFile(stagedPath, bytes.Repeat([]byte("y"), 1200), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := os.Stat(src)
+	server := &fakeSafety{}
+	env := newEnv(&fake.Media{}, server, &recorder{}, setWhenBigger(t, copyFlow(t)), nil)
+	rp := &fakeReplacer{}
+	env.Replacer = rp
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged: flow.StagedRun{
+			Folder: stagedFolder, Path: stagedPath, Name: "clip-shrunk.mkv", Ident: ident,
+			SizeBefore: st.Size(), SizeAfter: ident.Size,
+		},
+	}, env)
+	if res.Outcome == flow.OutcomeBiggerReplaced || rp.called {
+		t.Fatalf("commit = %q (%s), swap asked = %v; a changed staged file must be refused", res.Outcome, res.Reason, rp.called)
+	}
+}
+
+// Replace anyway on the NoMount upload: an upload the output check refuses is left alone, bigger or not.
+func TestCommitNoMountReplaceAnywayStillRefusesAFailedCheck(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	st, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder, err := os.MkdirTemp(root, ".clip.job8.0123456789abcdef01234567.syp-tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stagedPath := filepath.Join(folder, "out.mkv")
+	if err := os.WriteFile(stagedPath, bytes.Repeat([]byte("x"), int(st.Size())+400), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := &fakeSafety{verify: safety.Verdict{OK: false, Code: "check.too_short", Message: "too short"}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	env := newEnv(m, server, &recorder{}, setWhenBigger(t, copyFlow(t)), nil)
+	rp := &fakeReplacer{}
+	env.Replacer = rp
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+	if res.Outcome == flow.OutcomeBiggerReplaced || rp.called {
+		t.Fatalf("commit = %q (%s), swap asked = %v; a refused check must not be replaced", res.Outcome, res.Reason, rp.called)
+	}
+}

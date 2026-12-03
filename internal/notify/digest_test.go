@@ -64,15 +64,15 @@ func TestSummaryDue(t *testing.T) {
 	}
 }
 
-// TestSummaryText is L-NOT-49: the batch line, one decimal of GB as 1e9 bytes, and a batch that grew
-// says 0.0 GB smaller.
+// TestSummaryText is L-NOT-49: the batch line, one decimal of GB as 1e9 bytes, and a batch that came out
+// net bigger (a replace-anyway result) says GB bigger.
 func TestSummaryText(t *testing.T) {
 	got := summaryMessage(digestCounts{converted: 4, saved: 2_500_000_000, waiting: 1, failed: 2}, testNow, nil).Text
 	if want := "4 converted, 2.5 GB smaller, 1 waiting to be freed, 2 failed."; got != want {
 		t.Errorf("text = %q, want %q", got, want)
 	}
 	got = summaryMessage(digestCounts{converted: 2, saved: -500_000_000}, testNow, nil).Text
-	if want := "2 converted, 0.0 GB smaller, 0 waiting to be freed, 0 failed."; got != want {
+	if want := "2 converted, 0.5 GB bigger, 0 waiting to be freed, 0 failed."; got != want {
 		t.Errorf("a grown batch = %q, want %q", got, want)
 	}
 }
