@@ -6,6 +6,7 @@ import { AddWorker } from "./AddWorker.tsx";
 import { StatePill } from "./workerParts.tsx";
 import { encoderSummary, filesAtOnce } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
+import { libraryHold, libraryPageHref } from "../format/noLibrary.ts";
 import { workerWhere } from "../format/workerWhere.ts";
 import { nowColumn, phoneNowText } from "../format/workerNow.ts";
 
@@ -26,6 +27,18 @@ function WorkerRow({ w }: { w: Worker }) {
       <td className="wk-state">
         <StatePill w={w} />
         {hold && <div className="muted sm wk-hold">{hold}</div>}
+        {libraryHold(w) && (
+          <button
+            type="button"
+            className="btn sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              navigate(libraryPageHref(w.id));
+            }}
+          >
+            {libraryHold(w)!.button}
+          </button>
+        )}
       </td>
       <td className="num tnum wk-slots">{filesAtOnce(w)}</td>
       <td className="wk-gpu">{encoderSummary(w.encoders)}</td>
