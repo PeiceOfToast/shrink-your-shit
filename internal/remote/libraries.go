@@ -346,29 +346,46 @@ func (s *Store) EndTest(ctx context.Context, workerID, probeID, state, message s
 	return ended, err
 }
 
+// ExpiringTests is the tests ExpireTests would end for the same before: pending, started at or before it, and
+// still holding a probe. It only reads, so the caller can remove the probe files before the tests read as ended.
+func (s *Store) ExpiringTests(ctx context.Context, workerID string, before time.Time) ([]Probe, error) {
+	return expiringTests(ctx, s.db.Read(), workerID, before)
+}
+
+// expiringTests reads the tests ExpiringTests names, from a database or a transaction.
+func expiringTests(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, workerID string, before time.Time) ([]Probe, error) {
+	rows, err := q.QueryContext(ctx, `SELECT wl.probe_id, wl.library_id, l.path
+		FROM worker_libraries wl JOIN libraries l ON l.id = wl.library_id
+		WHERE wl.worker_id = ? AND wl.test_state = 'pending' AND wl.tested_at <= ? AND wl.probe_id <> ''`,
+		workerID, before.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Probe
+	for rows.Next() {
+		p := Probe{WorkerID: workerID}
+		if err := rows.Scan(&p.ID, &p.LibraryID, &p.ServerPath); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
 // ExpireTests ends every test that started at or before before as failed, with message. It answers the
-// tests it ended, with the folder they compared, so the caller can remove their probe files and tell
-// the page. A worker's heartbeat and the worker page both call it, so nothing waits forever, and a
-// server that restarted ends them the same way.
+// tests it ended, with the folder they compared, so the caller can tell the page. A caller that removes probe
+// files lists them with ExpiringTests first, so a folder that reads as ended is already clean. A worker's
+// heartbeat and the worker page both call it, so nothing waits forever, and a server that restarted ends them
+// the same way.
 func (s *Store) ExpireTests(ctx context.Context, workerID string, before, now time.Time, message string) ([]Probe, error) {
 	var ended []Probe
 	err := s.db.Tx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT wl.probe_id, wl.library_id, l.path
-			FROM worker_libraries wl JOIN libraries l ON l.id = wl.library_id
-			WHERE wl.worker_id = ? AND wl.test_state = 'pending' AND wl.tested_at <= ? AND wl.probe_id <> ''`,
-			workerID, before.Unix())
+		var err error
+		ended, err = expiringTests(ctx, tx, workerID, before)
 		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			p := Probe{WorkerID: workerID}
-			if err := rows.Scan(&p.ID, &p.LibraryID, &p.ServerPath); err != nil {
-				return err
-			}
-			ended = append(ended, p)
-		}
-		if err := rows.Err(); err != nil {
 			return err
 		}
 		for _, p := range ended {
