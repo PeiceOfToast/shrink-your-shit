@@ -18,8 +18,8 @@ func TestContractGoldensForJobs(t *testing.T) {
 	f := newJobsFixture(t)
 	// The done job's real probe pair: its Before and after table is part of the golden, so the UI's contract check
 	// reads the rows against MediaRow.
-	emitProbe(t, f, f.done, 1, "before", beforeMediaProbe())
-	emitProbe(t, f, f.done, 1, "after", afterMediaProbe())
+	emitProbe(t, f, f.done, 1, "before", withBitRate(beforeMediaProbe(), 8_200_000))
+	emitProbe(t, f, f.done, 1, "after", withBitRate(afterMediaProbe(), 950_000))
 	scrub := func(rec *httptest.ResponseRecorder) *httptest.ResponseRecorder {
 		out := httptest.NewRecorder()
 		out.Code = rec.Code
