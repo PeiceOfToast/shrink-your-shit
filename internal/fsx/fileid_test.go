@@ -32,6 +32,21 @@ func TestFileIDStaysTheSameAfterARename(t *testing.T) {
 	}
 }
 
+// A network mount (NFS, SMB, FUSE) gets a new device number every time it is mounted, so the same
+// file's id changes while its inode does not. Two ids that agree on the inode are the same file,
+// and one with another inode is not: a replacement has a new one.
+func TestSameFileIDIgnoresANewMount(t *testing.T) {
+	if !SameFileID("1048776:32933", "1048774:32933") {
+		t.Error("the same inode under another device number answered as another file")
+	}
+	if SameFileID("1048776:32933", "1048776:32934") {
+		t.Error("a different inode answered as the same file")
+	}
+	if SameFileID("", "1:2") || SameFileID("1:2", "junk") || SameFileID("junk", "junk") {
+		t.Error("an id without an inode answered as the same file")
+	}
+}
+
 func TestDifferentFilesHaveDifferentIDs(t *testing.T) {
 	dir := t.TempDir()
 	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")

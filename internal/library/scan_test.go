@@ -4,11 +4,13 @@ package library
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -233,6 +235,24 @@ func (st *scanTest) row(rel string) File {
 	}
 	st.t.Fatalf("no catalog row for %s; rows: %+v", rel, files)
 	return File{}
+}
+
+// remount gives the row's file id another device number, the way a network mount (NFS, SMB, FUSE)
+// reports after it was mounted again. The inode, size and mtime stay as the scan recorded them.
+func (st *scanTest) remount(rel string) {
+	st.t.Helper()
+	row := st.row(rel)
+	_, inode, ok := strings.Cut(row.FileID, ":")
+	if !ok || inode == "" {
+		st.t.Fatalf("row id %q has no inode part", row.FileID)
+	}
+	err := st.db.Tx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE files SET file_id = ? WHERE id = ?`, "remounted:"+inode, row.ID)
+		return err
+	})
+	if err != nil {
+		st.t.Fatalf("remount %s: %v", rel, err)
+	}
 }
 
 func (st *scanTest) lastScan() *ScanSummary {
@@ -632,6 +652,94 @@ func TestScanFollowsARename(t *testing.T) {
 	f := st.row("after.mp4")
 	if f.State != Queued {
 		t.Errorf("row = %+v, want the row followed to its new path, still queued", f)
+	}
+}
+
+// TestScanLeavesAFileAloneAfterTheMountChangedNumber: a remount changes the device part of the
+// file's id and nothing else about the file. That is not the file changing, so it is not probed
+// again and no job is queued again.
+func TestScanLeavesAFileAloneAfterTheMountChangedNumber(t *testing.T) {
+	st := newScanTest(t)
+	st.write("clip.mp4", "0123456789")
+	st.run()
+	st.remount("clip.mp4")
+
+	res := st.run()
+	if res.Found != 1 || res.New != 0 || res.Changed != 0 || res.Queued != 0 || res.Gone != 0 {
+		t.Errorf("scan after the remount = %+v, want the file found but untouched", res)
+	}
+	if st.prober.callCount() != 1 {
+		t.Errorf("probe calls = %d, want the file not probed again after the remount", st.prober.callCount())
+	}
+	if f := st.row("clip.mp4"); f.State != Queued {
+		t.Errorf("row after the remount = %+v, want it still queued", f)
+	}
+}
+
+// TestScanFollowsARenameAfterTheMountChangedNumber: a file renamed while its library was mounted
+// again is still the row's file (same inode, size and mtime), so its row follows the rename
+// instead of starting over as a new file.
+func TestScanFollowsARenameAfterTheMountChangedNumber(t *testing.T) {
+	st := newScanTest(t)
+	st.write("before.mp4", "0123456789")
+	st.run()
+	st.remount("before.mp4")
+	if err := os.Rename(filepath.Join(st.dir, "before.mp4"), filepath.Join(st.dir, "after.mp4")); err != nil {
+		t.Fatal(err)
+	}
+
+	res := st.run()
+	if res.New != 0 || res.Changed != 0 || res.Queued != 0 || res.Gone != 0 {
+		t.Errorf("result = %+v, want the rename followed without a new queue", res)
+	}
+	if f := st.row("after.mp4"); f.State != Queued {
+		t.Errorf("row = %+v, want the row followed to its new path, still queued", f)
+	}
+}
+
+// TestScanDoesNotFollowARewrittenFileAfterTheMountChangedNumber: the inode fallback is for a file
+// that was renamed while the device number changed under it. A file that was also rewritten is not
+// the old row's file, even on the same inode: its old row is gone and the file at the new path is
+// new. The size and the mtime are each checked, so either difference stops the fallback.
+func TestScanDoesNotFollowARewrittenFileAfterTheMountChangedNumber(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(t *testing.T, path string)
+	}{
+		{"another size", func(t *testing.T, path string) {
+			if err := os.WriteFile(path, []byte("0123456789abcdef"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"another mtime", func(t *testing.T, path string) {
+			when := testNow().Add(time.Hour)
+			if err := os.Chtimes(path, when, when); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := newScanTest(t)
+			st.write("before.mp4", "0123456789")
+			st.run()
+			st.remount("before.mp4")
+			after := filepath.Join(st.dir, "after.mp4")
+			if err := os.Rename(filepath.Join(st.dir, "before.mp4"), after); err != nil {
+				t.Fatal(err)
+			}
+			tc.change(t, after)
+
+			res := st.run()
+			if res.New != 1 || res.Gone != 1 || res.Changed != 0 {
+				t.Fatalf("scan = %+v; want the rewritten file new and its old row gone, not followed by inode", res)
+			}
+			if f := st.row("before.mp4"); f.State != Gone {
+				t.Errorf("old row = %+v, want gone; the file at the new path is not it", f)
+			}
+			if f := st.row("after.mp4"); f.State != Queued {
+				t.Errorf("new row = %+v, want queued as a new file", f)
+			}
+		})
 	}
 }
 
