@@ -293,17 +293,18 @@ func (d *Digest) queueEmpty(ctx context.Context) (bool, error) {
 }
 
 // summaryMessage is what a summary sends (L-NOT-49): the batch line, first the converted, and the Jobs
-// page's link. GB is 1e9 bytes, one decimal; a batch that grew says 0.0 GB smaller.
+// page's link. GB is 1e9 bytes, one decimal. A batch that came out net bigger (only when the workflow replaced bigger
+// results on purpose) says "GB bigger", not a negative "smaller".
 func summaryMessage(c digestCounts, at time.Time, linkBase *string) Message {
-	saved := c.saved
-	if saved < 0 {
-		saved = 0
+	change := fmt.Sprintf("%.1f GB smaller", float64(c.saved)/1e9)
+	if c.saved < 0 {
+		change = fmt.Sprintf("%.1f GB bigger", float64(-c.saved)/1e9)
 	}
 	msg := Message{
 		Code: "batch.done",
 		Name: eventName("batch.done"),
-		Text: fmt.Sprintf("%d converted, %.1f GB smaller, %d waiting to be freed, %d failed.",
-			c.converted, float64(saved)/1e9, c.waiting, c.failed),
+		Text: fmt.Sprintf("%d converted, %s, %d waiting to be freed, %d failed.",
+			c.converted, change, c.waiting, c.failed),
 		At: at,
 	}
 	if linkBase != nil {
