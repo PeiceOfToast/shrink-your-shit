@@ -270,6 +270,28 @@ func TestPairingEndToEnd(t *testing.T) {
 	}
 	writeGolden(t, "worker-holding", "WorkerDetail", http.MethodGet, "/api/v2/workers/{id}", rec, row.ID)
 
+	// A machine that cannot start a tool says so the same way. The code is a contract change, so a golden pins it
+	// beside low_disk's.
+	rec = e.do(http.MethodPost, "/api/worker/v2/hello",
+		mustJSON(t, map[string]any{"holdingBack": map[string]string{"code": "missing_tool", "message": "Not taking work: ffprobe not found."}}),
+		map[string]string{"Authorization": "Bearer " + a.Token, "X-SYP-Worker": "1.2; api=1"}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hello with a missing tool = %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(http.MethodGet, "/api/v2/workers/"+row.ID, "", withSession(cookie), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the worker's row = %d %s", rec.Code, rec.Body)
+	}
+	var noTool workerJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &noTool); err != nil {
+		t.Fatal(err)
+	}
+	if noTool.HoldingBack == nil || noTool.HoldingBack.Code != "missing_tool" ||
+		noTool.HoldingBack.Message != "Not taking work: ffprobe not found." {
+		t.Fatalf("the worker's row holdingBack = %+v; want missing_tool", noTool.HoldingBack)
+	}
+	writeGolden(t, "worker-missing-tool", "WorkerDetail", http.MethodGet, "/api/v2/workers/{id}", rec, row.ID)
+
 	// While it says hello the row is idle, and this computer's own worker is never offline.
 	list := findWorker(t, e, cookie, row.ID)
 	if list == nil || list.State != "idle" || list.Since != nil {

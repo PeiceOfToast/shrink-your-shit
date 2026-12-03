@@ -58,6 +58,9 @@ func TestSweepWorkTakesOnlyLeaseFolders(t *testing.T) {
 // TestAMachineWithNoRoomTakesNoJob: under DefaultMinFree the machine claims nothing and says so once; with the room
 // there it claims again. The reason it gives is also what the Workers page hears on the next heartbeat.
 func TestAMachineWithNoRoomTakesNoJob(t *testing.T) {
+	// With no tool folder the loop would hold for the missing tool before it ever measured the room, so this test
+	// gives it one; the missing-tool refusal has its own test.
+	withTools(t)
 	old := freeBytes
 	t.Cleanup(func() { freeBytes = old })
 	free := uint64(DefaultMinFree - 1)
