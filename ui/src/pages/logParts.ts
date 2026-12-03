@@ -215,7 +215,7 @@ const localDate = (iso: string) => {
 const NO_TIME = "--:--:--.---";
 const LEVEL3: Record<LogLine["level"], string> = { info: "INFO", detail: "INFO", warn: "WARN", error: "ERROR" };
 const STEP_WORD: Record<StepOutcome, string> = { done: "Done", nothing: "Nothing to do", failed: "Failed", running: "Running", skipped: "Skipped", waiting: "Waiting" };
-const RESULT_WORD: Record<string, string> = { smaller: "Smaller", bigger_kept: "Bigger, original kept", failed: "Failed", skipped: "Skipped", skip: "Skipped" };
+const RESULT_WORD: Record<string, string> = { smaller: "Smaller", bigger_kept: "Bigger, original kept", bigger_replaced: "Replaced, bigger (you chose to replace anyway)", failed: "Failed", skipped: "Skipped", skip: "Skipped" };
 const STATE_WORD: Record<JobState, string> = { waiting: "Waiting", running: "Running", done: "Done", failed: "Failed", skipped: "Skipped", cancelled: "Cancelled" };
 // A line whose text is exactly a result code reads as its word (the code is never printed as a line).
 const shownText = (text: string) => (Object.prototype.hasOwnProperty.call(RESULT_WORD, text) ? RESULT_WORD[text] : text);

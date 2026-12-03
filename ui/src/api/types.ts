@@ -273,7 +273,7 @@ export interface JobResult {
   // Bytes. While a job runs, sizeAfter is the estimate the saving text is built from.
   sizeBefore: number;
   sizeAfter: number | null;
-  outcome: "smaller" | "bigger_kept" | "failed" | "skipped" | null;
+  outcome: "smaller" | "bigger_kept" | "bigger_replaced" | "failed" | "skipped" | null;
   failedStep: string | null;
   reason: string | null;
   warnings: number;
