@@ -1,5 +1,6 @@
 // Settings > Trash (page 11): the originals kept after a conversion. Restore puts the original back and removes the
 // converted file. Three refusals (API: GET /trash, POST /trash/{id}/restore, 409 codes in Appendix A).
+import { emitMockFrame } from "./mockEvents.ts";
 import { ApiError } from "./errors.ts";
 import { respond } from "./mockState.ts";
 import type { TrashItem } from "./types.ts";
@@ -36,6 +37,7 @@ export function restoreTrash(id: string): Promise<{ ok: true }> {
     const refusal = REFUSALS[id];
     if (refusal) throw new ApiError(refusal.code, refusal.message);
     items = items.filter((i) => i.id !== id);
+    emitMockFrame("trash.changed", { id: null });
     return { ok: true as const };
   });
 }

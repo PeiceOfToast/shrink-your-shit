@@ -377,17 +377,65 @@ func TestFullGPURefusesAChangeThatNeedsTheProcessor(t *testing.T) {
 	}
 }
 
-// TestFullGPUKeepsTenBits: a ten-bit source whose output keeps ten bits needs no processor filter,
-// so the full pipeline writes no -vf and asks for the ten-bit profile (L-HW-11).
-func TestFullGPUKeepsTenBits(t *testing.T) {
+// TestFullGPTenBitConvertsOnTheCard: a card decoder can hand out eight-bit NV12 frames for a
+// ten-bit source, and the main10 encoder refuses to open on those, so every ten-bit full-pipeline
+// plan converts on the card — with or without a scale, in one filter that carries both the size and
+// the format. Without this the rung fails to open and the job falls back to processor decode (the
+// H.264 hardware-decode bug).
+func TestFullGPTenBitConvertsOnTheCard(t *testing.T) {
 	info := goldenInfo(10, "bt709")
-	for _, f := range cardFamilies[0:2] {
-		res := buildOK(t, basePlan(CodecHEVC), info, fullRung(f.family, CodecHEVC, f.device))
-		if v, ok := flagValue(res.Argv, "-vf:v:0"); ok {
-			t.Errorf("%s: filter = %q, want none (the decoder's ten-bit frames need no conversion)", f.name, v)
+	for _, f := range []struct {
+		name   string
+		family Family
+		device string
+		scale  Scale
+		filter string
+	}{
+		{"qsv none", FamilyQSV, "", Scale{}, "vpp_qsv=format=p010"},
+		{"qsv scaled", FamilyQSV, "", Scale{Height: 720}, "scale_qsv=w=trunc(720*iw/ih/2+0.5)*2:h=720:format=p010"},
+		{"vaapi none", FamilyVAAPI, renderNode, Scale{}, "scale_vaapi=format=p010"},
+		{"vaapi scaled", FamilyVAAPI, renderNode, Scale{Height: 720}, "scale_vaapi=w=-2:h=720:format=p010"},
+	} {
+		plan := basePlan(CodecHEVC)
+		plan.Video.Scale = f.scale
+		res := buildOK(t, plan, info, fullRung(f.family, CodecHEVC, f.device))
+		if v, _ := flagValue(res.Argv, "-vf:v:0"); v != f.filter {
+			t.Errorf("%s: filter = %q, want %q", f.name, v, f.filter)
 		}
 		if v, _ := flagValue(res.Argv, "-profile:v:0"); v != "main10" {
 			t.Errorf("%s: profile = %q, want main10", f.name, v)
+		}
+		for _, a := range res.Argv {
+			if strings.Contains(a, "hwupload") {
+				t.Errorf("%s: %q is in the full pipeline, and nothing may be uploaded", f.name, a)
+			}
+		}
+	}
+	// Eight bits is unchanged: no scale needs no filter, and a scale writes the scaler alone.
+	for _, f := range []struct {
+		name   string
+		family Family
+		device string
+		scale  Scale
+		filter string
+	}{
+		{"qsv none", FamilyQSV, "", Scale{}, ""},
+		{"qsv scaled", FamilyQSV, "", Scale{Height: 720}, "scale_qsv=w=trunc(720*iw/ih/2+0.5)*2:h=720"},
+		{"vaapi none", FamilyVAAPI, renderNode, Scale{}, ""},
+		{"vaapi scaled", FamilyVAAPI, renderNode, Scale{Height: 720}, "scale_vaapi=w=-2:h=720:format=nv12"},
+	} {
+		plan := basePlan(CodecHEVC)
+		plan.Video.Scale = f.scale
+		res := buildOK(t, plan, baseInfo(), fullRung(f.family, CodecHEVC, f.device))
+		v, ok := flagValue(res.Argv, "-vf:v:0")
+		if f.filter == "" {
+			if ok {
+				t.Errorf("%s eight-bit: filter = %q, want none", f.name, v)
+			}
+			continue
+		}
+		if v != f.filter {
+			t.Errorf("%s eight-bit: filter = %q, want %q", f.name, v, f.filter)
 		}
 	}
 }

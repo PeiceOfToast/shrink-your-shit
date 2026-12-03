@@ -273,7 +273,7 @@ export interface JobResult {
   // Bytes. While a job runs, sizeAfter is the estimate the saving text is built from.
   sizeBefore: number;
   sizeAfter: number | null;
-  outcome: "smaller" | "bigger_kept" | "failed" | "skipped" | null;
+  outcome: "smaller" | "bigger_kept" | "bigger_replaced" | "failed" | "skipped" | null;
   failedStep: string | null;
   reason: string | null;
   warnings: number;
@@ -431,6 +431,14 @@ export interface Worker {
   // The latest encoder test this page asked for (POST .../capabilities/test): null before the first one. Poll until
   // runId is the one POST answered and running is false; finishedAt is then an RFC 3339 time.
   test: { runId: string; running: boolean; finishedAt: string | null } | null;
+  // Why a paired worker takes no new work right now (e.g. low_disk); null when it takes work, for this computer and while
+  // offline. Refreshed on each heartbeat. message is plain text.
+  holdingBack: WorkerHoldingBack | null;
+}
+
+export interface WorkerHoldingBack {
+  code: string;
+  message: string;
 }
 
 // POST /workers/{id}/pause. finish true lets the running files end; false (Stop now) stops them, and their jobs go

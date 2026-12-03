@@ -2,7 +2,7 @@ import { paceLabel, paceWords } from "../format/pace.ts";
 import { jobHint, progressLine, progressPill, sizeText } from "../format/job.ts";
 import { clock, dayClock, dayOf } from "../format/time.ts";
 import { Fragment, useState, type MouseEvent } from "react";
-import { ApiError, api, formatBytes, formatCount, formatGB, formatPct, type Attention, type Job, type Library } from "../api/index.ts";
+import { ApiError, api, formatBytes, formatCount, formatGB, formatPct, formatSignedGB, type Attention, type Job, type Library } from "../api/index.ts";
 import type { DaySeries, Series } from "../api/types.ts";
 import { useApi } from "../api/useApi.ts";
 import { Bars } from "../ui/Bars.tsx";
@@ -153,7 +153,7 @@ function LibraryRow({ l }: { l: Library }) {
       <td data-l="Workflow">{l.workflow?.name ?? "—"}</td>
       <td className="num tnum" data-l="Files">{formatCount(l.files)}</td>
       <td className="num tnum" data-l="Waiting">{formatCount(l.waiting)}</td>
-      <td className="num tnum" data-l="Saved">{l.savedBytes ? `${formatGB(l.savedBytes / 1e9)} · ${formatPct(l.savedPct)}` : "—"}</td>
+      <td className="num tnum" data-l="Saved">{l.savedBytes ? `${formatSignedGB(l.savedBytes)} · ${formatPct(l.savedPct)}` : "—"}</td>
       <td>
         <span className={`pill ${status.kind}`}>{status.label}</span>
       </td>
@@ -162,8 +162,8 @@ function LibraryRow({ l }: { l: Library }) {
 }
 
 export function Dashboard() {
-  const overview = useApi(() => api.getOverview(), []);
-  const attention = useApi(() => api.getAttention(), []);
+  const overview = useApi(() => api.getOverview(), [], ["overview"]);
+  const attention = useApi(() => api.getAttention(), [], ["overview"]);
   const o = overview.data;
   const down = !!overview.error;
   const UNREACHABLE = "Can't change this while the server can't be reached";
@@ -201,8 +201,8 @@ export function Dashboard() {
           <div className="kpis">
             <div className="kpi">
               <span className="l">Freed</span>
-              <span className="v ok">{formatGB(o.freed.totalBytes / 1e9)}</span>
-              <span className="d">+{formatGB(o.freed.todayBytes / 1e9)} today</span>
+              <span className="v ok">{formatSignedGB(o.freed.totalBytes)}</span>
+              <span className="d">{o.freed.todayBytes < 0 ? "" : "+"}{formatSignedGB(o.freed.todayBytes)} today</span>
             </div>
             <div className="kpi">
               <span className="l">Converted</span>
@@ -268,7 +268,7 @@ export function Dashboard() {
                 <Link className="more" to="/jobs?state=done">Done jobs</Link>
               </h2>
               <div className="big tnum ok">
-                {formatGB(o.freed.totalBytes / 1e9)}
+                {formatSignedGB(o.freed.totalBytes)}
                 <small>freed</small>
               </div>
               <div className="sub tnum">
@@ -279,7 +279,7 @@ export function Dashboard() {
                   <Link to="/settings/processing"><span className="trash-t">{formatBytes(o.freed.inTrashBytes)} in the trash</span></Link>
                 </span>
                 <span>
-                  New files are <b>{formatPct(o.avgShrink.pct)} smaller</b> on average
+                  New files are <b>{formatPct(o.avgShrink.pct)}{o.avgShrink.pct < 0 ? "" : " smaller"}</b> on average
                 </span>
               </div>
               <ul className="legend">
@@ -290,7 +290,7 @@ export function Dashboard() {
                   <i style={{ background: "var(--trash)" }}></i>In the trash
                 </li>
               </ul>
-              <Bars series={savedBars(o.series.days)} />
+              <Bars series={savedBars(o.series.days)} negativeLabel={(v) => `${formatGB(-v)} bigger that day`} />
               <div className="axis tnum">
                 <span>27 Oct</span>
                 <span>10 Nov</span>

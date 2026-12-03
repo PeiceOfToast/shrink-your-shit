@@ -332,7 +332,7 @@ func (w *Worker) execute(ctx context.Context, work Work) {
 	// A pause or Stop now that landed between the claim and this registration found nothing to stop. The file has not
 	// started, so its job goes back to waiting (not a try), the same as a Stop now would have left it.
 	if w.paused() {
-		if err := w.cfg.Source.Requeue(wctx, j.ID, "stopped for a pause"); err != nil {
+		if err := w.cfg.Source.Requeue(wctx, j.ID, StopReason); err != nil {
 			w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "requeue.failed", err.Error())
 		}
 		return
@@ -376,7 +376,7 @@ func (w *Worker) execute(ctx context.Context, work Work) {
 	if pausedStop && end == EndCancel {
 		// A Stop now was not the person's cancel: the job goes back to waiting, and the attempt is not a try.
 		end = EndRequeue
-		res.Reason = "stopped for a pause"
+		res.Reason = StopReason
 	}
 	switch end {
 	case EndFinish:

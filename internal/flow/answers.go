@@ -49,7 +49,7 @@ var answerKeys = []string{
 	"format", "quality", "useGpu", "ifGpuFails", "resolution", "slower",
 	"audio", "allLanguages", "languages", "languagesEverywhere",
 	"subtitles", "subtitleLanguages", "fileType", "includeDolbyVision",
-	"original", "folder",
+	"original", "folder", "whenBigger",
 }
 
 // MergeAnswers fills the defaults in under an answers object. A caller's defaults may be nil: the
@@ -180,6 +180,11 @@ func FromAnswers(answers, defaults Answers) (Flow, []Problem) {
 		bad("folder", "The folder must be text.")
 	}
 	nameSuffix, _ := answerString(a, "nameSuffix")
+	// whenBigger is read only when the original is replaced: empty and keep both keep a bigger result.
+	whenBigger, _ := answerString(a, "whenBigger")
+	if whenBigger != "" && !oneOf(whenBigger, "keep", "replace") {
+		bad("whenBigger", "Say whether a bigger result is kept or replaced anyway.")
+	}
 	if len(problems) > 0 {
 		return Flow{}, problems
 	}
@@ -249,6 +254,11 @@ func FromAnswers(answers, defaults Answers) (Flow, []Problem) {
 	}
 	save := map[string]any{
 		"container": fileType, "where": where, "folder": saveFolder, "nameSuffix": nameSuffix,
+	}
+	// Written only for a replace that replaces a bigger result: a workflow without the key reads as keep, so
+	// omitting it is the same file.
+	if where == "replace" && whenBigger == "replace" {
+		save["whenBigger"] = "replace"
 	}
 	return Flow{Steps: []StepRef{
 		{ID: "video", Type: "video.convert", Version: 1, Settings: mustJSON(video)},
@@ -402,6 +412,11 @@ func ToAnswers(f Flow) (Answers, bool) {
 		return nil, false
 	}
 	original := ""
+	// whenBigger is optional: a workflow saved before it existed reads as keep.
+	whenBigger := "keep"
+	if v, ok := settingString(sv, "whenBigger"); ok && v == "replace" && where == "replace" {
+		whenBigger = "replace"
+	}
 	switch where {
 	case "replace":
 		original, folder = "replace", ""
@@ -424,7 +439,7 @@ func ToAnswers(f Flow) (Answers, bool) {
 		"languagesEverywhere": languagesEverywhere,
 		"subtitles":           subtitles, "subtitleLanguages": subtitleLanguages,
 		"fileType": fileType, "includeDolbyVision": includeDolbyVision,
-		"original": original, "folder": folder,
+		"original": original, "folder": folder, "whenBigger": whenBigger,
 	}
 	if nameSuffix != "" {
 		a["nameSuffix"] = nameSuffix

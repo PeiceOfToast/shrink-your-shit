@@ -1,5 +1,6 @@
 // Workflow flow calls for the mock (pages 06 and 07): the guide, the answers, the three-step flow, the check,
 // the recommended bitrates, saves, publish and the try. A session's edits live in memory, as the app's do.
+import { emitMockFrame } from "./mockEvents.ts";
 import type { Answers, BitrateLadder, Flow, FlowCheck, FlowProblem, FlowStep, GuideDoc, GuidePreview, StepDefinition, StepId, TryLine, WorkflowDraft, WorkflowLines } from "./flowTypes.ts";
 import { STEP_DEFINITIONS } from "./fixtures/stepDefinitions.ts";
 import { ApiError } from "./errors.ts";
@@ -28,6 +29,7 @@ export const DEFAULT_ANSWERS: Answers = {
   original: "next_to_original",
   folder: "",
   nameSuffix: "shrunk",
+  whenBigger: "keep",
 };
 
 // The server's changed_since text (internal/api/workflows.go writeChangedSince), for a save from a stale revision.
@@ -213,6 +215,15 @@ const GUIDE: GuideDoc = {
           ],
         },
         { key: "folder", label: "Folder", type: "folder" },
+        {
+          key: "whenBigger",
+          label: "When the new file is bigger",
+          type: "choice",
+          choices: [
+            { value: "keep", label: "Keep the original", available: true },
+            { value: "replace", label: "Replace anyway", available: true },
+          ],
+        },
       ],
     },
   ],
@@ -299,6 +310,7 @@ export function answersToFlow(a: Answers, meta: { name: string; description: str
       }),
       step("save", "file.save", {
         where,
+        whenBigger: a.whenBigger ?? "keep",
         folder: where === "folder" ? String(a.folder ?? "") : null,
         // The suffix only names a file saved next to its original; in a folder or beside the library it is "".
         nameSuffix: original === "next_to_original" ? (a.nameSuffix ?? "") : "",
@@ -475,17 +487,24 @@ export function publishedFlowOf(id: string): Flow | undefined {
   return docFor(id).published;
 }
 
+// The flow of a row: the starter, or for the replace-anyway row a save that replaces the original even when bigger.
+function flowOfRow(row: { id: string; name: string }): Flow {
+  if (row.id !== "replace-anyway") return starterFlow(row.name);
+  const flow = starterFlow(row.name);
+  return { ...flow, steps: flow.steps.map((st) => (st.type === "file.save" ? { ...st, settings: { ...st.settings, where: "replace", nameSuffix: "", whenBigger: "replace" } } : st)) };
+}
+
 function docFor(id: string): Doc {
   const hit = DOCS.get(id);
   if (hit) return hit;
   const row = peekWorkflowRow(id);
   if (!row) throw new ApiError("workflow_not_found", "That workflow doesn't exist.");
   const doc: Doc = {
-    flow: starterFlow(row.name),
+    flow: flowOfRow(row),
     answers: { ...STARTER_ANSWERS },
     rev: 1,
     fitsGuided: row.fitsGuided,
-    published: row.state === "published" ? starterFlow(row.name) : undefined,
+    published: row.state === "published" ? flowOfRow(row) : undefined,
   };
   DOCS.set(id, doc);
   return doc;
@@ -627,6 +646,7 @@ export function publishFlow(id: string, flow: Flow): Promise<{ rev: number; publ
     d.fitsGuided = false;
     d.rev += 1;
     updateWorkflowRow(id, { state: "published", problemCount: 0, name: flow.name.trim() || peekWorkflowRow(id)!.name, description: flow.description, fitsGuided: false });
+    emitMockFrame("workflow.changed", { id });
     return { rev: d.rev, published: true as const };
   });
 }
