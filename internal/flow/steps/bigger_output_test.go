@@ -104,3 +104,23 @@ func TestStoredStereoAACConvertsAnUnmeasuredSurroundTrack(t *testing.T) {
 		t.Fatalf("audio = %+v; want one track converted to stereo AAC", p.Audio)
 	}
 }
+
+// The reviewer's probe: a stereo EAC3 setting on an EAC3 track whose channel count the probe did not report. The
+// same-codec shortcut must not keep it, because the output's channel count is not shown to be what was asked.
+func TestAskedChannelsUnknownOnTheTrackConverts(t *testing.T) {
+	track := media.AudioTrack{Index: 1, Codec: "eac3", Channels: 0, BitRate: 640_000}
+	entry, _, convert := trackPlan(AudioSettings{Format: "eac3", Channels: "stereo"}, "eac3", track)
+	if !convert || entry.Action != encode.StreamConvert {
+		t.Fatalf("plan = %+v (convert %v); want the track converted to stereo", entry, convert)
+	}
+}
+
+// The sample-rate twin: a 44.1 kHz request on an AAC track whose rate the probe did not report converts, not copies.
+func TestAskedSampleRateUnknownOnTheTrackConverts(t *testing.T) {
+	rate := 44100
+	track := media.AudioTrack{Index: 1, Codec: "aac", Channels: 2, SampleRate: 0, BitRate: 128_000}
+	entry, _, convert := trackPlan(AudioSettings{Format: "aac", Channels: "source", SampleRate: &rate}, "aac", track)
+	if !convert || entry.Action != encode.StreamConvert {
+		t.Fatalf("plan = %+v (convert %v); want the track converted to 44.1 kHz", entry, convert)
+	}
+}

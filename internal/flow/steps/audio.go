@@ -424,6 +424,14 @@ func keepAsIs(set AudioSettings, codec string, outChannels, targetKbps int, t me
 	if set.SampleRate != nil && t.SampleRate > 0 && *set.SampleRate != t.SampleRate {
 		return false, ""
 	}
+	// A channel count or sample rate the person asked for, that the probe did not report for this track, is not shown to
+	// match: the track converts, so the output has the asked value rather than whatever the track carries.
+	if wantedChannels(set.Channels) > 0 && t.Channels == 0 {
+		return false, ""
+	}
+	if set.SampleRate != nil && t.SampleRate == 0 {
+		return false, ""
+	}
 	if set.Loudnorm {
 		return false, ""
 	}
