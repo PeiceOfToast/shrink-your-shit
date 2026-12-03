@@ -119,6 +119,7 @@ export function jobDetail(job: Job): JobDetail {
   ];
   return {
     job,
+    putBack: job.putBack,
     path,
     workflow: job.workflow,
     worker: job.worker || "—",
