@@ -57,6 +57,15 @@ func TestAPairedMachinesReasonForTakingNoWork(t *testing.T) {
 	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack != nil {
 		t.Fatalf("an unknown code = %+v; want holdingBack null", row)
 	}
+
+	// A machine without ffmpeg or ffprobe says so the same way, and that code is kept.
+	sayHolding(t, e, a.Token, mustJSON(t, map[string]any{
+		"holdingBack": map[string]string{"code": "missing_tool", "message": "Not taking work: ffprobe not found."},
+	}))
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack == nil ||
+		row.HoldingBack.Code != "missing_tool" || row.HoldingBack.Message != "Not taking work: ffprobe not found." {
+		t.Fatalf("a machine without a tool = %+v; want missing_tool", row)
+	}
 	sayHolding(t, e, a.Token, mustJSON(t, map[string]any{
 		"holdingBack": map[string]string{"code": "low_disk", "message": "\x1b[31mnot\nfor\ta page: " + strings.Repeat("a", 300)},
 	}))

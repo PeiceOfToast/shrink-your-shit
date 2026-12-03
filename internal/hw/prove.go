@@ -137,6 +137,9 @@ func proveOne(ctx context.Context, m media.Media, dir string, c Candidate, famil
 	}
 	info, err := m.Probe(ctx, out)
 	if err != nil {
+		if errors.Is(err, media.ErrFFprobeMissing) {
+			return no(c, "ffprobe was not found; check the folder it is in")
+		}
 		return no(c, "the test output could not be read")
 	}
 	movie, ok := movieTrack(info)
@@ -212,6 +215,8 @@ func plainReasonOn(c Candidate, err error, familyWorks bool) string {
 	msg := err.Error()
 	low := strings.ToLower(msg)
 	switch {
+	case errors.Is(err, media.ErrFFmpegMissing):
+		return "ffmpeg was not found; check the folder it is in"
 	case strings.Contains(low, "error creating a mfx session"),
 		strings.Contains(low, "error parsing global options") && c.Family == encode.FamilyQSV,
 		c.Family == encode.FamilyQSV && strings.Contains(low, "render"):
