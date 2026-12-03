@@ -98,7 +98,7 @@ func NormalizeAnswers(answers, defaults Answers) Answers {
 		out["languages"] = []string{}
 		out["languagesEverywhere"] = false
 	}
-	if suffix, ok := merged["nameSuffix"].(string); ok && suffix != "" {
+	if suffix, ok := merged["nameSuffix"].(string); ok && suffix != "" && merged["original"] == "next_to_original" {
 		out["nameSuffix"] = suffix
 	}
 	return out
@@ -246,6 +246,11 @@ func FromAnswers(answers, defaults Answers) (Flow, []Problem) {
 		where = "replace"
 	case "one_folder", "beside_library":
 		where, saveFolder = "folder", folder
+	}
+	// Only a file saved next to its original takes the suffix: a replace or a folder keeps its own name, so the
+	// default the guide offers for next-to-original is not written into them.
+	if original != "next_to_original" {
+		nameSuffix = ""
 	}
 	save := map[string]any{
 		"container": fileType, "where": where, "folder": saveFolder, "nameSuffix": nameSuffix,
