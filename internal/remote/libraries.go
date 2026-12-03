@@ -101,6 +101,33 @@ func ProbeWriteName(id string) string { return ProbePrefix + id + WriteSuffix }
 // ProbeContent is what a marker file says. Only its presence matters; it is never read.
 const ProbeContent = "shrink-your-shit path test\n"
 
+// WorkersWithLibraries is which paired machines take at least one library. A worker list asks this once rather than
+// once per row, since a worker with none takes no work at all.
+func (s *Store) WorkersWithLibraries(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.Read().QueryContext(ctx, `SELECT DISTINCT worker_id FROM worker_libraries`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// TakesAnyLibrary is whether one paired machine takes at least one library.
+func (s *Store) TakesAnyLibrary(ctx context.Context, workerID string) (bool, error) {
+	var exists int
+	err := s.db.Read().QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM worker_libraries WHERE worker_id = ?)`, workerID).Scan(&exists)
+	return exists != 0, err
+}
+
 // Libraries is what a worker takes, oldest library first.
 func (s *Store) Libraries(ctx context.Context, workerID string) ([]WorkerLibrary, error) {
 	rows, err := s.db.Read().QueryContext(ctx, `SELECT wl.library_id, l.name, l.path, wl.worker_path,

@@ -4,6 +4,7 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -50,12 +51,14 @@ func TestAPairedMachinesReasonForTakingNoWork(t *testing.T) {
 	}
 
 	// Only a known code is kept, and the sentence is cleaned at the trust boundary: control characters go, and it
-	// is capped at 200 characters.
+	// is capped at 200 characters. An unknown code is dropped, and the row falls back to the server's own reason:
+	// the machine has no library yet.
 	sayHolding(t, e, a.Token, mustJSON(t, map[string]any{
 		"holdingBack": map[string]string{"code": "something_else", "message": "not for a page"},
 	}))
-	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack != nil {
-		t.Fatalf("an unknown code = %+v; want holdingBack null", row)
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack == nil ||
+		row.HoldingBack.Code != holdingNoLibraries || row.HoldingBack.Message != noLibrariesMessage {
+		t.Fatalf("an unknown code = %+v; want the no_libraries reason", row)
 	}
 	sayHolding(t, e, a.Token, mustJSON(t, map[string]any{
 		"holdingBack": map[string]string{"code": "low_disk", "message": "\x1b[31mnot\nfor\ta page: " + strings.Repeat("a", 300)},
@@ -70,8 +73,9 @@ func TestAPairedMachinesReasonForTakingNoWork(t *testing.T) {
 		"holdingBack": map[string]string{"code": "low_disk", "message": message},
 	}))
 	sayHolding(t, e, a.Token, "")
-	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack != nil {
-		t.Fatalf("after a hello with no reason = %+v; want holdingBack null", row)
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack == nil ||
+		row.HoldingBack.Code != holdingNoLibraries {
+		t.Fatalf("after a hello with no reason = %+v; want the machine's own reason gone and no_libraries left", row)
 	}
 	sayHolding(t, e, a.Token, mustJSON(t, map[string]any{
 		"holdingBack": map[string]string{"code": "low_disk", "message": message},
@@ -79,5 +83,87 @@ func TestAPairedMachinesReasonForTakingNoWork(t *testing.T) {
 	e.clock.Advance(remote.OfflineAfter + time.Second)
 	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.State != "offline" || row.HoldingBack != nil {
 		t.Fatalf("an offline machine = %+v; want offline with holdingBack null", row)
+	}
+}
+
+// TestAPairedMachineWithNoLibrariesSaysSo: a paired machine takes work only from the libraries on its own list, so
+// one with none takes nothing. Its row says so rather than leaving a person to guess; a library on the list, a pause
+// or a reason from the machine itself each takes that sentence away.
+func TestAPairedMachineWithNoLibrariesSaysSo(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+
+	// Allowed but never heard from: offline keeps holdingBack null, as before.
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.State != "offline" || row.HoldingBack != nil {
+		t.Fatalf("a machine that is offline = %+v; want holdingBack null", row)
+	}
+
+	sayHolding(t, e, a.Token, "")
+	row := findWorker(t, e, cookie, a.WorkerID)
+	if row == nil || row.State == "offline" || row.HoldingBack == nil ||
+		row.HoldingBack.Code != holdingNoLibraries || row.HoldingBack.Message != noLibrariesMessage {
+		t.Fatalf("an online machine with no libraries = %+v; want no_libraries", row)
+	}
+	// Its own page carries it too.
+	var detail workerDetailJSON
+	e.getWorkerJSON(t, cookie, "/api/v2/workers/"+a.WorkerID, &detail)
+	if detail.HoldingBack == nil || detail.HoldingBack.Code != holdingNoLibraries {
+		t.Fatalf("the machine's page = %+v; want no_libraries", detail.HoldingBack)
+	}
+	// This computer takes every library, so it never holds back.
+	if local := findWorker(t, e, cookie, "local"); local == nil || local.HoldingBack != nil {
+		t.Fatalf("this computer's worker = %+v; want holdingBack null", local)
+	}
+
+	// A paused worker already says why, so no_libraries does not also appear; resuming restores it.
+	rec := e.do(http.MethodPost, "/api/v2/workers/"+a.WorkerID+"/pause", `{"finish":true}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pause = %d %s", rec.Code, rec.Body)
+	}
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || !row.Paused || row.HoldingBack != nil {
+		t.Fatalf("a paused machine with no libraries = %+v; want paused with holdingBack null", row)
+	}
+	rec = e.do(http.MethodPost, "/api/v2/workers/"+a.WorkerID+"/resume", "", write(withSession(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resume = %d %s", rec.Code, rec.Body)
+	}
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.Paused || row.HoldingBack == nil ||
+		row.HoldingBack.Code != holdingNoLibraries {
+		t.Fatalf("a resumed machine with no libraries = %+v; want no_libraries", row)
+	}
+
+	// A reason from the machine's own hello wins over no_libraries, and a hello with none gives it back.
+	message := "Not taking work: 1.2 GB free on /data/work, below the 2.1 GB it keeps free."
+	sayHolding(t, e, a.Token, mustJSON(t, map[string]any{
+		"holdingBack": map[string]string{"code": "low_disk", "message": message},
+	}))
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack == nil ||
+		row.HoldingBack.Code != "low_disk" || row.HoldingBack.Message != message {
+		t.Fatalf("a machine short of room = %+v; want its own low_disk over no_libraries", row)
+	}
+	sayHolding(t, e, a.Token, "")
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack == nil ||
+		row.HoldingBack.Code != holdingNoLibraries {
+		t.Fatalf("after a hello with no reason = %+v; want no_libraries", row)
+	}
+
+	// Offline keeps it null; a new hello brings it back.
+	e.clock.Advance(remote.OfflineAfter + time.Second)
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.State != "offline" || row.HoldingBack != nil {
+		t.Fatalf("a machine gone offline = %+v; want offline with holdingBack null", row)
+	}
+	sayHolding(t, e, a.Token, "")
+
+	// A library on its list is work it can take, so the reason goes.
+	lib := addTestLibrary(t, e, "Movies")
+	rec = patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(strconv.FormatInt(lib.ID, 10), "/mnt/movies", "read"),
+	}}))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save the libraries = %d %s", rec.Code, rec.Body)
+	}
+	if row := findWorker(t, e, cookie, a.WorkerID); row == nil || row.HoldingBack != nil {
+		t.Fatalf("a machine with a library = %+v; want holdingBack null", row)
 	}
 }
