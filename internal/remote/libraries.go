@@ -150,13 +150,13 @@ func (s *Store) NewLibraries(ctx context.Context, workerID string) ([]NewLibrary
 	return out, rows.Err()
 }
 
-// SaveLibraries replaces the worker's list with wanted, as PATCH {libraries} does. A library whose
-// folder and mode did not change keeps its test: the same mapping was proven. Any other change, and
-// every new entry, goes back to untested. Saving also marks the list seen, so newLibraries empties.
 // NoFolderMessage is the sentence a library with no folder on its worker shows: nothing to test, its files go by
 // transfer. Saving such a mapping stores it, and a test asked for it ends with it; both read this one constant.
 const NoFolderMessage = "No folder is set for this worker, so there is nothing to test: its files go by transfer."
 
+// SaveLibraries replaces the worker's list with wanted, as PATCH {libraries} does. A library whose
+// folder and mode did not change keeps its test: the same mapping was proven. Any other change, and
+// every new entry, goes back to untested. Saving also marks the list seen, so newLibraries empties.
 func (s *Store) SaveLibraries(ctx context.Context, workerID string, wanted []WantedLibrary) error {
 	seen := make(map[int64]bool, len(wanted))
 	for i, w := range wanted {
