@@ -649,6 +649,8 @@ type ExpiredLease struct {
 	Path     string
 	LeaseID  string
 	WorkerID string
+	// Stopped is true when the job was ended (LeaseLostCap lease losses in a row) rather than put back to waiting.
+	Stopped bool
 }
 
 // ExpireLeases puts every running job whose lease has run out back to waiting, exactly once: each requeue is
@@ -694,6 +696,7 @@ func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) ([]
 			if err != nil {
 				return moved, err
 			}
+			e.Stopped = true
 			moved = append(moved, e)
 			continue
 		}
