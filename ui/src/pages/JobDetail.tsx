@@ -1,5 +1,5 @@
 import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, putBackSizesText, sizeBar, sizeText } from "../format/job.ts";
-import { clock, clockPrecise, duration, timeLeft } from "../format/time.ts";
+import { clock, clockPrecise, dayClock, duration, timeLeft } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatPct } from "../api/format.ts";
 import { api, isReal, startJobWire, type Job, type JobDetail as Detail, type LogLine, type LogStep, type MediaRow, type StepOutcome } from "../api/index.ts";
@@ -287,7 +287,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
               {tab === "summary" && <SummaryTab d={d} busy={busy} onRetry={() => jobAct("retry", "Queued to try again.")} />}
               {tab === "log" && <LogTab d={d} focus={focusStep} />}
               {tab === "steps" && <StepsTab d={d} onOpenLog={openLog} />}
-              {tab === "before" && <BeforeTab rows={d.media} />}
+              {tab === "before" && <BeforeTab rows={d.media} putBack={d.putBack} />}
               {tab === "history" && <HistoryTab d={d} />}
             </>
           )}
@@ -356,7 +356,7 @@ function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: (
         <section className="card">
           <h3>Result</h3>
           <div>
-            <Fact label="Written to" value={d.outputPath ?? "—"} />
+            <Fact label="Written to" value={d.outputPath ? (d.putBack ? `${d.outputPath} (removed by put back)` : d.outputPath) : "—"} />
             <Fact label="Written at" value={d.writtenAt ? clock(d.writtenAt) : "—"} />
             <Fact label="Original" value={originalText(d.original)} />
           </div>
@@ -585,10 +585,13 @@ function StepsTab({ d, onOpenLog }: { d: Detail; onOpenLog: (index: number) => v
   );
 }
 
-function BeforeTab({ rows }: { rows: MediaRow[] }) {
+function BeforeTab({ rows, putBack }: { rows: MediaRow[]; putBack: { at: string } | null }) {
   const [changed, setChanged] = useState(false);
   return (
     <>
+      {putBack && (
+        <p className="calm sm">Put back {dayClock(putBack.at)}: the original is in place again; these are the sizes from the run.</p>
+      )}
       <label className="sm"><input type="checkbox" checked={changed} onChange={(e) => setChanged(e.target.checked)} /> Changes only</label>
       <table className="tbl">
         <thead>
@@ -608,6 +611,15 @@ function BeforeTab({ rows }: { rows: MediaRow[] }) {
               </tr>
               {rs.map((r) => {
                 const hit = r.changed && r.after !== null;
+                // A put-back job's Size reads as undone, in one cell: was X → Y, undone (the list's words).
+                if (putBack && r.field === "Size" && r.kind === "bytes") {
+                  return (
+                    <tr key={r.field}>
+                      <td>{r.field}</td>
+                      <td colSpan={2}>{putBackSizesText(Number(r.before), r.after == null ? null : Number(r.after))}</td>
+                    </tr>
+                  );
+                }
                 return (
                   <tr key={r.field} className={hit ? "jd-changed" : undefined}>
                     <td>
