@@ -261,6 +261,13 @@ test("a fold of a line from the initial load replaces that line on the page, not
   assert.equal(shown[1].repeat?.count, 2);
 });
 
+test("after a resync, the reloaded lines and the live lines since the page opened stay in seq order", () => {
+  const page = [201, 202, 203].map((n) => liveEv(n, `2026-11-28T07:0${n % 10}:00Z`, `line ${n}`));
+  const older = [161, 162, 202].map((n) => liveEv(n, `2026-11-28T06:5${n % 10}:00Z`, `line ${n}`));
+  const shown = showLines(page, older).map((l) => l.seq);
+  assert.deepEqual(shown, [161, 162, 201, 202, 203]);
+});
+
 test("a reload that already has the live lines does not add them again (Follow on, refresh)", () => {
   const a = liveEv(1, "2026-11-28T07:00:00Z", "one");
   const b = liveEv(2, "2026-11-28T07:00:01Z", "two");

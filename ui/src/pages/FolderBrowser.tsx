@@ -5,7 +5,7 @@ import { useApi } from "../api/useApi.ts";
 // Browses folders on this server (GET /api/v2/folders). Picking a folder means "use this one".
 export function FolderBrowser({ start, onPick }: { start?: string; onPick: (path: string) => void }) {
   const [cur, setCur] = useState(start || "/media");
-  const dir = useApi(() => api.getFolders(cur), [cur]);
+  const dir = useApi(() => api.getFolders(cur), [cur], []);
 
   return (
     <div className="field">

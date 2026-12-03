@@ -129,35 +129,93 @@ func TestSettingsSaveSendsOneFramePerSection(t *testing.T) {
 	}
 }
 
-// TestWorkerPauseAndResumeSendWorkerFrames: a pause, a resume and a pause for all send worker.changed per worker.
+// TestWorkerPauseAndResumeSendWorkerFrames: a pause, a resume and a pause for all send worker.changed per worker,
+// on this computer and on a paired machine alike.
 func TestWorkerPauseAndResumeSendWorkerFrames(t *testing.T) {
 	e := newEnv(t, false)
 	e.pauser = worker.New(worker.Config{WorkerID: "local", DB: e.db})
 	e.ready()
 	cookie := e.setup()
+	// The pairing frames land before the stream opens, so every worker.changed below is the button's own.
+	a := pairWorker(t, e, cookie, "Den PC")
 	e.srv.pingEvery = 20 * time.Millisecond
 	ts := streamingEnvServer(t, e)
 	frames, body := openStream(t, ts, cookie.String(), "/api/v2/events", "")
 	defer body.Close()
 	waitPing(t, frames)
 
+	wantFrame := func(what, id string) {
+		t.Helper()
+		if got, _ := changedFrame(t, frames, "worker.changed").(string); got != id {
+			t.Fatalf("%s sent worker.changed %q; want %s", what, got, id)
+		}
+	}
+
 	if rec := e.do(http.MethodPost, "/api/v2/workers/local/pause", `{"finish":true}`, write(withSession(cookie)), false); rec.Code != http.StatusOK {
 		t.Fatalf("pause: %d %s", rec.Code, rec.Body)
 	}
-	if id, _ := changedFrame(t, frames, "worker.changed").(string); id != "local" {
-		t.Fatalf("pause sent worker.changed %q; want local", id)
-	}
+	wantFrame("pause", "local")
 	if rec := e.do(http.MethodPost, "/api/v2/workers/local/resume", "", write(withSession(cookie)), false); rec.Code != http.StatusOK {
 		t.Fatalf("resume: %d %s", rec.Code, rec.Body)
 	}
-	if id, _ := changedFrame(t, frames, "worker.changed").(string); id != "local" {
-		t.Fatalf("resume sent worker.changed %q; want local", id)
-	}
+	wantFrame("resume", "local")
 	if rec := e.do(http.MethodPost, "/api/v2/workers/all/drain", "", write(withSession(cookie)), false); rec.Code != http.StatusOK {
 		t.Fatalf("drain all: %d %s", rec.Code, rec.Body)
 	}
-	if id, _ := changedFrame(t, frames, "worker.changed").(string); id != "local" {
-		t.Fatalf("pause for all sent worker.changed %q; want local", id)
+	// Pause for all moves this computer's row and the paired machine's.
+	got := map[string]bool{}
+	for range 2 {
+		if id, _ := changedFrame(t, frames, "worker.changed").(string); id != "local" && id != a.WorkerID {
+			t.Fatalf("pause for all sent worker.changed %q; want local or %s", id, a.WorkerID)
+		} else {
+			got[id] = true
+		}
+	}
+	if !got["local"] || !got[a.WorkerID] {
+		t.Fatalf("pause for all sent %v; want both workers' rows", got)
+	}
+
+	row := "/api/v2/workers/" + a.WorkerID
+	if rec := e.do(http.MethodPost, row+"/pause", `{"finish":true}`, write(withSession(cookie)), false); rec.Code != http.StatusOK {
+		t.Fatalf("remote pause: %d %s", rec.Code, rec.Body)
+	}
+	wantFrame("remote pause", a.WorkerID)
+	if rec := e.do(http.MethodPost, row+"/resume", "", write(withSession(cookie)), false); rec.Code != http.StatusOK {
+		t.Fatalf("remote resume: %d %s", rec.Code, rec.Body)
+	}
+	wantFrame("remote resume", a.WorkerID)
+	if rec := e.do(http.MethodPost, row+"/pause", `{"finish":false}`, write(withSession(cookie)), false); rec.Code != http.StatusOK {
+		t.Fatalf("remote stop now: %d %s", rec.Code, rec.Body)
+	}
+	wantFrame("remote stop now", a.WorkerID)
+}
+
+// TestAStaleWorkerHelloStillSaysItIsOnline: a hello from an old worker is refused (426), but it is still the machine
+// saying it is there: the presence loop sends worker.changed when it crosses online, so the Workers page refetches
+// the row (live-events-api.md v4; remote workers #1030).
+func TestAStaleWorkerHelloStillSaysItIsOnline(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	e.srv.pingEvery = 20 * time.Millisecond
+	ts := streamingEnvServer(t, e)
+	frames, body := openStream(t, ts, cookie.String(), "/api/v2/events", "")
+	defer body.Close()
+	waitPing(t, frames)
+
+	ctx := context.Background()
+	offline := map[string]bool{}
+	e.srv.lookAtPresence(ctx, offline) // the first look records it offline and says nothing
+
+	rec := e.do(http.MethodPost, "/api/worker/v2/hello", "", map[string]string{
+		"Authorization": "Bearer " + a.Token, "X-SYP-Worker": "0.9; api=0",
+	}, false)
+	if rec.Code != http.StatusUpgradeRequired {
+		t.Fatalf("an old worker's hello = %d %s; want 426", rec.Code, rec.Body)
+	}
+	e.srv.lookAtPresence(ctx, offline)
+	if id, _ := changedFrame(t, frames, "worker.changed").(string); id != a.WorkerID {
+		t.Fatalf("the stale machine showing up sent worker.changed %q; want %s", id, a.WorkerID)
 	}
 }
 

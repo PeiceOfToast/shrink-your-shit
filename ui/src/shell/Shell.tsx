@@ -1,6 +1,7 @@
 import { ago, dayClock } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, formatBytes, formatCount, isReal, onSummaryChanged, startLiveWire, type Summary } from "../api/index.ts";
+import { openMockEvents } from "../api/mockEvents.ts";
 import { useApi } from "../api/useApi.ts";
 import { useConnectionOk } from "../api/connection.ts";
 import { Icon } from "../ui/Icon.tsx";
@@ -79,7 +80,7 @@ function StatusLine({ summary, ok }: { summary?: Summary; ok: boolean }) {
   if (!ok) {
     return (
       <div className="statusbar statusbar-lost" role="status">
-        <span className="lost">Can't reach the server · trying again</span>
+        <span className="lost">Reconnecting…</span>
       </div>
     );
   }
@@ -114,7 +115,7 @@ function StatusLine({ summary, ok }: { summary?: Summary; ok: boolean }) {
 
 export function Shell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const summary = useApi(() => api.getSummary(), []);
+  const summary = useApi(() => api.getSummary(), [], []);
   const ok = useConnectionOk();
   // The install's appearance (settings > appearance): the sun button changes the theme for every browser.
   const [appearance, setAppearance] = useState<{ theme: ThemeMode; accent: string | null }>(() => ({ theme: readTheme(), accent: readAccent() }));
@@ -144,10 +145,8 @@ export function Shell({ children }: { children: ReactNode }) {
   // Live updates, behind the events flag: one stream for the shell. Off with the flag, the status line reads as before.
   const reloadSummaryRef = useRef(reloadSummary);
   reloadSummaryRef.current = reloadSummary;
-  useEffect(() => {
-    if (!isReal("events")) return;
-    return startLiveWire({ reloadSummary: () => reloadSummaryRef.current() });
-  }, []);
+  // In mock mode the same wire reads the mock's own frames (openMockEvents), so the pages update as the mock changes.
+  useEffect(() => startLiveWire({ reloadSummary: () => reloadSummaryRef.current(), open: isReal("events") ? undefined : openMockEvents }), []);
 
   // While files finish after the switch goes off, the count is read again so the label clears on its own.
   const finishingNow = summary.data?.workers.finishing ?? 0;

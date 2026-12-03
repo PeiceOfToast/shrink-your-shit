@@ -62,13 +62,14 @@ func (c *Client) workDir() string {
 	return DefaultWorkDir()
 }
 
-// roomForWork asks the work folder for room before this machine takes a job. A folder that cannot be measured
-// takes work: the default folder is made at start, and a job that then cannot be downloaded says so in its own
-// words. A folder with less than DefaultMinFree is left alone, so the disk has room again before a job is taken.
-func (c *Client) roomForWork() (bool, error) {
-	free, err := freeBytes(c.workDir())
+// roomForWork asks the work folder for room before this machine takes a job, and answers the room it has. A
+// folder that cannot be measured takes work: the default folder is made at start, and a job that then cannot be
+// downloaded says so in its own words. A folder with less than DefaultMinFree is left alone, so the disk has room
+// again before a job is taken.
+func (c *Client) roomForWork() (free uint64, ok bool, err error) {
+	free, err = freeBytes(c.workDir())
 	if err != nil {
-		return true, err
+		return 0, true, err
 	}
-	return free >= DefaultMinFree, nil
+	return free, free >= DefaultMinFree, nil
 }
