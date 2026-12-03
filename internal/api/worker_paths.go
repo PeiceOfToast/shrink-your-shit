@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
@@ -55,12 +56,27 @@ func (s *Server) testWorkerPath(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if _, err := s.remoteStore(rs).StartTest(ctx, wk.ID, libraryID, rs.now()); err != nil {
+	probe, err := s.remoteStore(rs).StartTest(ctx, wk.ID, libraryID, rs.now())
+	if err != nil {
 		if errors.Is(err, remote.ErrNoMapping) {
 			writeError(w, http.StatusBadRequest, "invalid_setting", "Tick the library first.", "libraryId", 0)
 			return
 		}
 		internalError(w)
+		return
+	}
+	// A library with no folder set on this worker has nothing to look in. Testing it as "" would look in the working
+	// directory, so the test ends here with a sentence the page shows, and no worker log line: nothing went wrong on the
+	// worker.
+	if strings.TrimSpace(probe.WorkerPath) == "" {
+		if _, err := s.remoteStore(rs).EndTest(ctx, wk.ID, probe.ID, remote.TestFailed,
+			"No folder is set for this worker, so there is nothing to test: its files go by transfer.", rs.now()); err != nil {
+			internalError(w)
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			State string `json:"state"`
+		}{remote.TestFailed})
 		return
 	}
 	writeJSON(w, http.StatusOK, struct {
@@ -97,6 +113,10 @@ func (s *Server) pathTestEvent(rs *Deps, workerID string, libraryID int64, messa
 	level := events.LevelInfo
 	if message != "" {
 		level = events.LevelWarn
+		// The log names the worker by its name, so a line from the server says which machine answered.
+		if wk, err := s.workerStore(rs).Get(context.Background(), workerID); err == nil && wk.Name != "" {
+			message = strings.Replace(message, "This worker ", wk.Name+" ", 1)
+		}
 	}
 	_ = rs.Events.Emit(events.Event{
 		Level: level, Kind: events.KindWorkerPathTest, Code: string(events.KindWorkerPathTest),

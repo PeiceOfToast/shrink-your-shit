@@ -181,7 +181,7 @@ func TestFolderTestRoundTrip(t *testing.T) {
 	if files := probeFiles(t, movies.Path); len(files) != 0 {
 		t.Errorf("markers after a failed test = %v; want none", files)
 	}
-	if ev := nextPathTestEvent(t, ended); ev.Message != "This worker can't open /mnt/movies." || ev.LibraryID != id {
+	if ev := nextPathTestEvent(t, ended); ev.Message != "Den PC can't open /mnt/movies." || ev.LibraryID != id {
 		t.Errorf("the failure's event = %+v", ev)
 	}
 
@@ -550,5 +550,76 @@ func TestClientAnswersAFolderTest(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not stop with its context")
+	}
+}
+
+// A library whose stored folder is empty has nothing to look in. Its test ends at once, with the sentence the page shows,
+// asks the worker to look nowhere, and logs no warning: testing "" would look in the working directory and log that as a
+// failure of the worker.
+func TestAFolderTestWithNoFolderSetEndsAtOnce(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(id, "", "read_write"),
+	}})); rec.Code != http.StatusOK {
+		t.Fatalf("save the library with no folder = %d %s", rec.Code, rec.Body)
+	}
+	warned, stop := e.bus.Subscribe(events.Filter{Kind: events.KindWorkerPathTest})
+	defer stop()
+
+	rec := startPathTest(e, cookie, a.WorkerID, movies.ID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"state":"failed"`) {
+		t.Errorf("start answered %s; want the test failed at once", rec.Body)
+	}
+	if hello := sayHello(t, e, a.Token); len(hello.PathTests) != 0 {
+		t.Errorf("the worker was asked to test a folder it does not have: %+v", hello.PathTests)
+	}
+	got := libraryTest(workerDetailOf(t, e, cookie, a.WorkerID), movies.ID)
+	if got.State != "failed" || !strings.Contains(got.Message, "No folder is set") {
+		t.Errorf("the test = %+v; want failed with the no-folder sentence", got)
+	}
+	select {
+	case ev := <-warned:
+		t.Errorf("a folder test with no folder logged %+v; want no line", ev)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// The server's log line for a worker's failed answer names the worker, as the Workers page does.
+func TestTheServerLogNamesTheWorkerThatCouldNotOpen(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	sayHello(t, e, a.Token)
+	movies := addTestLibrary(t, e, "Movies")
+	id := strconv.FormatInt(movies.ID, 10)
+	if rec := patchWorkerAs(e, cookie, a.WorkerID, mustJSON(t, map[string]any{"libraries": []map[string]string{
+		libraryEntry(id, movies.Path, "read"),
+	}})); rec.Code != http.StatusOK {
+		t.Fatalf("save the library = %d %s", rec.Code, rec.Body)
+	}
+	ended, stop := e.bus.Subscribe(events.Filter{Kind: events.KindWorkerPathTest})
+	defer stop()
+	if rec := startPathTest(e, cookie, a.WorkerID, movies.ID); rec.Code != http.StatusOK {
+		t.Fatalf("start = %d %s", rec.Code, rec.Body)
+	}
+	hello := sayHello(t, e, a.Token)
+	if len(hello.PathTests) != 1 {
+		t.Fatalf("the folder tests = %+v; want one", hello.PathTests)
+	}
+	if rec := reportPathTest(e, a.Token, hello.PathTests[0].ID, false, "This worker can't open "+movies.Path+"."); rec.Code != http.StatusOK {
+		t.Fatalf("report = %d %s", rec.Code, rec.Body)
+	}
+	ev := nextPathTestEvent(t, ended)
+	want := "Den PC can't open " + movies.Path + "."
+	if ev.Message != want {
+		t.Errorf("the log line = %q; want %q", ev.Message, want)
 	}
 }
