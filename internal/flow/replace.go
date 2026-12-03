@@ -36,6 +36,44 @@ func (r RealReplacer) Swap(ctx context.Context, p safety.SwapPlan) (safety.SwapR
 }
 
 // saveReplaces reports whether the flow's save step replaces the original rather than writing next to it.
+// saveAnyway is true when the save step replaces the original even if the new file is not smaller: a replace whose
+// whenBigger is replace. A workflow saved before whenBigger existed reads as keep.
+func saveAnyway(f Flow) bool {
+	for _, ref := range f.Steps {
+		if ref.Type != "file.save" {
+			continue
+		}
+		var s struct {
+			Where      string `json:"where"`
+			WhenBigger string `json:"whenBigger"`
+		}
+		return json.Unmarshal(ref.Settings, &s) == nil && s.Where == "replace" && s.WhenBigger == "replace"
+	}
+	return false
+}
+
+// setSaveMode reads the save step once for a run: whether it replaces the original, and whether it replaces even a
+// bigger result. Every path that decides the size rule or places the file reads these, so they cannot drift.
+func (e *engine) setSaveMode(f Flow) {
+	e.replace = saveReplaces(f)
+	e.replaceAnyway = saveAnyway(f)
+}
+
+// notSmaller is the size rule: a result that is not smaller than the original is kept, unless the save step replaces
+// even a bigger result.
+func (e *engine) notSmaller(after int64) bool {
+	return after >= e.in.Size && !e.replaceAnyway
+}
+
+// placedResult is the outcome and the message of a result that was placed. A result that is not smaller was replaced
+// on purpose (whenBigger), so it is bigger_replaced and its message says how much bigger it is.
+func (e *engine) placedResult(after int64, smallerMessage string) (Outcome, string) {
+	if after < e.in.Size {
+		return OutcomeSmaller, smallerMessage
+	}
+	return OutcomeBiggerReplaced, "Replaced; the new file is " + humanBytes(after-e.in.Size) + " bigger (you chose to replace anyway)."
+}
+
 func saveReplaces(f Flow) bool {
 	for _, ref := range f.Steps {
 		if ref.Type != "file.save" {
@@ -79,9 +117,10 @@ func (e *engine) replaceOriginal(ctx context.Context, staged safety.Staged, fina
 		e.finishSidecars()
 		_ = os.Remove(staged.Folder) // the staged file has left it; the folder goes too
 		e.probeSide(ctx, "after", final)
+		outcome, msg := e.placedResult(after, "Replaced "+filepath.Base(final)+"; the original is in the trash.")
 		return Result{
-			Outcome: OutcomeSmaller, SizeBefore: e.in.Size, SizeAfter: after, OutputPath: final,
-			Message: "Replaced " + filepath.Base(final) + "; the original is in the trash.",
+			Outcome: outcome, SizeBefore: e.in.Size, SizeAfter: after, OutputPath: final,
+			Message: msg,
 		}
 	}
 	// A refusal or a cancel. If the new file did not reach its name, the subtitles placed for it go and the earlier

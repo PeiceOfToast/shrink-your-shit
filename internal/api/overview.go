@@ -83,11 +83,17 @@ func savedOf(row finishedRow) int64 {
 	if !row.hasSizes {
 		return 0
 	}
-	if s := row.before - row.after; s > 0 {
+	s := row.before - row.after
+	// A result replaced on purpose (whenBigger) is bigger: its saving is negative, and it counts so in every total.
+	if row.outcome == "bigger_replaced" || s > 0 {
 		return s
 	}
 	return 0
 }
+
+// savesBytes is an outcome whose saving counts in the totals: a smaller result, or a bigger one the workflow replaced
+// on purpose (its saving is negative). A kept original saved nothing.
+func savesBytes(outcome string) bool { return outcome == "smaller" || outcome == "bigger_replaced" }
 
 // localDay is the server's local calendar day of a millisecond time, as YYYY-MM-DD.
 func localDay(ms int64) string { return time.UnixMilli(ms).In(time.Local).Format("2006-01-02") }
@@ -139,7 +145,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 			out.Converted.Total++
 			dayDone[day]++
 		}
-		if row.state == "done" && row.outcome == "smaller" && !row.putBack {
+		if row.state == "done" && savesBytes(row.outcome) && !row.putBack {
 			saved := savedOf(row)
 			out.Freed.TotalBytes += saved
 			if day == todayStr {
@@ -151,7 +157,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 			switch row.state {
 			case "done":
 				c.done++
-				if row.outcome == "smaller" && !row.putBack {
+				if savesBytes(row.outcome) && !row.putBack {
 					c.freed += savedOf(row)
 				}
 			case "skipped":

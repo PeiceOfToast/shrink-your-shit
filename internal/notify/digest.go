@@ -173,7 +173,8 @@ type digestCounts struct {
 	// converted are the done jobs, as the Dashboard's Converted number counts them.
 	converted int
 	// saved is the bytes those jobs shrank the library by: size before minus size after, summed over the
-	// done jobs that came out smaller, each never below zero (as the Dashboard's Freed counts it).
+	// done jobs that came out smaller (each never below zero, as the Dashboard's Freed counts it) and the bigger ones the
+	// workflow replaced anyway, which count negative.
 	saved int64
 	// waiting are the done jobs in this window whose original is still in the trash: the line is one
 	// batch, so a copy a job trashed before the window is not in it. (The Dashboard's In the trash figure
@@ -240,8 +241,9 @@ func (d *Digest) batchOf(ctx context.Context, since time.Time) (digestCounts, er
 			c.converted++
 			done[id] = true
 			// A job put back saved nothing now: its original is in place again.
-			if outcome == "smaller" && before.Valid && after.Valid && putBack == 0 {
-				if s := before.Int64 - after.Int64; s > 0 {
+			// A result replaced on purpose (bigger_replaced) is counted as a negative saving, so the total is honest.
+			if (outcome == "smaller" || outcome == "bigger_replaced") && before.Valid && after.Valid && putBack == 0 {
+				if s := before.Int64 - after.Int64; s > 0 || outcome == "bigger_replaced" {
 					c.saved += s
 				}
 			}
