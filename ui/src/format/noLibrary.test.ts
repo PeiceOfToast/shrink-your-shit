@@ -29,7 +29,7 @@ test("the Dashboard line shows only when files wait and a worker has no library"
   assert.deepEqual(dashboardNoLibrary(3, workers), { name: "Den PC", href: "/workers/den-pc?libraries=1", why: "it has no libraries yet", link: "Add a library" });
 });
 
-test("libraries but none usable: the button and the Dashboard say to check them, not to add one (#1075)", () => {
+test("libraries but none usable: the button and the Dashboard say to check them, not to add one", () => {
   const noUsable = { code: "no_usable_libraries", message: "Not taking work: no library has passed its folder test." };
   assert.deepEqual(libraryHold({ holdingBack: noLib }), { button: "Add a library", why: "it has no libraries yet" });
   assert.deepEqual(libraryHold({ holdingBack: noUsable }), { button: "Check its libraries", why: "none of its libraries has passed its folder test" });

@@ -38,3 +38,8 @@ test("an untested row shows the server's reason, muted, not red (no folder set: 
   assert.match(page, /\{\(failed \|\| untestedNote \|\| waitingForSave \|\| sendFiles\) && \(/);
   assert.match(page, /\{untestedNote && <span className="muted">\{t\.message\}<\/span>\}/);
 });
+
+test("?libraries=1 scrolls to the libraries once per arrival, not on every reload of the worker", () => {
+  assert.match(page, /\}, \[wId, wantsLibraries\]\);/);
+  assert.doesNotMatch(page, /\}, \[w, wantsLibraries\]\);/);
+});
