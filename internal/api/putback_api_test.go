@@ -119,3 +119,35 @@ func TestPutBackTakesTheSavingOutOfTheFreedTotals(t *testing.T) {
 		t.Errorf("after the put back: freed %+v; want totalBytes 0", after.Freed)
 	}
 }
+
+// TestPutBackTakesTheSavingOutOfTheLibrarySavedFigure: the library row's saved bytes come from the same tally as the
+// summary, so a put-back job's saving leaves the library's figure too.
+func TestPutBackTakesTheSavingOutOfTheLibrarySavedFigure(t *testing.T) {
+	f := newJobsFixture(t)
+	_, _, id := replacedFixtureFor(t, f.e, false, f.done)
+	saved := func() int64 {
+		rec := f.get("/api/v2/libraries")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("libraries status %d, body %s", rec.Code, rec.Body)
+		}
+		var libs []struct {
+			SavedBytes int64 `json:"savedBytes"`
+		}
+		decodeInto(t, rec, &libs)
+		if len(libs) == 0 {
+			t.Fatal("no libraries")
+		}
+		return libs[0].SavedBytes
+	}
+	if before := saved(); before <= 0 {
+		t.Fatalf("before the put back: saved %d; want the job's saving counted", before)
+	}
+	rec := f.e.do(http.MethodPost, fmt.Sprintf("/api/v2/trash/%d/restore", id), "",
+		write(map[string]string{"Cookie": f.cookie.String()}), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("restore: status %d, body %s", rec.Code, rec.Body)
+	}
+	if after := saved(); after != 0 {
+		t.Errorf("after the put back: saved %d; want 0", after)
+	}
+}

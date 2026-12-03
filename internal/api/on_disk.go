@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"os"
 	"time"
@@ -10,6 +11,12 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
+
+// onDiskProbeTimeout bounds the video re-probe of GET /on-disk. A variable so a test can make it short.
+var onDiskProbeTimeout = 5 * time.Second
+
+// onDiskProbe probes a file for its video; a variable so a test can block it.
+var onDiskProbe = media.Probe
 
 // onDiskVideo is the video of the file on disk now: codec and size of its first video track.
 type onDiskVideo struct {
@@ -73,7 +80,10 @@ func (s *Server) onDisk(w http.ResponseWriter, r *http.Request) {
 	default:
 		out.Matches = "changed"
 	}
-	if info, err := media.Probe(ctx, row.Final); err == nil && len(info.Video) > 0 {
+	// The probe is bounded: a slow or stuck read answers the stat alone, with video null, rather than holding the page.
+	pctx, cancel := context.WithTimeout(ctx, onDiskProbeTimeout)
+	defer cancel()
+	if info, err := onDiskProbe(pctx, row.Final); err == nil && len(info.Video) > 0 {
 		v := info.Video[0]
 		out.Video = &onDiskVideo{Codec: v.Codec, Width: v.Width, Height: v.Height}
 	}

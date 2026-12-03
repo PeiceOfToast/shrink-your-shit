@@ -4,12 +4,14 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"testing"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 )
 
@@ -83,5 +85,36 @@ func TestOnDiskRefusesAJobThatDidNotReplace(t *testing.T) {
 	rec := e.do(http.MethodGet, "/api/v2/jobs/99/on-disk", "", map[string]string{"Cookie": cookie}, false)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status %d, body %s, want 409", rec.Code, rec.Body)
+	}
+}
+
+// TestOnDiskAnswersTheStatWhenTheProbeHangs: a probe that never returns is cut off at the timeout. The answer is still
+// 200 with matches from the stat, and video null.
+func TestOnDiskAnswersTheStatWhenTheProbeHangs(t *testing.T) {
+	e := newEnv(t, true)
+	setup := e.setup()
+	cookie := setup.String()
+	_, _, id := replacedFixture(t, e, false)
+
+	prevProbe, prevTimeout := onDiskProbe, onDiskProbeTimeout
+	t.Cleanup(func() { onDiskProbe, onDiskProbeTimeout = prevProbe, prevTimeout })
+	onDiskProbeTimeout = 50 * time.Millisecond
+	onDiskProbe = func(ctx context.Context, _ string) (media.Info, error) {
+		<-ctx.Done() // blocks until the handler gives up
+		return media.Info{}, ctx.Err()
+	}
+
+	rec := e.do(http.MethodGet, "/api/v2/jobs/"+fmt.Sprint(id)+"/on-disk", "", map[string]string{"Cookie": cookie}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d, body %s; want 200", rec.Code, rec.Body)
+	}
+	var out struct {
+		Exists  bool            `json:"exists"`
+		Matches string          `json:"matches"`
+		Video   json.RawMessage `json:"video"`
+	}
+	decodeInto(t, rec, &out)
+	if out.Matches != "result" || !out.Exists || string(out.Video) != "null" {
+		t.Errorf("hung probe: matches=%q exists=%v video=%s; want result, true, null", out.Matches, out.Exists, out.Video)
 	}
 }
