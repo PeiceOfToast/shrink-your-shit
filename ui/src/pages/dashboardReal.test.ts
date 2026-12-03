@@ -21,7 +21,7 @@ test("before any conversion the Avg shrink tile shows a dash and 'No conversions
 });
 
 test("Failed 24 h shows its percentage only when there were jobs in the last 24 hours", () => {
-  assert.match(page(), /o\.last24h\.done \+ o\.last24h\.skipped \+ o\.last24h\.failed > 0 && <span className="d">\{o\.failed24h\.pct\} %<\/span>/);
+  assert.match(page(), /o\.last24h\.done \+ o\.last24h\.skipped \+ o\.last24h\.failed > 0 && <span className="d">\{formatPct\(o\.failed24h\.pct\)\}<\/span>/);
 });
 
 test("Freed keeps its real zero", () => {
