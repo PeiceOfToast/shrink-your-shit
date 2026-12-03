@@ -486,10 +486,10 @@ func TestAnInstallAtSchemaTwelveUpgradesToThirteen(t *testing.T) {
 	}
 }
 
-// TestAnInstallAtSchemaThirteenUpgradesThroughFourteen: an install at schema 13 (the workers, after #896) upgrades through 14. The
+// TestAnInstallAtSchemaThirteenUpgradesThroughTwentyOne: an install at schema 13 (the workers, after #896) upgrades through 21. The
 // replace journal gets its kind column, and the rows an older install already holds take the default kind. Recovery
 // still runs on them, and no row is left in "moving".
-func TestAnInstallAtSchemaThirteenUpgradesThroughFourteen(t *testing.T) {
+func TestAnInstallAtSchemaThirteenUpgradesThroughTwentyOne(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 
