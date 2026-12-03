@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { coalesce, startJobWire, startLiveWire } from "./live.ts";
+import { liveProgress, resetLiveProgress, setLiveProgress, parseProgressFrame } from "./progressLive.ts";
 import { onRefresh } from "./refresh.ts";
 import type { EventsOptions, Frame } from "./events.ts";
 
@@ -121,4 +122,42 @@ test("coalesce: calls in a window run once, and a call after the run schedules a
   soon();
   s.flush();
   assert.equal(n, 2);
+});
+
+test("a progress frame goes to the live progress store and refreshes no page", () => {
+  resetLiveProgress();
+  const { made, open } = opener();
+  let refreshes = 0;
+  let summaries = 0;
+  const off = onRefresh(() => {
+    refreshes += 1;
+  });
+  const stop = startLiveWire({
+    reloadSummary: () => {
+      summaries += 1;
+    },
+    open,
+    schedule: () => {},
+  });
+  made.opts!.onFrame({ seq: 9, kind: "progress", data: { jobId: "j1", step: null, pct: 42, speed: 2.3, etaMs: null, fps: 38, encoder: "Intel QSV" } });
+  assert.equal(liveProgress("j1")?.pct, 42);
+  assert.equal(refreshes, 0);
+  assert.equal(summaries, 0);
+  off();
+  stop();
+  resetLiveProgress();
+});
+
+test("a job's end or retry (job.* frames) clears its live progress, so an old attempt's percent is never shown", () => {
+  resetLiveProgress();
+  const { made, open } = opener();
+  const stop = startLiveWire({ reloadSummary: () => {}, open, schedule: () => {} });
+  setLiveProgress(parseProgressFrame({ jobId: "j1", pct: 80 })!);
+  made.opts!.onFrame({ seq: 20, kind: "job.done", data: { jobId: "j1" } });
+  assert.equal(liveProgress("j1"), undefined, "the frame that ends the job clears its 80%");
+  setLiveProgress(parseProgressFrame({ jobId: "j1", pct: 80 })!);
+  made.opts!.onFrame({ seq: 21, kind: "job.state", data: { jobId: "j1" } });
+  assert.equal(liveProgress("j1"), undefined, "a retry's state frame clears the earlier attempt's 80%");
+  stop();
+  resetLiveProgress();
 });

@@ -220,6 +220,10 @@ export interface Job {
   step: JobStepRef | null;
   // The latest progress event; null unless running.
   progress: JobProgress | null;
+  // The encoder in use, plain words from the server: "Intel QSV", "VA-API", "NVIDIA NVENC", "AMD AMF", "CPU (x265)" or
+  // "CPU (SVT-AV1)"; null until chosen. Optional until the server's goldens carry it: a required key the goldens lack
+  // fails the contract check, and an optional one passes whether or not they carry it.
+  encoder?: string | null;
   // RFC 3339 UTC times; null until the step happens. Durations are whole milliseconds.
   queuedAt: string | null;
   startedAt: string | null;
@@ -237,11 +241,25 @@ export interface JobStepRef {
 }
 
 export interface JobProgress {
+  // 0 to 100; the page shows a whole percent and never "0%" for a job with no real progress yet.
   pct: number;
-  // Page 02 says "speed" with no unit; the mock uses bytes per second.
+  // The encode speed multiple (2.3 means 2.3x); null while unknown.
   speed: number | null;
   // Milliseconds left; null while unknown.
   etaMs: number | null;
+  // Frames per second of the encode; null while unknown. Optional until the server sends it.
+  fps?: number | null;
+}
+
+// The live progress frame (kind "progress", on the global stream): the running job's latest progress.
+export interface ProgressFrame {
+  jobId: string;
+  step: JobStepRef | null;
+  pct: number;
+  speed: number | null;
+  etaMs: number | null;
+  fps?: number | null;
+  encoder?: string | null;
 }
 
 export interface JobResult {
