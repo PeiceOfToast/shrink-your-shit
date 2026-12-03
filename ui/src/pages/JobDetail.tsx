@@ -1,4 +1,4 @@
-import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, sizeText } from "../format/job.ts";
+import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, putBackSizesText, sizeText } from "../format/job.ts";
 import { clock, clockPrecise, duration, timeLeft } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatPct } from "../api/format.ts";
@@ -8,6 +8,7 @@ import { Icon } from "../ui/Icon.tsx";
 import { useKeys } from "../ui/useKeys.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
 import { PILL } from "./Jobs.tsx";
+import { OnDiskSection } from "./OnDiskSection.tsx";
 import { LEVEL_LABEL, copyText, logFileName, logText, logsFromEvents, saveText } from "./logParts.ts";
 
 // Media rows: text as is; durations (ms) and sizes (bytes) formatted here.
@@ -333,7 +334,9 @@ function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: (
             <Fact label="Workflow" value={<Link to="/workflows">{d.workflow}</Link>} />
           </div>
           <div className="jd-bar-wrap">
-            <span className="sm tnum">{sizeText(d.sizeBeforeBytes)} → {d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "—"}</span>
+            <span className="sm tnum">
+              {d.putBack ? putBackSizesText(d.sizeBeforeBytes, d.sizeAfterBytes) : `${sizeText(d.sizeBeforeBytes)} → ${d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "—"}`}
+            </span>
             <div className="jd-bar" role="img" aria-label={`Size ${sizeText(d.sizeBeforeBytes)} before, ${d.sizeAfterBytes != null ? sizeText(d.sizeAfterBytes) : "not yet"} after`}>
               <span style={{ width: `${ratio * 100}%` }} />
             </div>
@@ -359,6 +362,8 @@ function SummaryTab({ d, busy, onRetry }: { d: Detail; busy: boolean; onRetry: (
           </div>
         </section>
       </div>
+
+      <OnDiskSection jobId={d.job.id} replaced={d.original.action !== "not_touched" && d.original.action !== "not_yet"} />
 
       <section className="card" style={{ padding: 0 }}>
         <table className="tbl">

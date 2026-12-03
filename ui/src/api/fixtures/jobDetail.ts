@@ -133,7 +133,9 @@ export function jobDetail(job: Job): JobDetail {
     writtenAt: done ? finishedAt : null,
     outputPath: done ? path : null,
     timeLeftMs: job.state === "running" ? 180_000 : null,
-    original: done && finishedAt
+    original: job.putBack
+      ? { action: "restored", until: null }
+      : done && finishedAt
       ? { action: "trashed", until: trashUntil(finishedAt) }
       : { action: job.state === "running" ? "not_yet" : "not_touched", until: null },
     failure: failed
