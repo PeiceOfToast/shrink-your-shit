@@ -27,7 +27,7 @@ function StatePill({ w }: { w: WorkflowRow }) {
 }
 
 export function Workflows() {
-  const list = useApi(() => api.listWorkflows(), []);
+  const list = useApi(() => api.listWorkflows(), [], ["workflows"]);
   const [q, setQ] = useState("");
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);

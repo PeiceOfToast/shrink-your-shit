@@ -83,7 +83,7 @@ export function FlowEditor({ id }: { id: string }) {
     }
     const f = await api.getFlow(id);
     return { flow: f.flow, rev: f.rev, name, usedBy, defs };
-  }, [id, starter]);
+  }, [id, starter], []);
 
   if (loaded.error && !loaded.data) {
     return <p className="bad">Can't load this workflow. <button type="button" className="btn ghost sm" onClick={loaded.reload}>Try now</button></p>;
@@ -731,14 +731,14 @@ function VideoAdvanced({
 
 // The recommended-bitrate ladder for one picture size, read once from the server's table.
 function useLadder(format: string, row: string) {
-  const ladder = useApi(() => api.getBitrateLadder(), []);
+  const ladder = useApi(() => api.getBitrateLadder(), [], []);
   if (!ladder.data) return null;
   const table = ladder.data.formats[format as "hevc"] ?? ladder.data.formats.hevc;
   return { line: table[row], rowLabel: ladder.data.rows.find((r) => r.row === row)?.label ?? row };
 }
 
 function AudioAdvanced({ s, set, greyed }: { s: Record<string, unknown>; set: (patch: Record<string, unknown>) => void; greyed: (field: string) => Off }) {
-  const langs = useApi(() => api.getLanguages(), []);
+  const langs = useApi(() => api.getLanguages(), [], []);
   return (
     <>
       <Choose widget="select" label="Codec" choices={choicesOf(A, "codec")} value={valueOf(A, s, "codec")} off={greyed("codec")} onChange={(v) => set({ codec: v })} />

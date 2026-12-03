@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError } from "../../api/index.ts";
 import type { ApiState } from "../../api/useApi.ts";
 import { setDirty } from "../../settings/leaveGuard.ts";
 import { describeControl } from "./rowControl.ts";
+import { nextDraft } from "./draftRule.ts";
 
 export interface FieldProblem {
   field: string;
@@ -18,7 +19,13 @@ export function asProblem(e: unknown): { problem: FieldProblem | null; text: str
 // Keeps an edit copy of what the server returned. Undo puts the server copy back.
 export function useDraft<T>(server: T | undefined) {
   const [draft, setDraft] = useState<T | undefined>(server);
-  useEffect(() => setDraft(server), [server]);
+  // The server value the draft was last taken from: a reload with unsaved edits keeps them (nextDraft).
+  const was = useRef<T | undefined>(server);
+  useEffect(() => {
+    const prev = was.current;
+    was.current = server;
+    setDraft((d) => nextDraft(prev, d, server));
+  }, [server]);
   const dirty = draft !== undefined && server !== undefined && JSON.stringify(draft) !== JSON.stringify(server);
   return { draft, setDraft, dirty, undo: () => setDraft(server) };
 }

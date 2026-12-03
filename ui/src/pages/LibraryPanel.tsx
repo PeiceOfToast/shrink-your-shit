@@ -23,8 +23,8 @@ function toForm(l: LibraryDetail): Form {
 }
 
 export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => void }) {
-  const lib = useApi(() => api.getLibrary(id), [id]);
-  const wfs = useApi(() => api.listWorkflows(), []);
+  const lib = useApi(() => api.getLibrary(id), [id], ["libraries"]);
+  const wfs = useApi(() => api.listWorkflows(), [], ["workflows"]);
   const [form, setForm] = useState<Form | null>(null);
   const [saved, setSaved] = useState<Form | null>(null);
   const [browsing, setBrowsing] = useState(false);
@@ -38,8 +38,8 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
   const wfId = form?.workflowId ?? "";
   // The chosen workflow's three lines and its preview for this library.
   // The workflow's three lines come from its flow (GET /workflows/{id}); the block shows only when the server sends them.
-  const sum = useApi(() => (wfId ? api.getFlow(wfId) : Promise.resolve(null)), [wfId]);
-  const prev = useApi(() => (wfId ? api.getPreview(id, wfId) : Promise.resolve(null)), [wfId, id]);
+  const sum = useApi(() => (wfId ? api.getFlow(wfId) : Promise.resolve(null)), [wfId], ["workflows"]);
+  const prev = useApi(() => (wfId ? api.getPreview(id, wfId) : Promise.resolve(null)), [wfId, id], ["libraries"]);
 
   useEffect(() => {
     if (lib.data) {
