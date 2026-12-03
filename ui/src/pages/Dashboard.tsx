@@ -10,6 +10,7 @@ import { SampleBanner } from "../ui/SampleBanner.tsx";
 import { Icon } from "../ui/Icon.tsx";
 import { libraryStatus } from "../ui/libraryStatus.ts";
 import { useLiveProgress } from "../ui/useLiveProgress.ts";
+import { liveWhileRunning } from "../api/progressLive.ts";
 import { Link, navigate } from "../router.tsx";
 
 // Built exactly as draft-b/dashboard.html (see that file for the markup this mirrors). Batch 1, 11-26.
@@ -96,7 +97,7 @@ function AttentionRow({ a }: { a: Attention }) {
 
 function ConvertingRow({ j }: { j: Job }) {
   // The live frame, when one has come, is newer than the overview's copy of the job.
-  const live = useLiveProgress(j.id);
+  const live = liveWhileRunning(j.state, useLiveProgress(j.id));
   const progress = live ?? j.progress;
   const step = live?.step ?? j.step;
   const encoder = live?.encoder ?? j.encoder ?? null;

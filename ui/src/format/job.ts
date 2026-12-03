@@ -1,9 +1,14 @@
 import type { Job, JobOriginal, JobsActionDone, JobStepRef } from "../api/types.ts";
 import { dayOf, timeLeft } from "./time.ts";
 
+// A percent for the screen: a whole number from 0 to 100.
+export function pctShown(pct: number): number {
+  return Math.min(100, Math.max(0, Math.round(pct)));
+}
+
 // The converting card's pill. A job with no real percent yet says where it is in words: never "0%" while it runs.
 export function progressPill(j: { state: string; step: JobStepRef | null; progress: { pct: number } | null }): string {
-  const shown = j.progress ? Math.round(j.progress.pct) : 0;
+  const shown = j.progress ? pctShown(j.progress.pct) : 0;
   if (shown > 0) return `${j.step?.name ?? "Converting"} · ${shown}%`;
   if (j.step) return `Starting ${j.step.name}`;
   return j.state === "waiting" ? "Waiting for a worker" : "Checking the file";
@@ -25,7 +30,7 @@ export function progressLine(
 
 // The Progress column of the job list: the whole percent, or a dash until there is a real one.
 export function progressCell(p: { pct: number } | null): string {
-  const shown = p ? Math.round(p.pct) : 0;
+  const shown = p ? pctShown(p.pct) : 0;
   return shown > 0 ? `${shown} %` : "—";
 }
 

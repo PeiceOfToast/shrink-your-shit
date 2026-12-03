@@ -40,3 +40,21 @@ export function subscribeLiveProgress(fn: () => void): () => void {
 export function resetLiveProgress(): void {
   latest.clear();
 }
+
+// A job.* frame's job, from its data (the server's log line carries jobId, a string or null).
+export function jobIdOf(data: unknown): string | null {
+  if (!data || typeof data !== "object") return null;
+  const id = (data as { jobId?: unknown }).jobId;
+  return typeof id === "string" ? id : null;
+}
+
+// A job's entry is dropped when a job.* frame for it arrives (it ended, or a retry or a new attempt began): the last
+// frame of an earlier attempt is never shown again.
+export function clearLiveProgress(jobId: string): void {
+  if (latest.delete(jobId)) for (const fn of subs) fn();
+}
+
+// Live progress is read only while its job runs; a job that is not running shows its own copy (or none).
+export function liveWhileRunning(state: string, live: ProgressFrame | undefined): ProgressFrame | undefined {
+  return state === "running" ? live : undefined;
+}

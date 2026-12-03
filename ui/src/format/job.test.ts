@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { jobActionText, jobHint, jobResultText, jobResultTone, jobStepText, originalText, progressCell, progressLine, progressPill, sizeText } from "./job.ts";
+import { jobActionText, jobHint, jobResultText, jobResultTone, jobStepText, originalText, pctShown, progressCell, progressLine, progressPill, sizeText } from "./job.ts";
 import { dayOf } from "./time.ts";
 import type { Job, JobResult } from "../api/types.ts";
 
@@ -209,4 +209,34 @@ test("the Dashboard card and the Jobs list read the live store, and the Dashboar
   assert.doesNotMatch(dash, /progress\?\.pct \?\? 0/);
   const jobs = readFileSync(new URL("../pages/Jobs.tsx", import.meta.url), "utf8");
   assert.match(jobs, /progressCell\(live \?\? j\.progress\)/);
+});
+
+test("the percent on screen is clamped to 0 to 100: a stray 150 reads 100%, a negative reads 0", () => {
+  const step = { index: 1, count: 3, name: "Video" };
+  assert.equal(pctShown(150), 100);
+  assert.equal(pctShown(-3), 0);
+  assert.equal(pctShown(42.4), 42);
+  assert.equal(progressPill({ state: "running", step, progress: { pct: 150 } }), "Video · 100%");
+  assert.equal(progressCell({ pct: 150 }), "100 %");
+});
+
+test("a retried job with no new frame yet says where it is in words, not the earlier attempt's percent", () => {
+  // The retry's overview copy has no progress; the store was cleared by its job.state frame (see live.test.ts).
+  assert.equal(progressPill({ state: "running", step: null, progress: null }), "Checking the file");
+  assert.equal(progressCell(null), "—");
+});
+
+test("the Step cell's text follows the step it is given: a live step change shows", () => {
+  const overview = { state: "running", step: { index: 1, count: 3, name: "Video" } };
+  const live = { index: 2, count: 3, name: "Audio" };
+  assert.equal(jobStepText({ ...overview, step: live } as never), "Audio · step 2 of 3");
+  assert.equal(jobStepText(overview as never), "Video · step 1 of 3");
+});
+
+test("the Jobs list and the Dashboard read live progress only while the job runs, and the Jobs Step cell is live", () => {
+  const jobs = readFileSync(new URL("../pages/Jobs.tsx", import.meta.url), "utf8");
+  assert.match(jobs, /liveWhileRunning\(j\.state, useLiveProgress\(j\.id\)\)/);
+  assert.match(jobs, /jobStepText\(\{ \.\.\.j, step: live\?\.step \?\? j\.step \}\)/);
+  const dash = readFileSync(new URL("../pages/Dashboard.tsx", import.meta.url), "utf8");
+  assert.match(dash, /liveWhileRunning\(j\.state, useLiveProgress\(j\.id\)\)/);
 });
