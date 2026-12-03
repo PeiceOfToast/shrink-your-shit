@@ -323,9 +323,8 @@ func TestCancelJobStopsTheRunningRun(t *testing.T) {
 	if len(f) != 0 {
 		t.Fatalf("finished = %v; a cancelled run must not write a result", f)
 	}
-	if w.CancelJob(4) {
-		t.Fatal("CancelJob still found the job after its run ended")
-	}
+	// The run records cancelled before its deferred cleanup drops the stop, so wait for that rather than read it once.
+	waitFor(t, "the job to leave the running set", func() bool { return !w.CancelJob(4) })
 }
 
 // TestCancelBeforeTheRunStartsStopsIt: a cancel between the claim and the run leaves the row cancelled, so the worker
