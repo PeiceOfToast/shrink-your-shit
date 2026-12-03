@@ -142,7 +142,7 @@ func (s *Server) transferJob(w http.ResponseWriter, r *http.Request, rs *Deps) (
 		internalError(w)
 		return jobs.Job{}, "", 0, false
 	}
-	if !s.workerVersion(w, r) {
+	if !s.workerVersion(w, r, true) {
 		return jobs.Job{}, "", 0, false
 	}
 	attempt, _ := strconv.Atoi(r.PathValue("attempt"))
