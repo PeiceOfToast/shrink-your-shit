@@ -319,7 +319,7 @@ func (q *Queue) nextCandidate(ctx context.Context, opts ClaimOptions, order stri
 // Result is what a worker reports when an attempt ends.
 type Result struct {
 	Verdict Verdict
-	// Outcome is set for done: "smaller" or "bigger_kept".
+	// Outcome is set for done: "smaller", "bigger_kept", or "bigger_replaced" (a bigger result replaced on purpose).
 	Outcome string
 	// SkipReason is a short code for a skip; Reason is the sentence the person reads.
 	SkipReason string
@@ -485,8 +485,8 @@ func (q *Queue) finish(ctx context.Context, id int64, attempt int, leaseID strin
 func (r Result) validate() error {
 	switch r.Verdict {
 	case VerdictDone:
-		if r.Outcome != "smaller" && r.Outcome != "bigger_kept" {
-			return fmt.Errorf("jobs: done needs outcome smaller or bigger_kept, got %q", r.Outcome)
+		if r.Outcome != "smaller" && r.Outcome != "bigger_kept" && r.Outcome != "bigger_replaced" {
+			return fmt.Errorf("jobs: done needs outcome smaller, bigger_kept or bigger_replaced, got %q", r.Outcome)
 		}
 	case VerdictSkip:
 		if r.SkipReason == "" || r.Reason == "" {
@@ -529,6 +529,13 @@ func doneSentence(r Result, warnings int) string {
 			return fmt.Sprintf("%d%% smaller · %s freed", pct, sizes.Bytes(freed)) + warn
 		}
 		return "Smaller" + warn
+	case "bigger_replaced":
+		if r.SizeBefore > 0 && r.SizeAfter > r.SizeBefore {
+			grew := r.SizeAfter - r.SizeBefore
+			pct := int(math.Round(float64(grew) * 100 / float64(r.SizeBefore)))
+			return fmt.Sprintf("%d%% bigger · replaced anyway", pct) + warn
+		}
+		return "Replaced anyway" + warn
 	case "bigger_kept":
 		if r.SizeBefore > 0 && r.SizeAfter > r.SizeBefore {
 			grew := r.SizeAfter - r.SizeBefore
