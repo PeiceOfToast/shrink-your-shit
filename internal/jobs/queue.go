@@ -581,8 +581,9 @@ func (q *Queue) Requeue(ctx context.Context, id int64, why string) error {
 	return q.requeue(ctx, id, why, nil)
 }
 
-// leaseFence narrows a requeue to the job whose lease ran out, and no other: a renew between the sweep's read and
-// its move leaves the job running under the worker that answered.
+// leaseFence narrows a requeue, or a lease-lost cap's fail, to the job whose lease ran out, and no other: a renew
+// between the sweep's read and its move leaves the job running under the worker that answered. lease, when set, is
+// the lease the sweep listed; a job re-claimed under another lease since the list is left alone.
 type leaseFence struct {
 	until time.Time
 	// lease, when set, names the one lease the sweep listed: a job that was re-claimed under another lease since the
@@ -702,7 +703,8 @@ func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) ([]
 		}
 		if lost+1 >= LeaseLostCap {
 			// The worker has lost this job's lease LeaseLostCap times in a row without a result: the job ends with its
-			// reason instead of going back to be lost again. The lease has run out, so no renew can revive it.
+			// reason instead of going back to be lost again. The fail is fenced on the lease the sweep listed, so a job
+			// renewed or re-claimed since the list is left running.
 			if beforeLeaseFail != nil {
 				beforeLeaseFail(e.ID)
 			}
