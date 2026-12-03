@@ -5,6 +5,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strconv"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
@@ -38,7 +39,8 @@ func (s *Server) getLibraryPreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "That library doesn't exist.", "", 0)
 		return
 	}
-	if _, err := rs.Catalog.GetLibrary(ctx, id); err != nil {
+	lib, err := rs.Catalog.GetLibrary(ctx, id)
+	if err != nil {
 		writeLibraryError(w, err)
 		return
 	}
@@ -70,10 +72,13 @@ func (s *Server) getLibraryPreview(w http.ResponseWriter, r *http.Request) {
 			haveRev = true
 		}
 	}
-	decide := func(_ library.File, info media.Info) (bool, string) {
+	decide := func(f library.File, info media.Info) (bool, string) {
 		if !haveRev {
 			return false, "workflow_missing"
 		}
+		// The scanner's probe carries the file's own path; the stored one does not. The planner refuses a result that would
+		// take the original's name, so the preview needs the same path to refuse the same files.
+		info.Path = filepath.Join(lib.Path, filepath.FromSlash(f.RelPath))
 		return flow.DecideFile(rev, info)
 	}
 	p := library.PreviewOf(files, decide)
