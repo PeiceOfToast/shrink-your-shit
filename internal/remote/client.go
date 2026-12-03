@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/hw"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 )
@@ -61,6 +62,9 @@ type Client struct {
 	// work.
 	holdMu   sync.Mutex
 	holdBack *holdingWire
+	// slotsMu guards slots: the places per card family the last hello answer named (gpuSlots reads them).
+	slotsMu sync.Mutex
+	slots   map[encode.Family]int
 }
 
 // holding sets why this machine takes no work (nil when it takes work again), saying so in its log once per
@@ -250,6 +254,9 @@ type helloAnswer struct {
 	WorkerID  string         `json:"workerId"`
 	Name      string         `json:"name"`
 	PathTests []pathTestWire `json:"pathTests"`
+	// FamilySlots is the places per card family the paired worker has, as the Workers page shows them. Absent from an
+	// older server: the worker then gives each card family one place.
+	FamilySlots map[encode.Family]int `json:"familySlots,omitempty"`
 	// Test asks this machine to run the page's encoder test; nil when none is going.
 	Test *TestAsk `json:"test,omitempty"`
 }
@@ -276,7 +283,17 @@ func (c *Client) sayHello(ctx context.Context, base, token string) (helloAnswer,
 	req.Header.Set("X-SYP-Worker", c.protocol())
 	var answer helloAnswer
 	err = c.do(req, &answer)
+	if err == nil {
+		c.setSlots(answer.FamilySlots)
+	}
 	return answer, err
+}
+
+// setSlots keeps the places the hello answer named (nil when it named none).
+func (c *Client) setSlots(slots map[encode.Family]int) {
+	c.slotsMu.Lock()
+	defer c.slotsMu.Unlock()
+	c.slots = slots
 }
 
 // heartbeat says hello now and every HeartbeatEvery. A refused token ends it for good; anything else
