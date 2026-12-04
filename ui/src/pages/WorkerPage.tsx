@@ -8,6 +8,7 @@ import { disablesEncoderTest, lateTestMessage, testFinished, waitUntil } from ".
 import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.tsx";
 import { codecLabel, countedTotal, formEncoders, statusWords } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
+import { olderBuildLine } from "../format/workerBuild.ts";
 import { SEND_FILES_LINE } from "../format/noLibrary.ts";
 import { workerWhere } from "../format/workerWhere.ts";
 
@@ -276,6 +277,7 @@ export function WorkerPage({ id }: { id: string }) {
         <span className="sp"></span>
         <StatePill w={w} />
         {holdingBackLine(w.holdingBack) && <span className="muted sm">{holdingBackLine(w.holdingBack)}</span>}
+        {olderBuildLine(w) && <span className="muted sm">{olderBuildLine(w)}</span>}
         {!offline && !w.paused && (
           <button
             type="button"
