@@ -3,8 +3,10 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"testing"
+	"time"
 )
 
 // buildFieldsJSON is what a worker row says about the build it runs (CT117 findings 3 and 7): the build its hello
@@ -76,4 +78,91 @@ func TestWorkerRowsSayWhichBuildTheyRun(t *testing.T) {
 	if local.Version == nil || *local.Version != "test-version" || local.OlderBuild || local.LastSeen == nil {
 		t.Errorf("this computer = %+v; want the server's build, not older, live now", local)
 	}
+}
+
+// A worker the page has read and another request forgot in between must not fail the page: its row loses the build
+// fields and the rest of the list stands.
+func TestAWorkerRemovedAfterTheRowReadDoesNotFailThePage(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	gone := pairWorker(t, e, cookie, "Forgotten PC")
+	ctx := context.Background()
+
+	// The page has read the worker; another tab forgets it before its build is filled in.
+	wk, err := e.workers.Get(ctx, gone.WorkerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.remoteStore.Remove(ctx, gone.WorkerID); err != nil {
+		t.Fatal(err)
+	}
+	deps := e.deps()
+	row, err := e.srv.workerRowWithLibraries(ctx, &deps, wk, nil)
+	if err != nil {
+		t.Fatalf("list row for a worker removed after the read = %v; want a row with no build fields", err)
+	}
+	if row.Version != nil || row.OlderBuild || row.LastSeen != nil {
+		t.Errorf("list row = %+v; want no version, not older, never seen", row)
+	}
+
+	// The detail route reads the same row after the same read, so it must tolerate the removal too.
+	d, err := e.srv.workerDetail(ctx, &deps, wk)
+	if err != nil {
+		t.Fatalf("detail for a worker removed after the read = %v; want a row with no build fields", err)
+	}
+	if d.Version != nil || d.OlderBuild || d.LastSeen != nil {
+		t.Errorf("detail = %+v; want no version, not older, never seen", d)
+	}
+}
+
+// A worker running the server's own build is not flagged: older means "not this build", and equal is equal.
+func TestAWorkerOnTheServersOwnBuildIsNotFlagged(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	same := pairWorker(t, e, cookie, "Same Build PC")
+	rec := e.do(http.MethodPost, "/api/worker/v2/hello", "", map[string]string{
+		"Authorization": "Bearer " + same.Token, "X-SYP-Worker": "test-version; api=1",
+	}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+	}
+
+	var list []buildFieldsJSON
+	e.getWorkerJSON(t, cookie, "/api/v2/workers", &list)
+	for _, row := range list {
+		if row.ID == same.WorkerID {
+			if row.Version == nil || *row.Version != "test-version" || row.OlderBuild {
+				t.Errorf("same-build worker = %+v; want version test-version and not flagged", row)
+			}
+			return
+		}
+	}
+	t.Fatalf("list = %+v; want the paired worker %s", list, same.WorkerID)
+}
+
+// lastSeen is when the hello arrived, not when the page was read: time moving on since must not change it.
+func TestAWorkersLastSeenIsItsHelloTime(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	w := pairWorker(t, e, cookie, "Seen PC")
+	e.clock.Advance(5 * time.Minute)
+	rec := e.do(http.MethodPost, "/api/worker/v2/hello", "", map[string]string{
+		"Authorization": "Bearer " + w.Token, "X-SYP-Worker": "test; api=1",
+	}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+	}
+	e.clock.Advance(time.Hour) // a page that read the clock instead would say 05:05, not 04:05.
+
+	var list []buildFieldsJSON
+	e.getWorkerJSON(t, cookie, "/api/v2/workers", &list)
+	for _, row := range list {
+		if row.ID == w.WorkerID {
+			if row.LastSeen == nil || *row.LastSeen != "2026-11-27T04:05:00Z" {
+				t.Errorf("lastSeen = %v; want the hello's own time 2026-11-27T04:05:00Z", row.LastSeen)
+			}
+			return
+		}
+	}
+	t.Fatalf("list = %+v; want the paired worker %s", list, w.WorkerID)
 }

@@ -47,8 +47,8 @@ type workerJSON struct {
 	Finishing      int                    `json:"finishing"`
 	Test           *workerTestStateJSON   `json:"test"`
 	HoldingBack    *workerHoldingBackJSON `json:"holdingBack"`
-	// Version is the build the worker's last hello reported (this computer's is the server's); null before a
-	// worker's first hello. ServerVersion is this server's build. OlderBuild is true when a worker's build differs
+	// Version is the build the worker last reported, by hello or at join (this computer's is the server's);
+	// null when it has reported none. ServerVersion is this server's build. OlderBuild is true when a worker's build differs
 	// from the server's: build strings don't order, so "older" means "not this build".
 	Version       *string `json:"version"`
 	ServerVersion string  `json:"serverVersion"`
@@ -346,7 +346,9 @@ func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk worker
 }
 
 // fillBuild says which build the row's worker runs, against this server's, and when the server last heard from it.
-// This computer is this server, so it is live now; a paired machine's build is what its last hello said.
+// This computer is this server, so it is live now; a paired machine's build is what its last report (hello or join)
+// said. A worker removed after the list read is an empty build, not a failed page: the forget can commit between the
+// row read and here, and the next refresh drops the row.
 func (s *Server) fillBuild(ctx context.Context, rs *Deps, wk workers.Worker, row *workerJSON) error {
 	row.ServerVersion = s.version
 	if wk.Local {
@@ -355,14 +357,14 @@ func (s *Server) fillBuild(ctx context.Context, rs *Deps, wk workers.Worker, row
 		return nil
 	}
 	line, err := s.remoteStore(rs).Build(ctx, wk.ID)
-	if err != nil {
+	if err != nil && !errors.Is(err, remote.ErrWorkerNotFound) {
 		return err
 	}
 	if v := buildOf(line); v != "" {
 		row.Version, row.OlderBuild = &v, v != s.version
 	}
 	last, ok, err := s.remoteStore(rs).Presence(ctx, wk.ID)
-	if err != nil {
+	if err != nil && !errors.Is(err, remote.ErrWorkerNotFound) {
 		return err
 	}
 	if ok {
