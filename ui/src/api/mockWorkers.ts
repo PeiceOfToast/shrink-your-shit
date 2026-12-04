@@ -31,6 +31,10 @@ const JOINER: WorkerDetail = {
   test: null,
   // A joined worker has no library yet, so it takes no file until one is set (the server's no_libraries).
   holdingBack: { code: NO_LIBRARIES_CODE, message: NO_LIBRARIES_MESSAGE },
+  version: "rebuild-851cc623",
+  serverVersion: "rebuild-851cc623",
+  olderBuild: false,
+  lastSeen: "2026-11-27T04:00:00Z",
   hours: null,
   encoders: [],
   libraries: [],
@@ -55,6 +59,10 @@ const summary = (w: WorkerDetail): Worker => ({
   finishing: 0,
   test: w.test,
   holdingBack: w.holdingBack,
+  version: w.version,
+  serverVersion: w.serverVersion,
+  olderBuild: w.olderBuild,
+  lastSeen: w.lastSeen,
 });
 
 function copy(w: WorkerDetail): WorkerDetail {
