@@ -651,9 +651,11 @@ func (s *Scanner) current(ctx context.Context, lib Library) Library {
 
 // QueueFiles runs Decide over the library's counted files and enqueues the ones that should convert,
 // with no rescan (page 09: giving a needs_workflow library its first workflow starts queueing at
-// once). A file the last scan saw mid-copy is left for the next scan: this path settles nothing, so
-// it must not queue a file that may still be growing. A row whose file has moved since the count is
-// left the same way — the next scan settles it. Each file is probed from disk again rather than read
+// once). A file the last scan saw mid-copy is queued once that look is a settle window old and the
+// file itself has not moved since: the same proof the scan's two looks make, from the look the row
+// recorded. A fresher mid-copy row is still settling and is left for the next scan, and so is a row
+// whose file has moved since the count, one with no recorded look, and an empty file (the scan never
+// settles one). Each file is probed from disk again rather than read
 // from its stored summary: the summary is not the whole probe the workflow's Plan reads. Nothing is
 // walked or settled, no scan events are sent, and the scan's schedule is left alone. It answers how
 // many files it queued, counting one that already has an open job as queued, as a scan does.
@@ -666,9 +668,18 @@ func (s *Scanner) QueueFiles(ctx context.Context, lib Library) (int, error) {
 		return 0, err
 	}
 	root := filepath.Clean(lib.Path)
+	now, wait := s.now(), s.settleWait()
 	files := make([]scanFile, 0, len(rows))
 	for _, row := range rows {
-		if row.State == Gone || row.State == StillChanging {
+		if row.State == Gone {
+			continue
+		}
+		// A row the last scan saw mid-copy settles the way the scan's own two looks settle a file: its
+		// look is a settle window old and the file has not moved since. Applying a workflow right
+		// after a copy lands must not have to wait for another scan. A fresher still-changing row is
+		// still settling, so the next scan decides it. An empty file never settles, and a row from
+		// before the settle record has no look to settle from: both wait for the next scan too.
+		if row.State == StillChanging && (row.Size == 0 || row.SeenAt.IsZero() || now.Sub(row.SeenAt) < wait) {
 			continue
 		}
 		abs := filepath.Join(root, filepath.FromSlash(row.RelPath))
