@@ -1,3 +1,6 @@
+// A zone west of UTC, so a date read as UTC midnight shows the day before and the date tests below catch it.
+// CI runs in UTC, where that bug would pass.
+process.env.TZ = "America/Los_Angeles";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { filesTip, savedTip } from "./dayTip.ts";
