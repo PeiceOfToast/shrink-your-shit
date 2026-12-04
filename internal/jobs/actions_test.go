@@ -119,6 +119,61 @@ func TestCancelKeepsTopAndRetryClearsIt(t *testing.T) {
 	}
 }
 
+// TestCancelClearsTheFailedTryItWasWaitingOn: a may-pass job waits for its next try carrying that try's failure and
+// its promise ("try 1 of 5 failed ... will be tried again"). Cancelling it must read as cancelled: no next action and
+// no current failure, while the failed attempt stays in its row and history. CT117 finding 5.
+func TestCancelClearsTheFailedTryItWasWaitingOn(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	job := mustClaim(t, env, id)
+	if err := env.q.Finish(ctx, id, job.Attempt, Result{
+		Verdict: VerdictRetry, Reason: "the encoder stopped", Code: "encode.failed", FailedStep: "video",
+		NextAction: "This file will be tried again in a few minutes.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := env.q.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.State != RetryWait || before.Reason == "" || before.NextAction == "" {
+		t.Fatalf("before cancel: state %s reason %q next %q; want a retry_wait carrying both",
+			before.State, before.Reason, before.NextAction)
+	}
+
+	if _, err := env.q.Cancel(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.q.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Cancelled {
+		t.Fatalf("state = %s, want cancelled", got.State)
+	}
+	if got.NextAction != "" || got.NextTryAt != nil {
+		t.Fatalf("cancelled job still promises a try: next %q at %v", got.NextAction, got.NextTryAt)
+	}
+	if got.Reason != "Cancelled before it finished." {
+		t.Fatalf("reason = %q, want the cancelled sentence", got.Reason)
+	}
+	if got.FailureCode != "" || got.FailedStep != "" {
+		t.Fatalf("cancelled job still carries a failure: code %q step %q", got.FailureCode, got.FailedStep)
+	}
+	// The ended attempt keeps the failure: its row and the job's history are where the earlier error stays.
+	var outcome, failure string
+	if err := env.db.Read().QueryRowContext(ctx,
+		`SELECT outcome, failure FROM job_attempts WHERE job_id = ? AND attempt = ?`, id, job.Attempt,
+	).Scan(&outcome, &failure); err != nil {
+		t.Fatal(err)
+	}
+	if outcome != "retry" || failure != "the encoder stopped" {
+		t.Fatalf("attempt = %s %q; want retry with the failure text", outcome, failure)
+	}
+}
+
 // TestFailureCodeIsKeptAndCleared: the failure's code is stored beside its sentence, and a retry clears it.
 func TestFailureCodeIsKeptAndCleared(t *testing.T) {
 	ctx := context.Background()
