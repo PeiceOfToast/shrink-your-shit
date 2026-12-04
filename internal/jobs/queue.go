@@ -31,7 +31,7 @@ const usedUpTries = "The automatic tries are used up. Press Retry to try the fil
 // cancelledReason is what a cancelled job's row says. A job cancelled while it waited for another try would
 // otherwise keep that try's failure and its "will be tried again" promise; the failed attempt stays in its
 // row and the job's history, not as the current reason (CT117 finding 5).
-const cancelledReason = "Cancelled before it finished."
+const cancelledReason = "Stopped before it finished."
 
 // claimRaces bounds how often Claim re-picks after losing a race before it gives up for this call.
 const claimRaces = 16
