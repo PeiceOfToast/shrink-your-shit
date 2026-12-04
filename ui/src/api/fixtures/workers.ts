@@ -1,5 +1,5 @@
 import type { WorkerDetail } from "../types.ts";
-import { minsAgo } from "./clock.ts";
+import { minsAgo, plus } from "./clock.ts";
 
 // The workers the status line counts (one converting, one offline, one idle and holding back). Ids and names match the
 // Dashboard's Converting now ("This computer", "NAS box") and the jobs fixtures. The NAS box address is a mock value.
@@ -27,7 +27,8 @@ export const WORKERS: WorkerDetail[] = [
     olderBuild: false,
     lastSeen: "2026-11-27T04:00:00Z",
     speed: null,
-    busyUntil: null,
+    // Both slots are busy; the Dune job (3 min left) frees the first one.
+    busyUntil: plus(minsAgo(0), 180_000),
     hours: null,
     encoders: [
       {

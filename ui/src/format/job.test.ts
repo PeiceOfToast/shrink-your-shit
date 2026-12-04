@@ -190,8 +190,9 @@ test("the converting pill: the step and a whole percent; words, never 0%, while 
 });
 
 test("the detail line: fps, the speed multiple, time left, the encoder; each part left out while unknown", () => {
-  assert.equal(progressLine({ fps: 38, speed: 2.3, etaMs: 240_000 }, "Intel Quick Sync"), "38 fps · 2.3x · 4 min left · Intel Quick Sync");
-  assert.equal(progressLine({ fps: null, speed: 0.9, etaMs: 30_000 }, "CPU (x265)"), "0.9x · under a minute left · CPU (x265)");
+  const at1420 = new Date(2026, 10, 26, 14, 20).getTime();
+  assert.equal(progressLine({ fps: 38, speed: 2.3, etaMs: 240_000 }, "Intel Quick Sync", at1420), "38 fps · 2.3x · 4 min left (done about 14:24) · Intel Quick Sync");
+  assert.equal(progressLine({ fps: null, speed: 0.9, etaMs: 30_000 }, "CPU (x265)", at1420), "0.9x · under a minute left · CPU (x265)");
   assert.equal(progressLine(null, "VA-API"), "VA-API");
   assert.equal(progressLine({ fps: null, speed: null, etaMs: null }, null), null);
 });
