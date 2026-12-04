@@ -69,6 +69,10 @@ func (s *Server) peersFor(ctx context.Context, rs *Deps, self workers.Worker, li
 		if offline, _, known := s.workerPresence(ctx, rs, p); offline || !known {
 			continue
 		}
+		// A peer that holds back (low disk, a missing tool) takes no job now, so it cannot be waited on.
+		if s.holdingOf(p.ID) != nil {
+			continue
+		}
 		st, err := s.pauseState(ctx, rs, p)
 		if err != nil {
 			return nil, err

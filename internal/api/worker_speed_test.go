@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
@@ -179,4 +181,136 @@ func doneHistory(t *testing.T, e *env, lib library.Library, who string) []int64 
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// A held peer (low disk, a missing tool) takes no job now, so it must not make the slow worker leave one: the control
+// leaves the big file while the peer is fine, and takes it once the peer holds back.
+func TestHeldPeerDoesNotHoldJobs(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	slow := pairWorker(t, e, cookie, "Slow PC")
+	fast := pairWorker(t, e, cookie, "Fast PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, slow, lib)
+	mapForClaim(t, e, cookie, fast, lib)
+	recordRuns(t, e, slow.WorkerID, 0.3, 60, doneHistory(t, e, lib, "slow")...)
+	recordRuns(t, e, fast.WorkerID, 6, 60, doneHistory(t, e, lib, "fast")...)
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", "", workerAuth(fast.Token), false); rec.Code != http.StatusOK {
+		t.Fatalf("fast worker's hello = %d %s", rec.Code, rec.Body)
+	}
+	bigID, _ := enqueueJob(t, e, lib, "big.mkv")
+	setLength(t, e, "big.mkv", 231)
+
+	if c := claimed(t, claimAs(t, e, slow.Token)); c.Job != nil {
+		t.Fatalf("control: the fast peer is fine, yet the slow remote claimed %+v; want the big file left", c.Job)
+	}
+	e.srv.setHolding(fast.WorkerID, &workerHoldingBackJSON{Code: holdingLowDisk, Message: "Low disk on the worker."})
+	c := claimed(t, claimAs(t, e, slow.Token))
+	if c.Job == nil || c.Job.ID != strconv.FormatInt(bigID, 10) {
+		t.Fatalf("with the fast peer holding back, claim = %+v; want the big job %d", c.Job, bigID)
+	}
+}
+
+// A fast peer that is allowed on another library only does not hold a job on this one.
+func TestUnmappedFastPeerDoesNotHoldAJob(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	slow := pairWorker(t, e, cookie, "Slow PC")
+	fast := pairWorker(t, e, cookie, "Fast PC")
+	lib := addTestLibrary(t, e, "Clips")
+	other := addTestLibrary(t, e, "Other")
+	mapForClaim(t, e, cookie, slow, lib)
+	mapForClaim(t, e, cookie, fast, other)
+	recordRuns(t, e, slow.WorkerID, 0.3, 60, doneHistory(t, e, lib, "slow")...)
+	recordRuns(t, e, fast.WorkerID, 6, 60, doneHistory(t, e, other, "fast")...)
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", "", workerAuth(fast.Token), false); rec.Code != http.StatusOK {
+		t.Fatalf("fast worker's hello = %d %s", rec.Code, rec.Body)
+	}
+	bigID, _ := enqueueJob(t, e, lib, "big.mkv")
+	setLength(t, e, "big.mkv", 231)
+
+	c := claimed(t, claimAs(t, e, slow.Token))
+	if c.Job == nil || c.Job.ID != strconv.FormatInt(bigID, 10) {
+		t.Fatalf("claim = %+v; want the big job %d: the fast peer has no place on this library", c.Job, bigID)
+	}
+}
+
+// A paused fast peer takes no new file, so it does not hold one back: the control leaves the big file while it runs,
+// and the slow worker takes it once the peer is paused.
+func TestPausedPeerDoesNotHoldJobs(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	slow := pairWorker(t, e, cookie, "Slow PC")
+	fast := pairWorker(t, e, cookie, "Fast PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, slow, lib)
+	mapForClaim(t, e, cookie, fast, lib)
+	recordRuns(t, e, slow.WorkerID, 0.3, 60, doneHistory(t, e, lib, "slow")...)
+	recordRuns(t, e, fast.WorkerID, 6, 60, doneHistory(t, e, lib, "fast")...)
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", "", workerAuth(fast.Token), false); rec.Code != http.StatusOK {
+		t.Fatalf("fast worker's hello = %d %s", rec.Code, rec.Body)
+	}
+	bigID, _ := enqueueJob(t, e, lib, "big.mkv")
+	setLength(t, e, "big.mkv", 231)
+
+	if c := claimed(t, claimAs(t, e, slow.Token)); c.Job != nil {
+		t.Fatalf("control: the fast peer runs, yet the slow remote claimed %+v; want the big file left", c.Job)
+	}
+	rec := e.do(http.MethodPost, "/api/v2/workers/"+fast.WorkerID+"/pause", `{}`, write(withSession(cookie)), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pause the fast peer = %d %s", rec.Code, rec.Body)
+	}
+	c := claimed(t, claimAs(t, e, slow.Token))
+	if c.Job == nil || c.Job.ID != strconv.FormatInt(bigID, 10) {
+		t.Fatalf("with the fast peer paused, claim = %+v; want the big job %d", c.Job, bigID)
+	}
+}
+
+// A running remote job's progress reaches the Jobs list: a renew forwards the worker's progress line, and the list's
+// progress.etaMs is that line's time left (the number the ui-shop page shows).
+func TestRemoteRunningJobShowsItsEta(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, a, lib)
+	jobID, _ := enqueueJob(t, e, lib, "one.mkv")
+	c := claimed(t, claimAs(t, e, a.Token))
+
+	body := claimBody(t, c)
+	body["events"] = []map[string]any{{
+		"kind": "progress", "message": "",
+		"progress": map[string]any{"pct": 42, "speed": 2.5, "etaMs": 900000},
+	}}
+	if rec := renewAs(t, e, a.Token, body); rec.Code != http.StatusOK {
+		t.Fatalf("renew = %d %s", rec.Code, rec.Body)
+	}
+
+	e.srv.Jobs(e.queue, library.NewCatalog(e.db), flow.Open(e.db), e.bus, nil)
+	rec := e.do(http.MethodGet, "/api/v2/jobs", "", withSession(cookie), false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("jobs list = %d %s", rec.Code, rec.Body)
+	}
+	var page struct {
+		Items []struct {
+			ID       string `json:"id"`
+			Progress *struct {
+				EtaMs *int64 `json:"etaMs"`
+			} `json:"progress"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	want := strconv.FormatInt(jobID, 10)
+	for _, it := range page.Items {
+		if it.ID != want {
+			continue
+		}
+		if it.Progress == nil || it.Progress.EtaMs == nil || *it.Progress.EtaMs != 900000 {
+			t.Fatalf("job %s progress = %+v; want etaMs 900000 from the renew", want, it.Progress)
+		}
+		return
+	}
+	t.Fatalf("job %s is not on the list: %s", want, rec.Body)
 }
