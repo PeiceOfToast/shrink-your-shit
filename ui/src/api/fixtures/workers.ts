@@ -56,9 +56,9 @@ export const WORKERS: WorkerDetail[] = [
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
     holdingBack: null,
-    version: "rebuild-851cc623",
+    version: "rebuild-7f3a2c10",
     serverVersion: "rebuild-851cc623",
-    olderBuild: false,
+    olderBuild: true,
     lastSeen: "2026-11-27T04:00:00Z",
     hours: null,
     encoders: [
