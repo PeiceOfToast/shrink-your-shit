@@ -107,6 +107,28 @@ func TestVideoHEVCOverTheSizeTargetConverts(t *testing.T) {
 	}
 }
 
+// TestVideoCodecChangeAndDownscaleAreBothNamed: a 1080p H.264 file under a 720p HEVC workflow converts for
+// two reasons, so the label names both. Before, a codec change hid the downscale (CT117 finding 6).
+func TestVideoCodecChangeAndDownscaleAreBothNamed(t *testing.T) {
+	set := videoSettings("hevc", 3)
+	set.Size = ptr("720")
+	var p encode.Plan
+	d, err := VideoStep{}.Plan(set, flow.PlanInput{Info: probeInfo("h264", 1920, 1080)}, &p)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if !d.Work || d.Reason != "video.convert" {
+		t.Fatalf("decision = %+v; a 720p cap on a 1080p H.264 file converts", d)
+	}
+	want := "Converting to HEVC (the file is H.264; the picture is 1080p; the target is 720p)"
+	if d.Label != want {
+		t.Errorf("label = %q, want %q", d.Label, want)
+	}
+	if p.Video.Scale.Height != 720 {
+		t.Errorf("scale = %+v, want 720p", p.Video.Scale)
+	}
+}
+
 // TestVideoHEVCWithinTheSizeTargetSkips: at or below the cap the codec match is enough, and the
 // label says which target was compared.
 func TestVideoHEVCWithinTheSizeTargetSkips(t *testing.T) {
