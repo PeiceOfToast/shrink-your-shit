@@ -25,9 +25,11 @@ type PreviewSkip struct {
 }
 
 // PreviewOf counts the files the way QueueFiles would queue them, deciding from each file's stored probe, and queues
-// nothing. Gone and still-changing rows are left out, as QueueFiles leaves them out. A row with no stored probe counts as
+// nothing. Gone rows and rows still settling (still-changing, seen within the last settle window) are left out. A
+// still-changing row older than that may count toward QueueFiles, which settles it by reading the file; the preview
+// reads no folder, so it cannot check that and leaves the row out. A row with no stored probe counts as
 // unknown. decide is the workflow's decision for a probed file. A file that moved since the scan counted it is not
-// checked here (no folder is read); the next scan settles it.
+// checked here either (no folder is read); the next scan settles it.
 func PreviewOf(files []File, decide func(File, media.Info) (bool, string)) Preview {
 	p := Preview{Skipped: []PreviewSkip{}}
 	counts := map[string]int{}

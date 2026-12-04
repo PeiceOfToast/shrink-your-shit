@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -1015,8 +1016,128 @@ func TestQueueFilesLeavesAStillChangingFileForTheNextScan(t *testing.T) {
 	wantQueued(t, st.queue.names(), "clip.mp4")
 }
 
+// TestQueueFilesQueuesFilesTheScanSawMidCopyOnceTheySettle: a fresh library is filled by a copy, so
+// its first scan leaves every file still_changing; giving the library its workflow later queues them
+// once they have settled, with no rescan (CT117 finding 4). A row the scan looked at less than a
+// settle window ago is still settling and is left for the next scan.
+func TestQueueFilesQueuesFilesTheScanSawMidCopyOnceTheySettle(t *testing.T) {
+	ctx := context.Background()
+	st := newScanTest(t)
+	now := testNow()
+	st.c.Now = func() time.Time { return now }
+	st.scanner.Now = st.c.Now
+	var names []string
+	for i := 0; i < 10; i++ {
+		rel := fmt.Sprintf("clip%d.mp4", i)
+		st.write(rel, "0123456789")
+		names = append(names, rel)
+	}
+	// The copy is still running between the scan's two looks.
+	st.onSleep = func() {
+		for _, rel := range names {
+			st.write(rel, "0123456789abcdefghij")
+		}
+	}
+	st.decide = func(File, media.Info) (bool, string) { return false, "needs_workflow" }
+	if res := st.run(); res.StillChanging != len(names) {
+		t.Fatalf("first scan = %+v, want every file still changing", res)
+	}
+	st.onSleep = nil
+
+	// Setting the workflow inside the settle window queues nothing: the rows are still settling.
+	st.decide = func(File, media.Info) (bool, string) { return true, "" }
+	n, err := st.scanner.QueueFiles(ctx, st.lib)
+	if err != nil {
+		t.Fatalf("queue files: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("queued %d within the settle window, want 0", n)
+	}
+
+	// The copies have long finished; the same Save queues all ten with no rescan.
+	now = now.Add(time.Minute)
+	n, err = st.scanner.QueueFiles(ctx, st.lib)
+	if err != nil {
+		t.Fatalf("queue files: %v", err)
+	}
+	if n != len(names) {
+		t.Fatalf("queued %d once settled, want %d", n, len(names))
+	}
+	wantQueued(t, st.queue.names(), names...)
+	for _, rel := range names {
+		if got := st.row(rel).State; got != Queued {
+			t.Fatalf("%s state = %s, want queued", rel, got)
+		}
+	}
+}
+
 // TestQueueFilesSkipsARowWhoseFileMovedSinceTheCount: a file that grew after the last count is not
 // queued from the old row; the next scan settles it (Finding 1 of review-890).
+// An empty file never settles, so a mid-copy row with no bytes stays for the next scan even once its look is old.
+func TestQueueFilesLeavesAnEmptyMidCopyFileForTheNextScan(t *testing.T) {
+	ctx := context.Background()
+	st := newScanTest(t)
+	now := testNow()
+	st.c.Now = func() time.Time { return now }
+	st.scanner.Now = st.c.Now
+	st.write("empty.mp4", "")
+	st.decide = func(File, media.Info) (bool, string) { return false, "needs_workflow" }
+	if res := st.run(); res.StillChanging != 1 || res.Queued != 0 {
+		t.Fatalf("first scan = %+v, want one still changing and none queued", res)
+	}
+
+	st.decide = func(File, media.Info) (bool, string) { return true, "" }
+	now = now.Add(time.Minute)
+	n, err := st.scanner.QueueFiles(ctx, st.lib)
+	if err != nil {
+		t.Fatalf("queue files: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("queued %d files, want 0 for an empty file the scan never settles", n)
+	}
+	wantQueued(t, st.queue.names())
+	if row := st.row("empty.mp4"); row.State != StillChanging {
+		t.Fatalf("row state = %s, want still_changing", row.State)
+	}
+}
+
+// A still-changing row from before the settle record has no look to settle from, so it waits for the next scan.
+func TestQueueFilesLeavesARowWithNoRecordedLookForTheNextScan(t *testing.T) {
+	ctx := context.Background()
+	st := newScanTest(t)
+	now := testNow()
+	st.c.Now = func() time.Time { return now }
+	st.scanner.Now = st.c.Now
+	st.write("clip.mp4", "0123456789")
+	st.onSleep = func() { st.write("clip.mp4", "0123456789abcdefghij") }
+	st.decide = func(File, media.Info) (bool, string) { return false, "needs_workflow" }
+	if res := st.run(); res.StillChanging != 1 {
+		t.Fatalf("first scan = %+v, want the file still changing", res)
+	}
+	st.onSleep = nil
+	// The row predates the settle record: the look it counted has no seenAt.
+	if err := st.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE files SET settle = NULL WHERE rel_path = ?`, "clip.mp4")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	st.decide = func(File, media.Info) (bool, string) { return true, "" }
+	now = now.Add(time.Minute)
+	n, err := st.scanner.QueueFiles(ctx, st.lib)
+	if err != nil {
+		t.Fatalf("queue files: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("queued %d files, want 0 for a row with no recorded look", n)
+	}
+	wantQueued(t, st.queue.names())
+	if row := st.row("clip.mp4"); row.State != StillChanging {
+		t.Fatalf("row state = %s, want still_changing", row.State)
+	}
+}
+
 func TestQueueFilesSkipsARowWhoseFileMovedSinceTheCount(t *testing.T) {
 	ctx := context.Background()
 	st := newScanTest(t)
@@ -1179,6 +1300,36 @@ func TestScanStatusReportsAScanInFlight(t *testing.T) {
 
 // TestQueueFilesDoesNotCountIntoARunningScan: a workflow save runs QueueFiles while a scan is deciding its own file.
 // The save's decisions are not the scan's, so the scan's progress does not move for them.
+// A file rewritten in place keeps its size but not its mtime; the row counted it before the rewrite, so it waits.
+func TestQueueFilesSkipsARowWhoseMTimeMovedSinceTheCount(t *testing.T) {
+	ctx := context.Background()
+	st := newScanTest(t)
+	st.decide = func(File, media.Info) (bool, string) { return false, "needs_workflow" }
+	path := st.write("clip.mp4", "0123456789")
+	st.run()
+	row := st.row("clip.mp4")
+	moved := row.MTime.Add(time.Minute)
+	if err := os.Chtimes(path, moved, moved); err != nil {
+		t.Fatal(err)
+	}
+
+	st.decide = func(File, media.Info) (bool, string) { return true, "" }
+	n, err := st.scanner.QueueFiles(ctx, st.lib)
+	if err != nil {
+		t.Fatalf("queue files: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("queued %d files, want 0 for a row whose mtime has moved without its size", n)
+	}
+	wantQueued(t, st.queue.names())
+
+	// The next scan takes the new mtime and queues it.
+	if res := st.run(); res.Queued != 1 {
+		t.Fatalf("next scan = %+v, want the rewritten file queued", res)
+	}
+	wantQueued(t, st.queue.names(), "clip.mp4")
+}
+
 func TestQueueFilesDoesNotCountIntoARunningScan(t *testing.T) {
 	st := newScanTest(t)
 	for _, name := range []string{"a.mp4", "b.mp4", "c.mp4"} {
