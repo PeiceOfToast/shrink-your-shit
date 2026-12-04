@@ -1,6 +1,6 @@
 import { paceLabel, paceWords } from "../format/pace.ts";
 import { jobHint, progressLine, progressPill, sizeText } from "../format/job.ts";
-import { clock, dayClock, dayOf } from "../format/time.ts";
+import { clock, dayClock, dayName, dayOf } from "../format/time.ts";
 import { Fragment, useState, type MouseEvent } from "react";
 import { ApiError, api, formatBytes, formatCount, formatPct, formatSignedGB, type Attention, type Job, type Library } from "../api/index.ts";
 import type { DaySeries, Series } from "../api/types.ts";
@@ -27,6 +27,17 @@ const filesBars = (days: DaySeries[]): Series[] => [
   { c: "text2", v: days.map((d) => d.skipped) },
   { c: "bad", v: days.map((d) => d.failed) },
 ];
+
+// The dates under a chart: its first day, its middle day and today, from the same days the bars and tooltip use.
+function Axis({ days }: { days: DaySeries[] }) {
+  return (
+    <div className="axis tnum">
+      <span>{days[0] ? dayName(days[0].day) : ""}</span>
+      <span>{days[14] ? dayName(days[14].day) : ""}</span>
+      <span>Today</span>
+    </div>
+  );
+}
 
 function Lines({ lines }: { lines: string[] }) {
   return (
@@ -308,11 +319,7 @@ export function Dashboard() {
                 tip={(i) => savedTip(o.series.days[i])}
                 label="Space saved by day, last 30 days"
               />
-              <div className="axis tnum">
-                <span>27 Oct</span>
-                <span>10 Nov</span>
-                <span>Today</span>
-              </div>
+              <Axis days={o.series.days} />
             </section>
 
             <section className="card">
@@ -347,11 +354,7 @@ export function Dashboard() {
                 </li>
               </ul>
               <Bars series={filesBars(o.series.days)} tip={(i) => filesTip(o.series.days[i])} label="Files by day, last 30 days" />
-              <div className="axis tnum">
-                <span>27 Oct</span>
-                <span>10 Nov</span>
-                <span>Today</span>
-              </div>
+              <Axis days={o.series.days} />
             </section>
 
             <section className="card wide">
