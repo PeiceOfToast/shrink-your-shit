@@ -3,6 +3,7 @@
 package api
 
 import (
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -163,4 +164,39 @@ func TestNoMountUploadStopsAtTheRoom(t *testing.T) {
 // jsonHasText reports whether the body carries s.
 func jsonHasText(body, s string) bool {
 	return len(body) > 0 && strings.Contains(body, s)
+}
+
+// TestNoMountUploadToAReadOnlyLibraryEndsWithAReason: the library's folder refuses the staging write, so the upload is
+// a permanent 403 with a sentence the job can carry, not a 500 the worker goes round on. The write is injected rather
+// than made by chmod: a read-only attribute does not stop file creation on Windows, so the test would pass or fail
+// there by the OS, not by the code. The original is untouched and nothing is staged.
+func TestNoMountUploadToAReadOnlyLibraryEndsWithAReason(t *testing.T) {
+	refused := func(op, path string) error { return &fs.PathError{Op: op, Path: path, Err: fs.ErrPermission} }
+	for _, which := range []string{"staging folder", "part file"} {
+		t.Run(which, func(t *testing.T) {
+			c := newNomountCase(t, "0123456789")
+			if which == "staging folder" {
+				old := makeStaging
+				makeStaging = func(dir string, perm fs.FileMode) error { return refused("mkdir", dir) }
+				t.Cleanup(func() { makeStaging = old })
+			} else {
+				old := openPart
+				openPart = func(name string, flag int, perm fs.FileMode) (*os.File, error) { return nil, refused("open", name) }
+				t.Cleanup(func() { openPart = old })
+			}
+			code, _, body := c.transfer(http.MethodPut, c.partPath("video", 0), "abc", map[string]string{"Upload-Offset": "0"})
+			if code != http.StatusForbidden || !jsonHasText(body, `"code":"library_not_writable"`) {
+				t.Fatalf("the upload into a refused %s = %d %s; want 403 library_not_writable", which, code, body)
+			}
+			if !jsonHasText(body, "check the folder's permissions") {
+				t.Errorf("the refusal carries no sentence to act on: %s", body)
+			}
+			if got, err := os.ReadFile(c.source); err != nil || string(got) != "0123456789" {
+				t.Fatalf("the original after the refusal = %q, %v; want it untouched", got, err)
+			}
+			if _, err := os.Stat(c.partFile(t, "out.mkv")); err == nil {
+				t.Fatal("a part was staged into a refused folder")
+			}
+		})
+	}
 }

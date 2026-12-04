@@ -313,3 +313,250 @@ func TestClaimWritesNoLeaseForTheLocalWorker(t *testing.T) {
 		t.Errorf("the local claim's lease = %q until %v; want none", leaseID, at)
 	}
 }
+
+// TestThreeLeaseLossesInARowEndTheJob: a worker that never answers costs the job its lease three times in a row. The
+// first two losses put the job back as before; the third ends it failed with the code and the sentence the person
+// acts on, instead of going round for ever (LeaseLostCap).
+func TestThreeLeaseLossesInARowEndTheJob(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	const why = "its worker stopped answering"
+	for n := 1; n < LeaseLostCap; n++ {
+		job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-" + string(rune('0'+n)), LeaseUntil: env.clk.now().Add(time.Minute)})
+		if err != nil || job == nil || job.ID != id {
+			t.Fatalf("claim %d = %+v, %v", n, job, err)
+		}
+		env.clk.advance(2 * time.Minute)
+		if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), why); err != nil || len(moved) != 1 {
+			t.Fatalf("loss %d moved %d, %v; want 1 requeued", n, len(moved), err)
+		}
+		if state, _, _ := env.leaseJob(t, id); state != Waiting {
+			t.Fatalf("after loss %d the job is %s; want waiting", n, state)
+		}
+	}
+	job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-last", LeaseUntil: env.clk.now().Add(time.Minute)})
+	if err != nil || job == nil || job.ID != id {
+		t.Fatalf("the last claim = %+v, %v", job, err)
+	}
+	env.clk.advance(2 * time.Minute)
+	if _, err := env.q.ExpireLeases(ctx, env.clk.now(), why); err != nil {
+		t.Fatalf("the last sweep: %v", err)
+	}
+	var state, code, reason string
+	if err := env.db.Read().QueryRow(`SELECT state, COALESCE(failure_code, ''), COALESCE(reason, '') FROM jobs WHERE id = ?`, id).
+		Scan(&state, &code, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if State(state) != Failed || code != "worker.lease_lost" || reason == "" {
+		t.Fatalf("after the third loss = %s code %q reason %q; want failed with worker.lease_lost and a sentence", state, code, reason)
+	}
+	if outcome, closed, failure := env.attemptOutcomeOf(t, id, job.Attempt); !closed || outcome != "fail" || failure == "" {
+		t.Errorf("the third attempt row = %q closed %v (%q); want fail with its reason", outcome, closed, failure)
+	}
+	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), why); err != nil || len(moved) != 0 {
+		t.Fatalf("a sweep after the end moved %d, %v; want 0", len(moved), err)
+	}
+}
+
+// TestARequeueWithAnotherReasonBreaksTheRun: a requeue for some other reason between two lease losses breaks the run of
+// losses, so the next loss is the first of a new run and the job goes back to waiting, not to the cap.
+func TestARequeueWithAnotherReasonBreaksTheRun(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	const why = "its worker stopped answering"
+	for n := 1; n < LeaseLostCap; n++ {
+		if job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-" + string(rune('0'+n)), LeaseUntil: env.clk.now().Add(time.Minute)}); err != nil || job == nil {
+			t.Fatalf("claim %d = %+v, %v", n, job, err)
+		}
+		env.clk.advance(2 * time.Minute)
+		if _, err := env.q.ExpireLeases(ctx, env.clk.now(), why); err != nil {
+			t.Fatalf("loss %d: %v", n, err)
+		}
+	}
+	if job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-other", LeaseUntil: env.clk.now().Add(time.Minute)}); err != nil || job == nil {
+		t.Fatalf("the claim before the other requeue = %+v, %v", job, err)
+	}
+	if err := env.q.Requeue(ctx, id, "another reason"); err != nil {
+		t.Fatalf("requeue for another reason: %v", err)
+	}
+	if job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-after", LeaseUntil: env.clk.now().Add(time.Minute)}); err != nil || job == nil {
+		t.Fatalf("the claim after it = %+v, %v", job, err)
+	}
+	env.clk.advance(2 * time.Minute)
+	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), why); err != nil || len(moved) != 1 || moved[0].Stopped {
+		t.Fatalf("the loss after another reason = %+v, %v; want one requeued loss, not the cap", moved, err)
+	}
+	if state, _, _ := env.leaseJob(t, id); state != Waiting {
+		t.Fatalf("after the loss the job is %s; want waiting", state)
+	}
+}
+
+// TestARetryAfterTheCapStartsTheCountAgain: a job the cap failed goes back to the count at zero when a person presses
+// Retry. Its first losses after the retry are requeued again, and only the third in a row ends it.
+func TestARetryAfterTheCapStartsTheCountAgain(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	const why = "its worker stopped answering"
+	loseOnce := func(lease string) ExpiredLease {
+		if job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: lease, LeaseUntil: env.clk.now().Add(time.Minute)}); err != nil || job == nil {
+			t.Fatalf("claim %s = %+v, %v", lease, job, err)
+		}
+		env.clk.advance(2 * time.Minute)
+		moved, err := env.q.ExpireLeases(ctx, env.clk.now(), why)
+		if err != nil || len(moved) != 1 {
+			t.Fatalf("the loss under %s moved %d, %v; want 1", lease, len(moved), err)
+		}
+		return moved[0]
+	}
+	for n := 1; n <= LeaseLostCap; n++ {
+		loseOnce("first-" + string(rune('0'+n)))
+	}
+	if state, _, _ := env.leaseJob(t, id); state != Failed {
+		t.Fatalf("after the cap the job is %s; want failed", state)
+	}
+	if err := env.q.Retry(ctx, id, 0); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	for n := 1; n < LeaseLostCap; n++ {
+		if e := loseOnce("again-" + string(rune('0'+n))); e.Stopped {
+			t.Fatalf("loss %d after the retry was stopped; the count starts again at zero", n)
+		}
+		if state, _, _ := env.leaseJob(t, id); state != Waiting {
+			t.Fatalf("after loss %d after the retry the job is %s; want waiting", n, state)
+		}
+	}
+	if e := loseOnce("again-last"); !e.Stopped {
+		t.Fatal("the third loss after the retry was not stopped")
+	}
+}
+
+// TestALeaseRenewedAfterTheListLeavesTheJobRunning: a lease the sweep listed as lapsed is extended before the cap ends
+// the job, by a renew that read its clock before the lease ran out. The cap's finish is fenced on the lapsed lease, so
+// the job stays running under its live lease and its attempt stays open.
+func TestALeaseRenewedAfterTheListLeavesTheJobRunning(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	const why = "its worker stopped answering"
+	for n := 1; n < LeaseLostCap; n++ {
+		if job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-" + string(rune('0'+n)), LeaseUntil: env.clk.now().Add(time.Minute)}); err != nil || job == nil {
+			t.Fatalf("claim %d = %+v, %v", n, job, err)
+		}
+		env.clk.advance(2 * time.Minute)
+		if _, err := env.q.ExpireLeases(ctx, env.clk.now(), why); err != nil {
+			t.Fatalf("loss %d: %v", n, err)
+		}
+	}
+	job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-last", LeaseUntil: env.clk.now().Add(time.Minute)})
+	if err != nil || job == nil {
+		t.Fatalf("the last claim = %+v, %v", job, err)
+	}
+	env.clk.advance(2 * time.Minute)
+	later := env.clk.now().Add(time.Minute)
+	beforeLeaseFail = func(jobID int64) {
+		// The late renew: its write lands after the list, and extends the lease the list saw as lapsed.
+		if err := env.db.Tx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE jobs SET lease_until = ? WHERE id = ?`, ms(later), jobID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { beforeLeaseFail = nil })
+	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), why); err != nil || len(moved) != 0 {
+		t.Fatalf("the sweep moved %d, %v; want 0: the renewed job is not the sweep's", len(moved), err)
+	}
+	var state, leaseID string
+	if err := env.db.Read().QueryRow(`SELECT state, COALESCE(lease_id, '') FROM jobs WHERE id = ?`, id).Scan(&state, &leaseID); err != nil {
+		t.Fatal(err)
+	}
+	if State(state) != Running || leaseID != "lease-last" {
+		t.Fatalf("the renewed job is %s under lease %q; want running under lease-last", state, leaseID)
+	}
+	if _, closed, _ := env.attemptOutcomeOf(t, id, job.Attempt); closed {
+		t.Errorf("the renewed job's attempt was closed; want it open")
+	}
+}
+
+// TestAStaleSweepCannotFailTheRunThatTookTheJobAfterItRead pins the cap path with the same stale-read interleaving
+// TestAStaleSweepCannotRequeueTheJobThatMovedOn uses for the requeue path. One sweep lists attempt 2's lease-2 as
+// lapsed; another sweep requeues it and the next claim takes the job under lease-3. The stale sweep then reaches the
+// cap and fails the job by the lease it listed. lease-3 has run out by the stale sweep's time too, so only the lease
+// fence refuses it: a time-only fence would fail the live attempt 3 under its worker.
+func TestAStaleSweepCannotFailTheRunThatTookTheJobAfterItRead(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	const why = "its worker stopped answering"
+
+	// Loss 1: the first attempt's lease runs out and the job goes back.
+	if job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-1", LeaseUntil: env.clk.now().Add(time.Minute)}); err != nil || job == nil || job.ID != id {
+		t.Fatalf("claim 1 = %+v, %v", job, err)
+	}
+	env.clk.advance(2 * time.Minute)
+	if moved, err := env.q.ExpireLeases(ctx, env.clk.now(), why); err != nil || len(moved) != 1 || moved[0].Stopped {
+		t.Fatalf("loss 1 = %+v, %v; want one requeued loss", moved, err)
+	}
+
+	// Attempt 2's lease runs out. The stale sweep reads the queue here and lists lease-2 as lapsed.
+	if job, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-2", LeaseUntil: env.clk.now().Add(time.Minute)}); err != nil || job == nil || job.Attempt != 2 {
+		t.Fatalf("claim 2 = %+v, %v; want attempt 2", job, err)
+	}
+	env.clk.advance(2 * time.Minute)
+	readAt := env.clk.now()
+	var listed int
+	if err := env.db.Read().QueryRow(`SELECT COUNT(*) FROM jobs WHERE id = ? AND state = ? AND lease_id = ? AND lease_until <= ?`,
+		id, string(Running), "lease-2", ms(readAt)).Scan(&listed); err != nil || listed != 1 {
+		t.Fatalf("the stale sweep's read listed %d, %v; want lease-2 once", listed, err)
+	}
+
+	// The second sweep gets there first: it requeues attempt 2, and the next claim takes the job under lease-3, which
+	// runs for a minute from now.
+	if moved, err := env.q.ExpireLeases(ctx, readAt, why); err != nil || len(moved) != 1 {
+		t.Fatalf("the second sweep moved %d, %v; want 1", len(moved), err)
+	}
+	lease3Until := env.clk.now().Add(time.Minute)
+	live, err := env.q.Claim(ctx, "w1", ClaimOptions{LeaseID: "lease-3", LeaseUntil: lease3Until})
+	if err != nil || live == nil || live.ID != id || live.Attempt != 3 {
+		t.Fatalf("the live claim = %+v, %v; want job %d attempt 3", live, err, id)
+	}
+
+	// The stale sweep's body now runs, as ExpireLeases runs it: count the run, then the cap. Its clock is past lease-3's
+	// end, so a fence on time alone would match the live attempt.
+	lost, err := env.q.leaseLostRun(ctx, id, why)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lost+1 < LeaseLostCap {
+		t.Fatalf("the stale sweep counts %d losses; want the cap of %d so this exercises the cap path", lost+1, LeaseLostCap)
+	}
+	staleNow := lease3Until.Add(time.Second)
+	err = env.q.failLeaseLost(ctx, id, "lease-2", lost+1, staleNow)
+	var changed *ErrChangedSince
+	if err == nil {
+		state := env.stateOf(t, id)
+		t.Fatalf("the stale sweep's cap finish landed: the live attempt 3 is closed and the job is %s under lease-3", state)
+	}
+	if !errors.As(err, &changed) && !errors.Is(err, ErrLeaseGone) && !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the stale sweep's cap finish = %v; want a refusal (ErrChangedSince/ErrLeaseGone/ErrNotFound)", err)
+	}
+
+	// The job still belongs to lease-3's run: running, attempt 3 open, and the worker's own result lands normally.
+	if state := env.stateOf(t, id); state != Running {
+		t.Fatalf("after the stale cap finish the job is %s; want still running under lease-3", state)
+	}
+	if outcome, closed, _ := env.attemptOutcomeOf(t, id, 3); closed || outcome != "" {
+		t.Fatalf("the live attempt 3 = %q closed %v; want it left open", outcome, closed)
+	}
+	if err := env.q.FinishLeased(ctx, id, live.Attempt, "lease-3", Result{Verdict: VerdictDone, Outcome: "smaller"}); err != nil {
+		t.Fatalf("the live worker's finish = %v; want it to land", err)
+	}
+}
