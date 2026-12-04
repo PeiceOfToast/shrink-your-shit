@@ -156,7 +156,7 @@ func TestCancelClearsTheFailedTryItWasWaitingOn(t *testing.T) {
 	if got.NextAction != "" || got.NextTryAt != nil {
 		t.Fatalf("cancelled job still promises a try: next %q at %v", got.NextAction, got.NextTryAt)
 	}
-	if got.Reason != "Cancelled before it finished." {
+	if got.Reason != "Stopped before it finished." {
 		t.Fatalf("reason = %q, want the cancelled sentence", got.Reason)
 	}
 	if got.FailureCode != "" || got.FailedStep != "" {
@@ -463,5 +463,47 @@ func TestRetryRefusedForARemovedLibrary(t *testing.T) {
 		if got := env.stateOf(t, id); got == Waiting {
 			t.Fatalf("retry %d left the job waiting", id)
 		}
+	}
+}
+
+// TestCancelWaitingInClearsTheRetryPromise: a retry_wait job cancelled in bulk (a library removed) reads as stopped,
+// with no next try, no next action and no failure left on its row. The failed attempt stays in its attempt row.
+func TestCancelWaitingInClearsTheRetryPromise(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	job := mustClaim(t, env, id)
+	if err := env.q.Finish(ctx, id, job.Attempt, Result{
+		Verdict: VerdictRetry, Reason: "the encoder stopped", Code: "encode.failed", FailedStep: "video",
+		NextAction: "This file will be tried again in a few minutes.",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if before, _ := env.q.Get(ctx, id); before.State != RetryWait || before.NextTryAt == nil {
+		t.Fatalf("setup: state %s next %v; want a retry_wait with a next try", before.State, before.NextTryAt)
+	}
+
+	if err := env.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := env.q.CancelWaitingIn(tx, 1)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := env.q.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != Cancelled {
+		t.Fatalf("state = %s, want cancelled", got.State)
+	}
+	if got.Reason != "Stopped before it finished." {
+		t.Fatalf("reason = %q, want the stopped sentence", got.Reason)
+	}
+	if got.NextTryAt != nil || got.NextAction != "" {
+		t.Fatalf("cancelled job still promises a try: next %v action %q", got.NextTryAt, got.NextAction)
+	}
+	if got.FailureCode != "" || got.FailedStep != "" {
+		t.Fatalf("cancelled job still carries a failure: code %q step %q", got.FailureCode, got.FailedStep)
 	}
 }
