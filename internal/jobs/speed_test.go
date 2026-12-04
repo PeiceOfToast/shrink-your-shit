@@ -16,7 +16,7 @@ const minute = 60_000 // ms
 func TestSlowWorkerLeavesTheBigFileForAFastPeer(t *testing.T) {
 	big := Candidate{ID: 1, LengthMS: 231 * minute} // 3h51m
 	fast := []Peer{{Speed: 6}}
-	if !Leaves(big, 0.3, fast) {
+	if !leaves(big, 0.3, fast) {
 		t.Fatalf("a 3h51m file at 0.3x (770 min) should be left for a free 6x peer (38.5 min)")
 	}
 }
@@ -24,20 +24,20 @@ func TestSlowWorkerLeavesTheBigFileForAFastPeer(t *testing.T) {
 func TestSmallFileStaysWithTheSlowWorkerWhenThePeerIsBusy(t *testing.T) {
 	small := Candidate{ID: 2, LengthMS: 2 * minute}
 	busy := []Peer{{Speed: 6, Until: 30 * time.Minute}}
-	if Leaves(small, 0.3, busy) {
+	if leaves(small, 0.3, busy) {
 		t.Fatalf("a 2 min file at 0.3x (6.7 min) should stay when the 6x peer is busy for 30 min")
 	}
 }
 
 func TestNoHistoryNeverHoldsAJob(t *testing.T) {
 	big := Candidate{ID: 1, LengthMS: 231 * minute}
-	if Leaves(big, 0, []Peer{{Speed: 6}}) {
+	if leaves(big, 0, []Peer{{Speed: 6}}) {
 		t.Fatalf("a worker with no speed must not be held back, and so never holds")
 	}
-	if Leaves(big, 0.3, []Peer{{Speed: 0}}) {
+	if leaves(big, 0.3, []Peer{{Speed: 0}}) {
 		t.Fatalf("a peer with no speed must never hold a job back")
 	}
-	if Leaves(Candidate{ID: 3, LengthMS: 0}, 0.3, []Peer{{Speed: 6}}) {
+	if leaves(Candidate{ID: 3, LengthMS: 0}, 0.3, []Peer{{Speed: 6}}) {
 		t.Fatalf("a job of unknown length must never be held back")
 	}
 }
@@ -53,9 +53,12 @@ func TestClaimLeavesBigJobsAndTakesTheNextOne(t *testing.T) {
 	env.exec(t, `UPDATE files SET probe = ? WHERE id = 2`, fmt.Sprintf(`{"durationMs":%d}`, 2*minute))
 
 	var asked []int64
-	leave := func(c Candidate) bool {
+	leave := func(_ context.Context, c Candidate) string {
 		asked = append(asked, c.ID)
-		return c.LengthMS > 100*minute
+		if c.LengthMS > 100*minute {
+			return "left"
+		}
+		return ""
 	}
 	job, err := env.q.Claim(ctx, "remote", ClaimOptions{Order: OrderOldest, Leave: leave})
 	if err != nil {
@@ -75,9 +78,9 @@ func TestClaimGivesUpAfterLookAhead(t *testing.T) {
 		env.exec(t, `UPDATE files SET probe = ? WHERE id = ?`, fmt.Sprintf(`{"durationMs":%d}`, 231*minute), f)
 	}
 	asked := 0
-	job, err := env.q.Claim(ctx, "remote", ClaimOptions{Order: OrderOldest, Leave: func(Candidate) bool {
+	job, err := env.q.Claim(ctx, "remote", ClaimOptions{Order: OrderOldest, Leave: func(context.Context, Candidate) string {
 		asked++
-		return true
+		return "left"
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -118,5 +121,42 @@ func TestSpeedIsTheMedianOfFinishedRuns(t *testing.T) {
 	}
 	if _, ok, _ := env.q.Speed(ctx, "nobody"); ok {
 		t.Fatalf("a worker with no finished runs has no speed")
+	}
+}
+
+// leaves is the rule's yes or no.
+func leaves(c Candidate, self float64, peers []Peer) bool {
+	_, _, ok := Leave(c, self, peers)
+	return ok
+}
+
+// A left job shows the sentence until a worker takes it, and the claim that takes it clears it.
+func TestLeftReasonIsKeptUntilTheJobIsTaken(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	big := env.enqueue(t, 1, 1)
+	small := env.enqueue(t, 2, 1)
+	env.exec(t, `UPDATE files SET probe = ? WHERE id = 1`, fmt.Sprintf(`{"durationMs":%d}`, 231*minute))
+	env.exec(t, `UPDATE files SET probe = ? WHERE id = 2`, fmt.Sprintf(`{"durationMs":%d}`, 2*minute))
+
+	const sentence = "Left for This computer: done ~25 min sooner"
+	job, err := env.q.Claim(ctx, "remote", ClaimOptions{Order: OrderOldest, Leave: func(_ context.Context, c Candidate) string {
+		if c.ID == big {
+			return sentence
+		}
+		return ""
+	}})
+	if err != nil || job == nil || job.ID != small {
+		t.Fatalf("claim = %+v, %v; want the small job", job, err)
+	}
+	if got := env.q.LeftReason(big); got != sentence {
+		t.Fatalf("left reason = %q; want the sentence while the big job waits", got)
+	}
+	if job, _ := env.q.Claim(ctx, "local", ClaimOptions{Order: OrderOldest}); job == nil || job.ID != big {
+		t.Fatalf("the local claim = %+v; want the big job", job)
+	}
+	if got := env.q.LeftReason(big); got != "" {
+		t.Fatalf("left reason = %q after the job was taken; want none", got)
 	}
 }
