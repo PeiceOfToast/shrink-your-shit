@@ -146,7 +146,8 @@ func (s *Server) allowedOn(ctx context.Context, rs *Deps, p workers.Worker, libr
 
 // busyFor is how long until worker wk could take a job: none when it has a place its claim would give now, else its
 // earliest running job's time left at its speed. A place counts only on a family that passed its test (the claim's
-// PickFamily gives no others), and only while the worker is under its slots on those families. known is false when
+// PickFamily gives no others), and only while the worker is under its slots on those families. A paired machine has one
+// place in all. known is false when
 // no place can come (no working family, no speed, or no running job to estimate from).
 func (s *Server) busyFor(ctx context.Context, rs *Deps, wk workers.Worker, speed float64, now time.Time) (time.Duration, bool, error) {
 	fams := s.workerFamilies(rs, wk)
@@ -167,7 +168,13 @@ func (s *Server) busyFor(ctx context.Context, rs *Deps, wk workers.Worker, speed
 	if err != nil {
 		return 0, false, err
 	}
-	if _, ok := workers.PickFamily(fams, rungs, ""); ok && len(running) < okSlots {
+	// A paired machine's client runs one job at a time whatever its families, so it has one place; this computer keeps
+	// its real slot count.
+	places := okSlots
+	if !wk.Local {
+		places = 1
+	}
+	if _, ok := workers.PickFamily(fams, rungs, ""); ok && len(running) < places {
 		return 0, true, nil
 	}
 	if speed <= 0 {

@@ -526,3 +526,78 @@ func TestLocalLowSpaceDoesNotHoldJobs(t *testing.T) {
 		t.Fatalf("with the local disk short, the remote's claim = %+v; want the big job %d", c.Job, bigID)
 	}
 }
+
+// A paired machine runs one job at a time, so its two working families are still one place. A fast paired peer with
+// two OK families is busy with its one job for 180 more minutes: it is not free, and the slow worker takes the 60-min
+// file (200 min for it, against the peer's 190 min), instead of leaving it for a "free" peer that is not.
+func TestPairedPeerWithTwoFamiliesHasOnePlace(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	slow := pairWorker(t, e, cookie, "Slow PC")
+	fast := pairWorker(t, e, cookie, "Fast PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, slow, lib)
+	mapForClaim(t, e, cookie, fast, lib)
+	two := mustJSON(t, map[string]any{"encoders": []map[string]any{
+		{"family": "qsv", "label": "Intel Quick Sync", "device": "/dev/dri/renderD128", "status": "ok",
+			"codecs": []map[string]any{{"name": "hevc_qsv", "ok": true}}},
+		{"family": "cpu", "label": "CPU (x265)", "status": "ok",
+			"codecs": []map[string]any{{"name": "libx265", "ok": true}}},
+	}})
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", two, workerAuth(fast.Token), false); rec.Code != http.StatusOK {
+		t.Fatalf("fast worker's hello = %d %s", rec.Code, rec.Body)
+	}
+	slots := mustJSON(t, map[string]any{"encoders": []map[string]any{{"family": "qsv", "slots": 1}, {"family": "cpu", "slots": 1}}})
+	if rec := patchWorkerAs(e, cookie, fast.WorkerID, slots); rec.Code != http.StatusOK {
+		t.Fatalf("save the fast worker's slots = %d %s", rec.Code, rec.Body)
+	}
+	recordRuns(t, e, slow.WorkerID, 0.3, 60, doneHistory(t, e, lib, "slow")...)
+	recordRuns(t, e, fast.WorkerID, 6, 60, doneHistory(t, e, lib, "fast")...)
+
+	// The fast peer's one job: 1080 min of media at 6x is 180 min, and it has just started.
+	runID, _ := enqueueJob(t, e, lib, "peer-running.mkv")
+	setLength(t, e, "peer-running.mkv", 1080)
+	e.exec(t, `UPDATE jobs SET state = 'running', worker_id = ? WHERE id = ?`, fast.WorkerID, runID)
+	e.exec(t, `INSERT INTO job_attempts (job_id, attempt, worker_id, rung, started_at)
+		VALUES (?, 1, ?, '', ?)`, runID, fast.WorkerID, e.clock.Now().UnixMilli())
+
+	bigID, _ := enqueueJob(t, e, lib, "sixty.mkv")
+	setLength(t, e, "sixty.mkv", 60)
+	c := claimed(t, claimAs(t, e, slow.Token))
+	if c.Job == nil || c.Job.ID != strconv.FormatInt(bigID, 10) {
+		t.Fatalf("the slow worker's claim = %+v; want the 60-min job %d taken: the fast peer is busy for 180 min", c.Job, bigID)
+	}
+}
+
+// A fast peer whose folder test for the library has not passed cannot take the library's job, so it does not hold it:
+// the slow worker takes the big file (231 min at 6x is 38 min for the peer, which the rule would otherwise leave for it).
+func TestPeerWithoutAPassedFolderTestDoesNotHoldJobs(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	slow := pairWorker(t, e, cookie, "Slow PC")
+	fast := pairWorker(t, e, cookie, "Fast PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, slow, lib)
+	// The fast peer has a working processor with a slot, so its only missing piece is the folder test.
+	cpu := mustJSON(t, map[string]any{"encoders": []map[string]any{{"family": "cpu", "label": "CPU (x265)", "status": "ok",
+		"codecs": []map[string]any{{"name": "libx265", "ok": true}}}}})
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", cpu, workerAuth(fast.Token), false); rec.Code != http.StatusOK {
+		t.Fatalf("fast worker's hello = %d %s", rec.Code, rec.Body)
+	}
+	slot := mustJSON(t, map[string]any{"encoders": []map[string]any{{"family": "cpu", "slots": 1}}})
+	if rec := patchWorkerAs(e, cookie, fast.WorkerID, slot); rec.Code != http.StatusOK {
+		t.Fatalf("save the fast worker's slots = %d %s", rec.Code, rec.Body)
+	}
+	entries := mustJSON(t, map[string]any{"libraries": []map[string]string{libraryEntry(strconv.FormatInt(lib.ID, 10), lib.Path, "read_write")}})
+	if rec := patchWorkerAs(e, cookie, fast.WorkerID, entries); rec.Code != http.StatusOK {
+		t.Fatalf("save the fast worker's libraries = %d %s", rec.Code, rec.Body)
+	}
+	recordRuns(t, e, slow.WorkerID, 0.3, 60, doneHistory(t, e, lib, "slow")...)
+	recordRuns(t, e, fast.WorkerID, 6, 60, doneHistory(t, e, lib, "fast")...)
+	bigID, _ := enqueueJob(t, e, lib, "big.mkv")
+	setLength(t, e, "big.mkv", 231)
+	c := claimed(t, claimAs(t, e, slow.Token))
+	if c.Job == nil || c.Job.ID != strconv.FormatInt(bigID, 10) {
+		t.Fatalf("the slow worker's claim = %+v; want the big job %d: the fast peer's folder test has not passed", c.Job, bigID)
+	}
+}
