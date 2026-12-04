@@ -34,30 +34,36 @@ type Peer struct {
 	Until time.Duration
 }
 
-// LeaveFunc is a claim's leave rule: the sentence a job shows when the worker leaves it, or "" to take it.
-type LeaveFunc func(ctx context.Context, c Candidate) string
+// Leaver is one claim's leave rule: the sentence a job shows when the worker leaves it, or "" to take it.
+type Leaver func(c Candidate) string
+
+// LeaveFunc makes a claim's Leaver. A claim calls it once, so the peers are read once per claim, not per candidate.
+type LeaveFunc func(ctx context.Context) Leaver
 
 // Leave says whether a worker of speed self (x realtime) should leave the candidate for these peers: some peer's finish
 // (its wait plus the job at its speed) is under half of this worker's own time for the job. It answers the peer that
 // would finish first and how much sooner than this worker would; ok is false when the job is kept. An unknown length,
 // an unknown speed for this worker, or a peer with no speed never holds a job back.
 func Leave(c Candidate, self float64, peers []Peer) (best Peer, saved time.Duration, ok bool) {
+	// The guards come before any division: a worker with no speed would divide by zero.
 	if c.LengthMS <= 0 || self <= 0 {
 		return Peer{}, 0, false
 	}
-	mine := time.Duration(float64(c.LengthMS) / self * float64(time.Millisecond))
+	length := float64(c.LengthMS)
+	mine := length / self // ms, this worker's time for the job
+	var gain float64
 	for _, p := range peers {
 		if p.Speed <= 0 {
 			continue
 		}
-		finish := p.Until + time.Duration(float64(c.LengthMS)/p.Speed*float64(time.Millisecond))
+		finish := float64(p.Until)/float64(time.Millisecond) + length/p.Speed // ms
 		if finish < mine/2 {
-			if gain := mine - finish; !ok || gain > saved {
-				best, saved, ok = p, gain, true
+			if g := mine - finish; !ok || g > gain {
+				best, gain, ok = p, g, true
 			}
 		}
 	}
-	return best, saved, ok
+	return best, time.Duration(gain * float64(time.Millisecond)), ok
 }
 
 // Speed is a worker's measured speed: the median of its last SpeedSamples finished runs, each the media's length over
