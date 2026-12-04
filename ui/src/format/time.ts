@@ -77,9 +77,10 @@ export function doneAbout(etaMs: number | null, now = Date.now()): string | null
   return `done about ${clockOrDay(new Date(now + etaMs).toISOString(), now)}`;
 }
 
-// "free about 14:41": when a busy worker next frees a slot. Null when there is no such time.
+// "free about 14:41": when a busy worker next frees a slot. Null when there is no such time, or it has already passed
+// (a stale value would name a time that is gone).
 export function freeAbout(busyUntil: string | null, now = Date.now()): string | null {
-  if (busyUntil == null) return null;
+  if (busyUntil == null || Date.parse(busyUntil) <= now) return null;
   return `free about ${clockOrDay(busyUntil, now)}`;
 }
 

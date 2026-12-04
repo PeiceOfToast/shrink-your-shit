@@ -61,6 +61,12 @@ test("freeAbout gives when a busy worker frees a slot", () => {
   assert.equal(freeAbout(local(2026, 10, 27, 0, 20), lateNow), "free about tomorrow 00:20");
 });
 
+test("freeAbout says nothing once that time has passed", () => {
+  assert.equal(freeAbout(local(2026, 10, 26, 14, 10), NOW), null);
+  assert.equal(freeAbout(local(2026, 10, 26, 14, 20), NOW), null);
+  assert.equal(freeAbout(local(2026, 10, 25, 14, 10), NOW), null);
+});
+
 test("jobWhen adds the expected finish to a running job", () => {
   const base = { id: "x", file: "f", library: "L", workflow: "w", worker: "", step: null, progress: null, queuedAt: null, finishedAt: null, tookMs: null, result: { sizeBefore: 1, sizeAfter: null, outcome: null, failedStep: null, reason: null, warnings: 0 } };
   const running = { ...base, state: "running" as const, startedAt: local(2026, 10, 26, 14, 2) };
