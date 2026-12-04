@@ -50,7 +50,7 @@ export function JobRow({ j, filter }: { j: Job; filter: string }) {
         <span className="nowrap">{jobStepText({ ...j, step: live?.step ?? j.step })}</span>
       </td>
       <ProgressCell j={j} />
-      <td className="num tnum" data-l="When">{jobWhen(j)}</td>
+      <td className="num tnum" data-l="When">{jobWhen(j, (live ?? j.progress)?.etaMs ?? null)}</td>
       <td className="num tnum" data-l="Result">
         <span className={jobResultTone(j)}>{jobResultText(j)}</span>
         {j.putBack && (

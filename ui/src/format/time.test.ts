@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ago, clock, clockPrecise, dayClock, dayOf, duration, jobWhen, timeLeft } from "./time.ts";
+import { ago, clock, clockPrecise, dayClock, dayOf, doneAbout, duration, freeAbout, jobWhen, timeLeft } from "./time.ts";
 
 // Local-time dates, so the tests hold in any zone.
 const local = (y: number, mo: number, d: number, h: number, mi: number, s = 0, ms = 0) =>
@@ -39,6 +39,40 @@ test("timeLeft rounds up to minutes", () => {
   assert.equal(timeLeft(170_000), "3 min left");
   assert.equal(timeLeft(20_000), "under a minute left");
   assert.equal(timeLeft(null), null);
+});
+
+const MIN = 60_000;
+
+test("doneAbout gives the clock a running job should finish at", () => {
+  assert.equal(doneAbout(21 * MIN, NOW), "done about 14:41");
+  assert.equal(doneAbout(null, NOW), null);
+  assert.equal(doneAbout(59_999, NOW), null); // under a minute: the line says so, no clock
+});
+
+test("doneAbout names the day past midnight", () => {
+  const lateNow = Date.parse(local(2026, 10, 26, 23, 50));
+  assert.equal(doneAbout(30 * MIN, lateNow), "done about tomorrow 00:20");
+});
+
+test("freeAbout gives when a busy worker frees a slot", () => {
+  assert.equal(freeAbout(local(2026, 10, 26, 14, 41), NOW), "free about 14:41");
+  assert.equal(freeAbout(null, NOW), null);
+  const lateNow = Date.parse(local(2026, 10, 26, 23, 50));
+  assert.equal(freeAbout(local(2026, 10, 27, 0, 20), lateNow), "free about tomorrow 00:20");
+});
+
+test("freeAbout says nothing once that time has passed", () => {
+  assert.equal(freeAbout(local(2026, 10, 26, 14, 10), NOW), null);
+  assert.equal(freeAbout(local(2026, 10, 26, 14, 20), NOW), null);
+  assert.equal(freeAbout(local(2026, 10, 25, 14, 10), NOW), null);
+});
+
+test("jobWhen adds the expected finish to a running job", () => {
+  const base = { id: "x", file: "f", library: "L", workflow: "w", worker: "", step: null, progress: null, queuedAt: null, finishedAt: null, tookMs: null, result: { sizeBefore: 1, sizeAfter: null, outcome: null, failedStep: null, reason: null, warnings: 0 } };
+  const running = { ...base, state: "running" as const, startedAt: local(2026, 10, 26, 14, 2) };
+  assert.equal(jobWhen(running, 39 * MIN, NOW), "from 14:02 · done about 14:59");
+  assert.equal(jobWhen(running, 30_000, NOW), "from 14:02");
+  assert.equal(jobWhen(running, null, NOW), "from 14:02");
 });
 
 test("jobWhen follows the job state", () => {

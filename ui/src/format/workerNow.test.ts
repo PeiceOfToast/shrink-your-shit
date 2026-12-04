@@ -19,3 +19,11 @@ test("the phone line names the first file and counts the others", () => {
   assert.equal(phoneNowText(files(2)), " · Now: f1.mkv +1 more");
   assert.equal(phoneNowText(files(3)), " · Now: f1.mkv +2 more");
 });
+
+test("the phone line adds when a busy worker frees a slot, and nothing when it doesn't", () => {
+  const at1420 = new Date(2026, 10, 26, 14, 20).getTime();
+  const free = new Date(2026, 10, 26, 14, 41).toISOString();
+  assert.equal(phoneNowText(files(1), free, at1420), " · Now: f1.mkv · free about 14:41");
+  assert.equal(phoneNowText([], free, at1420), " · free about 14:41");
+  assert.equal(phoneNowText(files(1), null, at1420), " · Now: f1.mkv");
+});

@@ -71,11 +71,35 @@ export function timeLeft(ms: number | null): string | null {
   return `${Math.ceil(ms / MIN)} min left`;
 }
 
-// The When column: "from 14:02" while running, "queued 13:20", "today 13:10" when skipped, "took 6:20" when finished.
-export function jobWhen(job: Job): string {
+// "14:41" for a time today; "tomorrow 00:20" or "16 Nov 09:05" for another day.
+function clockOrDay(iso: string, now: number): string {
+  const text = dayClock(iso, now);
+  return text.startsWith("today ") ? clock(iso) : text;
+}
+
+// "done about 14:41": when a running job is expected to finish. Null when the estimate is unknown or under a minute
+// (the line then says "under a minute left" and shows no clock).
+export function doneAbout(etaMs: number | null, now = Date.now()): string | null {
+  if (etaMs == null || etaMs < MIN) return null;
+  return `done about ${clockOrDay(new Date(now + etaMs).toISOString(), now)}`;
+}
+
+// "free about 14:41": when a busy worker next frees a slot. Null when there is no such time, or it has already passed
+// (a stale value would name a time that is gone).
+export function freeAbout(busyUntil: string | null, now = Date.now()): string | null {
+  if (busyUntil == null || Date.parse(busyUntil) <= now) return null;
+  return `free about ${clockOrDay(busyUntil, now)}`;
+}
+
+// The When column: "from 14:02 · done about 14:41" while running, "queued 13:20", "today 13:10" when skipped,
+// "took 6:20" when finished. The ETA is the job's latest progress estimate.
+export function jobWhen(job: Job, etaMs: number | null = job.progress?.etaMs ?? null, now = Date.now()): string {
   switch (job.state) {
-    case "running":
-      return job.startedAt ? `from ${clock(job.startedAt)}` : "";
+    case "running": {
+      if (!job.startedAt) return "";
+      const done = doneAbout(etaMs, now);
+      return `from ${clock(job.startedAt)}${done ? ` · ${done}` : ""}`;
+    }
     case "waiting":
       return job.queuedAt ? `queued ${clock(job.queuedAt)}` : "";
     case "skipped":

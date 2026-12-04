@@ -1,5 +1,5 @@
 import type { Job, JobOriginal, JobsActionDone, JobStepRef } from "../api/types.ts";
-import { dayOf, timeLeft } from "./time.ts";
+import { dayOf, doneAbout, timeLeft } from "./time.ts";
 
 // A percent for the screen: a whole number from 0 to 100.
 export function pctShown(pct: number): number {
@@ -14,16 +14,19 @@ export function progressPill(j: { state: string; step: JobStepRef | null; progre
   return j.state === "waiting" ? "Waiting for a worker" : "Checking the file";
 }
 
-// "38 fps · 2.3x · 4 min left · Intel Quick Sync": each part is left out while it is unknown; null when none is known.
+// "38 fps · 2.3x · 4 min left (done about 14:24) · Intel Quick Sync": each part is left out while it is unknown; null when
+// none is known.
 export function progressLine(
   p: { speed?: number | null; fps?: number | null; etaMs?: number | null } | null,
   encoder: string | null | undefined,
+  now = Date.now(),
 ): string | null {
   const parts: string[] = [];
   if (p?.fps != null) parts.push(`${Math.round(p.fps)} fps`);
   if (p?.speed != null) parts.push(`${p.speed.toFixed(1)}x`);
   const left = timeLeft(p?.etaMs ?? null);
-  if (left) parts.push(left);
+  const done = doneAbout(p?.etaMs ?? null, now);
+  if (left) parts.push(done ? `${left} (${done})` : left);
   if (encoder) parts.push(encoder);
   return parts.length ? parts.join(" · ") : null;
 }

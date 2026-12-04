@@ -10,6 +10,7 @@ import { olderBuildLine } from "../format/workerBuild.ts";
 import { libraryHold, libraryPageHref } from "../format/noLibrary.ts";
 import { workerWhere } from "../format/workerWhere.ts";
 import { nowColumn, phoneNowText } from "../format/workerNow.ts";
+import { freeAbout } from "../format/time.ts";
 
 // Built from pages/10-workers.md. A row click opens the worker's page; ?add=1 opens Add worker.
 // On a phone (see .wkr in app.css) each worker is two lines: name and state, then address · encoders · Now.
@@ -20,6 +21,7 @@ function WorkerRow({ w }: { w: Worker }) {
   const hold = holdingBackLine(w.holdingBack);
   const build = olderBuildLine(w);
   const nowCol = nowColumn(w.now);
+  const free = freeAbout(w.busyUntil);
   return (
     <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>
       <td className="wk-name">
@@ -46,7 +48,7 @@ function WorkerRow({ w }: { w: Worker }) {
       <td className="num tnum wk-slots">{filesAtOnce(w)}</td>
       <td className="wk-gpu">{encoderSummary(w.encoders)}</td>
       <td className="wk-now">
-        {w.now.length === 0 ? (
+        {w.now.length === 0 && !free ? (
           "—"
         ) : (
           <>
@@ -64,6 +66,7 @@ function WorkerRow({ w }: { w: Worker }) {
               </div>
             ))}
             {nowCol.more > 0 && <div className="muted sm">+{nowCol.more} more</div>}
+            {free && <div className="muted sm">{free}</div>}
           </>
         )}
       </td>
@@ -72,7 +75,7 @@ function WorkerRow({ w }: { w: Worker }) {
         {where}
         {" · "}
         {encoderSummary(w.encoders)}
-        {phoneNowText(w.now)}
+        {phoneNowText(w.now, w.busyUntil)}
         {hold && <div className="wk-hold-phone">{hold}</div>}
         {build && <div className="wk-hold-phone">{build}</div>}
       </td>
