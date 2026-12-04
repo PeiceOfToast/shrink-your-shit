@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -1013,6 +1014,61 @@ func TestQueueFilesLeavesAStillChangingFileForTheNextScan(t *testing.T) {
 		t.Fatalf("next scan = %+v, want the settled file queued", res)
 	}
 	wantQueued(t, st.queue.names(), "clip.mp4")
+}
+
+// TestQueueFilesQueuesFilesTheScanSawMidCopyOnceTheySettle: a fresh library is filled by a copy, so
+// its first scan leaves every file still_changing; giving the library its workflow later queues them
+// once they have settled, with no rescan (CT117 finding 4). A row the scan looked at less than a
+// settle window ago is still settling and is left for the next scan.
+func TestQueueFilesQueuesFilesTheScanSawMidCopyOnceTheySettle(t *testing.T) {
+	ctx := context.Background()
+	st := newScanTest(t)
+	now := testNow()
+	st.c.Now = func() time.Time { return now }
+	st.scanner.Now = st.c.Now
+	var names []string
+	for i := 0; i < 10; i++ {
+		rel := fmt.Sprintf("clip%d.mp4", i)
+		st.write(rel, "0123456789")
+		names = append(names, rel)
+	}
+	// The copy is still running between the scan's two looks.
+	st.onSleep = func() {
+		for _, rel := range names {
+			st.write(rel, "0123456789abcdefghij")
+		}
+	}
+	st.decide = func(File, media.Info) (bool, string) { return false, "needs_workflow" }
+	if res := st.run(); res.StillChanging != len(names) {
+		t.Fatalf("first scan = %+v, want every file still changing", res)
+	}
+	st.onSleep = nil
+
+	// Setting the workflow inside the settle window queues nothing: the rows are still settling.
+	st.decide = func(File, media.Info) (bool, string) { return true, "" }
+	n, err := st.scanner.QueueFiles(ctx, st.lib)
+	if err != nil {
+		t.Fatalf("queue files: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("queued %d within the settle window, want 0", n)
+	}
+
+	// The copies have long finished; the same Save queues all ten with no rescan.
+	now = now.Add(time.Minute)
+	n, err = st.scanner.QueueFiles(ctx, st.lib)
+	if err != nil {
+		t.Fatalf("queue files: %v", err)
+	}
+	if n != len(names) {
+		t.Fatalf("queued %d once settled, want %d", n, len(names))
+	}
+	wantQueued(t, st.queue.names(), names...)
+	for _, rel := range names {
+		if got := st.row(rel).State; got != Queued {
+			t.Fatalf("%s state = %s, want queued", rel, got)
+		}
+	}
 }
 
 // TestQueueFilesSkipsARowWhoseFileMovedSinceTheCount: a file that grew after the last count is not
