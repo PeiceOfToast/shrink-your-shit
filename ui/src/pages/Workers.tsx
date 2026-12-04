@@ -6,6 +6,7 @@ import { AddWorker } from "./AddWorker.tsx";
 import { StatePill } from "./workerParts.tsx";
 import { encoderSummary, filesAtOnce } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
+import { olderBuildLine } from "../format/workerBuild.ts";
 import { libraryHold, libraryPageHref } from "../format/noLibrary.ts";
 import { workerWhere } from "../format/workerWhere.ts";
 import { nowColumn, phoneNowText } from "../format/workerNow.ts";
@@ -18,6 +19,7 @@ function WorkerRow({ w }: { w: Worker }) {
   const open = () => navigate(`/workers/${w.id}`);
   const where = workerWhere(w);
   const hold = holdingBackLine(w.holdingBack);
+  const build = olderBuildLine(w);
   const nowCol = nowColumn(w.now);
   const free = freeAbout(w.busyUntil);
   return (
@@ -29,6 +31,7 @@ function WorkerRow({ w }: { w: Worker }) {
       <td className="wk-state">
         <StatePill w={w} />
         {hold && <div className="muted sm wk-hold">{hold}</div>}
+        {build && <div className="muted sm wk-hold">{build}</div>}
         {libraryHold(w) && (
           <button
             type="button"
@@ -74,6 +77,7 @@ function WorkerRow({ w }: { w: Worker }) {
         {encoderSummary(w.encoders)}
         {phoneNowText(w.now, w.busyUntil)}
         {hold && <div className="wk-hold-phone">{hold}</div>}
+        {build && <div className="wk-hold-phone">{build}</div>}
       </td>
     </tr>
   );

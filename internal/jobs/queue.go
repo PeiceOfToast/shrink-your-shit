@@ -171,6 +171,10 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 	if err != nil {
 		return nil, err
 	}
+	var leave Leaver
+	if opts.Leave != nil {
+		leave = opts.Leave(ctx)
+	}
 	var left []int64
 	races := 0
 	for races < claimRaces {
@@ -183,12 +187,12 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 		if !ok {
 			return nil, nil
 		}
-		if opts.Leave != nil {
+		if leave != nil {
 			c, err := q.candidate(ctx, id)
 			if err != nil {
 				return nil, err
 			}
-			if why := opts.Leave(ctx, c); why != "" {
+			if why := leave(c); why != "" {
 				q.setLeft(id, why)
 				left = append(left, id)
 				if len(left) >= LookAhead {
@@ -866,6 +870,8 @@ func (q *Queue) Cancel(ctx context.Context, id int64) (CancelResult, error) {
 	if err != nil {
 		return CancelResult{}, err
 	}
+	// A job that left waiting keeps no "Left for" sentence: a retry queues it again as a new wait.
+	q.clearLeft(id)
 	return res, q.emit(events.KindCancelled, events.LevelInfo, id, res.Attempt, libraryID, "cancelled", "cancelled")
 }
 
@@ -905,6 +911,8 @@ func (q *Queue) CancelWaitingIn(tx *sql.Tx, libraryID int64) ([]CancelledWaiting
 		if err := move(tx, c.ID, verbCancel, Cancelled, change{set: ", finished_at = ?, worker_id = NULL", args: []any{ms(now)}}); err != nil {
 			return nil, err
 		}
+		// The caller's transaction carries this; a rolled-back cancel would lose only the sentence, which a claim re-makes.
+		q.clearLeft(c.ID)
 	}
 	return cancelled, nil
 }
