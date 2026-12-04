@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
@@ -37,6 +38,10 @@ type Queue struct {
 	db    *store.DB
 	bus   *events.Bus
 	clock func() time.Time
+	// left is the sentence each waiting job shows because a worker left it for a faster peer (speed.go). It is kept in
+	// memory: a claim writes it, the job's own claim clears it, and a restart starts it empty.
+	leftMu sync.Mutex
+	left   map[int64]string
 }
 
 // Options are what a Queue needs. Clock defaults to time.Now.
@@ -135,6 +140,9 @@ type ClaimOptions struct {
 	// Rung is the encoder family the claim was given: a paired machine's leases are handed out per family slot
 	// (the encoders API doc), and the attempt records it so the next claim counts that family's running jobs.
 	Rung string
+	// Leave, when set, is asked about each candidate in queue order: true leaves the job for others (CT117 finding 1,
+	// speed.go's rule). A claim asks about at most LookAhead candidates, then takes nothing this poll.
+	Leave LeaveFunc
 }
 
 // orderBy is the ORDER BY for a claim. top always comes first. Size ordering reads files.size through the job's
@@ -163,13 +171,35 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 	if err != nil {
 		return nil, err
 	}
-	for range claimRaces {
-		id, ok, err := q.nextCandidate(ctx, opts, order)
+	var leave Leaver
+	if opts.Leave != nil {
+		leave = opts.Leave(ctx)
+	}
+	var left []int64
+	races := 0
+	for races < claimRaces {
+		cand := opts
+		cand.Except = append(append([]int64(nil), opts.Except...), left...)
+		id, ok, err := q.nextCandidate(ctx, cand, order)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			return nil, nil
+		}
+		if leave != nil {
+			c, err := q.candidate(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if why := leave(c); why != "" {
+				q.setLeft(id, why)
+				left = append(left, id)
+				if len(left) >= LookAhead {
+					return nil, nil
+				}
+				continue
+			}
 		}
 		var attempt int
 		now := q.now()
@@ -199,11 +229,13 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 		})
 		var changed *ErrChangedSince
 		if errors.As(err, &changed) {
-			continue // another claimer took it first; pick again
+			races++ // another claimer took it first; pick again
+			continue
 		}
 		if err != nil {
 			return nil, err
 		}
+		q.clearLeft(id)
 		job, err := q.Get(ctx, id)
 		if err != nil {
 			return nil, err
@@ -838,6 +870,8 @@ func (q *Queue) Cancel(ctx context.Context, id int64) (CancelResult, error) {
 	if err != nil {
 		return CancelResult{}, err
 	}
+	// A job that left waiting keeps no "Left for" sentence: a retry queues it again as a new wait.
+	q.clearLeft(id)
 	return res, q.emit(events.KindCancelled, events.LevelInfo, id, res.Attempt, libraryID, "cancelled", "cancelled")
 }
 
@@ -877,6 +911,8 @@ func (q *Queue) CancelWaitingIn(tx *sql.Tx, libraryID int64) ([]CancelledWaiting
 		if err := move(tx, c.ID, verbCancel, Cancelled, change{set: ", finished_at = ?, worker_id = NULL", args: []any{ms(now)}}); err != nil {
 			return nil, err
 		}
+		// The caller's transaction carries this; a rolled-back cancel would lose only the sentence, which a claim re-makes.
+		q.clearLeft(c.ID)
 	}
 	return cancelled, nil
 }
