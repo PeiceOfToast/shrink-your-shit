@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"testing"
 	"time"
@@ -158,5 +159,65 @@ func TestLeftReasonIsKeptUntilTheJobIsTaken(t *testing.T) {
 	}
 	if got := env.q.LeftReason(big); got != "" {
 		t.Fatalf("left reason = %q after the job was taken; want none", got)
+	}
+}
+
+// A job left for a faster peer and then cancelled and retried must not show the old reason: the sentence is cleared
+// on every move out of waiting, not only when a claim takes the job.
+func TestLeftReasonGoesWhenCancelledAndRetried(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	env.exec(t, `UPDATE files SET probe = ? WHERE id = 1`, fmt.Sprintf(`{"durationMs":%d}`, 231*minute))
+
+	const sentence = "Left for This computer: done ~25 min sooner"
+	leave := func(context.Context, Candidate) string { return sentence }
+	if job, err := env.q.Claim(ctx, "remote", ClaimOptions{Order: OrderOldest, Leave: leave}); err != nil || job != nil {
+		t.Fatalf("claim = %+v, %v; want the job left", job, err)
+	}
+	if got := env.q.LeftReason(id); got != sentence {
+		t.Fatalf("left reason = %q; want the sentence while it waits", got)
+	}
+	if _, err := env.q.Cancel(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.q.Retry(ctx, id, 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.q.LeftReason(id); got != "" {
+		t.Fatalf("left reason = %q after cancel and retry; want none", got)
+	}
+}
+
+// Removing a library cancels its waiting jobs in bulk: the sentences go with them.
+func TestLeftReasonGoesWhenWaitingIsCancelledInBulk(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	env.exec(t, `UPDATE files SET probe = ? WHERE id = 1`, fmt.Sprintf(`{"durationMs":%d}`, 231*minute))
+
+	leave := func(context.Context, Candidate) string { return "Left for This computer: done ~25 min sooner" }
+	if job, err := env.q.Claim(ctx, "remote", ClaimOptions{Order: OrderOldest, Leave: leave}); err != nil || job != nil {
+		t.Fatalf("claim = %+v, %v; want the job left", job, err)
+	}
+	if err := env.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := env.q.CancelWaitingIn(tx, 1)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.q.LeftReason(id); got != "" {
+		t.Fatalf("left reason = %q after the library's waiting jobs were cancelled; want none", got)
+	}
+}
+
+// The half-time boundary: a 60 s job, a peer at 1.5x and self at 1x. The peer finishes in 40 s, which is not under half
+// of this worker's 60 s (30 s), so the job is kept. A comparison against the whole time would leave it.
+func TestPeerBetweenHalfAndWholeIsKept(t *testing.T) {
+	c := Candidate{ID: 1, LengthMS: 60_000}
+	if leaves(c, 1, []Peer{{Speed: 1.5}}) {
+		t.Fatalf("a peer finishing in 40 s of this worker's 60 s must not take the job")
 	}
 }
