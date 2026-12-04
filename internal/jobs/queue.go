@@ -135,6 +135,9 @@ type ClaimOptions struct {
 	// Rung is the encoder family the claim was given: a paired machine's leases are handed out per family slot
 	// (the encoders API doc), and the attempt records it so the next claim counts that family's running jobs.
 	Rung string
+	// Leave, when set, is asked about each candidate in queue order: true leaves the job for others (CT117 finding 1,
+	// speed.go's rule). A claim asks about at most LookAhead candidates, then takes nothing this poll.
+	Leave func(Candidate) bool
 }
 
 // orderBy is the ORDER BY for a claim. top always comes first. Size ordering reads files.size through the job's
@@ -163,13 +166,30 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 	if err != nil {
 		return nil, err
 	}
-	for range claimRaces {
-		id, ok, err := q.nextCandidate(ctx, opts, order)
+	var left []int64
+	races := 0
+	for races < claimRaces {
+		cand := opts
+		cand.Except = append(append([]int64(nil), opts.Except...), left...)
+		id, ok, err := q.nextCandidate(ctx, cand, order)
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			return nil, nil
+		}
+		if opts.Leave != nil {
+			c, err := q.candidate(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			if opts.Leave(c) {
+				left = append(left, id)
+				if len(left) >= LookAhead {
+					return nil, nil
+				}
+				continue
+			}
 		}
 		var attempt int
 		now := q.now()
@@ -199,7 +219,8 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 		})
 		var changed *ErrChangedSince
 		if errors.As(err, &changed) {
-			continue // another claimer took it first; pick again
+			races++ // another claimer took it first; pick again
+			continue
 		}
 		if err != nil {
 			return nil, err

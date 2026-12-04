@@ -56,6 +56,10 @@ type workerJSON struct {
 	// LastSeen is when the server last heard the worker's hello; null before the first one. This computer is the
 	// server itself, so it is always now.
 	LastSeen *string `json:"lastSeen"`
+	// Speed is the worker's measured speed, the median of its last finished runs (x realtime); null before any run.
+	// BusyUntil is when it next has a free place; null when it has one now, or the wait is not known.
+	Speed     *float64 `json:"speed"`
+	BusyUntil *string  `json:"busyUntil"`
 }
 
 // The codes a worker row's holdingBack carries (page 10). low_disk is the machine's own, from its hello; no_libraries
@@ -308,6 +312,9 @@ func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk worker
 	}
 	if len(row.Now) > 0 {
 		row.State = "converting"
+	}
+	if err := s.fillSpeed(ctx, rs, wk, &row); err != nil {
+		return workerJSON{}, err
 	}
 	// A paired machine with no hello for a minute is offline, with the time it was last heard from
 	// (page 10). This computer is never offline.
