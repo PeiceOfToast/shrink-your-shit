@@ -26,6 +26,8 @@ export const WORKERS: WorkerDetail[] = [
     serverVersion: "rebuild-851cc623",
     olderBuild: false,
     lastSeen: "2026-11-27T04:00:00Z",
+    speed: null,
+    busyUntil: null,
     hours: null,
     encoders: [
       {
@@ -60,6 +62,8 @@ export const WORKERS: WorkerDetail[] = [
     serverVersion: "rebuild-851cc623",
     olderBuild: false,
     lastSeen: "2026-11-27T04:00:00Z",
+    speed: null,
+    busyUntil: null,
     hours: null,
     encoders: [
       {
@@ -93,6 +97,8 @@ export const WORKERS: WorkerDetail[] = [
     serverVersion: "rebuild-851cc623",
     olderBuild: false,
     lastSeen: "2026-11-27T04:00:00Z",
+    speed: null,
+    busyUntil: null,
     hours: { from: "09:00", to: "17:00" },
     encoders: [
       {
@@ -136,6 +142,8 @@ export const WORKERS: WorkerDetail[] = [
     serverVersion: "rebuild-851cc623",
     olderBuild: false,
     lastSeen: "2026-11-27T04:00:00Z",
+    speed: null,
+    busyUntil: null,
     hours: null,
     encoders: [
       {

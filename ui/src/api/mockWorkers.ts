@@ -35,6 +35,8 @@ const JOINER: WorkerDetail = {
   serverVersion: "rebuild-851cc623",
   olderBuild: false,
   lastSeen: "2026-11-27T04:00:00Z",
+  speed: null,
+  busyUntil: null,
   hours: null,
   encoders: [],
   libraries: [],
@@ -63,6 +65,8 @@ const summary = (w: WorkerDetail): Worker => ({
   serverVersion: w.serverVersion,
   olderBuild: w.olderBuild,
   lastSeen: w.lastSeen,
+  speed: w.speed,
+  busyUntil: w.busyUntil,
 });
 
 function copy(w: WorkerDetail): WorkerDetail {
