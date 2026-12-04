@@ -452,6 +452,10 @@ export interface Worker {
   olderBuild: boolean;
   // RFC 3339; a paired worker's last hello (this computer: now); null before the first one.
   lastSeen: string | null;
+  // Times realtime, the median of the worker's last 5 runs; null with no history yet.
+  speed: number | null;
+  // RFC 3339; when the worker next frees a slot. null when a slot is free or it isn't known.
+  busyUntil: string | null;
 }
 
 export interface WorkerHoldingBack {
