@@ -178,6 +178,9 @@ type File struct {
 	SkipReason string
 	LastJobID  *int64
 	Probe      *media.Tracks
+	// SeenAt is when the last scan recorded this row's size and mtime. A still_changing row has
+	// settled once the look is a settle window old and the file has not moved since.
+	SeenAt time.Time
 }
 
 // NewLibrary is what Add takes. WorkflowID is nil for a library with no workflow yet; the HTTP
@@ -659,7 +662,7 @@ const librarySelect = `SELECT l.id, l.name, l.path, l.share_id, l.workflow_id, l
 	l.next_scan_at, l.last_scan, l.share_paused, l.share_down_at, COALESCE(s.point, ''), COALESCE(s.address, '')
 	FROM libraries l LEFT JOIN shares s ON s.id = l.share_id`
 
-const fileSelect = `SELECT id, library_id, rel_path, size, mtime, file_id, probe, state, skip_reason, last_job_id FROM files`
+const fileSelect = `SELECT id, library_id, rel_path, size, mtime, file_id, settle, probe, state, skip_reason, last_job_id FROM files`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -704,16 +707,28 @@ func scanFileRow(row scanner) (File, error) {
 	var (
 		f          File
 		mtime      int64
+		settleRaw  sql.NullString
 		probeRaw   sql.NullString
 		state      string
 		lastJobRaw sql.NullInt64
 	)
-	if err := row.Scan(&f.ID, &f.LibraryID, &f.RelPath, &f.Size, &mtime, &f.FileID, &probeRaw,
-		&state, &f.SkipReason, &lastJobRaw); err != nil {
+	if err := row.Scan(&f.ID, &f.LibraryID, &f.RelPath, &f.Size, &mtime, &f.FileID, &settleRaw,
+		&probeRaw, &state, &f.SkipReason, &lastJobRaw); err != nil {
 		return File{}, err
 	}
 	f.MTime = time.Unix(0, mtime).UTC()
 	f.State = State(state)
+	if settleRaw.Valid && settleRaw.String != "" {
+		var settle struct {
+			SeenAt int64 `json:"seenAt"`
+		}
+		if err := json.Unmarshal([]byte(settleRaw.String), &settle); err != nil {
+			return File{}, fmt.Errorf("read the settle record of file %d: %w", f.ID, err)
+		}
+		if settle.SeenAt != 0 {
+			f.SeenAt = time.UnixMilli(settle.SeenAt).UTC()
+		}
+	}
 	if probeRaw.Valid && probeRaw.String != "" {
 		var tracks media.Tracks
 		if err := json.Unmarshal([]byte(probeRaw.String), &tracks); err != nil {

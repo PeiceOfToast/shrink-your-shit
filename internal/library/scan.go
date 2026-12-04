@@ -666,9 +666,17 @@ func (s *Scanner) QueueFiles(ctx context.Context, lib Library) (int, error) {
 		return 0, err
 	}
 	root := filepath.Clean(lib.Path)
+	now, wait := s.now(), s.settleWait()
 	files := make([]scanFile, 0, len(rows))
 	for _, row := range rows {
-		if row.State == Gone || row.State == StillChanging {
+		if row.State == Gone {
+			continue
+		}
+		// A row the last scan saw mid-copy settles the way the scan's own two looks settle a file: its
+		// look is a settle window old and the file has not moved since. Applying a workflow right
+		// after a copy lands must not have to wait for another scan. A fresher still-changing row is
+		// still settling, so the next scan decides it.
+		if row.State == StillChanging && (row.SeenAt.IsZero() || now.Sub(row.SeenAt) < wait) {
 			continue
 		}
 		abs := filepath.Join(root, filepath.FromSlash(row.RelPath))
