@@ -322,10 +322,12 @@ func (s *Server) workerPathTest(w http.ResponseWriter, r *http.Request) {
 				message = "The worker's test file didn't appear in " + p.ServerPath + ". The mapping doesn't point to the same folder."
 			}
 		}
+		// The markers go before the test is ended: ending it is what the page (and the test) can see, so a folder
+		// that reads as ended must already be clean. The worker's own marker was checked above, before this removal.
+		removeProbeFiles(p)
 		if ended, err := s.remoteStore(rs).EndTest(r.Context(), wk.ID, p.ID, state, message, rs.now()); err == nil && ended {
 			s.pathTestEvent(rs, wk.ID, p.LibraryID, message)
 		}
-		removeProbeFiles(p)
 	}
 	writeJSON(w, http.StatusOK, struct {
 		OK bool `json:"ok"`
