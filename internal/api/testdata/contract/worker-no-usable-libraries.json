@@ -35,6 +35,7 @@
     "hostname": "Den PC",
     "hours": null,
     "id": "$DIR",
+    "lastSeen": "2026-11-27T04:00:00Z",
     "libraries": [
       {
         "libraryId": "1",
@@ -51,12 +52,15 @@
     "name": "Worker-001",
     "newLibraries": [],
     "now": [],
+    "olderBuild": true,
     "paused": false,
     "pausedGlobally": false,
+    "serverVersion": "test-version",
     "since": null,
     "slots": 1,
     "state": "idle",
-    "test": null
+    "test": null,
+    "version": "1.2"
   },
   "method": "GET",
   "path": "/api/v2/workers/{id}",

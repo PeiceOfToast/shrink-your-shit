@@ -53,11 +53,14 @@
       "holdingBack": null,
       "hostname": "",
       "id": "local",
+      "lastSeen": "2026-11-27T04:00:00Z",
       "local": true,
       "name": "This computer",
       "now": [],
+      "olderBuild": false,
       "paused": true,
       "pausedGlobally": true,
+      "serverVersion": "test-version",
       "since": null,
       "slots": 2,
       "state": "idle",
@@ -65,7 +68,8 @@
         "finishedAt": null,
         "runId": "1",
         "running": true
-      }
+      },
+      "version": "test-version"
     }
   ],
   "method": "POST",

@@ -47,6 +47,15 @@ type workerJSON struct {
 	Finishing      int                    `json:"finishing"`
 	Test           *workerTestStateJSON   `json:"test"`
 	HoldingBack    *workerHoldingBackJSON `json:"holdingBack"`
+	// Version is the build the worker's last hello reported (this computer's is the server's); null before a
+	// worker's first hello. ServerVersion is this server's build. OlderBuild is true when a worker's build differs
+	// from the server's: build strings don't order, so "older" means "not this build".
+	Version       *string `json:"version"`
+	ServerVersion string  `json:"serverVersion"`
+	OlderBuild    bool    `json:"olderBuild"`
+	// LastSeen is when the server last heard the worker's hello; null before the first one. This computer is the
+	// server itself, so it is always now.
+	LastSeen *string `json:"lastSeen"`
 }
 
 // The codes a worker row's holdingBack carries (page 10). low_disk is the machine's own, from its hello; no_libraries
@@ -277,6 +286,9 @@ func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk worker
 		State: "idle", Slots: workers.SumSlots(fams), GPU: workerGPUOf(fams), Encoders: encodersJSON(fams),
 		Now: []workerNow{},
 	}
+	if err := s.fillBuild(ctx, rs, wk, &row); err != nil {
+		return workerJSON{}, err
+	}
 	ps, err := s.pauseState(ctx, rs, wk)
 	if err != nil {
 		return workerJSON{}, err
@@ -331,6 +343,39 @@ func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk worker
 	}
 	row.DoneToday = done
 	return row, nil
+}
+
+// fillBuild says which build the row's worker runs, against this server's, and when the server last heard from it.
+// This computer is this server, so it is live now; a paired machine's build is what its last hello said.
+func (s *Server) fillBuild(ctx context.Context, rs *Deps, wk workers.Worker, row *workerJSON) error {
+	row.ServerVersion = s.version
+	if wk.Local {
+		v, now := s.version, rs.now().UTC().Format(time.RFC3339)
+		row.Version, row.LastSeen = &v, &now
+		return nil
+	}
+	line, err := s.remoteStore(rs).Build(ctx, wk.ID)
+	if err != nil {
+		return err
+	}
+	if v := buildOf(line); v != "" {
+		row.Version, row.OlderBuild = &v, v != s.version
+	}
+	last, ok, err := s.remoteStore(rs).Presence(ctx, wk.ID)
+	if err != nil {
+		return err
+	}
+	if ok {
+		at := last.UTC().Format(time.RFC3339)
+		row.LastSeen = &at
+	}
+	return nil
+}
+
+// buildOf is the version part of a worker's X-SYP-Worker line, "<version>; api=<n>".
+func buildOf(line string) string {
+	v, _, _ := strings.Cut(line, "; api=")
+	return strings.TrimSpace(v)
 }
 
 // setHolding keeps why a paired machine takes no work now, from each hello: a hello with none clears it. Only the
