@@ -2,9 +2,10 @@ import { paceLabel, paceWords } from "../format/pace.ts";
 import { jobHint, progressLine, progressPill, sizeText } from "../format/job.ts";
 import { clock, dayClock, dayOf } from "../format/time.ts";
 import { Fragment, useState, type MouseEvent } from "react";
-import { ApiError, api, formatBytes, formatCount, formatGB, formatPct, formatSignedGB, type Attention, type Job, type Library } from "../api/index.ts";
+import { ApiError, api, formatBytes, formatCount, formatPct, formatSignedGB, type Attention, type Job, type Library } from "../api/index.ts";
 import type { DaySeries, Series } from "../api/types.ts";
 import { useApi } from "../api/useApi.ts";
+import { savedTip, filesTip } from "../format/dayTip.ts";
 import { Bars } from "../ui/Bars.tsx";
 import { SampleBanner } from "../ui/SampleBanner.tsx";
 import { Icon } from "../ui/Icon.tsx";
@@ -302,7 +303,11 @@ export function Dashboard() {
                   <i style={{ background: "var(--trash)" }}></i>In the trash
                 </li>
               </ul>
-              <Bars series={savedBars(o.series.days)} negativeLabel={(v) => `${formatGB(-v)} bigger that day`} />
+              <Bars
+                series={savedBars(o.series.days)}
+                tip={(i) => savedTip(o.series.days[i])}
+                label="Space saved by day, last 30 days"
+              />
               <div className="axis tnum">
                 <span>27 Oct</span>
                 <span>10 Nov</span>
@@ -341,7 +346,7 @@ export function Dashboard() {
                   <i style={{ background: "var(--bad)" }}></i>Failed
                 </li>
               </ul>
-              <Bars series={filesBars(o.series.days)} />
+              <Bars series={filesBars(o.series.days)} tip={(i) => filesTip(o.series.days[i])} label="Files by day, last 30 days" />
               <div className="axis tnum">
                 <span>27 Oct</span>
                 <span>10 Nov</span>
