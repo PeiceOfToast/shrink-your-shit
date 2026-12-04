@@ -177,8 +177,13 @@ func (VideoStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 		detail["checked"] = strings.Join(targetWords(set, in.Info, main, box), ", ")
 		detail["off"] = why
 	} else {
-		// The source's own codec is the value that decided the conversion, so the sentence carries it for the log.
-		label += " (the file is " + codecName(encode.Codec(main.Codec)) + ")"
+		// The source's own codec is the value that decided the conversion, so the sentence carries it for the
+		// log. A downscale is another reason the file converts, so the label names it too (CT117 finding 6).
+		label += " (the file is " + codecName(encode.Codec(main.Codec))
+		if why := pictureTarget(set, main, box); why != "" {
+			label += "; " + why
+		}
+		label += ")"
 	}
 	return flow.Decision{Work: true, Label: label, Reason: "video.convert", Detail: detail}, nil
 }
@@ -188,12 +193,8 @@ func (VideoStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 // the workflow sets. The order is the order the log asks in: picture, frame rate, colour depth,
 // HDR, bitrate.
 func offTarget(set VideoSettings, info media.Info, main media.VideoTrack, box encode.Scale) string {
-	if box.Width > 0 || box.Height > 0 {
-		// OutputSize is the picture the plan writes: the source's own size when the box would not
-		// shrink it, because the box is never grown.
-		if w, h := encode.OutputSize(main, box); w != main.Width || h != main.Height {
-			return "the picture is " + pictureWords(main) + "; the target is " + sizeWords(set)
-		}
+	if why := pictureTarget(set, main, box); why != "" {
+		return why
 	}
 	if set.FPS != nil && *set.FPS > 0 {
 		if src := main.FrameRate.Float(); src > 0 && src > *set.FPS {
@@ -217,6 +218,20 @@ func offTarget(set VideoSettings, info media.Info, main media.VideoTrack, box en
 				return number(src) + " Mb/s is over the " + number(target) + " Mb/s target"
 			}
 		}
+	}
+	return ""
+}
+
+// pictureTarget names a downscale the box makes, in the words the decision shows, or "" when the
+// picture meets the target.
+func pictureTarget(set VideoSettings, main media.VideoTrack, box encode.Scale) string {
+	if box.Width <= 0 && box.Height <= 0 {
+		return ""
+	}
+	// OutputSize is the picture the plan writes: the source's own size when the box would not shrink
+	// it, because the box is never grown.
+	if w, h := encode.OutputSize(main, box); w != main.Width || h != main.Height {
+		return "the picture is " + pictureWords(main) + "; the target is " + sizeWords(set)
 	}
 	return ""
 }

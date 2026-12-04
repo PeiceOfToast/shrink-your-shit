@@ -29,6 +29,11 @@ var retryWaits = []time.Duration{5 * time.Minute, 30 * time.Minute}
 // left, and Retry is offered for this case.
 const usedUpTries = "The automatic tries are used up. Press Retry to try the file again."
 
+// cancelledReason is what a cancelled job's row says. A job cancelled while it waited for another try would
+// otherwise keep that try's failure and its "will be tried again" promise; the failed attempt stays in its
+// row and the job's history, not as the current reason (CT117 finding 5).
+const cancelledReason = "Stopped before it finished."
+
 // claimRaces bounds how often Claim re-picks after losing a race before it gives up for this call.
 const claimRaces = 16
 
@@ -852,8 +857,11 @@ func (q *Queue) Cancel(ctx context.Context, id int64) (CancelResult, error) {
 			return err
 		}
 		if err := move(tx, id, verbCancel, Cancelled, change{
-			set:  ", finished_at = ?, worker_id = NULL, lease_id = NULL, lease_until = NULL",
-			args: []any{ms(now)},
+			// A job waiting for another try carries that try's failure and its promise to try again; a
+			// cancelled job reads as cancelled instead. What failed stays in the attempt rows and history.
+			set: `, finished_at = ?, worker_id = NULL, lease_id = NULL, lease_until = NULL,
+				next_try_at = NULL, reason = ?, failure_code = NULL, failed_step = NULL, next_action = NULL`,
+			args: []any{ms(now), cancelledReason},
 		}); err != nil {
 			return err
 		}
@@ -908,7 +916,13 @@ func (q *Queue) CancelWaitingIn(tx *sql.Tx, libraryID int64) ([]CancelledWaiting
 		return nil, err
 	}
 	for _, c := range cancelled {
-		if err := move(tx, c.ID, verbCancel, Cancelled, change{set: ", finished_at = ?, worker_id = NULL", args: []any{ms(now)}}); err != nil {
+		// A retry_wait job here carries the failure it was waiting on; the cancelled row says cancelled, and
+		// the failure stays in its attempt rows and the History line the caller writes.
+		if err := move(tx, c.ID, verbCancel, Cancelled, change{
+			set: `, finished_at = ?, worker_id = NULL, next_try_at = NULL, reason = ?,
+				failure_code = NULL, failed_step = NULL, next_action = NULL`,
+			args: []any{ms(now), cancelledReason},
+		}); err != nil {
 			return nil, err
 		}
 		// The caller's transaction carries this; a rolled-back cancel would lose only the sentence, which a claim re-makes.
