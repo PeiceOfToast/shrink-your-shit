@@ -126,6 +126,7 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 	opts.LeaseID = remote.NewLeaseID()
 	opts.LeaseUntil = now.Add(remote.LeaseFor)
 	opts.Rung = family
+	opts.Leave = s.leaveForFaster(ctx, rs, wkRow)
 	job, err := rs.Jobs.Claim(ctx, wk.ID, opts)
 	if err != nil {
 		internalError(w)
