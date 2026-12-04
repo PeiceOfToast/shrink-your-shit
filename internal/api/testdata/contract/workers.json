@@ -53,15 +53,19 @@
       "holdingBack": null,
       "hostname": "",
       "id": "local",
+      "lastSeen": "2026-11-27T04:00:00Z",
       "local": true,
       "name": "This computer",
       "now": [],
+      "olderBuild": false,
       "paused": false,
       "pausedGlobally": false,
+      "serverVersion": "test-version",
       "since": null,
       "slots": 1,
       "state": "idle",
-      "test": null
+      "test": null,
+      "version": "test-version"
     }
   ],
   "method": "GET",

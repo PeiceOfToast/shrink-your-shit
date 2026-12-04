@@ -532,6 +532,19 @@ func (s *Store) Presence(ctx context.Context, workerID string) (time.Time, bool,
 	return time.Unix(last.Int64, 0), true, nil
 }
 
+// Build is the X-SYP-Worker line the worker's last hello carried, "<version>; api=<n>"; "" before its first one.
+func (s *Store) Build(ctx context.Context, workerID string) (string, error) {
+	var line sql.NullString
+	err := s.db.Read().QueryRowContext(ctx, `SELECT protocol FROM workers WHERE id = ?`, workerID).Scan(&line)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrWorkerNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	return line.String, nil
+}
+
 // Remove forgets a worker that is not heartbeating. Its tokens go with it.
 func (s *Store) Remove(ctx context.Context, workerID string) error {
 	now := s.now()

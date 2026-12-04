@@ -22,6 +22,10 @@ export const WORKERS: WorkerDetail[] = [
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
     holdingBack: null,
+    version: "rebuild-851cc623",
+    serverVersion: "rebuild-851cc623",
+    olderBuild: false,
+    lastSeen: "2026-11-27T04:00:00Z",
     hours: null,
     encoders: [
       {
@@ -52,6 +56,10 @@ export const WORKERS: WorkerDetail[] = [
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
     holdingBack: null,
+    version: "rebuild-851cc623",
+    serverVersion: "rebuild-851cc623",
+    olderBuild: false,
+    lastSeen: "2026-11-27T04:00:00Z",
     hours: null,
     encoders: [
       {
@@ -81,6 +89,10 @@ export const WORKERS: WorkerDetail[] = [
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
     holdingBack: null,
+    version: "rebuild-851cc623",
+    serverVersion: "rebuild-851cc623",
+    olderBuild: false,
+    lastSeen: "2026-11-27T04:00:00Z",
     hours: { from: "09:00", to: "17:00" },
     encoders: [
       {
@@ -120,6 +132,10 @@ export const WORKERS: WorkerDetail[] = [
     pausedGlobally: false, paused: false, finishing: 0,
     test: null,
     holdingBack: { code: "low_disk", message: "Not taking work: 1.2 GB free on /data/work, below the 2.0 GB it keeps free." },
+    version: "rebuild-851cc623",
+    serverVersion: "rebuild-851cc623",
+    olderBuild: false,
+    lastSeen: "2026-11-27T04:00:00Z",
     hours: null,
     encoders: [
       {

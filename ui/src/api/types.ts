@@ -444,6 +444,14 @@ export interface Worker {
   // Why a paired worker takes no new work right now (e.g. low_disk); null when it takes work, for this computer and while
   // offline. Refreshed on each heartbeat. message is plain text.
   holdingBack: WorkerHoldingBack | null;
+  // The worker's build from its last hello (this computer: the server's build); null before a paired worker's first one.
+  version: string | null;
+  // The server's own build.
+  serverVersion: string;
+  // True when version is set and is not the server's build. Builds don't order, so a newer worker is flagged too.
+  olderBuild: boolean;
+  // RFC 3339; a paired worker's last hello (this computer: now); null before the first one.
+  lastSeen: string | null;
 }
 
 export interface WorkerHoldingBack {
