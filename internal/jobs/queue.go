@@ -171,6 +171,10 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 	if err != nil {
 		return nil, err
 	}
+	var leave Leaver
+	if opts.Leave != nil {
+		leave = opts.Leave(ctx)
+	}
 	var left []int64
 	races := 0
 	for races < claimRaces {
@@ -183,12 +187,12 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 		if !ok {
 			return nil, nil
 		}
-		if opts.Leave != nil {
+		if leave != nil {
 			c, err := q.candidate(ctx, id)
 			if err != nil {
 				return nil, err
 			}
-			if why := opts.Leave(ctx, c); why != "" {
+			if why := leave(c); why != "" {
 				q.setLeft(id, why)
 				left = append(left, id)
 				if len(left) >= LookAhead {
