@@ -72,6 +72,55 @@ func TestProgressNoteWaitsForTheIntervalThenStoresTheNewPercent(t *testing.T) {
 	}
 }
 
+// An encode whose length is unknown cannot say a percent, so its key is the media clock: the first
+// tick is a note, and the first clock that moves after the interval is another. Keying it by a
+// percent would clamp every tick to 0 and store one line for the whole run (CT117 #2 review F1).
+func TestUnknownLengthIsKeyedByTheClock(t *testing.T) {
+	rec := &progressRecorder{}
+	start := time.Unix(8000, 0)
+	now := start
+	e := &engine{in: RunInput{JobID: 6}, env: Env{Bus: rec, Now: func() time.Time { return now }}}
+	cb, finish := e.progress(0)
+	cb(media.Progress{OutTime: 10 * time.Second, Speed: 1})
+	now = start.Add(10 * time.Second)
+	cb(media.Progress{OutTime: 20 * time.Second, Speed: 1})
+	now = start.Add(31 * time.Second)
+	cb(media.Progress{OutTime: 25 * time.Second, Speed: 1})
+	finish()
+	notes := progressNotes(rec.all())
+	if len(notes) != 2 {
+		t.Fatalf("notes = %d; want 2 (the first tick and the first clock after the interval)", len(notes))
+	}
+	if !strings.HasPrefix(notes[0].Message, "Encoded 0:00:10") ||
+		!strings.HasPrefix(notes[1].Message, "Encoded 0:00:25") {
+		t.Errorf("notes = %q, %q; want the clock positions with no percent", notes[0].Message, notes[1].Message)
+	}
+}
+
+// With the length known the key is the percent, not the clock: five seconds of media inside one
+// percent is one note however long the run takes. A clock key would store one per move past the
+// interval (CT117 #2 review F1).
+func TestKnownLengthIsKeyedByThePercent(t *testing.T) {
+	rec := &progressRecorder{}
+	start := time.Unix(8100, 0)
+	now := start
+	e := &engine{in: RunInput{JobID: 7}, env: Env{Bus: rec, Now: func() time.Time { return now }}}
+	cb, finish := e.progress(3600 * time.Second)
+	// 1000 s and 1005 s of an hour are both 28%; the wall clock moves past the interval twice.
+	for _, tick := range []struct{ wall, out time.Duration }{{0, 1000}, {10, 1002}, {31, 1005}} {
+		now = start.Add(tick.wall * time.Second)
+		cb(media.Progress{OutTime: tick.out * time.Second, Speed: 1})
+	}
+	finish()
+	notes := progressNotes(rec.all())
+	if len(notes) != 1 {
+		t.Fatalf("notes = %d; want 1 (1000 s and 1005 s are the same percent)", len(notes))
+	}
+	if !strings.HasPrefix(notes[0].Message, "Encoded 28% (0:16:40)") {
+		t.Errorf("note = %q; want the percent with its clock", notes[0].Message)
+	}
+}
+
 // The run's last percent is stored even when it arrives inside the interval, so the stored history
 // ends at the real end of the encode.
 func TestFinalProgressNoteIsStored(t *testing.T) {

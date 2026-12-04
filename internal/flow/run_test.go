@@ -744,6 +744,11 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 				p(media.Progress{OutTime: 30 * time.Second, TotalSize: 128000000, Speed: 4.2})
 			}
 			afterProgress = raw.String()
+			// A last block inside the note interval: the callback alone will not store it, so only
+			// gpu.go's finishProgress keeps the run's final line in the history (CT117 #2 review F2).
+			if p != nil {
+				p(media.Progress{OutTime: 40 * time.Second, TotalSize: 128000000, Speed: 4.2})
+			}
 			return media.Result{}, nil
 		},
 	}
@@ -769,6 +774,17 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no progress note in the job's log: %v", frameKinds(bus.all()))
+	}
+	// The final block arrived inside the interval, so it is stored only because the run finishes the
+	// progress after Media.Run returns.
+	final := false
+	for _, e := range bus.all() {
+		if e.Kind == events.KindNote && e.Message == "Encoded 67% (0:00:40), 128.0 MB, 4.2x" {
+			final = true
+		}
+	}
+	if !final {
+		t.Errorf("the final progress note is missing: %v", frameKinds(bus.all()))
 	}
 }
 
