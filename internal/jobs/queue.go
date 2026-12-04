@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
@@ -37,6 +38,10 @@ type Queue struct {
 	db    *store.DB
 	bus   *events.Bus
 	clock func() time.Time
+	// left is the sentence each waiting job shows because a worker left it for a faster peer (speed.go). It is kept in
+	// memory: a claim writes it, the job's own claim clears it, and a restart starts it empty.
+	leftMu sync.Mutex
+	left   map[int64]string
 }
 
 // Options are what a Queue needs. Clock defaults to time.Now.
@@ -137,7 +142,7 @@ type ClaimOptions struct {
 	Rung string
 	// Leave, when set, is asked about each candidate in queue order: true leaves the job for others (CT117 finding 1,
 	// speed.go's rule). A claim asks about at most LookAhead candidates, then takes nothing this poll.
-	Leave func(Candidate) bool
+	Leave LeaveFunc
 }
 
 // orderBy is the ORDER BY for a claim. top always comes first. Size ordering reads files.size through the job's
@@ -183,7 +188,8 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 			if err != nil {
 				return nil, err
 			}
-			if opts.Leave(c) {
+			if why := opts.Leave(ctx, c); why != "" {
+				q.setLeft(id, why)
 				left = append(left, id)
 				if len(left) >= LookAhead {
 					return nil, nil
@@ -225,6 +231,7 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 		if err != nil {
 			return nil, err
 		}
+		q.clearLeft(id)
 		job, err := q.Get(ctx, id)
 		if err != nil {
 			return nil, err

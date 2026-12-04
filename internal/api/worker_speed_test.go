@@ -3,10 +3,17 @@
 package api
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 )
 
 // recordRuns gives worker a finished run for each of jobIDs: a file of the given length, encoded at speed x realtime
@@ -95,4 +102,81 @@ func TestNoHistoryTakesTheBigFile(t *testing.T) {
 	if c.Job == nil || c.Job.ID != strconv.FormatInt(bigID, 10) {
 		t.Fatalf("claim = %+v; want the big job %d, since the remote has no measured speed", c.Job, bigID)
 	}
+}
+
+// A peer that goes offline stops holding jobs at once: while it is online the slow remote leaves the big file for it,
+// and once its hello is older than OfflineAfter it no longer counts.
+func TestOfflinePeerStopsHoldingJobs(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	slow := pairWorker(t, e, cookie, "Slow PC")
+	fast := pairWorker(t, e, cookie, "Fast PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, slow, lib)
+	mapForClaim(t, e, cookie, fast, lib)
+
+	slowHistory := doneHistory(t, e, lib, "slow")
+	fastHistory := doneHistory(t, e, lib, "fast")
+	recordRuns(t, e, slow.WorkerID, 0.3, 60, slowHistory...)
+	recordRuns(t, e, fast.WorkerID, 6, 60, fastHistory...)
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", "", workerAuth(fast.Token), false); rec.Code != http.StatusOK {
+		t.Fatalf("fast worker's hello = %d %s", rec.Code, rec.Body)
+	}
+
+	bigID, _ := enqueueJob(t, e, lib, "big.mkv")
+	setLength(t, e, "big.mkv", 231)
+
+	if c := claimed(t, claimAs(t, e, slow.Token)); c.Job != nil {
+		t.Fatalf("while the fast peer is online the slow remote claimed %+v; want the big file left", c.Job)
+	}
+	e.clock.Advance(remote.OfflineAfter + time.Second)
+	c := claimed(t, claimAs(t, e, slow.Token))
+	if c.Job == nil || c.Job.ID != strconv.FormatInt(bigID, 10) {
+		t.Fatalf("after the fast peer went offline, claim = %+v; want the big job %d", c.Job, bigID)
+	}
+}
+
+// This computer's own claim uses the same rule: a slow local worker leaves a big file for a faster paired machine, and
+// the reason it gives names that machine.
+func TestLocalWorkerLeavesForAFasterRemote(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	fast := pairWorker(t, e, cookie, "Fast PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, fast, lib)
+
+	slowHistory := doneHistory(t, e, lib, "slow")
+	fastHistory := doneHistory(t, e, lib, "fast")
+	recordRuns(t, e, "local", 0.3, 60, slowHistory...)
+	recordRuns(t, e, fast.WorkerID, 6, 60, fastHistory...)
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", "", workerAuth(fast.Token), false); rec.Code != http.StatusOK {
+		t.Fatalf("fast worker's hello = %d %s", rec.Code, rec.Body)
+	}
+
+	enqueueJob(t, e, lib, "big.mkv")
+	setLength(t, e, "big.mkv", 231)
+	var big jobs.Candidate
+	if err := e.db.Read().QueryRow(`SELECT j.id, j.library_id FROM jobs j WHERE j.state = 'waiting' ORDER BY j.id DESC LIMIT 1`).Scan(&big.ID, &big.LibraryID); err != nil {
+		t.Fatal(err)
+	}
+	big.LengthMS = 231 * 60_000
+	why := e.srv.LocalLeave()(context.Background(), big)
+	if !strings.HasPrefix(why, "Left for Worker-001: done ~") {
+		t.Fatalf("local leave = %q; want the sentence naming the faster machine", why)
+	}
+}
+
+// doneHistory is three finished 60-minute jobs for one worker's measured speed. They are done, so they are not
+// candidates for a claim, and each is the worker's own attempt (a job takes one attempt per number).
+func doneHistory(t *testing.T, e *env, lib library.Library, who string) []int64 {
+	t.Helper()
+	var ids []int64
+	for i := range 3 {
+		name := who + "-history" + strconv.Itoa(i) + ".mkv"
+		id, _ := enqueueJob(t, e, lib, name)
+		setLength(t, e, name, 60)
+		e.exec(t, `UPDATE jobs SET state = 'done' WHERE id = ?`, id)
+		ids = append(ids, id)
+	}
+	return ids
 }

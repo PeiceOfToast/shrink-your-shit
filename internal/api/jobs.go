@@ -186,6 +186,9 @@ func (s *Server) view(ctx context.Context, d *jobDeps, j jobs.Job) jobJSON {
 	if j.State == jobs.Waiting || j.State == jobs.RetryWait {
 		if why := d.waitingReason(j.LibraryID); why != "" {
 			v.Result.Reason = &why
+		} else if why := d.queue.LeftReason(j.ID); why != "" {
+			// A worker left this job for a faster peer (speed.go); it says so until a worker takes it.
+			v.Result.Reason = &why
 		}
 	}
 	v.Result.Warnings = s.countWarnings(ctx, d, j.ID)

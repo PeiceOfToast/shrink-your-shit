@@ -26,31 +26,38 @@ type Candidate struct {
 	LengthMS  int64
 }
 
-// Peer is another worker as the leave rule reads it: its measured speed (x realtime, 0 when it has none) and how long
-// until it has a free place (0 when it has one now).
+// Peer is another worker as the leave rule reads it: its name for the reason a job shows, its measured speed (x
+// realtime, 0 when it has none) and how long until it has a free place (0 when it has one now).
 type Peer struct {
+	Name  string
 	Speed float64
 	Until time.Duration
 }
 
-// Leaves says whether a worker of speed self (x realtime) should leave the candidate for these peers: some peer's
-// finish (its wait plus the job at its speed) is under half of this worker's own time for the job. An unknown length,
+// LeaveFunc is a claim's leave rule: the sentence a job shows when the worker leaves it, or "" to take it.
+type LeaveFunc func(ctx context.Context, c Candidate) string
+
+// Leave says whether a worker of speed self (x realtime) should leave the candidate for these peers: some peer's finish
+// (its wait plus the job at its speed) is under half of this worker's own time for the job. It answers the peer that
+// would finish first and how much sooner than this worker would; ok is false when the job is kept. An unknown length,
 // an unknown speed for this worker, or a peer with no speed never holds a job back.
-func Leaves(c Candidate, self float64, peers []Peer) bool {
+func Leave(c Candidate, self float64, peers []Peer) (best Peer, saved time.Duration, ok bool) {
 	if c.LengthMS <= 0 || self <= 0 {
-		return false
+		return Peer{}, 0, false
 	}
-	mine := float64(c.LengthMS) / self
+	mine := time.Duration(float64(c.LengthMS) / self * float64(time.Millisecond))
 	for _, p := range peers {
 		if p.Speed <= 0 {
 			continue
 		}
-		finish := float64(p.Until.Milliseconds()) + float64(c.LengthMS)/p.Speed
+		finish := p.Until + time.Duration(float64(c.LengthMS)/p.Speed*float64(time.Millisecond))
 		if finish < mine/2 {
-			return true
+			if gain := mine - finish; !ok || gain > saved {
+				best, saved, ok = p, gain, true
+			}
 		}
 	}
-	return false
+	return best, saved, ok
 }
 
 // Speed is a worker's measured speed: the median of its last SpeedSamples finished runs, each the media's length over
@@ -90,6 +97,29 @@ func (q *Queue) Speed(ctx context.Context, workerID string) (float64, bool, erro
 		return ratios[mid], true, nil
 	}
 	return (ratios[mid-1] + ratios[mid]) / 2, true, nil
+}
+
+// setLeft, clearLeft and LeftReason keep the sentence a waiting job shows when a worker left it for a faster peer.
+func (q *Queue) setLeft(id int64, why string) {
+	q.leftMu.Lock()
+	defer q.leftMu.Unlock()
+	if q.left == nil {
+		q.left = map[int64]string{}
+	}
+	q.left[id] = why
+}
+
+func (q *Queue) clearLeft(id int64) {
+	q.leftMu.Lock()
+	defer q.leftMu.Unlock()
+	delete(q.left, id)
+}
+
+// LeftReason is the sentence a waiting job shows because a worker left it for a faster peer; "" when none is kept.
+func (q *Queue) LeftReason(id int64) string {
+	q.leftMu.Lock()
+	defer q.leftMu.Unlock()
+	return q.left[id]
 }
 
 // candidate is a job's library and length, for a leave rule.

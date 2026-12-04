@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
@@ -11,24 +12,44 @@ import (
 )
 
 // The speed-aware claim (CT117 finding 1): before a worker takes a job, it leaves the job for a peer that would finish
-// it much sooner. This is the one rule both claim paths call; the peers are the other workers that could take the job
-// now or soon.
+// it much sooner. leaveFor is the one rule every claim path calls: this computer's claim (LocalLeave) and a paired
+// machine's claim (the claim handler). The peers are the other workers that could take the job now or soon.
 
-// leaveForFaster is the claim's Leave rule for worker self: true when some other worker that is online, unpaused,
-// allowed on the job's library and has a measured speed would finish the job in under half self's time. A read that
+// LocalLeave is the claim's leave rule for this computer's own worker, for the built-in worker's claim.
+func (s *Server) LocalLeave() jobs.LeaveFunc {
+	return func(ctx context.Context, c jobs.Candidate) string {
+		rs := s.ready.Load()
+		if rs == nil || rs.Workers == nil {
+			return ""
+		}
+		self, err := s.workerStore(rs).Get(ctx, workers.LocalID)
+		if err != nil {
+			return ""
+		}
+		return s.leaveFor(ctx, rs, self, c)
+	}
+}
+
+// leaveFor is the sentence a job shows when worker self leaves it for a faster peer, or "" to take it. A read that
 // fails takes the job rather than holding it.
-func (s *Server) leaveForFaster(ctx context.Context, rs *Deps, self workers.Worker) func(jobs.Candidate) bool {
+func (s *Server) leaveFor(ctx context.Context, rs *Deps, self workers.Worker, c jobs.Candidate) string {
 	selfSpeed, ok, err := rs.Jobs.Speed(ctx, self.ID)
 	if err != nil || !ok {
-		return func(jobs.Candidate) bool { return false }
+		return ""
 	}
-	return func(c jobs.Candidate) bool {
-		peers, err := s.peersFor(ctx, rs, self, c.LibraryID)
-		if err != nil {
-			return false
-		}
-		return jobs.Leaves(c, selfSpeed, peers)
+	peers, err := s.peersFor(ctx, rs, self, c.LibraryID)
+	if err != nil {
+		return ""
 	}
+	best, saved, ok := jobs.Leave(c, selfSpeed, peers)
+	if !ok {
+		return ""
+	}
+	minutes := int64(saved.Round(time.Minute) / time.Minute)
+	if minutes < 1 {
+		minutes = 1
+	}
+	return fmt.Sprintf("Left for %s: done ~%d min sooner", best.Name, minutes)
 }
 
 // peersFor is the other workers that could take a job on library now or soon, each with its speed and how long until
@@ -69,7 +90,7 @@ func (s *Server) peersFor(ctx context.Context, rs *Deps, self workers.Worker, li
 		if !known {
 			continue
 		}
-		out = append(out, jobs.Peer{Speed: speed, Until: until})
+		out = append(out, jobs.Peer{Name: p.Name, Speed: speed, Until: until})
 	}
 	return out, nil
 }

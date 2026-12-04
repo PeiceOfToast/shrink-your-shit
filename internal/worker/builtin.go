@@ -24,13 +24,16 @@ type Builtin struct {
 	Flows *flow.Store
 	// Space is the low-space gate: a short disk takes no job (nil means no gate).
 	Space *Space
+	// Leave is the speed rule (CT117 finding 1): a job a faster peer would finish much sooner is left for it. nil
+	// takes the next job.
+	Leave jobs.LeaveFunc
 }
 
 // Claim takes the next job, or returns nil when none is ready.
 func (b Builtin) Claim(ctx context.Context, workerID string) (*Work, error) {
 	// The claim order is the queueOrder setting (page 11); an unset value is newest, and so is one the
 	// settings page would never save (a hand-edited database), rather than every claim failing.
-	var opts jobs.ClaimOptions
+	opts := jobs.ClaimOptions{Leave: b.Leave}
 	if b.Space != nil {
 		libs, stopAll := b.Space.Gate(ctx, b.DB)
 		if stopAll {
