@@ -93,12 +93,20 @@ func (s *Server) sweepPathTests(ctx context.Context, rs *Deps, workerID string, 
 	if !online {
 		message = "The worker didn't answer within " + waited + "; it is offline."
 	}
-	ended, err := s.remoteStore(rs).ExpireTests(ctx, workerID, now.Add(-remote.PathTestTimeout), now, message)
+	before := now.Add(-remote.PathTestTimeout)
+	// The markers go before the tests are ended: ending them is what the page and a test can see.
+	due, err := s.remoteStore(rs).ExpiringTests(ctx, workerID, before)
+	if err != nil {
+		return
+	}
+	for _, p := range due {
+		removeProbeFiles(p)
+	}
+	ended, err := s.remoteStore(rs).ExpireTests(ctx, workerID, before, now, message)
 	if err != nil {
 		return
 	}
 	for _, p := range ended {
-		removeProbeFiles(p)
 		s.pathTestEvent(rs, workerID, p.LibraryID, message)
 	}
 }

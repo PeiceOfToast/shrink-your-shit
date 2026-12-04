@@ -195,6 +195,11 @@ func TestPathTestExpiresAfterAMinute(t *testing.T) {
 		t.Errorf("probe by id = %+v, %v, %v", found, ok, err)
 	}
 	c.Advance(PathTestTimeout + time.Second)
+	// The sweep lists the probe to remove its markers before the test reads as ended, then ends it.
+	due, err := s.ExpiringTests(ctx, w, c.Now().Add(-PathTestTimeout))
+	if err != nil || len(due) != 1 || due[0].ID != p.ID {
+		t.Fatalf("expiring = %+v, %v; want the probe before it is ended", due, err)
+	}
 	ended, err := s.ExpireTests(ctx, w, c.Now().Add(-PathTestTimeout), c.Now(), "The worker didn't answer within 60 s.")
 	if err != nil || len(ended) != 1 || ended[0].LibraryID != movies {
 		t.Fatalf("expire = %+v, %v", ended, err)
@@ -211,6 +216,9 @@ func TestPathTestExpiresAfterAMinute(t *testing.T) {
 	}
 	if ended, err := s.ExpireTests(ctx, w, c.Now(), c.Now(), "x"); err != nil || len(ended) != 0 {
 		t.Errorf("a second expire = %+v, %v; want nothing", ended, err)
+	}
+	if due, err := s.ExpiringTests(ctx, w, c.Now()); err != nil || len(due) != 0 {
+		t.Errorf("after the expire, expiring = %+v, %v; want nothing", due, err)
 	}
 }
 
