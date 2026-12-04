@@ -224,7 +224,9 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		e.command(argv)
 
 		e.encoder = encoderLabel(argv, rung.Vendor)
-		run, err = e.env.Media.Run(ctx, argv, e.progress(info.Format.Duration))
+		progress, finishProgress := e.progress(info.Format.Duration)
+		run, err = e.env.Media.Run(ctx, argv, progress)
+		finishProgress()
 		e.writeRaw(run)
 		if res := ctxStop(ctx); res.Outcome != "" {
 			return res

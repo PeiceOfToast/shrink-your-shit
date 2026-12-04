@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -879,17 +880,29 @@ func (e *engine) rawLine(line string) {
 	fmt.Fprintln(e.env.Raw, line)
 }
 
-// progressLogEvery is how often a running step's progress lands in the job's log. One line every
-// ten seconds fills a long convert's log without burying the step's own lines.
-const progressLogEvery = 10 * time.Second
+// progressNoteEvery is the least time between stored progress notes. A note is stored only when the
+// percent has moved since the last stored note, so a stuck encode stores nothing and a moving one
+// writes at most one line per interval. The live progress frame is separate and keeps its cadence.
+const progressNoteEvery = 30 * time.Second
 
 // progress is the encode run's progress callback: the block goes to the worker as before, and at a
 // sane rate its line also lands in the job's log — a note event the Job log page reads while the
-// job runs, and the raw file. total is the source's length, so the line can say how far along the
-// encode is.
-func (e *engine) progress(total time.Duration) func(media.Progress) {
-	var next, nextLive time.Time
-	return func(p media.Progress) {
+// job runs, and the raw file. The returned finish func stores the run's last line, so the history
+// ends at the real end even when it arrives inside the interval. total is the source's length, so
+// the line can say how far along the encode is.
+func (e *engine) progress(total time.Duration) (func(media.Progress), func()) {
+	var nextLive, lastNote time.Time
+	lastKey := ""
+	haveKey := false
+	var last media.Progress
+	haveProgress := false
+	store := func(p media.Progress) {
+		lastKey, haveKey = progressKey(p, total), true
+		line := progressLine(p, total)
+		e.emit(events.Event{Kind: events.KindNote, Level: events.LevelInfo, Message: line})
+		e.rawLine(line)
+	}
+	cb := func(p media.Progress) {
 		if e.env.Progress != nil {
 			e.env.Progress(p)
 		}
@@ -900,14 +913,45 @@ func (e *engine) progress(total time.Duration) func(media.Progress) {
 			e.emit(events.Event{Kind: events.KindProgress, Level: events.LevelInfo,
 				Progress: liveProgressOf(p, total, e.encoder, len(e.decisions.Steps))})
 		}
-		if !next.IsZero() && now.Before(next) {
+		last, haveProgress = p, true
+		// Size, fps and speed jitter every tick; only a moved percent (or clock) is worth a line.
+		if haveKey && progressKey(p, total) == lastKey {
 			return
 		}
-		next = now.Add(progressLogEvery)
-		line := progressLine(p, total)
-		e.emit(events.Event{Kind: events.KindNote, Level: events.LevelInfo, Message: line})
-		e.rawLine(line)
+		if !lastNote.IsZero() && now.Before(lastNote.Add(progressNoteEvery)) {
+			return
+		}
+		lastNote = now
+		store(p)
 	}
+	finish := func() {
+		if !haveProgress || (haveKey && progressKey(last, total) == lastKey) {
+			return
+		}
+		store(last)
+	}
+	return cb, finish
+}
+
+// progressKey is progressLine's meaningful part: the percent when the source's length is known,
+// otherwise the clock. Size, fps and speed jitter every tick and do not make a new note.
+func progressKey(p media.Progress, total time.Duration) string {
+	if total > 0 {
+		return strconv.Itoa(progressPct(p.OutTime, total))
+	}
+	return clockOf(p.OutTime)
+}
+
+// progressPct is how far along the encode is, rounded and held to 0-100. total must be positive.
+func progressPct(out, total time.Duration) int {
+	pct := int(float64(out)/float64(total)*100 + 0.5)
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	return pct
 }
 
 // progressLine is one progress line: how far along the encode is, the size so far, the frame rate
@@ -915,14 +959,7 @@ func (e *engine) progress(total time.Duration) func(media.Progress) {
 func progressLine(p media.Progress, total time.Duration) string {
 	line := "Encoded " + clockOf(p.OutTime)
 	if total > 0 {
-		pct := int(float64(p.OutTime)/float64(total)*100 + 0.5)
-		if pct < 0 {
-			pct = 0
-		}
-		if pct > 100 {
-			pct = 100
-		}
-		line = fmt.Sprintf("Encoded %d%% (%s)", pct, clockOf(p.OutTime))
+		line = fmt.Sprintf("Encoded %d%% (%s)", progressPct(p.OutTime, total), clockOf(p.OutTime))
 	}
 	if p.TotalSize > 0 {
 		line += ", " + humanBytes(p.TotalSize)
