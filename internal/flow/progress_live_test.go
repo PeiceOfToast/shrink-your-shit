@@ -18,7 +18,7 @@ func TestLiveProgressIsThrottledToOnePerSecond(t *testing.T) {
 	start := time.Unix(1000, 0)
 	now := start
 	e := &engine{in: RunInput{JobID: 7}, env: Env{Bus: rec, Now: func() time.Time { return now }}, encoder: "hevc_qsv"}
-	cb := e.progress(100 * time.Second)
+	cb, _ := e.progress(100 * time.Second)
 	// Thirty blocks, one every 100 ms: three seconds of encode. The 1 s throttle lets through the 1st, 11th and 21st.
 	for i := 0; i < 30; i++ {
 		now = start.Add(time.Duration(i) * 100 * time.Millisecond)
@@ -51,7 +51,8 @@ func TestLiveProgressIsThrottledToOnePerSecond(t *testing.T) {
 	// A source with no length has no percent to report: nothing is sent.
 	rec2 := &progressRecorder{}
 	e2 := &engine{in: RunInput{JobID: 7}, env: Env{Bus: rec2, Now: func() time.Time { return start }}, encoder: "hevc_qsv"}
-	e2.progress(0)(media.Progress{OutTime: time.Second, Speed: 1})
+	cb2, _ := e2.progress(0)
+	cb2(media.Progress{OutTime: time.Second, Speed: 1})
 	for _, ev := range rec2.all() {
 		if ev.Kind == events.KindProgress {
 			t.Errorf("a source of unknown length sent progress: %+v", ev)
@@ -111,7 +112,8 @@ func TestEngineProgressReachesABusSubscriberWithItsNumbers(t *testing.T) {
 		encoder: encoderLabel([]string{"ffmpeg", "-c:v:0", "hevc_nvenc", "out.mkv"}, "")}
 	e.decisions = Decisions{Steps: []StepDecision{{}, {}, {}}}
 	e.cur = stepMark{ID: "s2", Name: "Encode", Index: 2}
-	e.progress(10 * time.Second)(media.Progress{OutTime: 5 * time.Second, Speed: 2, FPS: 50})
+	cb, _ := e.progress(10 * time.Second)
+	cb(media.Progress{OutTime: 5 * time.Second, Speed: 2, FPS: 50})
 	select {
 	case ev := <-ch:
 		if ev.Kind != events.KindProgress || ev.JobID != 9 || ev.StepName != "Encode" || ev.StepIndex != 2 {
