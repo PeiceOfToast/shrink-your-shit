@@ -1,6 +1,7 @@
 {
   "body": {
     "address": "10.0.0.1",
+    "busyUntil": null,
     "doneToday": 0,
     "encoders": [
       {
@@ -41,6 +42,7 @@
     "serverVersion": "test-version",
     "since": null,
     "slots": 1,
+    "speed": null,
     "state": "offline",
     "test": null,
     "version": "1.2"

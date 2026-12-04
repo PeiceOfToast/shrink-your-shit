@@ -2,6 +2,7 @@
   "body": [
     {
       "address": "",
+      "busyUntil": null,
       "doneToday": 0,
       "encoders": [
         {
@@ -63,6 +64,7 @@
       "serverVersion": "test-version",
       "since": null,
       "slots": 1,
+      "speed": null,
       "state": "idle",
       "test": null,
       "version": "test-version"

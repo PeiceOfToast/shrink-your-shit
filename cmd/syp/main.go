@@ -286,7 +286,7 @@ func run(dataDir, listen string) error {
 		WorkerID: local.ID, DataDir: dataDir, Bus: bus, DB: db,
 		MayClaim:   mayClaim(workerStore),
 		SharePause: catalog,
-		Source:     worker.Builtin{Queue: q, DB: db, Flows: flows, Space: space},
+		Source:     worker.Builtin{Queue: q, DB: db, Flows: flows, Space: space, Leave: srv.LocalLeave()},
 		Run:        flow.Run, Env: env,
 	})
 	// The detector's pass decides the families the worker's files at once is the sum of, so a pass that finds a card
