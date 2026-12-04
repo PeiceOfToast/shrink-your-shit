@@ -9,11 +9,13 @@ test("the Dashboard's totals print a negative as an increase, and a negative day
   const src = read("./Dashboard.tsx");
   assert.match(src, /\{formatSignedGB\(o\.freed\.totalBytes\)\}/);
   assert.match(src, /\{o\.avgShrink\.pct < 0 \? "" : " smaller"\}/);
-  assert.match(src, /negativeLabel=\{\(v\) => `\$\{formatGB\(-v\)\} bigger that day`\}/);
+  assert.match(src, /tip=\{\(i\) => savedTip\(o\.series\.days\[i\]\)\}/);
 });
 
-test("the Bars draw a negative day as no bar, with its label as the tooltip", () => {
-  assert.match(read("../ui/Bars.tsx"), /<title>\{negativeLabel \? negativeLabel\(first\) : ""\}<\/title>/);
+test("the Bars draw a negative day as no bar; its tooltip says bigger that day (dayTip.test.ts pins the text)", () => {
+  const bars = read("../ui/Bars.tsx");
+  assert.match(bars, /if \(first < 0\) continue;/);
+  assert.match(read("../format/dayTip.ts"), /bigger that day/);
 });
 
 test("the library panel's saved figure prints a negative as an increase, like the Libraries list", () => {

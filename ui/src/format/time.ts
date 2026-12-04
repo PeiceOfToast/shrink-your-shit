@@ -29,6 +29,13 @@ export function dayOf(iso: string): string {
   return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 }
 
+// "16 Nov" for a local calendar day given as YYYY-MM-DD. Built from its parts: parsing it as a date string would
+// read it as UTC midnight, which shows the day before in zones west of UTC.
+export function dayName(ymd: string): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+}
+
 // "today 14:02", "yesterday 22:10", "tomorrow 02:00", or "16 Nov 14:02" for other days.
 export function dayClock(iso: string, now = Date.now()): string {
   const diff = Math.round((startOfDay(Date.parse(iso)) - startOfDay(now)) / DAY);
