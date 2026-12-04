@@ -348,17 +348,17 @@ const (
 // waits; the third try used up, or a fail, is failed. The attempt row is written once, and a second Finish on the
 // same attempt is refused because the job has already left running.
 func (q *Queue) Finish(ctx context.Context, id int64, attempt int, r Result) error {
-	return q.finish(ctx, id, attempt, "", r)
+	return q.finish(ctx, id, attempt, "", nil, r)
 }
 
 // FinishLeased is Finish for a paired machine, fenced on the lease it holds: a job the sweep took back answers
 // ErrLeaseGone, and nothing it says is written. A finish answered lease_gone is expected, so the worker's loop
 // carries on to its next claim (L-REM-3).
 func (q *Queue) FinishLeased(ctx context.Context, id int64, attempt int, leaseID string, r Result) error {
-	return q.finish(ctx, id, attempt, leaseID, r)
+	return q.finish(ctx, id, attempt, leaseID, nil, r)
 }
 
-func (q *Queue) finish(ctx context.Context, id int64, attempt int, leaseID string, r Result) error {
+func (q *Queue) finish(ctx context.Context, id int64, attempt int, leaseID string, fence *leaseFence, r Result) error {
 	if err := r.validate(); err != nil {
 		return fmt.Errorf("%w: %v", ErrBadResult, err)
 	}
@@ -369,6 +369,13 @@ func (q *Queue) finish(ctx context.Context, id int64, attempt int, leaseID strin
 		// the job: the run was gone too long to own it.
 		cond += ` AND lease_id = ? AND lease_until > ?`
 		condArgs = append(condArgs, leaseID, ms(q.now()))
+	}
+	if fence != nil {
+		// A finish the sweep makes on a lease it listed as lapsed lands only while that lease is still lapsed: a renew
+		// that extended it after the list leaves the job running.
+		fc, fa := fence.cond()
+		cond += fc
+		condArgs = append(condArgs, fa...)
 	}
 	var libraryID int64
 	var reason string
@@ -574,13 +581,22 @@ func (q *Queue) Requeue(ctx context.Context, id int64, why string) error {
 	return q.requeue(ctx, id, why, nil)
 }
 
-// leaseFence narrows a requeue to the job whose lease ran out, and no other: a renew between the sweep's read and
-// its move leaves the job running under the worker that answered.
-type leaseFence struct{ until time.Time }
+// leaseFence narrows a requeue, or a lease-lost cap's fail, to the job whose lease ran out, and no other: a renew
+// between the sweep's read and its move leaves the job running under the worker that answered. lease, when set, is
+// the lease the sweep listed; a job re-claimed under another lease since the list is left alone.
+type leaseFence struct {
+	until time.Time
+	// lease, when set, names the one lease the sweep listed: a job that was re-claimed under another lease since the
+	// list is never this finish's, even when that lease has also run out by the sweep's time.
+	lease string
+}
 
 func (f *leaseFence) cond() (string, []any) {
 	if f == nil {
 		return "", nil
+	}
+	if f.lease != "" {
+		return ` AND lease_id = ? AND lease_until <= ?`, []any{f.lease, ms(f.until)}
 	}
 	return ` AND lease_id IS NOT NULL AND lease_until <= ?`, []any{ms(f.until)}
 }
@@ -649,6 +665,8 @@ type ExpiredLease struct {
 	Path     string
 	LeaseID  string
 	WorkerID string
+	// Stopped is true when the job was ended (LeaseLostCap lease losses in a row) rather than put back to waiting.
+	Stopped bool
 }
 
 // ExpireLeases puts every running job whose lease has run out back to waiting, exactly once: each requeue is
@@ -679,7 +697,30 @@ func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) ([]
 	}
 	moved := make([]ExpiredLease, 0, len(expired))
 	for _, e := range expired {
-		err := q.requeue(ctx, e.ID, why, &leaseFence{until: now})
+		lost, err := q.leaseLostRun(ctx, e.ID, why)
+		if err != nil {
+			return moved, err
+		}
+		if lost+1 >= LeaseLostCap {
+			// The worker has lost this job's lease LeaseLostCap times in a row without a result: the job ends with its
+			// reason instead of going back to be lost again. The fail is fenced on the lease the sweep listed, so a job
+			// renewed or re-claimed since the list is left running.
+			if beforeLeaseFail != nil {
+				beforeLeaseFail(e.ID)
+			}
+			err := q.failLeaseLost(ctx, e.ID, e.LeaseID, lost+1, now)
+			var changed *ErrChangedSince
+			if errors.As(err, &changed) || errors.Is(err, ErrLeaseGone) || errors.Is(err, ErrNotFound) {
+				continue // moved or finished by another call
+			}
+			if err != nil {
+				return moved, err
+			}
+			e.Stopped = true
+			moved = append(moved, e)
+			continue
+		}
+		err = q.requeue(ctx, e.ID, why, &leaseFence{until: now})
 		var changed *ErrChangedSince
 		if errors.As(err, &changed) {
 			continue // renewed, or already moved by another sweep
@@ -690,6 +731,59 @@ func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) ([]
 		moved = append(moved, e)
 	}
 	return moved, nil
+}
+
+// LeaseLostCap is how many lease losses in a row a job takes before it ends failed rather than going back to waiting.
+// A lost lease is a worker that stopped answering with no result; each one costs its lease (a minute) and the job is
+// no nearer its result. Three in a row is a job no worker is finishing, so it ends with its reason (code
+// worker.lease_lost), and a person presses Retry once the worker is fixed. One lost lease is not a verdict: a worker
+// that lost its connection once still gets the job back.
+const LeaseLostCap = 3
+
+// beforeLeaseFail runs after the sweep lists a lapsed lease and before it ends the job for the cap. Tests set it to
+// write a lease the list did not see; nothing in production sets it.
+var beforeLeaseFail func(id int64)
+
+// leaseLostRun is how many of a job's most recent closed attempts ended in a lease lost with this reason, one after
+// another. The open attempt is the one being swept, so it is not counted.
+func (q *Queue) leaseLostRun(ctx context.Context, id int64, why string) (int, error) {
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT COALESCE(outcome, ''), COALESCE(failure, '') FROM job_attempts
+		WHERE job_id = ? AND finished_at IS NOT NULL ORDER BY attempt DESC`, id)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	run := 0
+	for rows.Next() {
+		var outcome, failure string
+		if err := rows.Scan(&outcome, &failure); err != nil {
+			return 0, err
+		}
+		if outcome != "requeued" || failure != why {
+			break
+		}
+		run++
+	}
+	return run, rows.Err()
+}
+
+// failLeaseLost ends a job whose lease was lost for the n-th time in a row: failed, with the code and the sentence the
+// person acts on. It finishes the attempt that is still open, under the attempt's number. The write is fenced on the
+// lease the sweep listed as lapsed (lease) at its time (now): a job a stale sweep read, then saw re-claimed under a
+// new lease, is refused rather than failed under that worker.
+func (q *Queue) failLeaseLost(ctx context.Context, id int64, lease string, n int, now time.Time) error {
+	var attempt int
+	if err := q.db.Read().QueryRowContext(ctx, `SELECT attempt FROM jobs WHERE id = ?`, id).Scan(&attempt); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	return q.finish(ctx, id, attempt, "", &leaseFence{until: now, lease: lease}, Result{
+		Verdict: VerdictFail, FailedStep: "worker", Code: "worker.lease_lost",
+		Reason:     fmt.Sprintf("This job lost contact with its worker %d times in a row without a result, so it was stopped.", n),
+		NextAction: "Check that the worker is running and can reach this server, then press Retry.",
+	})
 }
 
 // libraryGone reports whether a job's library row is no longer there.

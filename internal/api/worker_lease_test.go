@@ -16,6 +16,7 @@ import (
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/library"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/settings"
@@ -498,5 +499,36 @@ func TestFinishWritesTheResult(t *testing.T) {
 	}
 	if state, _, _, _ := jobLease(t, e, secondID); state != "failed" {
 		t.Errorf("the failed job = %s; want failed", state)
+	}
+}
+
+// TestAJobTheCapEndsIsLoggedAsStopped: a job that loses its lease jobs.LeaseLostCap times in a row is not put back, so
+// its sweep line says it was stopped and why, not that it went back to the queue. The first losses still say so.
+func TestAJobTheCapEndsIsLoggedAsStopped(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, a, lib)
+	enqueueJob(t, e, lib, "one.mkv")
+	warnings, stopWarnings := e.bus.Subscribe(events.Filter{Kind: events.KindWarning, Source: "workers"})
+	defer stopWarnings()
+
+	for n := 1; n <= jobs.LeaseLostCap; n++ {
+		if c := claimed(t, claimAs(t, e, a.Token)); c.Job == nil {
+			t.Fatalf("claim %d found no job", n)
+		}
+		e.clock.Advance(remote.LeaseFor + time.Second)
+		if rec := workerRead(e, cookie); rec.Code != http.StatusOK {
+			t.Fatalf("workers read %d = %d %s", n, rec.Code, rec.Body)
+		}
+		want, code := a.Name+": 1 file went back to the queue: its worker stopped answering.", "worker.lease_expired"
+		if n == jobs.LeaseLostCap {
+			want, code = a.Name+": 1 file was stopped: it lost contact with its worker 3 times in a row.", "worker.lease_stopped"
+		}
+		warn := nextLeaseEvent(t, warnings, events.KindWarning)
+		if warn.Code != code || warn.Message != want || warn.Level != events.LevelWarn {
+			t.Fatalf("sweep %d warned %q code %q; want %q code %q", n, warn.Message, warn.Code, want, code)
+		}
 	}
 }
