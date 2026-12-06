@@ -656,6 +656,13 @@ func isUpdateRequired(err error) bool {
 	return errors.As(err, &update)
 }
 
+// StopsForGood says whether err is a worker's final stop: the server refused it, removed it, or wants an update, or it
+// has no credential to resume. A supervisor must not restart such a worker, since it would only be told the same.
+// Anything else (a dropped network, a crash) is worth a restart.
+func StopsForGood(err error) bool {
+	return errors.Is(err, ErrNotJoined) || isRefusal(err) || isUpdateRequired(err)
+}
+
 func (c *Client) protocol() string {
 	v := c.Version
 	if v == "" {

@@ -59,7 +59,7 @@ func main() {
 		media.SetToolDir(media.ResolveToolDir(""))
 		if err := runWorker(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "syp:", err)
-			os.Exit(1)
+			os.Exit(workerExitCode(err))
 		}
 		return
 	}
@@ -82,8 +82,8 @@ func main() {
 // credential it saved in its work folder), then say hello every 10 s and run the jobs the server claims to it until
 // Ctrl-C. It keeps its token in its work folder, and it stages what it makes: the server commits the staged file.
 func runWorker(args []string) error {
-	if len(args) > 0 && args[0] == "install" {
-		return errors.New("`syp worker install` is not in this build yet. To join now, run: syp worker --join <server>")
+	if len(args) > 0 && (args[0] == "install" || args[0] == "uninstall") {
+		return runService(args, os.Stdout)
 	}
 	address, work, err := remote.ParseJoinArgs(args)
 	if err != nil {
