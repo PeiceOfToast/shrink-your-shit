@@ -37,3 +37,31 @@ test("the mock's command is the one the page shows, and Remove refuses this comp
   assert.match(mock, /command: "syp worker install --join 10\.10\.2\.201:8484"/);
   assert.match(mock, /if \(w\.local\) throw new ApiError\("local_worker", "This computer can't be removed\."\);/);
 });
+
+test("Waiting to join stays on its own line in Workers, so the list shows with Add worker closed", () => {
+  const page = src("./Workers.tsx");
+  // A standalone element, not inside {adding && …}: a mutation that gates it on the Add worker card must fail here.
+  assert.match(page, /\n\s*<WaitingToJoin onAllowed=\{list\.reload\} \/>\n/);
+  assert.doesNotMatch(page, /adding && <WaitingToJoin|adding &&\s*\(?\s*<WaitingToJoin/);
+});
+
+test("Waiting to join keeps the last list when a reload fails, and shows the load error above it", () => {
+  const waiting = src("./WaitingToJoin.tsx");
+  assert.match(waiting, /const \[last, setLast\] = useState<JoinRequest\[\]>\(\[\]\);/);
+  assert.match(waiting, /const waiting = requests\.data \?\? last;/);
+  assert.match(waiting, /\{requests\.error && <p className="err" role="alert">Can't load join requests\.<\/p>\}/);
+});
+
+test("Allow and Deny name the machine they answer, and Remove names its worker", () => {
+  assert.match(src("./WaitingToJoin.tsx"), /aria-label=\{`Allow \$\{f\.title\}`\}/);
+  assert.match(src("./WaitingToJoin.tsx"), /aria-label=\{`Deny \$\{f\.title\}`\}/);
+  assert.match(src("./Workers.tsx"), /aria-label=\{`Remove \$\{w\.name\}`\}/);
+});
+
+test("Enter on a row opens the worker page only when the row itself has focus", () => {
+  assert.match(src("./Workers.tsx"), /onKeyDown=\{\(e\) => e\.target === e\.currentTarget && e\.key === "Enter" && open\(\)\}/);
+});
+
+test("the Remove dialog says jobs when the worker runs more than one", () => {
+  assert.match(src("./workerParts.tsx"), /w\.now\.length > 1 \? "Its running jobs go" : "Its running job goes"/);
+});

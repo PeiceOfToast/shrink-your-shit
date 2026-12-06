@@ -16,7 +16,7 @@ const UPDATING: Record<string, WorkerDetail["update"]> = {
 };
 let rows: WorkerDetail[] = WORKERS.map((w) => copy(w.id in UPDATING ? { ...w, update: UPDATING[w.id] } : w));
 
-// A worker that asks to join after its pairing command is run. The mock asks after two seconds.
+// The worker a join request becomes once it is allowed. Its hostname is what the request showed.
 const JOINER: WorkerDetail = {
   id: "den-pc",
   // The server names a joined worker Worker-NNN; its hostname is what the join request showed (#1073).

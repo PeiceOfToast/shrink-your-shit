@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type JoinRequest } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { joinRequestFacts } from "../format/joinRequest.ts";
@@ -10,6 +10,12 @@ export function WaitingToJoin({ onAllowed }: { onAllowed: () => void }) {
   const requests = useApi(() => api.listJoinRequests(), [], ["join-requests"]);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // useApi drops the data when a reload fails. The last list read is kept here, so a failed background read does not
+  // hide the requests that still wait.
+  const [last, setLast] = useState<JoinRequest[]>([]);
+  useEffect(() => {
+    if (requests.data) setLast(requests.data);
+  }, [requests.data]);
 
   // A request answered elsewhere, or gone, is refused by the server with its own sentence; the list is read again so the
   // page shows what is still waiting.
@@ -31,11 +37,12 @@ export function WaitingToJoin({ onAllowed }: { onAllowed: () => void }) {
     );
   };
 
-  const waiting = requests.data ?? [];
-  if (waiting.length === 0 && !err) return null;
+  const waiting = requests.data ?? last;
+  if (waiting.length === 0 && !err && !requests.error) return null;
   return (
     <section className="card" aria-labelledby="waiting-title" style={{ marginBottom: 16 }}>
       <h2 id="waiting-title" className="h3">Waiting to join</h2>
+      {requests.error && <p className="err" role="alert">Can't load join requests.</p>}
       {err && <p className="err" role="alert">{err}</p>}
       {waiting.map((r) => {
         const f = joinRequestFacts(r);
@@ -48,8 +55,8 @@ export function WaitingToJoin({ onAllowed }: { onAllowed: () => void }) {
                 {r.version ? ` · ${r.version}` : ""} · {f.asked}
               </div>
             </div>
-            <button type="button" className="btn primary sm" onClick={() => answer(r, true)} disabled={busy !== null}>Allow</button>
-            <button type="button" className="btn ghost sm" onClick={() => answer(r, false)} disabled={busy !== null}>Deny</button>
+            <button type="button" className="btn primary sm" aria-label={`Allow ${f.title}`} onClick={() => answer(r, true)} disabled={busy !== null}>Allow</button>
+            <button type="button" className="btn ghost sm" aria-label={`Deny ${f.title}`} onClick={() => answer(r, false)} disabled={busy !== null}>Deny</button>
           </div>
         );
       })}
