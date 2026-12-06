@@ -56,7 +56,7 @@ export function PauseDialog({ w, onDone, onClose }: { w: Worker; onDone: () => v
   );
 }
 
-// Remove is offered only when the worker is offline (page 10, Actions).
+// Remove works on any worker but this computer (page 10, Actions). A busy worker's running job goes back in the queue.
 export function RemoveDialog({ w, onDone, onClose }: { w: Worker; onDone: () => void; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -76,6 +76,7 @@ export function RemoveDialog({ w, onDone, onClose }: { w: Worker; onDone: () => 
       <div className="scrim" onClick={busy ? undefined : onClose} />
       <div className="dlg" role="dialog" aria-modal="true" aria-labelledby="remove-title">
         <h2 id="remove-title">Remove {w.name}? It can join again later.</h2>
+        {w.now.length > 0 && <p>Its running job goes back in the queue.</p>}
         {err && <p className="err" role="alert">{err}</p>}
         <div className="row dlg-actions">
           <button type="button" className="btn sm" onClick={onClose} disabled={busy}>Cancel</button>
