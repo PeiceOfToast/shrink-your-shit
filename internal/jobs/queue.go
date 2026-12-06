@@ -148,7 +148,14 @@ type ClaimOptions struct {
 	// Leave, when set, is asked about each candidate in queue order: true leaves the job for others (CT117 finding 1,
 	// speed.go's rule). A claim asks about at most LookAhead candidates, then takes nothing this poll.
 	Leave LeaveFunc
+	// Registered says the claim is for a worker the workers table must still hold. The check is in the claim's own
+	// write, so a removal that committed first leaves the claim with ErrWorkerGone rather than a job leased to a worker
+	// that no longer exists.
+	Registered bool
 }
+
+// ErrWorkerGone is a claim by a worker the server no longer has (it was removed while the claim was being made).
+var ErrWorkerGone = errors.New("jobs: the worker is no longer registered")
 
 // orderBy is the ORDER BY for a claim. top always comes first. Size ordering reads files.size through the job's
 // file_id (the file's size as the library knows it), not size_before, which is the output's size.
@@ -209,6 +216,15 @@ func (q *Queue) Claim(ctx context.Context, workerID string, opts ClaimOptions) (
 		var attempt int
 		now := q.now()
 		err = q.db.Tx(ctx, func(tx *sql.Tx) error {
+			if opts.Registered {
+				var n int
+				if err := tx.QueryRow(`SELECT COUNT(*) FROM workers WHERE id = ?`, workerID).Scan(&n); err != nil {
+					return err
+				}
+				if n == 0 {
+					return ErrWorkerGone
+				}
+			}
 			if err := move(tx, id, verbClaim, Running, change{
 				// top is used up by the claim: it puts this job first once, and a retry of it later
 				// starts in its turn again. The previous attempt's ending goes with it, as Retry and
@@ -639,11 +655,23 @@ func (f *leaseFence) cond() (string, []any) {
 }
 
 func (q *Queue) requeue(ctx context.Context, id int64, why string, fence *leaseFence) error {
+	cond, condArgs := fence.cond()
+	return q.requeueWhere(ctx, id, why, cond, condArgs)
+}
+
+// releaseFence is the guard ReleaseWorker puts on each requeue: the job still runs under the worker and the lease the
+// release listed, and its lease has not been extended past the release's window (a finish is holding it).
+func releaseFence(workerID, leaseID string, until int64) (string, []any) {
+	return ` AND worker_id = ? AND COALESCE(lease_id, '') = ? AND (lease_until IS NULL OR lease_until <= ?)`,
+		[]any{workerID, leaseID, until}
+}
+
+// requeueWhere is requeue with the guard the caller built: the job moves only while cond holds.
+func (q *Queue) requeueWhere(ctx context.Context, id int64, why string, cond string, condArgs []any) error {
 	var libraryID int64
 	var attempt int
 	removed := false
 	now := q.now()
-	cond, condArgs := fence.cond()
 	err := q.db.Tx(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRow(`SELECT attempt, library_id FROM jobs WHERE id = ?`, id).Scan(&attempt, &libraryID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
@@ -770,12 +798,19 @@ func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) ([]
 	return moved, nil
 }
 
-// ReleaseWorker puts back every job a worker is running, as an expired lease would: the attempt closes requeued, no
-// try is counted and the lease is cleared. The worker's removal has already refused its token, so nothing can finish
-// these jobs; the reason is not the lease's, so the jobs are not counted as lost leases. It answers the jobs that moved.
-func (q *Queue) ReleaseWorker(ctx context.Context, workerID, why string) ([]ExpiredLease, error) {
+// ReleaseWorker puts back the jobs a worker is running, as an expired lease would: the attempt closes requeued, no try
+// is counted and the lease is cleared. The reason is not the lease's, so the jobs are not counted as lost leases. It
+// answers the jobs that moved.
+//
+// A job whose lease runs past renewFor from now is being finished: a finish holds its lease for its commit, longer
+// than a renew does. That job is left to its finish, so a commit that is placing its file is never put back under the
+// file it replaces. The requeue is fenced the same way and on the worker and lease it listed, so a job another worker
+// has since claimed is never this release's.
+func (q *Queue) ReleaseWorker(ctx context.Context, workerID, why string, renewFor time.Duration) ([]ExpiredLease, error) {
+	until := ms(q.now().Add(renewFor))
 	rows, err := q.db.Read().QueryContext(ctx, `SELECT id, COALESCE(path, ''), COALESCE(lease_id, '') FROM jobs
-		WHERE state = ? AND worker_id = ? ORDER BY id`, string(Running), workerID)
+		WHERE state = ? AND worker_id = ? AND (lease_until IS NULL OR lease_until <= ?) ORDER BY id`,
+		string(Running), workerID, until)
 	if err != nil {
 		return nil, err
 	}
@@ -797,10 +832,11 @@ func (q *Queue) ReleaseWorker(ctx context.Context, workerID, why string) ([]Expi
 	}
 	moved := make([]ExpiredLease, 0, len(held))
 	for _, e := range held {
-		err := q.requeue(ctx, e.ID, why, nil)
+		cond, condArgs := releaseFence(workerID, e.LeaseID, until)
+		err := q.requeueWhere(ctx, e.ID, why, cond, condArgs)
 		var changed *ErrChangedSince
 		if errors.As(err, &changed) || errors.Is(err, ErrNotFound) {
-			continue // finished or moved since the list
+			continue // finished, moved or claimed by another since the list
 		}
 		if err != nil {
 			return moved, err

@@ -153,7 +153,7 @@ func (s *Server) releaseRemoved(ctx context.Context, rs *Deps, workerID string) 
 	if rs == nil || rs.Jobs == nil {
 		return
 	}
-	released, err := rs.Jobs.ReleaseWorker(ctx, workerID, removedWhy)
+	released, err := rs.Jobs.ReleaseWorker(ctx, workerID, removedWhy, remote.LeaseFor)
 	if err != nil {
 		return
 	}

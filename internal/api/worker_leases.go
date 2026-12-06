@@ -91,7 +91,7 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 		taken[l.LibraryID] = l
 		ids = append(ids, l.LibraryID)
 	}
-	opts := jobs.ClaimOptions{Libraries: ids}
+	opts := jobs.ClaimOptions{Libraries: ids, Registered: true}
 	if rs.DB != nil {
 		// The claim order is the page 11 setting, as this computer's own worker reads it. A value the page
 		// would never save is newest rather than every claim failing.
@@ -127,6 +127,11 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 	opts.Rung = family
 	opts.Leave = func(ctx context.Context) jobs.Leaver { return s.leaveRule(ctx, rs, wkRow) }
 	job, err := rs.Jobs.Claim(ctx, wk.ID, opts)
+	if errors.Is(err, jobs.ErrWorkerGone) {
+		// Removed while this claim was being made: the same answer a later call gets.
+		writeWorkerRefusal(w, remote.ErrWorkerRemoved)
+		return
+	}
 	if err != nil {
 		internalError(w)
 		return
