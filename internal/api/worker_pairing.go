@@ -151,7 +151,7 @@ func (s *Server) pairingError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, remote.ErrRequestAnswered):
 		writeError(w, http.StatusConflict, "join_request_answered", "That request was already answered.", "", 0)
 	case errors.Is(err, remote.ErrJoinExpired):
-		writeError(w, http.StatusGone, "join_request_expired", "That request ran out of time. Make a new code.", "", 0)
+		writeError(w, http.StatusGone, "join_request_expired", "That request ran out of time. Ask to join again to send a new one.", "", 0)
 	case errors.Is(err, remote.ErrLocalWorker):
 		writeError(w, http.StatusConflict, "local_worker", "That name belongs to this computer. Give the other machine another name.", "", 0)
 	default:

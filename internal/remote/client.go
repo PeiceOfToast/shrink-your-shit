@@ -105,7 +105,11 @@ func (c *Client) holdingBack() *holdingWire {
 
 // ErrJoinRefused is a join the server would not take: a wrong or expired code, a refusal, or a
 // token it no longer knows. The message is the server's own sentence, ready for the person.
-type ErrJoinRefused struct{ Message string }
+type ErrJoinRefused struct {
+	Message string
+	// Code is the server's error code, when it sent one: a join's refusal is told apart by it (join_denied, join_expired).
+	Code string
+}
 
 func (e *ErrJoinRefused) Error() string { return e.Message }
 
@@ -155,6 +159,16 @@ func (c *Client) Run(ctx context.Context) error {
 		return err
 	}
 	if c.Address == "" {
+		// A request this machine sent and has not heard about is still worth waiting for.
+		if has && saved.Token == "" && saved.PendingID != "" {
+			state, ok, err := c.pending(ctx, saved.Server, joinAnswer{ID: saved.PendingID, Secret: saved.PendingSecret})
+			if err != nil {
+				return err
+			}
+			if ok {
+				return c.finishJoin(ctx, saved.Server, state, saved.MachineID, work)
+			}
+		}
 		if !has || saved.Token == "" {
 			return ErrNotJoined
 		}
@@ -173,6 +187,17 @@ func (c *Client) Run(ctx context.Context) error {
 	if !has || machine == "" {
 		if machine, err = newMachineID(); err != nil {
 			return err
+		}
+	}
+	// A request sent before a restart is polled first: allowed, it is taken; gone, a new one is sent below.
+	if has && saved.Token == "" && saved.PendingID != "" && saved.Server == base {
+		fmt.Fprintf(out, "join: waiting for the request sent earlier\n")
+		state, ok, err := c.pending(ctx, base, joinAnswer{ID: saved.PendingID, Secret: saved.PendingSecret})
+		if err != nil {
+			return err
+		}
+		if ok {
+			return c.finishJoin(ctx, base, state, machine, work)
 		}
 	}
 	// Nothing saved yet to lose: the machine id is kept before the first request, so a denied or restarted machine
@@ -195,12 +220,37 @@ func (c *Client) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// The request is saved with the machine id before anyone answers it, so a restart while it waits polls it.
+	if err := SaveCredential(work, Credential{Server: base, MachineID: machine,
+		PendingID: answer.ID, PendingSecret: answer.Secret}); err != nil {
+		return fmt.Errorf("the join request could not be saved in %s (%v)", work, err)
+	}
 	fmt.Fprintln(out, "join: waiting for this computer to allow it")
 	state, err := c.wait(ctx, base, answer)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "join: allowed; this worker is %s\n", state.Name)
+	return c.finishJoin(ctx, base, state, machine, work)
+}
+
+// pending polls a saved join request. Allowed: its state is returned with ok. Not found or expired: ok is false and the
+// caller sends a new request. Denied, or any other refusal, stands as the error.
+func (c *Client) pending(ctx context.Context, base string, p joinAnswer) (stateAnswer, bool, error) {
+	state, err := c.wait(ctx, base, p)
+	var refused *ErrJoinRefused
+	switch {
+	case err == nil:
+		return state, true, nil
+	case errors.As(err, &refused) && (refused.Code == "join_not_found" || refused.Code == "join_expired"):
+		return stateAnswer{}, false, nil
+	default:
+		return stateAnswer{}, false, err
+	}
+}
+
+// finishJoin saves the allowed worker's token and starts it.
+func (c *Client) finishJoin(ctx context.Context, base string, state stateAnswer, machine, work string) error {
+	fmt.Fprintf(c.out(), "join: allowed; this worker is %s\n", state.Name)
 	if err := SaveCredential(work, Credential{Server: base, WorkerID: state.WorkerID, Name: state.Name,
 		Token: state.Token, MachineID: machine}); err != nil {
 		return fmt.Errorf("the server allowed this worker, but its credential could not be saved in %s (%v); join again to get a new one", work, err)
@@ -499,11 +549,14 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 		return err
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		if res.StatusCode == http.StatusConflict {
-			// The job calls' one 409 is lease_gone: the run this machine holds is not its any more.
-			return ErrLeaseGone
-		}
 		var we wireError
+		if res.StatusCode == http.StatusConflict {
+			// The job calls' 409 is lease_gone: the run this machine holds is not its any more. Any other 409 (a join
+			// that is already waiting, say) carries its own sentence and is read below like any other refusal.
+			if json.Unmarshal(body, &we) != nil || we.Error.Code == "" || we.Error.Code == "lease_gone" {
+				return ErrLeaseGone
+			}
+		}
 		if res.StatusCode == http.StatusUpgradeRequired && json.Unmarshal(body, &we) == nil && we.Error.Code == "update_worker" {
 			// The version gate: asking again cannot help, so this is its own answer rather than a refusal to retry.
 			message := we.Error.Message
@@ -514,7 +567,7 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 		}
 		if json.Unmarshal(body, &we) == nil && we.Error.Message != "" {
 			if res.StatusCode < 500 {
-				return &ErrJoinRefused{Message: we.Error.Message}
+				return &ErrJoinRefused{Message: we.Error.Message, Code: we.Error.Code}
 			}
 			return errors.New(we.Error.Message)
 		}

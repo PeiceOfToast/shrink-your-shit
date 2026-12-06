@@ -96,8 +96,8 @@ func (s *Server) workerJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	j, err := s.remoteStore(rs).Join(r.Context(), remote.JoinAsk{
 		Name: in.Name, Address: remoteHost(r), Protocol: workerProtocol(r), MachineID: in.MachineID,
-		OS: clipText(in.OS, joinTextLimit), Arch: clipText(in.Arch, joinTextLimit),
-		Version: clipText(in.Version, joinTextLimit), Encoders: cleanJoinEncoders(in.Encoders),
+		OS: cleanSystemText(in.OS), Arch: cleanSystemText(in.Arch),
+		Version: cleanSystemText(in.Version), Encoders: cleanJoinEncoders(in.Encoders),
 	})
 	switch {
 	case errors.Is(err, remote.ErrJoinDenied):
@@ -143,7 +143,7 @@ func (s *Server) workerJoinState(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, remote.ErrJoinNotFound):
 		writeError(w, http.StatusNotFound, "join_not_found", "This join request isn't here any more.", "", 0)
 	case errors.Is(err, remote.ErrJoinExpired):
-		writeError(w, http.StatusGone, "join_expired", "This join request ran out of time. Make a new code.", "", 0)
+		writeError(w, http.StatusGone, "join_expired", "This join request ran out of time. Join again to send a new request.", "", 0)
 	case errors.Is(err, remote.ErrJoinDenied):
 		writeError(w, http.StatusForbidden, "join_denied", "This computer was not allowed to join.", "", 0)
 	case err != nil:
@@ -473,4 +473,16 @@ func cleanJoinEncoders(in []string) []string {
 		out = append(out, name)
 	}
 	return out
+}
+
+// cleanSystemText is a join's os, arch or version as the page may show it: control characters dropped, then clipped.
+func cleanSystemText(s string) string {
+	kept := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return clipText(string(kept), joinTextLimit)
 }

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,5 +195,107 @@ func TestARefusedSavedTokenSaysHowToJoinAgain(t *testing.T) {
 	}
 	if _, statErr := os.Stat(credentialPath(work)); statErr != nil {
 		t.Fatalf("the credential file was removed: %v; it is left for the person to delete", statErr)
+	}
+}
+
+// A join answered 409 join_waiting says the server's sentence, not that a job is no longer this machine's.
+func TestAJoinWaitingAnswerSaysTheServersSentence(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		io.WriteString(w, `{"error":{"code":"join_waiting","message":"A request from this machine is already waiting."}}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{Address: srv.URL, Name: "Den PC", WorkDir: t.TempDir(), Out: io.Discard,
+		Answer: func() (hw.Answer, bool) { return hw.Answer{}, false }}
+	err := c.Run(context.Background())
+	if err == nil || err.Error() != "A request from this machine is already waiting." {
+		t.Fatalf("a join_waiting answer = %v; want exactly the server's sentence", err)
+	}
+	if errors.Is(err, ErrLeaseGone) {
+		t.Fatalf("a join_waiting answer read as a lost lease: %v", err)
+	}
+}
+
+// Concurrent joins from one address are held to the per-address limit: the count and the insert share a transaction.
+func TestConcurrentJoinsFromOneAddressStayWithinTheLimit(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	var accepted int32
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ask := askFrom(fmt.Sprintf("Machine %d", i), "10.9.9.9")
+			ask.MachineID = fmt.Sprintf("race-%d", i)
+			if _, err := s.Join(ctx, ask); err == nil {
+				atomic.AddInt32(&accepted, 1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if n := atomic.LoadInt32(&accepted); n > JoinRateLimit {
+		t.Fatalf("%d concurrent joins from one address were accepted; the limit is %d", n, JoinRateLimit)
+	}
+}
+
+// A worker whose request is waiting survives a restart: the restart polls that request, sends no second join, and
+// takes the token once the request is allowed.
+func TestAWaitingWorkerSurvivesARestart(t *testing.T) {
+	var mu sync.Mutex
+	joins, allowed := 0, false
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/worker/v2/join":
+			joins++
+			io.WriteString(w, `{"id":"req-1","secret":"s-1","expiresAt":"2030-01-01T00:00:00Z"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/worker/v2/join/req-1":
+			if allowed {
+				io.WriteString(w, `{"state":"allowed","workerId":"w-1","name":"Worker-001","token":"tok-1"}`)
+			} else {
+				io.WriteString(w, `{"state":"pending"}`)
+				// The first run ends while its request waits: a restart, after the request is saved.
+				cancel1()
+			}
+		default:
+			w.WriteHeader(http.StatusServiceUnavailable)
+			io.WriteString(w, `{"error":{"code":"unavailable","message":"not in this test"}}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	work := t.TempDir()
+	stub := func() (hw.Answer, bool) { return hw.Answer{}, false }
+
+	first := &Client{Address: srv.URL, Name: "Den PC", WorkDir: work, Out: io.Discard, PollEvery: 5 * time.Millisecond, Answer: stub}
+	if err := first.Run(ctx1); err == nil {
+		t.Fatal("the first run ended with no error while its request waited")
+	}
+	saved, ok, err := LoadCredential(work)
+	if err != nil || !ok || saved.PendingID != "req-1" || saved.PendingSecret != "s-1" {
+		t.Fatalf("the waiting request was not saved: %+v (%v, %v)", saved, ok, err)
+	}
+
+	mu.Lock()
+	allowed = true
+	mu.Unlock()
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel2()
+	second := &Client{Address: srv.URL, Name: "Den PC", WorkDir: work, Out: io.Discard, PollEvery: 5 * time.Millisecond, Answer: stub}
+	second.Run(ctx2) // ends with the timeout: the heartbeat keeps answering 503
+	mu.Lock()
+	n := joins
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("the restart sent %d join calls; want the waiting request polled, not a second join", n)
+	}
+	got, _, _ := LoadCredential(work)
+	if got.Token != "tok-1" || got.WorkerID != "w-1" {
+		t.Fatalf("the restarted worker's credential = %+v; want the allowed token", got)
 	}
 }
