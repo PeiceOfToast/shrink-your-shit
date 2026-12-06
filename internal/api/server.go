@@ -181,6 +181,9 @@ type Server struct {
 	// beforeStopRequeue is called before each Stop now requeue. nil in production; a test sets it to finish the
 	// job in that gap, which is the race the requeue tolerance is for.
 	beforeStopRequeue func()
+	// beforeClaim is called in a worker's claim after its token is checked and before the claim is made. nil in
+	// production; a test sets it to remove the worker in that gap, which is the race ErrWorkerGone answers.
+	beforeClaim func()
 	// keepCountErr, when set, is what the keep count read answers in a test; nil in production.
 	keepCountErr error
 	// pruneErr, when set, is what the backup prune answers in a test; nil in production.
