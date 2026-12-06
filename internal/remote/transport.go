@@ -83,6 +83,12 @@ func JoinAddress(listen string) string {
 	return net.JoinHostPort("127.0.0.1", port)
 }
 
+// CheckJoinAddress says whether address is one a worker can join: a host:port, or an http or https URL.
+func CheckJoinAddress(address string) error {
+	_, err := baseURL(address)
+	return err
+}
+
 // baseURL turns an address a person typed into the URL the wire calls: a bare host:port is plain
 // HTTP, and a URL keeps its scheme.
 func baseURL(address string) (string, error) {
