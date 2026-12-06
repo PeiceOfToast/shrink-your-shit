@@ -11,7 +11,7 @@ import { getLog, getLogSources, getLogDownload, markLogSeen } from "./log.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PREVIEW } from "../fixtures/libraries.ts";
-import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, createPairing, waitForJoinRequest, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
+import { getWorkers, getWorker, patchWorker, pauseWorker, resumeWorker, removeWorker, getJoinCommand, listJoinRequests, allowJoinRequest, denyJoinRequest, testWorkerPath, waitForPathTest, testEncoders, drainAllWorkers, startAllWorkers } from "./workers.ts";
 import { getSettings, patchSettings, getDoctor, runHealthFix, getBackups, createBackup, deleteBackup, downloadBackup, previewBackup, applyBackup, getNotifications, patchNotifications, getNotifyEvents, createTarget, patchTarget, deleteTarget, testTarget, getIntegrations, createIntegration, patchIntegration, deleteIntegration, testIntegration } from "./settings.ts";
 import { changePassword, getToken, rotateToken } from "./access.ts";
 import { getTrash, restoreTrash } from "./trash.ts";
@@ -446,25 +446,20 @@ function noContent(): Call[] {
 // sentences where it refuses.
 const workerGolden = (name: string) => JSON.parse(readFileSync(new URL(`../../../../internal/api/testdata/contract/${name}`, import.meta.url), "utf8")).body;
 
-test("Add worker posts for a code and returns the golden pairing", async () => {
-  const golden = workerGolden("worker-pairing.json");
+test("Add worker gets the one join command, with no code (golden worker-join-command)", async () => {
+  const golden = workerGolden("worker-join-command.json");
   const calls = stub(200, JSON.stringify(golden));
-  assert.deepEqual(await createPairing(), golden);
-  assert.equal(calls[0].url, "/api/v2/workers/pairings");
-  assert.equal(calls[0].init.method, "POST");
-});
-
-test("the wait for a join request is a GET on the pairing, and answers the request", async () => {
-  const calls = stub(200, JSON.stringify({ id: "j1", name: "Den PC", address: "10.0.0.1" }));
-  assert.deepEqual(await waitForJoinRequest("p1"), { id: "j1", name: "Den PC", address: "10.0.0.1" });
-  assert.equal(calls[0].url, "/api/v2/workers/pairings/p1/join-request");
+  assert.deepEqual(await getJoinCommand(), golden);
+  assert.equal(calls[0].url, "/api/v2/workers/join-command");
   assert.equal(calls[0].init.method, "GET");
 });
 
-test("an expired code (410) reaches the page with the server's sentence", async () => {
-  stub(410, JSON.stringify({ error: { code: "pairing_expired", message: "The code has expired. Make a new one." } }));
-  await assert.rejects(waitForJoinRequest("p1"), (e: unknown) =>
-    e instanceof ApiError && e.code === "pairing_expired" && e.message === "The code has expired. Make a new one.");
+test("Waiting to join reads the pending requests (golden worker-join-requests)", async () => {
+  const golden = workerGolden("worker-join-requests.json");
+  const calls = stub(200, JSON.stringify(golden));
+  assert.deepEqual(await listJoinRequests(), golden);
+  assert.equal(calls[0].url, "/api/v2/workers/join-requests");
+  assert.equal(calls[0].init.method, "GET");
 });
 
 test("Allow posts to the join request and answers the worker's row; Deny posts and expects a 204", async () => {
