@@ -96,7 +96,8 @@ func (s *Server) workerJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	j, err := s.remoteStore(rs).Join(r.Context(), remote.JoinAsk{
 		Name: in.Name, Address: remoteHost(r), Protocol: workerProtocol(r), MachineID: in.MachineID,
-		OS: in.OS, Arch: in.Arch, Version: in.Version, Encoders: in.Encoders,
+		OS: clipText(in.OS, joinTextLimit), Arch: clipText(in.Arch, joinTextLimit),
+		Version: clipText(in.Version, joinTextLimit), Encoders: cleanJoinEncoders(in.Encoders),
 	})
 	switch {
 	case errors.Is(err, remote.ErrJoinDenied):
@@ -105,6 +106,8 @@ func (s *Server) workerJoin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusTooManyRequests, "too_many_tries",
 			"Too many join requests from this machine. Wait a while, then try again.", "",
 			int(remote.JoinRateWindow.Seconds()))
+	case errors.Is(err, remote.ErrMachineWaiting):
+		writeError(w, http.StatusConflict, "join_waiting", "A request from this machine is already waiting.", "", 0)
 	case errors.Is(err, remote.ErrTooManyWaiting):
 		writeError(w, http.StatusServiceUnavailable, "too_many_join_requests",
 			"Too many machines are waiting to join. Answer one, then try again.", "", 0)
@@ -446,6 +449,28 @@ func familySlotsWire(fams []workers.Family) map[string]int {
 	out := make(map[string]int, len(fams))
 	for _, f := range fams {
 		out[f.Family] = f.Slots
+	}
+	return out
+}
+
+// joinTextLimit is the most characters a join keeps of its os, arch and version, as a hello's reports are clipped.
+const joinTextLimit = 64
+
+// joinEncodersMax is how many encoder families a join keeps.
+const joinEncodersMax = 8
+
+// cleanJoinEncoders keeps the families this build knows, at most joinEncodersMax of them: a join's list is shown on the
+// page, so anything else is dropped rather than recorded.
+func cleanJoinEncoders(in []string) []string {
+	out := []string{}
+	for _, name := range in {
+		if _, ok := knownFamily(name); !ok {
+			continue
+		}
+		if len(out) == joinEncodersMax {
+			break
+		}
+		out = append(out, name)
 	}
 	return out
 }

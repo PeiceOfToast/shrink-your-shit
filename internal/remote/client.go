@@ -159,7 +159,7 @@ func (c *Client) Run(ctx context.Context) error {
 			return ErrNotJoined
 		}
 		fmt.Fprintf(out, "join: resuming as %s on %s\n", saved.Name, saved.Server)
-		return c.start(ctx, saved.Server, saved.Token, work)
+		return resumed(c.start(ctx, saved.Server, saved.Token, work), work, saved.Server)
 	}
 	base, err := baseURL(c.Address)
 	if err != nil {
@@ -167,7 +167,7 @@ func (c *Client) Run(ctx context.Context) error {
 	}
 	if has && saved.Token != "" && saved.Server == base {
 		fmt.Fprintf(out, "join: resuming as %s on %s\n", saved.Name, saved.Server)
-		return c.start(ctx, base, saved.Token, work)
+		return resumed(c.start(ctx, base, saved.Token, work), work, base)
 	}
 	machine := saved.MachineID
 	if !has || machine == "" {
@@ -527,6 +527,17 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 		return fmt.Errorf("the server's answer is not JSON: %w", err)
 	}
 	return nil
+}
+
+// resumed answers a saved credential the server refused: the person is told how to join again. The file is left
+// alone here; a removed worker's file is deleted by the removal's own answer.
+func resumed(err error, work, server string) error {
+	var refused *ErrJoinRefused
+	if !errors.As(err, &refused) {
+		return err
+	}
+	return &ErrJoinRefused{Message: refused.Message + " Delete " + credentialPath(work) +
+		" and join again with: syp worker --join " + server}
 }
 
 // isRefusal says whether err is the server saying stop.

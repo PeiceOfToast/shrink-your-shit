@@ -26,8 +26,6 @@ import (
 // "local"; the store holds its settings, the queue says what it is doing, and the hardware detector
 // says which card it has.
 
-// workerJSON is one row of the Workers table, as types.ts shapes Worker. The live parts (state, now,
-// doneToday) come from the queue; the settings from the workers store.
 // workerUpdateJSON is a worker's self-update state, as types.ts shapes WorkerUpdate.
 type workerUpdateJSON struct {
 	State string  `json:"state"`
@@ -36,6 +34,8 @@ type workerUpdateJSON struct {
 	At    string  `json:"at"`
 }
 
+// workerJSON is one row of the Workers table, as types.ts shapes Worker. The live parts (state, now,
+// doneToday) come from the queue; the settings from the workers store.
 type workerJSON struct {
 	ID       string              `json:"id"`
 	Name     string              `json:"name"`
