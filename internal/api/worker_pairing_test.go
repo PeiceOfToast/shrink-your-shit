@@ -11,9 +11,11 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,25 +46,18 @@ func doFrom(e *env, from, method, path, body string, headers map[string]string, 
 	return rec
 }
 
-// createPairing is the page's Add worker, and the code and command it shows.
-func createPairing(t *testing.T, e *env, cookie *http.Cookie) pairingJSON {
-	t.Helper()
-	rec := e.do(http.MethodPost, "/api/v2/workers/pairings", "", write(withSession(cookie)), false)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("create pairing = %d %s", rec.Code, rec.Body)
-	}
-	var p pairingJSON
-	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
-		t.Fatal(err)
-	}
-	return p
+// joinBody is what a machine sends when it asks to join, as the client does.
+func joinBody(name, machine string) map[string]any {
+	return map[string]any{"name": name, "os": "linux", "arch": "amd64", "version": "test",
+		"encoders": []string{"cpu"}, "machineId": machine}
 }
 
-// joinAs runs the command's code on another machine, as the client does.
-func joinAs(t *testing.T, e *env, code, name string) joinWireJSON {
+// joinAs asks to join from a machine named name, with no code, as the client does. Each call is a machine of its own,
+// so two calls are two requests.
+func joinAs(t *testing.T, e *env, name string) joinWireJSON {
 	t.Helper()
-	rec := e.do(http.MethodPost, "/api/worker/v2/join",
-		mustJSON(t, map[string]string{"code": code, "name": name}),
+	machine := "machine-" + strings.ReplaceAll(name, " ", "-") + "-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	rec := e.do(http.MethodPost, "/api/worker/v2/join", mustJSON(t, joinBody(name, machine)),
 		map[string]string{"X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}, false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("join = %d %s", rec.Code, rec.Body)
@@ -106,8 +101,7 @@ func collectedToken(t *testing.T, e *env, j joinWireJSON) joinStateWireJSON {
 // pairWorker takes another machine all the way to allowed and back with its token.
 func pairWorker(t *testing.T, e *env, cookie *http.Cookie, name string) joinStateWireJSON {
 	t.Helper()
-	p := createPairing(t, e, cookie)
-	j := joinAs(t, e, p.Code, name)
+	j := joinAs(t, e, name)
 	allowRequest(t, e, cookie, j.ID)
 	a := collectedToken(t, e, j)
 	if a.State != "allowed" || a.Token == "" {
@@ -135,7 +129,7 @@ func findWorker(t *testing.T, e *env, cookie *http.Cookie, id string) *workerJSO
 	return nil
 }
 
-// TestPairingEndToEnd is page 10's whole Add worker walk: a code and its command, the other machine
+// TestPairingEndToEnd is page 10's whole Add worker walk: the command, the other machine
 // joining, Allow, the worker listed online while it says hello, offline a minute after it stops, and
 // Remove once it is offline. The goldens are the Pairing and JoinRequest shapes and the Worker and
 // status-only answers the page reads (page 10 "Data and API").
@@ -143,41 +137,26 @@ func TestPairingEndToEnd(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
 
-	// The page makes a code: ten minutes, the command for the other machine, plain HTTP on the LAN.
-	rec := e.do(http.MethodPost, "/api/v2/workers/pairings", "", write(withSession(cookie)), false)
+	// The page shows the command for the other machine: the address it asks to join, and whether it travels
+	// unencrypted.
+	rec := e.do(http.MethodGet, "/api/v2/workers/join-command", "", withSession(cookie), false)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("create pairing = %d %s", rec.Code, rec.Body)
+		t.Fatalf("join command = %d %s", rec.Code, rec.Body)
 	}
-	var p pairingJSON
-	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+	var jc joinCommandJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &jc); err != nil {
 		t.Fatal(err)
 	}
-	if p.Code == "" || p.ID == "" {
-		t.Fatalf("pairing = %+v", p)
+	if jc.Command != remote.JoinCommand("10.10.2.201:8484") {
+		t.Fatalf("command = %q", jc.Command)
 	}
-	wantExpiry := e.clock.Now().Add(remote.PairingTTL).UTC().Format(time.RFC3339)
-	if p.ExpiresAt != wantExpiry {
-		t.Fatalf("expiresAt = %q, want %q", p.ExpiresAt, wantExpiry)
+	if !jc.PlainHTTP {
+		t.Fatal("a plain HTTP request must say the join travels unencrypted")
 	}
-	if p.Command != remote.JoinCommand("10.10.2.201:8484", p.Code) {
-		t.Fatalf("command = %q", p.Command)
-	}
-	if !p.PlainHTTP {
-		t.Fatal("a plain HTTP request must say the code travels unencrypted")
-	}
-	// The words the page prints are the words the worker parses: a pasted command works.
-	words := strings.Fields(p.Command)
-	if len(words) != 5 || words[0] != "syp" || words[1] != "worker" {
-		t.Fatalf("command = %q", p.Command)
-	}
-	if address, code, _, err := remote.ParseJoinArgs(words[2:]); err != nil || address != "10.10.2.201:8484" || code != p.Code {
-		t.Fatalf("the page's command parses as %q, %q, %v", address, code, err)
-	}
-	writeGolden(t, "worker-pairing", "Pairing", http.MethodPost, "/api/v2/workers/pairings", rec, p.ID, p.Code)
+	writeGolden(t, "worker-join-command", "JoinCommand", http.MethodGet, "/api/v2/workers/join-command", rec)
 
-	// The other machine runs it: its request waits for the person.
-	rec = e.do(http.MethodPost, "/api/worker/v2/join",
-		mustJSON(t, map[string]string{"code": p.Code, "name": "Den PC"}),
+	// The other machine asks to join with no code: its request waits for the person.
+	rec = e.do(http.MethodPost, "/api/worker/v2/join", mustJSON(t, joinBody("Den PC", "machine-den-pc")),
 		map[string]string{"X-SYP-Worker": "1.2; api=1"}, false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("join = %d %s", rec.Code, rec.Body)
@@ -199,19 +178,12 @@ func TestPairingEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &waiting); err != nil {
 		t.Fatal(err)
 	}
-	if len(waiting) != 1 || waiting[0].ID != j.ID || waiting[0].Name != "Den PC" || waiting[0].Address != "10.0.0.1" {
+	if len(waiting) != 1 || waiting[0].ID != j.ID || waiting[0].Name != "Den PC" || waiting[0].Address != "10.0.0.1" ||
+		waiting[0].Hostname != "Den PC" || waiting[0].OS != "linux" || waiting[0].Arch != "amd64" ||
+		waiting[0].Version != "test" || len(waiting[0].Encoders) != 1 || waiting[0].Encoders[0] != "cpu" || waiting[0].RequestedAt == "" {
 		t.Fatalf("waiting requests = %+v", waiting)
 	}
 	writeGolden(t, "worker-join-requests", "JoinRequest[]", http.MethodGet, "/api/v2/workers/join-requests", rec, j.ID)
-
-	rec = e.do(http.MethodGet, "/api/v2/workers/pairings/"+p.ID+"/join-request", "", withSession(cookie), false)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("wait = %d %s", rec.Code, rec.Body)
-	}
-	var waited joinRequestJSON
-	if err := json.Unmarshal(rec.Body.Bytes(), &waited); err != nil || waited.ID != j.ID {
-		t.Fatalf("the wait answered %s (%v)", rec.Body, err)
-	}
 
 	// Allow makes the worker; it is offline until its first hello.
 	rec = e.do(http.MethodPost, "/api/v2/workers/join-requests/"+j.ID+"/allow", "", write(withSession(cookie)), false)
@@ -385,8 +357,7 @@ func TestPairingEndToEnd(t *testing.T) {
 func TestDenyEndsTheJoin(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
-	p := createPairing(t, e, cookie)
-	j := joinAs(t, e, p.Code, "Den PC")
+	j := joinAs(t, e, "Den PC")
 
 	rec := e.do(http.MethodPost, "/api/v2/workers/join-requests/"+j.ID+"/deny", "", write(withSession(cookie)), false)
 	if rec.Code != http.StatusNoContent {
@@ -413,60 +384,62 @@ func TestDenyEndsTheJoin(t *testing.T) {
 	}
 }
 
-// TestPairingRefusals: a wrong code is refused only after the wait, an address that keeps guessing
-// is blocked, the block is one address only, and a code that runs out is refused like a wrong one.
-func TestPairingRefusals(t *testing.T) {
+// TestJoinRefusals: an address that asks to join too often is refused for a while, the other addresses are not,
+// a machine the person denied is refused at once on any later request, and a request with no machine id is malformed.
+func TestJoinRefusals(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
-	joinWrong := func(from, code string, secure bool) *httptest.ResponseRecorder {
-		return doFrom(e, from, http.MethodPost, "/api/worker/v2/join",
-			mustJSON(t, map[string]string{"code": code, "name": "Den PC"}),
-			map[string]string{"X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}, secure)
+	ask := func(from, name, machine string) *httptest.ResponseRecorder {
+		t.Helper()
+		return doFrom(e, from, http.MethodPost, "/api/worker/v2/join", mustJSON(t, joinBody(name, machine)), joinHeader(), false)
 	}
-
-	// A wrong code answers the same sentence an expired one gets, after the failure wait.
-	rec := joinWrong(lanAddr, "dead-beef", false)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("wrong code = %d %s", rec.Code, rec.Body)
-	}
-	if code, _, _ := errorBody(t, rec); code != "join_refused" {
-		t.Fatalf("wrong code code = %q", code)
-	}
-	if sleeps := e.clock.Sleeps(); len(sleeps) != 1 || sleeps[0] != remote.PairingFailDelay {
-		t.Fatalf("sleeps = %v, want one %s", sleeps, remote.PairingFailDelay)
-	}
-
-	// Nine more make ten in the window; the next attempt is blocked and answers at once.
-	for i := 1; i < remote.PairingFailLimit; i++ {
-		if rec := joinWrong(lanAddr, "dead-beef", false); rec.Code != http.StatusForbidden {
-			t.Fatalf("failure %d = %d %s", i+1, rec.Code, rec.Body)
+	for i := range remote.JoinRateLimit {
+		if rec := ask("10.0.0.7:5555", "Machine "+strconv.Itoa(i), "m-"+strconv.Itoa(i)); rec.Code != http.StatusOK {
+			t.Fatalf("join %d = %d %s", i+1, rec.Code, rec.Body)
 		}
 	}
-	rec = joinWrong(lanAddr, "dead-beef", false)
+	rec := ask("10.0.0.7:5555", "One more", "m-more")
 	if rec.Code != http.StatusTooManyRequests {
-		t.Fatalf("blocked address = %d %s", rec.Code, rec.Body)
+		t.Fatalf("join past the limit = %d %s", rec.Code, rec.Body)
 	}
 	code, _, raw := errorBody(t, rec)
 	if code != "too_many_tries" {
 		t.Fatalf("blocked code = %q", code)
 	}
-	if retry, _ := raw["retryAfter"].(float64); retry != remote.PairingFailWindow.Seconds() {
-		t.Fatalf("retryAfter = %v, want %d", raw["retryAfter"], int(remote.PairingFailWindow.Seconds()))
+	if retry, _ := raw["retryAfter"].(float64); retry != remote.JoinRateWindow.Seconds() {
+		t.Fatalf("retryAfter = %v, want %d", raw["retryAfter"], int(remote.JoinRateWindow.Seconds()))
 	}
-	if sleeps := e.clock.Sleeps(); len(sleeps) != remote.PairingFailLimit {
-		t.Fatalf("%d waits after the block; a blocked attempt answers at once", len(sleeps))
-	}
-
-	// The block is that address's alone.
-	if rec := joinWrong("10.0.0.9:5555", "dead-beef", false); rec.Code != http.StatusForbidden {
+	if rec := ask("10.0.0.8:5555", "Elsewhere", "m-else"); rec.Code != http.StatusOK {
 		t.Fatalf("another address = %d %s", rec.Code, rec.Body)
 	}
 
-	// A code that ran out is a wrong code.
-	p := createPairing(t, e, cookie)
-	e.clock.Advance(remote.PairingTTL)
-	if rec := joinWrong("10.0.0.7:5555", p.Code, false); rec.Code != http.StatusForbidden {
-		t.Fatalf("expired code = %d %s", rec.Code, rec.Body)
+	// The person denies a machine; its next request is refused at once, and makes no new request for the person.
+	rec = ask("10.0.0.9:5555", "Den PC", "m-denied")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("join = %d %s", rec.Code, rec.Body)
+	}
+	var j joinWireJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &j); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.do(http.MethodPost, "/api/v2/workers/join-requests/"+j.ID+"/deny", "", write(withSession(cookie)), false); rec.Code != http.StatusNoContent {
+		t.Fatalf("deny = %d %s", rec.Code, rec.Body)
+	}
+	rec = ask("10.0.0.9:5555", "Den PC", "m-denied")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("the denied machine's next request = %d %s", rec.Code, rec.Body)
+	}
+	if code, _, _ := errorBody(t, rec); code != "join_denied" {
+		t.Fatalf("denied code = %q", code)
+	}
+
+	// A request with no machine id is malformed.
+	rec = ask("10.0.0.9:5555", "No id", "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("a request with no machine id = %d %s", rec.Code, rec.Body)
+	}
+	if code, _, _ := errorBody(t, rec); code != "invalid_request" {
+		t.Fatalf("no machine id code = %q", code)
 	}
 }
 
@@ -475,8 +448,7 @@ func TestPairingRefusals(t *testing.T) {
 func TestExpiredJoinAnswersGone(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
-	p := createPairing(t, e, cookie)
-	j := joinAs(t, e, p.Code, "Den PC")
+	j := joinAs(t, e, "Den PC")
 	allowRequest(t, e, cookie, j.ID)
 
 	e.clock.Advance(remote.JoinTTL)
@@ -496,8 +468,8 @@ func TestWorkerWireTransport(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
 
-	// Outside the network plain HTTP is refused before any code is read.
-	body := mustJSON(t, map[string]string{"code": "dead-beef", "name": "Den PC"})
+	// Outside the network plain HTTP is refused before any request is read.
+	body := mustJSON(t, joinBody("Den PC", "m-wire"))
 	rec := doFrom(e, "203.0.113.5:4444", http.MethodPost, "/api/worker/v2/join", body, nil, false)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("join from outside = %d %s", rec.Code, rec.Body)
@@ -517,7 +489,7 @@ func TestWorkerWireTransport(t *testing.T) {
 	}
 
 	// A proxy on this machine makes every client look like loopback, so a forwarding header means the
-	// real client is unknown: plain HTTP is refused even from this machine, before any code is read.
+	// real client is unknown: plain HTTP is refused even from this machine, before any request is read.
 	for _, header := range []string{"X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Proto"} {
 		rec := doFrom(e, "127.0.0.1:5555", http.MethodPost, "/api/worker/v2/join", body,
 			map[string]string{header: "8.8.8.8"}, false)
@@ -531,22 +503,16 @@ func TestWorkerWireTransport(t *testing.T) {
 	if sleeps := e.clock.Sleeps(); len(sleeps) != 0 {
 		t.Fatalf("a proxied transport waited %v; nothing was read", sleeps)
 	}
-	// Without the header, loopback is this network: the code is what answers, after its wait.
+	// Without the header, loopback is this network: the join is a request the person answers, with no code.
 	rec = doFrom(e, "127.0.0.1:5555", http.MethodPost, "/api/worker/v2/join", body, joinHeader(), false)
-	if rec.Code != http.StatusForbidden {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("loopback join = %d %s", rec.Code, rec.Body)
 	}
-	if code, _, _ := errorBody(t, rec); code != "join_refused" {
-		t.Fatalf("loopback join code = %q", code)
-	}
 
-	// TLS is a proxy's termination, so it may come from anywhere: the code is then what refuses it.
+	// TLS is a proxy's termination, so it may come from anywhere: the same request, from outside, is taken too.
 	rec = doFrom(e, "203.0.113.5:4444", http.MethodPost, "/api/worker/v2/join", body, joinHeader(), true)
-	if rec.Code != http.StatusForbidden {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("TLS join from outside = %d %s", rec.Code, rec.Body)
-	}
-	if code, _, _ := errorBody(t, rec); code != "join_refused" {
-		t.Fatalf("TLS join from outside code = %q", code)
 	}
 
 	// A paired worker's token is not a browser credential.
@@ -595,24 +561,21 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 	ts := httptest.NewServer(e.srv)
 	defer ts.Close()
 
-	p := createPairing(t, e, cookie)
-	words := strings.Fields(p.Command)
-	address, code, _, err := remote.ParseJoinArgs(words[2:])
-	if err != nil || code != p.Code || address != "10.10.2.201:8484" {
-		t.Fatalf("the page's command = %q (%q, %q, %v)", p.Command, address, code, err)
+	// The page's command names the address; the client joins the server under test, on loopback, with the same words.
+	command := remote.JoinCommand("10.10.2.201:8484")
+	if command != "syp worker install --join 10.10.2.201:8484" {
+		t.Fatalf("the page's command = %q", command)
 	}
-	// The command's address is the LAN one the page shows; the server under test is on loopback, so
-	// the client uses the test's host with the page's code.
 	out := &syncBuffer{}
 	// The work folder is this test's own, and it starts with a lease folder an earlier run left: the client cleans
-	// it at start.
+	// it at start, and the credential it saves is kept.
 	work := t.TempDir()
 	stale := filepath.Join(work, remote.NewLeaseID())
 	if err := os.MkdirAll(stale, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	c := &remote.Client{
-		Address: strings.TrimPrefix(ts.URL, "http://"), Code: code, Name: "Den PC", Version: "test",
+		Address: strings.TrimPrefix(ts.URL, "http://"), Name: "Den PC", Version: "test",
 		Out: out, WorkDir: work, HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -662,5 +625,165 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 	}
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {
 		t.Fatalf("the work folder still holds a lease folder an earlier run left (%v)", err)
+	}
+	saved, ok, err := remote.LoadCredential(work)
+	if err != nil || !ok || saved.Token == "" || saved.WorkerID != row.ID || saved.Name != "Worker-001" {
+		t.Fatalf("the saved credential = %+v, %v, %v", saved, ok, err)
+	}
+	if runtime.GOOS != "windows" {
+		if info, err := os.Stat(filepath.Join(work, "worker.json")); err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("worker.json mode = %v (%v), want 0600", info.Mode().Perm(), err)
+		}
+	}
+}
+
+// A restart resumes from the saved credential with no join call, under the same worker name and token: the second
+// client has no --join, and the server counts no join from it.
+func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	var joins atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/worker/v2/join" {
+			joins.Add(1)
+		}
+		e.srv.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	work := t.TempDir()
+	address := strings.TrimPrefix(ts.URL, "http://")
+
+	// First run: join, get allowed, come online.
+	out1 := &syncBuffer{}
+	first := &remote.Client{Address: address, Name: "Den PC", Version: "test", Out: out1, WorkDir: work,
+		HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond}
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	done1 := make(chan error, 1)
+	go func() { done1 <- first.Run(ctx1) }()
+	var requestID string
+	for deadline := time.Now().Add(5 * time.Second); requestID == ""; {
+		if time.Now().After(deadline) {
+			t.Fatalf("the first run never waited: %s", out1)
+		}
+		pending, err := e.remoteStore.Pending(ctx1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pending) > 0 {
+			requestID = pending[0].ID
+		} else {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	row := allowRequest(t, e, cookie, requestID)
+	waitFor(t, func() bool { return strings.Contains(out1.String(), "join: online") }, out1)
+	cancel1()
+	if err := <-done1; err != nil {
+		t.Fatalf("first run = %v", err)
+	}
+	if joins.Load() != 1 {
+		t.Fatalf("the first run made %d joins, want 1", joins.Load())
+	}
+
+	// Restart with no --join: the saved token takes it straight online, with no join call.
+	out2 := &syncBuffer{}
+	second := &remote.Client{Name: "Den PC", Version: "test", Out: out2, WorkDir: work,
+		HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	done2 := make(chan error, 1)
+	go func() { done2 <- second.Run(ctx2) }()
+	waitFor(t, func() bool { return strings.Contains(out2.String(), "join: online") }, out2)
+	cancel2()
+	if err := <-done2; err != nil {
+		t.Fatalf("second run = %v", err)
+	}
+	if joins.Load() != 1 {
+		t.Fatalf("the restart made a join (%d in all); it must resume", joins.Load())
+	}
+	if !strings.Contains(out2.String(), "join: resuming as Worker-001") || strings.Contains(out2.String(), "asking") {
+		t.Fatalf("the restart's report = %s", out2)
+	}
+	if list := findWorker(t, e, cookie, row.ID); list == nil || list.State != "idle" {
+		t.Fatalf("after the restart the worker is %+v; want it heartbeating as the same worker", list)
+	}
+
+	// A --join of the same server with the credential already saved uses it: no new request.
+	out3 := &syncBuffer{}
+	third := &remote.Client{Address: address, Name: "Den PC", Version: "test", Out: out3, WorkDir: work,
+		HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond}
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	done3 := make(chan error, 1)
+	go func() { done3 <- third.Run(ctx3) }()
+	waitFor(t, func() bool { return strings.Contains(out3.String(), "join: online") }, out3)
+	cancel3()
+	if err := <-done3; err != nil {
+		t.Fatalf("third run = %v", err)
+	}
+	if joins.Load() != 1 || strings.Contains(out3.String(), "asking") {
+		t.Fatalf("--join of the saved server made a request (%d joins in all): %s", joins.Load(), out3)
+	}
+}
+
+// A refused token ends a resumed run with the server's own sentence, not a retry.
+func TestRefusedSavedTokenStopsTheRun(t *testing.T) {
+	e := newEnv(t, true)
+	e.setup()
+	ts := httptest.NewServer(e.srv)
+	defer ts.Close()
+	work := t.TempDir()
+	if err := remote.SaveCredential(work, remote.Credential{Server: "http://" + strings.TrimPrefix(ts.URL, "http://"),
+		WorkerID: "gone", Name: "Worker-009", Token: "not-a-token", MachineID: "m-gone"}); err != nil {
+		t.Fatal(err)
+	}
+	c := &remote.Client{Name: "Den PC", Version: "test", Out: &syncBuffer{}, WorkDir: work,
+		HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond}
+	if err := c.Run(context.Background()); err == nil {
+		t.Fatal("a refused saved token kept the run going; want the server's refusal back")
+	}
+}
+
+// The pairing code routes are gone: a page or a machine that still asks for a code gets no pairing back.
+func TestPairingRoutesAreGone(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v2/workers/pairings"},
+		{http.MethodGet, "/api/v2/workers/pairings/abc/join-request"},
+	} {
+		rec := e.do(c.method, c.path, "", write(withSession(cookie)), false)
+		if rec.Code != http.StatusNotFound && rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("%s %s = %d %s; want 404 or 405", c.method, c.path, rec.Code, rec.Body)
+		}
+	}
+}
+
+// Two machines waiting: allowing one leaves the other listed on the page, and allowing that one works. The request
+// does not depend on a code or pairing row (the CT117 bug: a waiting request that was invisible).
+func TestAnAllowedRequestLeavesTheOtherListed(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	first := joinAs(t, e, "Den PC")
+	second := joinAs(t, e, "Other PC")
+	allowRequest(t, e, cookie, first.ID)
+
+	rec := e.do(http.MethodGet, "/api/v2/workers/join-requests", "", withSession(cookie), false)
+	var waiting []joinRequestJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &waiting); err != nil {
+		t.Fatal(err)
+	}
+	if len(waiting) != 1 || waiting[0].ID != second.ID || waiting[0].Name != "Other PC" {
+		t.Fatalf("after allowing one, the list = %+v; want the other machine still waiting", waiting)
+	}
+	allowRequest(t, e, cookie, second.ID)
+}
+
+// waitFor polls cond until it holds, failing with the client's report if it never does.
+func waitFor(t *testing.T, cond func() bool, out *syncBuffer) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !cond(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("condition never held: %s", out)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

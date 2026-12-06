@@ -13,27 +13,31 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
-// Page 10's Add worker: a pairing code and its command, the join request the other machine makes, the
-// person's Allow or Deny, and Remove. The wire the other machine calls is worker_wire.go.
+// Page 10's Add worker: the command a machine runs to ask to join, the join requests it makes, the person's Allow or
+// Deny, and Remove. A request needs no code. The wire the other machine calls is worker_wire.go.
 
-// pairingJSON is POST /workers/pairings, as types.ts shapes Pairing. command is the line the person
-// runs on the other machine; plainHTTP says the code travels unencrypted, so the page can say so.
-type pairingJSON struct {
-	ID        string `json:"id"`
-	Code      string `json:"code"`
-	ExpiresAt string `json:"expiresAt"`
+// joinCommandJSON is GET /workers/join-command, as types.ts shapes JoinCommand: the line the person runs on the other
+// machine, and whether the server is reached without TLS.
+type joinCommandJSON struct {
 	Command   string `json:"command"`
 	PlainHTTP bool   `json:"plainHTTP"`
 }
 
-// joinRequestJSON is a request waiting for Allow or Deny, as types.ts shapes JoinRequest.
+// joinRequestJSON is a request waiting for Allow or Deny, as types.ts shapes JoinRequest. name is what the machine
+// calls itself; hostname is the same for now.
 type joinRequestJSON struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Address string `json:"address"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Address     string   `json:"address"`
+	Hostname    string   `json:"hostname"`
+	OS          string   `json:"os"`
+	Arch        string   `json:"arch"`
+	Version     string   `json:"version"`
+	Encoders    []string `json:"encoders"`
+	RequestedAt string   `json:"requestedAt"`
 }
 
-// remoteStore is the pairing tables: the one the program wired, or a store over the open database.
+// remoteStore is the join tables: the one the program wired, or a store over the open database.
 func (s *Server) remoteStore(rs *Deps) *remote.Store {
 	if rs.Remote != nil {
 		return rs.Remote
@@ -41,25 +45,15 @@ func (s *Server) remoteStore(rs *Deps) *remote.Store {
 	return remote.Open(rs.DB)
 }
 
-// createWorkerPairing makes the code the page shows.
-func (s *Server) createWorkerPairing(w http.ResponseWriter, r *http.Request) {
+// joinCommand is the line the page shows: the address a machine asks to join, reached the way the browser reaches
+// this server.
+func (s *Server) joinCommand(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
-	p, err := s.remoteStore(rs).CreatePairing(r.Context())
-	if err != nil {
-		internalError(w)
-		return
-	}
 	base := rs.JoinBase
 	if base == "" {
 		base = r.Host
 	}
-	writeJSON(w, http.StatusOK, pairingJSON{
-		ID:        p.ID,
-		Code:      p.Code,
-		ExpiresAt: p.ExpiresAt.UTC().Format(time.RFC3339),
-		Command:   remote.JoinCommand(base, p.Code),
-		PlainHTTP: r.TLS == nil,
-	})
+	writeJSON(w, http.StatusOK, joinCommandJSON{Command: remote.JoinCommand(base), PlainHTTP: r.TLS == nil})
 }
 
 // listJoinRequests is the requests waiting for the person, newest first.
@@ -72,28 +66,15 @@ func (s *Server) listJoinRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]joinRequestJSON, 0, len(pending))
 	for _, p := range pending {
-		out = append(out, joinRequestJSON{ID: p.ID, Name: p.Name, Address: p.Address})
+		encoders := p.Encoders
+		if encoders == nil {
+			encoders = []string{}
+		}
+		out = append(out, joinRequestJSON{ID: p.ID, Name: p.Name, Address: p.Address, Hostname: p.Name,
+			OS: p.OS, Arch: p.Arch, Version: p.Version, Encoders: encoders,
+			RequestedAt: p.CreatedAt.UTC().Format(time.RFC3339)})
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// waitJoinRequest is page 10's wait on one pairing: it answers when the other machine asks to join,
-// or 410 when the code ran out. The page calls it once, when the dialog opens.
-func (s *Server) waitJoinRequest(w http.ResponseWriter, r *http.Request) {
-	rs := s.ready.Load()
-	p, err := s.remoteStore(rs).WaitJoinRequest(r.Context(), r.PathValue("id"))
-	if errors.Is(err, remote.ErrPairingExpired) {
-		writeError(w, http.StatusGone, "pairing_expired", "The code has expired. Make a new one.", "", 0)
-		return
-	}
-	if err != nil {
-		if r.Context().Err() != nil {
-			return // the page went away; nothing to answer
-		}
-		internalError(w)
-		return
-	}
-	writeJSON(w, http.StatusOK, joinRequestJSON{ID: p.ID, Name: p.Name, Address: p.Address})
 }
 
 // allowJoinRequest adds the worker under its server-assigned name and answers its list row, which is

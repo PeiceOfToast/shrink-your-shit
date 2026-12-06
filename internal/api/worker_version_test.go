@@ -26,11 +26,11 @@ func TestAWorkerFromAnotherBuildIsToldToUpdate(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
 
-	// Its join, before the code is read: 426 update_worker, with no pairing attempt waited out. The join has no
+	// Its join is refused before the request is read: 426 update_worker. The join has no
 	// token yet, so the refusal does not name this server's version: a stranger learns only that it must update.
 	stranger := "Update this worker to the server's version."
 	rec := e.do(http.MethodPost, "/api/worker/v2/join",
-		mustJSON(t, map[string]string{"code": "dead-beef", "name": "Den PC"}),
+		mustJSON(t, joinBody("Den PC", "m-version")),
 		oldBuild(remote.Protocol+1), false)
 	if rec.Code != http.StatusUpgradeRequired {
 		t.Fatalf("join from another build = %d %s", rec.Code, rec.Body)
@@ -42,12 +42,9 @@ func TestAWorkerFromAnotherBuildIsToldToUpdate(t *testing.T) {
 	if seen := rec.Body.String(); strings.Contains(seen, "test-version") {
 		t.Fatalf("an untokened join was handed the server's version: %s", seen)
 	}
-	if sleeps := e.clock.Sleeps(); len(sleeps) != 0 {
-		t.Fatalf("a refused build waited %v; its code was never read", sleeps)
-	}
 	// A line that names no number is a build this wire cannot take, the same refusal.
 	if rec := e.do(http.MethodPost, "/api/worker/v2/join",
-		mustJSON(t, map[string]string{"code": "dead-beef", "name": "Den PC"}),
+		mustJSON(t, joinBody("Den PC", "m-version")),
 		map[string]string{"X-SYP-Worker": "1.2"}, false); rec.Code != http.StatusUpgradeRequired {
 		t.Fatalf("join with no api level = %d %s", rec.Code, rec.Body)
 	}

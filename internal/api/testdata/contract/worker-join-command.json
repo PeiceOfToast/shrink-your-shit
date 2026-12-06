@@ -1,0 +1,10 @@
+{
+  "body": {
+    "command": "syp worker install --join 10.10.2.201:8484",
+    "plainHTTP": true
+  },
+  "method": "GET",
+  "path": "/api/v2/workers/join-command",
+  "status": 200,
+  "type": "JoinCommand"
+}

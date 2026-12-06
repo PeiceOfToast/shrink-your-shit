@@ -224,10 +224,9 @@ func New(version string) *Server {
 	s.mux.HandleFunc("GET /api/v2/jobs/{id}/history", s.jobHistory)
 	// The Workers page (S3-4): the built-in worker's list row and its settings.
 	s.mux.HandleFunc("GET /api/v2/workers", s.listWorkers)
-	// Pairing a second machine (page 10's Add worker): a code, its join request, Allow or Deny, and
-	// Remove. The literal join-requests and pairings paths win over the {id} subtree.
-	s.mux.HandleFunc("POST /api/v2/workers/pairings", s.createWorkerPairing)
-	s.mux.HandleFunc("GET /api/v2/workers/pairings/{id}/join-request", s.waitJoinRequest)
+	// Pairing a second machine (page 10's Add worker): the join command, the join requests a machine makes with
+	// no code, Allow or Deny, and Remove. The literal join paths win over the {id} subtree.
+	s.mux.HandleFunc("GET /api/v2/workers/join-command", s.joinCommand)
 	s.mux.HandleFunc("GET /api/v2/workers/join-requests", s.listJoinRequests)
 	s.mux.HandleFunc("POST /api/v2/workers/join-requests/{id}/allow", s.allowJoinRequest)
 	s.mux.HandleFunc("POST /api/v2/workers/join-requests/{id}/deny", s.denyJoinRequest)

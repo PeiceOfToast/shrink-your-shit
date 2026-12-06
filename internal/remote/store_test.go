@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -13,11 +14,10 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
-// testClock is moved by hand; sleeps are recorded, never waited for.
+// testClock is moved by hand.
 type testClock struct {
-	mu     sync.Mutex
-	now    time.Time
-	sleeps []time.Duration
+	mu  sync.Mutex
+	now time.Time
 }
 
 func (c *testClock) Now() time.Time {
@@ -32,20 +32,7 @@ func (c *testClock) Advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-func (c *testClock) Sleep(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.sleeps = append(c.sleeps, d)
-}
-
-func (c *testClock) Sleeps() []time.Duration {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return append([]time.Duration(nil), c.sleeps...)
-}
-
-// newTestStore opens the real database with the worker and pairing migrations, wired to a hand clock.
-// The workers package is imported for its migration 13, which the pairing columns alter.
+// newTestStore opens the real database with the worker and join migrations, wired to a hand clock.
 func newTestStore(t *testing.T) (*Store, *store.DB, *testClock) {
 	t.Helper()
 	db, err := store.Open(t.TempDir())
@@ -59,125 +46,174 @@ func newTestStore(t *testing.T) (*Store, *store.DB, *testClock) {
 	c := &testClock{now: time.Date(2026, 11, 29, 3, 0, 0, 0, time.UTC)}
 	s := Open(db)
 	s.Now = c.Now
-	s.Sleep = c.Sleep
 	return s, db, c
 }
 
-func joinPair(t *testing.T, s *Store, name, address string) (Join, string) {
+// askFrom is a join from a machine named name at address; its machine id follows from both.
+func askFrom(name, address string) JoinAsk {
+	return JoinAsk{Name: name, Address: address, Protocol: "test; api=1", MachineID: name + "@" + address,
+		OS: "linux", Arch: "amd64", Version: "test", Encoders: []string{"cpu"}}
+}
+
+func joinPair(t *testing.T, s *Store, name, address string) Join {
 	t.Helper()
-	p, err := s.CreatePairing(context.Background())
+	j, err := s.Join(context.Background(), askFrom(name, address))
 	if err != nil {
 		t.Fatal(err)
 	}
-	j, err := s.Join(context.Background(), p.Code, name, address, "test; api=1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return j, p.ID
+	return j
 }
 
-func TestPairingCodeLivesTenMinutes(t *testing.T) {
+// TestJoinNeedsNoCode: a machine asks to join with nothing but what it is; the request is pending with those fields,
+// and the list the page reads shows them.
+func TestJoinNeedsNoCode(t *testing.T) {
+	s, db, _ := newTestStore(t)
+	ctx := context.Background()
+	ask := JoinAsk{Name: "Den PC", Address: "10.0.0.2", Protocol: "test; api=1", MachineID: "m-den",
+		OS: "linux", Arch: "amd64", Version: "1.4.0", Encoders: []string{"qsv", "cpu"}}
+	j, err := s.Join(ctx, ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var machine, osName, arch, version, encoders string
+	if err := db.Read().QueryRow(`SELECT machine_id, os, arch, version, encoders FROM worker_join_requests WHERE id = ?`,
+		j.ID).Scan(&machine, &osName, &arch, &version, &encoders); err != nil {
+		t.Fatal(err)
+	}
+	if machine != "m-den" || osName != "linux" || arch != "amd64" || version != "1.4.0" || encoders != `["qsv","cpu"]` {
+		t.Fatalf("stored %q %q %q %q %q", machine, osName, arch, version, encoders)
+	}
+	list, err := s.Pending(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != j.ID || list[0].Name != "Den PC" || list[0].OS != "linux" ||
+		len(list[0].Encoders) != 2 || list[0].Encoders[0] != "qsv" {
+		t.Fatalf("pending = %+v", list)
+	}
+}
+
+func TestJoinNeedsAMachineID(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ask := askFrom("Den PC", "10.0.0.2")
+	ask.MachineID = "  "
+	if _, err := s.Join(context.Background(), ask); !errors.Is(err, ErrBadMachine) {
+		t.Fatalf("join without a machine id = %v, want ErrBadMachine", err)
+	}
+}
+
+// A machine that was denied is denied at once on any later request: the person's no stays no.
+func TestDeniedMachineIsRefusedAtOnce(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	j := joinPair(t, s, "Den PC", "10.0.0.2")
+	if err := s.Deny(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Join(ctx, askFrom("Den PC", "10.0.0.2")); !errors.Is(err, ErrJoinDenied) {
+		t.Fatalf("the denied machine's second request = %v, want ErrJoinDenied", err)
+	}
+	// Another machine is not refused for it.
+	if _, err := s.Join(ctx, askFrom("Shed", "10.0.0.3")); err != nil {
+		t.Fatalf("another machine = %v", err)
+	}
+}
+
+// A machine that asks again while its request waits reuses that request: one row, the same id, and the newest
+// secret is the one that polls.
+func TestAMachineWaitingTwiceHasOneRequest(t *testing.T) {
+	s, db, _ := newTestStore(t)
+	ctx := context.Background()
+	first := joinPair(t, s, "Den PC", "10.0.0.2")
+	second := joinPair(t, s, "Den PC", "10.0.0.2")
+	if second.ID != first.ID {
+		t.Fatalf("the second request is %s, want the waiting one %s", second.ID, first.ID)
+	}
+	var rows int
+	if err := db.Read().QueryRow(`SELECT count(*) FROM worker_join_requests WHERE state = 'pending'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("pending rows = %d, want 1", rows)
+	}
+	if _, err := s.Poll(ctx, first.ID, first.Secret); !errors.Is(err, ErrJoinNotFound) {
+		t.Fatalf("the old secret = %v, want ErrJoinNotFound", err)
+	}
+	if a, err := s.Poll(ctx, second.ID, second.Secret); err != nil || a.State != "pending" {
+		t.Fatalf("the new secret = %+v, %v", a, err)
+	}
+}
+
+// JoinRateLimit requests from one address inside JoinRateWindow are the most it may make: the next is refused, a
+// different address is not held back, and the window's end lets it ask again.
+func TestJoinRateLimitIsPerAddress(t *testing.T) {
 	s, _, c := newTestStore(t)
 	ctx := context.Background()
-	p, err := s.CreatePairing(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// One second before its time the code still works.
-	c.Advance(PairingTTL - time.Second)
-	if _, err := s.Join(ctx, p.Code, "Den PC", "10.0.0.2", ""); err != nil {
-		t.Fatalf("join one second before the end: %v", err)
-	}
-	// At its time it does not, and the refusal waits like any other wrong code.
-	c.Advance(time.Second)
-	if _, err := s.Join(ctx, p.Code, "Den PC", "10.0.0.2", ""); !errors.Is(err, ErrBadCode) {
-		t.Fatalf("join at the end = %v, want ErrBadCode", err)
-	}
-	if got := c.Sleeps(); len(got) != 1 || got[0] != PairingFailDelay {
-		t.Fatalf("sleeps = %v, want one %s", got, PairingFailDelay)
-	}
-}
-
-// TestPairingCodeIsSingleUse: the first join takes the code. A second join with the same code is a
-// wrong code in every way — the same sentence, the same wait — and files no second request.
-func TestPairingCodeIsSingleUse(t *testing.T) {
-	s, db, c := newTestStore(t)
-	ctx := context.Background()
-	p, err := s.CreatePairing(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := s.Join(ctx, p.Code, "Den PC", "10.0.0.2", "")
-	if err != nil {
-		t.Fatalf("the first join: %v", err)
-	}
-	if _, err := s.Join(ctx, p.Code, "Other PC", "10.0.0.3", ""); !errors.Is(err, ErrBadCode) {
-		t.Fatalf("a second join with the used code = %v, want ErrBadCode", err)
-	}
-	if got := c.Sleeps(); len(got) != 1 || got[0] != PairingFailDelay {
-		t.Fatalf("sleeps = %v, want one %s", got, PairingFailDelay)
-	}
-	// Only the first machine waits for the person, and the code itself is gone.
-	pending, err := s.Pending(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pending) != 1 || pending[0].ID != first.ID {
-		t.Fatalf("waiting requests = %+v, want only the first join's", pending)
-	}
-	var left int
-	if err := db.Read().QueryRow(`SELECT count(*) FROM worker_pairings`).Scan(&left); err != nil {
-		t.Fatal(err)
-	}
-	if left != 0 {
-		t.Fatalf("%d pairings left after the code was used, want 0", left)
-	}
-	// The page's wait on the used-up code still answers the request that used it.
-	waited, err := s.WaitJoinRequest(ctx, p.ID)
-	if err != nil || waited.ID != first.ID {
-		t.Fatalf("the page's wait on the used code = %+v, %v", waited, err)
-	}
-}
-
-func TestFailedJoinWaits(t *testing.T) {
-	s, _, c := newTestStore(t)
-	if _, err := s.Join(context.Background(), "not-a-code", "Den PC", "10.0.0.2", ""); !errors.Is(err, ErrBadCode) {
-		t.Fatalf("wrong code = %v, want ErrBadCode", err)
-	}
-	if got := c.Sleeps(); len(got) != 1 || got[0] != PairingFailDelay {
-		t.Fatalf("sleeps = %v, want one %s", got, PairingFailDelay)
-	}
-}
-
-func TestTenFailuresBlockOneAddress(t *testing.T) {
-	s, _, c := newTestStore(t)
-	ctx := context.Background()
-	for i := 0; i < PairingFailLimit; i++ {
-		if _, err := s.Join(ctx, "not-a-code", "Den PC", "10.0.0.2", ""); !errors.Is(err, ErrBadCode) {
-			t.Fatalf("failure %d = %v, want ErrBadCode", i+1, err)
+	for i := range JoinRateLimit {
+		if _, err := s.Join(ctx, askFrom("Machine "+strconv.Itoa(i), "10.0.0.2")); err != nil {
+			t.Fatalf("request %d = %v", i+1, err)
 		}
 	}
-	if _, err := s.Join(ctx, "not-a-code", "Den PC", "10.0.0.2", ""); !errors.Is(err, ErrTooManyTries) {
-		t.Fatalf("blocked address = %v, want ErrTooManyTries", err)
+	if _, err := s.Join(ctx, askFrom("One more", "10.0.0.2")); !errors.Is(err, ErrTooManyTries) {
+		t.Fatalf("request past the limit = %v, want ErrTooManyTries", err)
 	}
-	if got := c.Sleeps(); len(got) != PairingFailLimit {
-		t.Fatalf("%d waits, want %d: a blocked attempt answers at once", len(got), PairingFailLimit)
+	if _, err := s.Join(ctx, askFrom("Elsewhere", "10.0.0.3")); err != nil {
+		t.Fatalf("another address = %v", err)
 	}
-	// Another address is not blocked by this one's failures.
-	if _, err := s.Join(ctx, "not-a-code", "Den PC", "10.0.0.3", ""); !errors.Is(err, ErrBadCode) {
-		t.Fatalf("another address = %v, want ErrBadCode", err)
+	c.Advance(JoinRateWindow)
+	if _, err := s.Join(ctx, askFrom("After the window", "10.0.0.2")); err != nil {
+		t.Fatalf("after the window = %v", err)
 	}
-	// The block lifts once the window has passed.
-	c.Advance(PairingFailWindow)
-	if _, err := s.Join(ctx, "not-a-code", "Den PC", "10.0.0.2", ""); !errors.Is(err, ErrBadCode) {
-		t.Fatalf("after the window = %v, want ErrBadCode", err)
+}
+
+// A request nobody answers is swept once its JoinTTL has run out: it leaves the table and the list.
+func TestPendingRequestsAreSweptAfterTheirTTL(t *testing.T) {
+	s, db, c := newTestStore(t)
+	ctx := context.Background()
+	j := joinPair(t, s, "Den PC", "10.0.0.2")
+	c.Advance(JoinTTL)
+	list, err := s.Pending(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("pending after the TTL = %+v, want none", list)
+	}
+	var rows int
+	if err := db.Read().QueryRow(`SELECT count(*) FROM worker_join_requests WHERE id = ?`, j.ID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("the request is still in the table")
+	}
+}
+
+// Pending requests depend on no code or pairing: with two waiting, allowing one leaves the other listed, and it can
+// still be allowed.
+func TestPendingDoesNotDependOnAnotherRequest(t *testing.T) {
+	s, _, _ := newTestStore(t)
+	ctx := context.Background()
+	a := joinPair(t, s, "Den PC", "10.0.0.2")
+	b := joinPair(t, s, "Shed", "10.0.0.3")
+	if _, err := s.Allow(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.Pending(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != b.ID {
+		t.Fatalf("pending after allowing one = %+v, want the other", list)
+	}
+	if _, err := s.Allow(ctx, b.ID); err != nil {
+		t.Fatalf("allowing the other = %v", err)
 	}
 }
 
 func TestWrongSecretLearnsNothing(t *testing.T) {
 	s, _, _ := newTestStore(t)
 	ctx := context.Background()
-	j, _ := joinPair(t, s, "Den PC", "10.0.0.2")
+	j := joinPair(t, s, "Den PC", "10.0.0.2")
 	// A wrong secret and an id that does not exist answer the same.
 	if _, err := s.Poll(ctx, j.ID, "wrong-secret"); !errors.Is(err, ErrJoinNotFound) {
 		t.Fatalf("wrong secret = %v, want ErrJoinNotFound", err)
@@ -198,7 +234,7 @@ func TestWrongSecretLearnsNothing(t *testing.T) {
 func TestAllowGivesTheWorkerItsToken(t *testing.T) {
 	s, db, _ := newTestStore(t)
 	ctx := context.Background()
-	j, _ := joinPair(t, s, "Den PC", "10.0.0.2")
+	j := joinPair(t, s, "Den PC", "10.0.0.2")
 	if _, err := s.Allow(ctx, j.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +275,7 @@ func TestAllowGivesTheWorkerItsToken(t *testing.T) {
 func TestDenyEndsTheRequest(t *testing.T) {
 	s, _, _ := newTestStore(t)
 	ctx := context.Background()
-	j, _ := joinPair(t, s, "Den PC", "10.0.0.2")
+	j := joinPair(t, s, "Den PC", "10.0.0.2")
 	if err := s.Deny(ctx, j.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +296,7 @@ func TestDenyEndsTheRequest(t *testing.T) {
 func TestExpiredJoinTokenIsCleared(t *testing.T) {
 	s, db, c := newTestStore(t)
 	ctx := context.Background()
-	j, _ := joinPair(t, s, "Den PC", "10.0.0.2")
+	j := joinPair(t, s, "Den PC", "10.0.0.2")
 	if _, err := s.Allow(ctx, j.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +328,7 @@ func TestExpiredJoinTokenIsCleared(t *testing.T) {
 func allowNew(t *testing.T, s *Store, host, address string) (string, string, string) {
 	t.Helper()
 	ctx := context.Background()
-	j, _ := joinPair(t, s, host, address)
+	j := joinPair(t, s, host, address)
 	if _, err := s.Allow(ctx, j.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +403,7 @@ func TestPresenceAndRemove(t *testing.T) {
 		t.Fatalf("a join took the local worker's name")
 	}
 
-	j, _ := joinPair(t, s, "Den PC", "10.0.0.2")
+	j := joinPair(t, s, "Den PC", "10.0.0.2")
 	if _, err := s.Allow(ctx, j.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -383,7 +419,7 @@ func TestPresenceAndRemove(t *testing.T) {
 		t.Fatalf("remove before a hello: %v", err)
 	}
 
-	j, _ = joinPair(t, s, "Den PC", "10.0.0.2")
+	j = joinPair(t, s, "Den PC", "10.0.0.2")
 	if _, err := s.Allow(ctx, j.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -409,38 +445,6 @@ func TestPresenceAndRemove(t *testing.T) {
 	}
 }
 
-func TestWaitJoinRequest(t *testing.T) {
-	s, _, _ := newTestStore(t)
-	ctx := context.Background()
-	p, err := s.CreatePairing(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The request arrives while the page is waiting.
-	go func() {
-		time.Sleep(10 * time.Millisecond)
-		_, _ = s.Join(ctx, p.Code, "Den PC", "10.0.0.2", "")
-	}()
-	s.WaitEvery = time.Millisecond
-	got, err := s.WaitJoinRequest(ctx, p.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Name != "Den PC" || got.Address != "10.0.0.2" {
-		t.Fatalf("waiting request = %+v", got)
-	}
-	// A code that runs out ends the wait.
-	p2, err := s.CreatePairing(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx2, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
-	defer cancel()
-	if _, err := s.WaitJoinRequest(ctx2, p2.ID); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("wait on an unused code = %v, want the context's end", err)
-	}
-}
-
 func TestInLAN(t *testing.T) {
 	for _, c := range []struct {
 		host string
@@ -456,31 +460,29 @@ func TestInLAN(t *testing.T) {
 	}
 }
 
-// TestJoinCommandIsWhatTheWorkerTakes: page 10 shows a command verbatim, so the words it prints must
-// be the words `syp worker` parses. The CLI calls ParseJoinArgs on exactly this tail.
+// TestJoinCommandIsWhatTheWorkerTakes: the page shows the words a worker's install line takes, and `syp worker`
+// parses exactly that tail. A worker with no --join resumes from its saved file, so it parses with nothing.
 func TestJoinCommandIsWhatTheWorkerTakes(t *testing.T) {
-	command := JoinCommand("10.10.2.201:8484", "4f2a-9c31")
-	fields := strings.Fields(command)
-	if len(fields) != 5 || fields[0] != "syp" || fields[1] != "worker" {
+	command := JoinCommand("10.10.2.201:8484")
+	if command != "syp worker install --join 10.10.2.201:8484" {
 		t.Fatalf("command = %q", command)
 	}
-	address, code, work, err := ParseJoinArgs(fields[2:])
+	fields := strings.Fields(command)
+	address, work, err := ParseJoinArgs([]string{"--join", fields[len(fields)-1]})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if address != "10.10.2.201:8484" || code != "4f2a-9c31" || work != "" {
-		t.Fatalf("parsed %q, %q, %q", address, code, work)
+	if address != "10.10.2.201:8484" || work != "" {
+		t.Fatalf("parsed %q, %q", address, work)
 	}
-	// The page's command names no work folder; one may be added to the tail a person runs.
-	withWork := []string{fields[2], fields[3], "--work", "/var/tmp/syp-work", fields[4]}
-	if _, _, work, err := ParseJoinArgs(withWork); err != nil || work != "/var/tmp/syp-work" {
+	if _, work, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484", "--work", "/var/tmp/syp-work"}); err != nil || work != "/var/tmp/syp-work" {
 		t.Fatalf("the work folder = %q, %v; want it parsed", work, err)
 	}
-	if _, _, _, err := ParseJoinArgs(nil); !errors.Is(err, ErrUsage) {
-		t.Fatalf("no arguments = %v, want ErrUsage", err)
+	if address, _, err := ParseJoinArgs(nil); err != nil || address != "" {
+		t.Fatalf("no arguments = %q, %v; want a resume with no address", address, err)
 	}
-	if _, _, _, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484"}); !errors.Is(err, ErrUsage) {
-		t.Fatalf("no code = %v, want ErrUsage", err)
+	if _, _, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484", "4f2a-9c31"}); !errors.Is(err, ErrUsage) {
+		t.Fatalf("a leftover code = %v, want ErrUsage", err)
 	}
 }
 

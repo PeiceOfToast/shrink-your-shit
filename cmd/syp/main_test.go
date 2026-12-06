@@ -176,8 +176,8 @@ func TestAnInstallAtSchemaSixUpgradesThroughSeven(t *testing.T) {
 	// Connections store (#986), 17 notifications, 16 the shares' (S3-7), 15 and 14 the journal's, 13 the workers
 	// (S3-4), 12 the app settings (S2-10c), 11 the failure code (S3-6a), 10 the replace journal, 9 the subtitles
 	// change (#854).
-	if version != 24 {
-		t.Errorf("schema version after the upgrade = %d, want 24", version)
+	if version != 25 {
+		t.Errorf("schema version after the upgrade = %d, want 25", version)
 	}
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'encoder_state'`).
 		Scan(&encoderState); err != nil {
@@ -367,8 +367,8 @@ func TestAnInstallAtSchemaNineUpgradesToThirteen(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 24 {
-		t.Errorf("schema version after the upgrade = %d, want 24", version)
+	if version != 25 {
+		t.Errorf("schema version after the upgrade = %d, want 25", version)
 	}
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'replace_journal'`).
 		Scan(&journal); err != nil {
@@ -462,8 +462,8 @@ func TestAnInstallAtSchemaTwelveUpgradesToThirteen(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 24 {
-		t.Errorf("schema version after the upgrade = %d, want 24", version)
+	if version != 25 {
+		t.Errorf("schema version after the upgrade = %d, want 25", version)
 	}
 	var workersTable int
 	if err := db.Read().QueryRow(`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'workers'`).
@@ -566,8 +566,8 @@ func TestAnInstallAtSchemaThirteenUpgradesThroughTwentyTwo(t *testing.T) {
 	if err := db.Read().QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != 24 {
-		t.Errorf("schema version after the upgrade = %d, want 24", version)
+	if version != 25 {
+		t.Errorf("schema version after the upgrade = %d, want 25", version)
 	}
 	rows, err := db.Read().Query(`SELECT job_id, kind FROM replace_journal ORDER BY job_id`)
 	if err != nil {
