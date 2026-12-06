@@ -45,8 +45,8 @@ test("the encoders section: waiting words with no controls before the worker rep
 
 test("Add worker shows a not-yet sentence without a Try now button", () => {
   const page = src("./AddWorker.tsx");
-  assert.match(page, /pair\.code === "not_yet" \? \(/);
-  assert.match(page, /<p className="bad">\{pair\.error\}<\/p>/);
+  assert.match(page, /join\.code === "not_yet" \? \(/);
+  assert.match(page, /<p className="bad">\{join\.error\}<\/p>/);
 });
 
 test("a disabled field shows as disabled, like a disabled button", () => {

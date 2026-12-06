@@ -1,6 +1,6 @@
 // Workers for the mock. Writes change an in-memory copy, so a session behaves like the app.
 import { emitMockFrame } from "./mockEvents.ts";
-import type { EncoderFamily, JoinCommand, JoinRequest, Pairing, Worker, WorkerDetail, WorkerLibrary } from "./types.ts";
+import type { EncoderFamily, JoinCommand, JoinRequest, Worker, WorkerDetail, WorkerLibrary } from "./types.ts";
 import { countedSlots } from "../format/encoders.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, respond } from "./mockState.ts";
@@ -9,7 +9,12 @@ import { SUMMARY } from "./fixtures/index.ts";
 import { currentLibraries } from "./mockLibraries.ts";
 import { NO_LIBRARIES_CODE, NO_LIBRARIES_MESSAGE } from "../format/noLibrary.ts";
 
-let rows: WorkerDetail[] = WORKERS.map(copy);
+// Two workers mid-update for the page: one waits for its job, one failed (its build is missing).
+const UPDATING: Record<string, WorkerDetail["update"]> = {
+  "nas-box": { state: "waiting", to: "rebuild-851cc623", error: null, at: new Date().toISOString() },
+  "garage-pc": { state: "failed", to: "rebuild-851cc623", error: "This server has no build for darwin/arm64.", at: new Date().toISOString() },
+};
+let rows: WorkerDetail[] = WORKERS.map((w) => copy(w.id in UPDATING ? { ...w, update: UPDATING[w.id] } : w));
 
 // A worker that asks to join after its pairing command is run. The mock asks after two seconds.
 const JOINER: WorkerDetail = {
@@ -17,7 +22,7 @@ const JOINER: WorkerDetail = {
   // The server names a joined worker Worker-NNN; its hostname is what the join request showed (#1073).
   name: "Worker-001",
   address: "10.10.2.52",
-  hostname: "Den PC",
+  hostname: "den-pc",
   local: false,
   state: "idle",
   since: null,
@@ -249,53 +254,65 @@ export function resumeWorker(id: string): Promise<Worker> {
   return setOwnPause(id, false);
 }
 
-// The one join command (GET /workers/join-command); no code. The Add worker card moves to it with the page change.
+// The line the other machine runs. No code: its request waits on the server until an admin allows or denies it.
 export function getJoinCommand(): Promise<JoinCommand> {
   return respond(() => ({ command: "syp worker install --join 10.10.2.201:8484", plainHTTP: true }));
 }
 
-// The pending join requests (GET /workers/join-requests), newest first. The mock starts with none.
+// Join requests start waiting with the page: two machines asked, the newest first. Each allowed one becomes its worker.
+const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
+const ASKS: { request: JoinRequest; worker: WorkerDetail }[] = [
+  {
+    request: { id: "join-2", name: "Shed NAS", address: "10.10.2.60", hostname: "shed-nas", os: "linux", arch: "arm64", version: "rebuild-851cc623", encoders: ["cpu"], requestedAt: ago(3) },
+    worker: { ...JOINER, id: "shed-nas", name: "Worker-002", address: "10.10.2.60", hostname: "shed-nas", encoders: [] },
+  },
+  {
+    request: { id: "join-1", name: "Den PC", address: JOINER.address, hostname: "den-pc", os: "linux", arch: "amd64", version: "rebuild-851cc623", encoders: ["qsv", "cpu"], requestedAt: ago(9) },
+    worker: JOINER,
+  },
+];
+let pending: JoinRequest[] = ASKS.map((a) => a.request);
+
+// Pending requests only, newest first.
 export function listJoinRequests(): Promise<JoinRequest[]> {
-  return respond(() => []);
+  return respond(() => pending.map((r) => ({ ...r, encoders: [...r.encoders] })));
 }
 
-// The command the other machine runs. The mock's join request appears after the command runs (see waitForJoinRequest).
-export function createPairing(): Promise<Pairing> {
-  return respond(() => ({
-    id: "pair-1",
-    code: "4821-067",
-    expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
-    command: "syp worker --join 10.10.2.201:8484 4821-067",
-    plainHTTP: true,
-  }));
+// The server's sentences for an answer (internal/api/worker_wire.go): answered, or gone.
+function answerable(requestId: string): (typeof ASKS)[number] {
+  const ask = ASKS.find((a) => a.request.id === requestId);
+  if (!ask) throw new ApiError("join_not_found", "This join request isn't here any more.");
+  if (!pending.some((r) => r.id === requestId)) throw new ApiError("join_request_answered", "That request was already answered.");
+  return ask;
 }
 
-export function waitForJoinRequest(_pairingId: string): Promise<JoinRequest> {
-  return new Promise((resolve) => {
-    setTimeout(() => resolve({ id: "join-1", name: JOINER.hostname, address: JOINER.address, hostname: JOINER.hostname, os: "linux", arch: "amd64", version: JOINER.version ?? "", encoders: ["qsv", "cpu"], requestedAt: new Date().toISOString() }), 2000);
-  });
-}
-
-// Allow adds the worker. It shows on the list from then on.
-export function allowJoinRequest(_requestId: string): Promise<Worker> {
+// Allow adds the worker, and takes its request off the waiting list. The other request stays.
+export function allowJoinRequest(requestId: string): Promise<Worker> {
   return respond(() => {
-    if (!rows.some((r) => r.id === JOINER.id)) rows = [...rows, copy(JOINER)];
-    emitMockFrame("pairing.changed", { id: _requestId });
-    emitMockFrame("worker.changed", { id: JOINER.id });
-    return summary(find(JOINER.id));
+    const ask = answerable(requestId);
+    pending = pending.filter((r) => r.id !== requestId);
+    if (!rows.some((r) => r.id === ask.worker.id)) rows = [...rows, copy(ask.worker)];
+    emitMockFrame("pairing.changed", { id: requestId });
+    emitMockFrame("worker.changed", { id: ask.worker.id });
+    return summary(find(ask.worker.id));
   });
 }
 
-export function denyJoinRequest(_requestId: string): Promise<void> {
-  return respond(() => undefined);
+// Deny takes the request off the waiting list; a denied request never shows again.
+export function denyJoinRequest(requestId: string): Promise<void> {
+  return respond(() => {
+    answerable(requestId);
+    pending = pending.filter((r) => r.id !== requestId);
+    emitMockFrame("pairing.changed", { id: requestId });
+  });
 }
 
+// Remove takes any worker but this computer. An online worker's running job goes back in the queue.
 export function removeWorker(id: string): Promise<void> {
   return respond(() => {
     // The server's sentences for Remove (internal/api/worker_pairing.go).
     const w = find(id);
     if (w.local) throw new ApiError("local_worker", "This computer can't be removed.");
-    if (w.state !== "offline") throw new ApiError("online", "Stop the worker before you remove it.");
     rows = rows.filter((r) => r.id !== id);
     emitMockFrame("worker.changed", { id });
   });
