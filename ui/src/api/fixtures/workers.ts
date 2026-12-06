@@ -29,6 +29,7 @@ export const WORKERS: WorkerDetail[] = [
     speed: null,
     // Both slots are busy; the Dune job (3 min left) frees the first one.
     busyUntil: plus(minsAgo(0), 180_000),
+    update: null,
     hours: null,
     encoders: [
       {
@@ -65,6 +66,7 @@ export const WORKERS: WorkerDetail[] = [
     lastSeen: "2026-11-27T04:00:00Z",
     speed: null,
     busyUntil: null,
+    update: null,
     hours: null,
     encoders: [
       {
@@ -100,6 +102,7 @@ export const WORKERS: WorkerDetail[] = [
     lastSeen: "2026-11-27T04:00:00Z",
     speed: null,
     busyUntil: null,
+    update: null,
     hours: { from: "09:00", to: "17:00" },
     encoders: [
       {
@@ -145,6 +148,7 @@ export const WORKERS: WorkerDetail[] = [
     lastSeen: "2026-11-27T04:00:00Z",
     speed: null,
     busyUntil: null,
+    update: null,
     hours: null,
     encoders: [
       {

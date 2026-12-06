@@ -456,6 +456,17 @@ export interface Worker {
   speed: number | null;
   // RFC 3339; when the worker next frees a slot. null when a slot is free or it isn't known.
   busyUntil: string | null;
+  // Updating to the server's build; null when there is nothing to do. Comes with the worker change event.
+  update: WorkerUpdate | null;
+}
+
+// waiting: the build differs and it finishes its job first. updating: downloading and restarting.
+// failed: it kept its old build; error says why ("This server has no build for darwin/arm64.").
+export interface WorkerUpdate {
+  state: "waiting" | "updating" | "failed";
+  to: string; // the server's version it is moving to
+  error: string | null;
+  at: string; // RFC 3339
 }
 
 export interface WorkerHoldingBack {
@@ -512,11 +523,24 @@ export interface Pairing {
   plainHTTP: boolean; // the server is reached without TLS
 }
 
-// A worker asking to join after its command ran. Allow or Deny answers it.
+// A machine asking to join (GET /workers/join-requests: pending only, newest first). Allow or Deny answers it;
+// a denied request never shows again. name is what the machine calls itself; the server names it Worker-NNN at Allow.
 export interface JoinRequest {
   id: string;
   name: string;
   address: string;
+  hostname: string;
+  os: string;
+  arch: string;
+  version: string;
+  encoders: EncoderFamily[];
+  requestedAt: string; // RFC 3339
+}
+
+// GET /workers/join-command: the line to run on the other machine ("syp worker install --join <host:port>").
+export interface JoinCommand {
+  command: string;
+  plainHTTP: boolean; // the server is reached without TLS
 }
 
 // ---- Settings (page 11). Shapes are the ones in pages/11-settings.md "Data and API".
