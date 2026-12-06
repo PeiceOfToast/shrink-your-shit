@@ -76,7 +76,7 @@ export function RemoveDialog({ w, onDone, onClose }: { w: Worker; onDone: () => 
       <div className="scrim" onClick={busy ? undefined : onClose} />
       <div className="dlg" role="dialog" aria-modal="true" aria-labelledby="remove-title">
         <h2 id="remove-title">Remove {w.name}? It can join again later.</h2>
-        {w.now.length > 0 && <p>Its running job goes back in the queue.</p>}
+        {w.now.length > 0 && <p>{w.now.length > 1 ? "Its running jobs go" : "Its running job goes"} back in the queue.</p>}
         {err && <p className="err" role="alert">{err}</p>}
         <div className="row dlg-actions">
           <button type="button" className="btn sm" onClick={onClose} disabled={busy}>Cancel</button>
