@@ -24,6 +24,9 @@ const (
 	// JoinTTL is how long a join request waits for Allow or Deny, and how long an allowed one's token is kept
 	// for its machine's poll.
 	JoinTTL = 24 * time.Hour
+	// AllowedKeepFor is how long an allowed request keeps its token for the machine's poll, from the Allow. A late Allow
+	// must still leave the machine time to collect it.
+	AllowedKeepFor = time.Hour
 	// JoinMaxWaiting is how many requests may wait at once.
 	JoinMaxWaiting = 50
 	// JoinRateWindow and JoinRateLimit cap the requests one address may make in the window; a request past the
@@ -46,6 +49,8 @@ const (
 var (
 	// ErrTooManyTries is an address that made JoinRateLimit requests inside JoinRateWindow.
 	ErrTooManyTries = errors.New("remote: too many join requests from this address")
+	// ErrMachineWaiting is a join from a machine whose request is already waiting, from another address.
+	ErrMachineWaiting = errors.New("remote: a request from this machine is already waiting")
 	// ErrTooManyWaiting is a join while JoinMaxWaiting requests already wait.
 	ErrTooManyWaiting = errors.New("remote: too many join requests are waiting")
 	// ErrBadName is a name the page cannot show: empty, too long, or with control characters.
@@ -195,11 +200,17 @@ func (s *Store) Join(ctx context.Context, ask JoinAsk) (Join, error) {
 		if denied > 0 {
 			return ErrJoinDenied
 		}
-		var pendingID string
+		var pendingID, pendingAddress string
 		var pendingExpires int64
-		err := tx.QueryRowContext(ctx, `SELECT id, expires_at FROM worker_join_requests
-			WHERE machine_id = ? AND state = 'pending' AND expires_at > ?`, machine, now.Unix()).Scan(&pendingID, &pendingExpires)
+		err := tx.QueryRowContext(ctx, `SELECT id, address, expires_at FROM worker_join_requests
+			WHERE machine_id = ? AND state = 'pending' AND expires_at > ?`, machine, now.Unix()).
+			Scan(&pendingID, &pendingAddress, &pendingExpires)
 		if err == nil {
+			// The machine id travels in plain text, so it is not a password: only the address that made the request
+			// may ask again (a restart). Any other address leaves the row, its name, address and secret, as they are.
+			if pendingAddress != ask.Address {
+				return ErrMachineWaiting
+			}
 			out.ID = pendingID
 			out.ExpiresAt = time.Unix(pendingExpires, 0).UTC()
 			_, err = tx.ExecContext(ctx, `UPDATE worker_join_requests SET secret_hash = ?, name = ?, address = ?,
@@ -321,9 +332,14 @@ func (s *Store) Allow(ctx context.Context, requestID string) (string, error) {
 		if now.Unix() >= expires {
 			return ErrJoinExpired
 		}
+		// The token lives as long as the request, and at least AllowedKeepFor from this Allow.
+		keep := now.Add(AllowedKeepFor).Unix()
+		if expires > keep {
+			keep = expires
+		}
 		// Claiming the request first means a second Allow, or a Deny racing it, changes nothing.
-		res, err := tx.ExecContext(ctx, `UPDATE worker_join_requests SET state = 'allowed'
-			WHERE id = ? AND state = 'pending'`, requestID)
+		res, err := tx.ExecContext(ctx, `UPDATE worker_join_requests SET state = 'allowed', expires_at = ?
+			WHERE id = ? AND state = 'pending'`, keep, requestID)
 		if err != nil {
 			return err
 		}

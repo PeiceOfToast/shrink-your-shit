@@ -509,8 +509,10 @@ func TestWorkerWireTransport(t *testing.T) {
 		t.Fatalf("loopback join = %d %s", rec.Code, rec.Body)
 	}
 
-	// TLS is a proxy's termination, so it may come from anywhere: the same request, from outside, is taken too.
-	rec = doFrom(e, "203.0.113.5:4444", http.MethodPost, "/api/worker/v2/join", body, joinHeader(), true)
+	// TLS is a proxy's termination, so it may come from anywhere: the same request, from outside, is taken too. It is
+	// another machine: the loopback join above is still waiting, and a waiting machine id is not taken from another address.
+	tlsBody := mustJSON(t, joinBody("Den PC TLS", "m-wire-tls"))
+	rec = doFrom(e, "203.0.113.5:4444", http.MethodPost, "/api/worker/v2/join", tlsBody, joinHeader(), true)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("TLS join from outside = %d %s", rec.Code, rec.Body)
 	}
@@ -737,8 +739,11 @@ func TestRefusedSavedTokenStopsTheRun(t *testing.T) {
 	}
 	c := &remote.Client{Name: "Den PC", Version: "test", Out: &syncBuffer{}, WorkDir: work,
 		HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond}
-	if err := c.Run(context.Background()); err == nil {
-		t.Fatal("a refused saved token kept the run going; want the server's refusal back")
+	// A regression that keeps the run going fails here in seconds, not by hanging the package.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Run(ctx); err == nil || ctx.Err() != nil {
+		t.Fatalf("a refused saved token kept the run going (run error %v, ctx %v); want the server's refusal back", err, ctx.Err())
 	}
 }
 
@@ -785,5 +790,69 @@ func waitFor(t *testing.T, cond func() bool, out *syncBuffer) {
 			t.Fatalf("condition never held: %s", out)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A join's system fields are clipped and its encoder list is only known families, at most eight: the page shows them.
+func TestAJoinKeepsItsSystemFieldsShort(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	long := strings.Repeat("x", 200)
+	body := map[string]any{"name": "Den PC", "os": long, "arch": long, "version": long,
+		"encoders":  []string{"nvenc", "bogus", "qsv", "vaapi", "amf", "cpu", "nvenc", "qsv", "vaapi", "amf", "cpu"},
+		"machineId": "machine-short"}
+	rec := e.do(http.MethodPost, "/api/worker/v2/join", mustJSON(t, body),
+		map[string]string{"X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("join = %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(http.MethodGet, "/api/v2/workers/join-requests", "", withSession(cookie), false)
+	var list []joinRequestJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) != 1 {
+		t.Fatalf("join requests = %s (%v); want one", rec.Body, err)
+	}
+	got := list[0]
+	if len([]rune(got.OS)) != 64 || len([]rune(got.Arch)) != 64 || len([]rune(got.Version)) != 64 {
+		t.Errorf("os, arch, version lengths = %d, %d, %d; want 64 each",
+			len([]rune(got.OS)), len([]rune(got.Arch)), len([]rune(got.Version)))
+	}
+	if len(got.Encoders) != 8 {
+		t.Errorf("encoders = %v; want the 8 known families at most", got.Encoders)
+	}
+	for _, f := range got.Encoders {
+		if f == "bogus" {
+			t.Errorf("encoders = %v; an unknown family was kept", got.Encoders)
+		}
+	}
+}
+
+// A machine id whose request is waiting, asked from another address, gets join_waiting and the waiting row is left alone.
+func TestAWaitingMachineIDFromAnotherAddressGetsJoinWaiting(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	body := joinBody("Den PC", "machine-takeover")
+	post := func(addr string) *httptest.ResponseRecorder {
+		req := mustJSON(t, body)
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/api/worker/v2/join", strings.NewReader(req))
+		r.RemoteAddr = addr
+		r.Header.Set("X-SYP-Worker", "test; api="+strconv.Itoa(remote.Protocol))
+		e.srv.ServeHTTP(rec, r)
+		return rec
+	}
+	if rec := post("10.0.0.2:4000"); rec.Code != http.StatusOK {
+		t.Fatalf("first join = %d %s", rec.Code, rec.Body)
+	}
+	rec := post("10.0.0.9:4000")
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("the takeover = %d %s; want 409", rec.Code, rec.Body)
+	}
+	if code, _, _ := errorBody(t, rec); code != "join_waiting" {
+		t.Fatalf("the takeover code = %q; want join_waiting", code)
+	}
+	rec = e.do(http.MethodGet, "/api/v2/workers/join-requests", "", withSession(cookie), false)
+	var list []joinRequestJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) != 1 || list[0].Address != "10.0.0.2" {
+		t.Fatalf("the waiting row after the takeover = %s (%v); want one row at 10.0.0.2", rec.Body, err)
 	}
 }

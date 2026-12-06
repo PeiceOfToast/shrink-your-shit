@@ -46,7 +46,8 @@ func LoadCredential(work string) (c Credential, ok bool, err error) {
 		return Credential{}, false, err
 	}
 	if err := json.Unmarshal(raw, &c); err != nil {
-		return Credential{}, false, fmt.Errorf("the saved credential %s is not readable: %w", credentialPath(work), err)
+		return Credential{}, false, fmt.Errorf("the saved credential %s is not readable (%v). Delete %s and join again with: syp worker --join <server>",
+			credentialPath(work), err, credentialPath(work))
 	}
 	return c, true, nil
 }
