@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -297,5 +298,30 @@ func TestAWaitingWorkerSurvivesARestart(t *testing.T) {
 	got, _, _ := LoadCredential(work)
 	if got.Token != "tok-1" || got.WorkerID != "w-1" {
 		t.Fatalf("the restarted worker's credential = %+v; want the allowed token", got)
+	}
+}
+
+// Run returns on a refused saved token only after the goroutines it started have ended: no workLoop is left running to
+// race whatever the caller does next. Checked from the goroutine dump, right when Run returns.
+func TestRunLeavesNoWorkLoopRunning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		io.WriteString(w, `{"error":{"code":"worker_token","message":"This worker was removed, or its token is no longer valid. Pair it again."}}`)
+	}))
+	t.Cleanup(srv.Close)
+	work := t.TempDir()
+	if err := SaveCredential(work, Credential{Server: srv.URL, Name: "Den PC", Token: "stale", MachineID: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{WorkDir: work, HeartbeatEvery: 5 * time.Millisecond, Out: io.Discard,
+		Answer: func() (hw.Answer, bool) { return hw.Answer{}, false }}
+	if err := c.Run(context.Background()); err == nil {
+		t.Fatal("a refused saved token ended the run with no error")
+	}
+	buf := make([]byte, 1<<20)
+	buf = buf[:runtime.Stack(buf, true)]
+	if strings.Contains(string(buf), "(*Client).workLoop") {
+		t.Fatalf("Run returned while its workLoop was still running:\n%s", buf)
 	}
 }

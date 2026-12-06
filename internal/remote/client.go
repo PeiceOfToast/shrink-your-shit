@@ -261,11 +261,17 @@ func (c *Client) finishJoin(ctx context.Context, base string, state stateAnswer,
 // start runs a joined machine with its token: the detector, the job loop beside the heartbeat, and the heartbeat itself.
 func (c *Client) start(ctx context.Context, base, token, work string) error {
 	c.token = token
+	// Everything this run starts lives under run, which is cancelled when the heartbeat ends. start waits for it before
+	// it returns, so nothing from this run outlives the call that made it.
+	run, stop := context.WithCancel(ctx)
+	defer stop()
 	// The encoders the server lists for this machine are what its own tests found (the encoders API doc): the
 	// detector runs in the background from here, and the first heartbeat that has its pass carries the list. The
 	// same detector is what runs a test the page asks for (page 10's Test the encoders at a paired machine).
+	var det *hw.Detector
 	if c.Answer == nil {
-		if d := startDetector(ctx, work); d != nil {
+		if d := startDetector(run, work); d != nil {
+			det = d
 			c.Answer, c.RunTest = d.Current, d.RunTest
 		}
 	}
@@ -273,8 +279,19 @@ func (c *Client) start(ctx context.Context, base, token, work string) error {
 	c.holding(toolsHolding())
 	// The jobs are claimed beside the heartbeat: a long encode must not stop this machine saying it is alive, and a
 	// job keeps its own lease alive while the heartbeat goes.
-	go c.workLoop(ctx)
-	return c.heartbeat(ctx, base, token)
+	var loops sync.WaitGroup
+	loops.Add(1)
+	go func() {
+		defer loops.Done()
+		c.workLoop(run)
+	}()
+	err := c.heartbeat(run, base, token)
+	stop()
+	loops.Wait()
+	if det != nil {
+		det.Wait()
+	}
+	return err
 }
 
 // ask posts this machine's name, what it runs on, the encoder families it appears to have, and its machine id.
