@@ -320,15 +320,6 @@ func TestPairingEndToEnd(t *testing.T) {
 		t.Fatalf("this computer while a remote is paired = %+v", local)
 	}
 
-	// Remove is refused while it is online.
-	rec = e.do(http.MethodDelete, "/api/v2/workers/"+row.ID, "", write(withSession(cookie)), false)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("remove online = %d %s", rec.Code, rec.Body)
-	}
-	if code, _, _ := errorBody(t, rec); code != "online" {
-		t.Fatalf("remove online code = %q", code)
-	}
-
 	// A minute without a hello makes it offline, with the time it was last heard from.
 	e.clock.Advance(remote.OfflineAfter + time.Second)
 	list = findWorker(t, e, cookie, row.ID)

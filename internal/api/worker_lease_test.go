@@ -532,3 +532,62 @@ func TestAJobTheCapEndsIsLoggedAsStopped(t *testing.T) {
 		}
 	}
 }
+
+// Removing a worker that holds a job puts the job back in the same request, as an expired lease would: the attempt
+// closes requeued, no try is counted, the lease is cleared, and the token is refused as removed from then on.
+func TestRemovingAWorkerRequeuesItsJobsAndRefusesItsToken(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	lib := addTestLibrary(t, e, "Clips")
+	mapForClaim(t, e, cookie, a, lib)
+	jobID, _ := enqueueJob(t, e, lib, "one.mkv")
+	c := claimed(t, claimAs(t, e, a.Token))
+	_, _, _, triesBefore := jobLease(t, e, jobID)
+	requeued, stopRequeued := e.bus.Subscribe(events.Filter{Kind: events.KindRequeued})
+	defer stopRequeued()
+	workers, stopWorkers := e.bus.Subscribe(events.Filter{Kind: events.KindWorkerChanged})
+	defer stopWorkers()
+
+	rec := e.do(http.MethodDelete, "/api/v2/workers/"+a.WorkerID, "", write(withSession(cookie)), false)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("remove = %d %s; want 204", rec.Code, rec.Body)
+	}
+	state, at, leaseID, triesAfter := jobLease(t, e, jobID)
+	if state != "waiting" || at != nil || leaseID != "" || triesAfter != triesBefore {
+		t.Errorf("after the remove the job = %s, lease %q until %v, %d tries; want waiting with no lease and %d tries",
+			state, leaseID, at, triesAfter, triesBefore)
+	}
+	var outcome string
+	var closed int
+	if err := e.db.Read().QueryRow(`SELECT COALESCE(outcome, ''), CASE WHEN finished_at IS NULL THEN 0 ELSE 1 END
+		FROM job_attempts WHERE job_id = ? AND attempt = ?`, jobID, c.Job.Attempt).Scan(&outcome, &closed); err != nil {
+		t.Fatal(err)
+	}
+	if outcome != "requeued" || closed != 1 {
+		t.Errorf("the attempt row = %q closed %d; want requeued and closed", outcome, closed)
+	}
+	if ev := nextLeaseEvent(t, requeued, events.KindRequeued); ev.JobID != jobID {
+		t.Errorf("the requeue event = %+v; want job %d", ev, jobID)
+	}
+	nextLeaseEvent(t, workers, events.KindWorkerChanged)
+
+	rec = claimAs(t, e, a.Token)
+	var body struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("claim after remove: %v in %s", err, rec.Body)
+	}
+	if rec.Code != http.StatusUnauthorized || body.Error.Code != "worker_removed" ||
+		body.Error.Message != "This worker was removed by the server." {
+		t.Errorf("claim after remove = %d %+v; want 401 worker_removed", rec.Code, body.Error)
+	}
+	// A token the server never issued keeps the old refusal.
+	if rec := claimAs(t, e, "never-issued"); rec.Code != http.StatusUnauthorized || !jsonHas(rec, `"worker_token"`) {
+		t.Errorf("claim with an unknown token = %d %s; want 401 worker_token", rec.Code, rec.Body)
+	}
+}

@@ -96,7 +96,7 @@ func (c *Client) download(ctx context.Context, job ClaimedJob, dest string) erro
 		switch {
 		case err == nil:
 			return nil
-		case errors.Is(err, ErrLeaseGone), ctx.Err() != nil:
+		case errors.Is(err, ErrLeaseGone), errors.Is(err, ErrWorkerRemoved), ctx.Err() != nil:
 			return err
 		case errors.As(err, &refused) && refused.permanent():
 			return err // the same answer every time: the job ends rather than circling
@@ -216,7 +216,7 @@ func (c *Client) uploadPart(ctx context.Context, job ClaimedJob, file, part stri
 		switch {
 		case err == nil:
 			return nil
-		case errors.Is(err, ErrLeaseGone), ctx.Err() != nil:
+		case errors.Is(err, ErrLeaseGone), errors.Is(err, ErrWorkerRemoved), ctx.Err() != nil:
 			return err
 		case errors.As(err, &refused) && (refused.Code == "too_large" || refused.permanent()):
 			return err // the room is gone, or the answer will not change: asking again cannot help
@@ -307,6 +307,9 @@ func transferRefusal(res *http.Response) error {
 	if json.Unmarshal(body, &we) == nil {
 		if we.Error.Code == "lease_gone" {
 			return ErrLeaseGone
+		}
+		if we.Error.Code == "worker_removed" {
+			return removedFrom(we)
 		}
 		return &transferError{Status: res.StatusCode, Code: we.Error.Code, Message: we.Error.Message}
 	}

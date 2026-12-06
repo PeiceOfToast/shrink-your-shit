@@ -121,6 +121,23 @@ type ErrUpdateRequired struct{ Message string }
 
 func (e *ErrUpdateRequired) Error() string { return e.Message }
 
+// removedError is the server saying this worker was removed: its message is the server's, and it is errors.Is
+// ErrWorkerRemoved. A removal is a refusal the worker stops on, never one to retry.
+type removedError struct{ Message string }
+
+func (e *removedError) Error() string { return e.Message }
+
+func (e *removedError) Is(target error) bool { return target == ErrWorkerRemoved }
+
+// removedFrom reads the server's sentence from a worker_removed answer.
+func removedFrom(we wireError) *removedError {
+	message := we.Error.Message
+	if message == "" {
+		message = "This worker was removed by the server."
+	}
+	return &removedError{Message: message}
+}
+
 type wireError struct {
 	Error struct {
 		Code       string `json:"code"`
@@ -145,6 +162,25 @@ type stateAnswer struct {
 // Run joins this machine (or resumes its saved credential) and heartbeats until ctx ends. An error is something the
 // person must fix (a denial, a refused token, no saved credential to resume); a network hiccup is retried.
 func (c *Client) Run(ctx context.Context) error {
+	return c.forgetIfRemoved(c.run(ctx))
+}
+
+// forgetIfRemoved answers a removed worker: its saved credential is deleted, so it does not resume with a token the
+// server refuses, and the work folder is swept as at startup. The error carries the server's sentence.
+func (c *Client) forgetIfRemoved(err error) error {
+	var removed *removedError
+	if !errors.As(err, &removed) {
+		return err
+	}
+	work := c.workDir()
+	if rerr := os.Remove(credentialPath(work)); rerr != nil && !os.IsNotExist(rerr) {
+		return &removedError{Message: removed.Message + " Its saved credential could not be deleted (" + rerr.Error() + ")."}
+	}
+	_ = SweepWork(work)
+	return &removedError{Message: removed.Message + " Its saved credential was deleted."}
+}
+
+func (c *Client) run(ctx context.Context) error {
 	out := c.out()
 	// The work folder holds a no-mount job's bytes while it runs. It is made now, and what an earlier process left
 	// in it goes: those runs are over, and their folders would only take up room. The credential file is not a run.
@@ -582,6 +618,9 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 			}
 			return &ErrUpdateRequired{Message: message}
 		}
+		if json.Unmarshal(body, &we) == nil && we.Error.Code == "worker_removed" {
+			return removedFrom(we)
+		}
 		if json.Unmarshal(body, &we) == nil && we.Error.Message != "" {
 			if res.StatusCode < 500 {
 				return &ErrJoinRefused{Message: we.Error.Message, Code: we.Error.Code}
@@ -613,7 +652,8 @@ func resumed(err error, work, server string) error {
 // isRefusal says whether err is the server saying stop.
 func isRefusal(err error) bool {
 	var refused *ErrJoinRefused
-	return errors.As(err, &refused)
+	var removed *removedError
+	return errors.As(err, &refused) || errors.As(err, &removed)
 }
 
 // isUpdateRequired says whether err is the version gate's answer: this build is not the one the server speaks.

@@ -67,8 +67,8 @@ var (
 	ErrRequestAnswered = errors.New("remote: that join request was already answered")
 	// ErrBadToken is a worker token the server does not have.
 	ErrBadToken = errors.New("remote: that worker token is not valid")
-	// ErrOnline is a remove of a worker that is still heartbeating.
-	ErrOnline = errors.New("remote: the worker is online")
+	// ErrWorkerRemoved is a token of a worker the server removed: its saved credential must be deleted.
+	ErrWorkerRemoved = errors.New("remote: this worker was removed by the server")
 	// ErrLocalWorker is a remove, or a join's name, that would touch this computer's own worker.
 	ErrLocalWorker = errors.New("remote: this computer's worker can't be changed that way")
 	// ErrWorkerNotFound is a worker id the server does not have.
@@ -413,7 +413,16 @@ func (s *Store) Hello(ctx context.Context, token, protocol string) (Worker, erro
 		FROM worker_tokens t JOIN workers w ON w.id = t.worker_id WHERE t.token_hash = ?`,
 		hashSecret(token)).Scan(&w.ID, &w.Name, &w.Protocol, &last)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Worker{}, ErrBadToken
+		var removed int
+		err := s.db.Read().QueryRowContext(ctx, `SELECT 1 FROM removed_worker_tokens WHERE token_hash = ?`,
+			hashSecret(token)).Scan(&removed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Worker{}, ErrBadToken
+		}
+		if err != nil {
+			return Worker{}, err
+		}
+		return Worker{}, ErrWorkerRemoved
 	}
 	if err != nil {
 		return Worker{}, err
@@ -466,13 +475,12 @@ func (s *Store) Build(ctx context.Context, workerID string) (string, error) {
 	return line.String, nil
 }
 
-// Remove forgets a worker that is not heartbeating. Its tokens go with it.
+// Remove forgets a worker, online or not. Its tokens go with it, and are remembered as removed so the worker is told so.
 func (s *Store) Remove(ctx context.Context, workerID string) error {
 	now := s.now()
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
 		var local int
-		var last sql.NullInt64
-		err := tx.QueryRowContext(ctx, `SELECT local, last_seen FROM workers WHERE id = ?`, workerID).Scan(&local, &last)
+		err := tx.QueryRowContext(ctx, `SELECT local FROM workers WHERE id = ?`, workerID).Scan(&local)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrWorkerNotFound
 		}
@@ -482,8 +490,9 @@ func (s *Store) Remove(ctx context.Context, workerID string) error {
 		if local != 0 {
 			return ErrLocalWorker
 		}
-		if last.Valid && now.Sub(time.Unix(last.Int64, 0)) <= OfflineAfter {
-			return ErrOnline
+		if _, err := tx.ExecContext(ctx, `INSERT INTO removed_worker_tokens (token_hash, worker_id, removed_at)
+			SELECT token_hash, worker_id, ? FROM worker_tokens WHERE worker_id = ?`, now.Unix(), workerID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_tokens WHERE worker_id = ?`, workerID); err != nil {
 			return err
