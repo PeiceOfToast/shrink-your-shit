@@ -644,10 +644,13 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
-	var joins atomic.Int32
+	var joins, claims atomic.Int32
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/worker/v2/join" {
 			joins.Add(1)
+		}
+		if r.Method == http.MethodPost && r.URL.Path == "/api/worker/v2/claim" {
+			claims.Add(1)
 		}
 		e.srv.ServeHTTP(w, r)
 	}))
@@ -694,7 +697,14 @@ func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	done2 := make(chan error, 1)
 	go func() { done2 <- second.Run(ctx2) }()
+	claimsBefore := claims.Load()
 	waitFor(t, func() bool { return strings.Contains(out2.String(), "join: online") }, out2)
+	// A resumed worker must reach the server for its jobs, not only for its heartbeat: its claims are sent to the server
+	// it resumed, and none fails for want of an address.
+	waitFor(t, func() bool { return claims.Load() > claimsBefore }, out2)
+	if strings.Contains(out2.String(), "didn't answer the claim") {
+		t.Fatalf("the resumed worker could not reach the server for jobs: %s", out2)
+	}
 	cancel2()
 	if err := <-done2; err != nil {
 		t.Fatalf("second run = %v", err)
