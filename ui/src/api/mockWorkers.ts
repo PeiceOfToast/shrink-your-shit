@@ -37,6 +37,7 @@ const JOINER: WorkerDetail = {
   lastSeen: "2026-11-27T04:00:00Z",
   speed: null,
   busyUntil: null,
+  update: null,
   hours: null,
   encoders: [],
   libraries: [],
@@ -67,6 +68,7 @@ const summary = (w: WorkerDetail): Worker => ({
   lastSeen: w.lastSeen,
   speed: w.speed,
   busyUntil: w.busyUntil,
+  update: w.update,
 });
 
 function copy(w: WorkerDetail): WorkerDetail {
@@ -260,7 +262,7 @@ export function createPairing(): Promise<Pairing> {
 
 export function waitForJoinRequest(_pairingId: string): Promise<JoinRequest> {
   return new Promise((resolve) => {
-    setTimeout(() => resolve({ id: "join-1", name: JOINER.hostname, address: JOINER.address }), 2000);
+    setTimeout(() => resolve({ id: "join-1", name: JOINER.hostname, address: JOINER.address, hostname: JOINER.hostname, os: "linux", arch: "amd64", version: JOINER.version ?? "", encoders: ["qsv", "cpu"], requestedAt: new Date().toISOString() }), 2000);
   });
 }
 
