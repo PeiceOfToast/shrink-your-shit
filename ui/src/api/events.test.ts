@@ -75,7 +75,7 @@ test("the new kinds map to the pages that show them", () => {
   assert.deepEqual(viewsFor("settings.changed", {}), []);
   assert.deepEqual(viewsFor("workflow.changed", { id: "wf-1" }), ["workflows", "libraries", "overview", "jobs"]);
   assert.deepEqual(viewsFor("notify.changed", { id: "t-1" }), ["settings:notifications"]);
-  assert.deepEqual(viewsFor("pairing.changed", { id: "req-1" }), []);
+  assert.deepEqual(viewsFor("pairing.changed", { id: "req-1" }), ["join-requests"]);
   assert.deepEqual(viewsFor("trash.changed", { id: null }), ["settings:trash", "overview"]);
   assert.deepEqual(viewsFor("log.counts", { id: null }), []);
 });
