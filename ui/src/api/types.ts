@@ -515,14 +515,6 @@ export interface WorkerTest {
   runId: string;
 }
 
-export interface Pairing {
-  id: string;
-  code: string;
-  expiresAt: string; // RFC 3339
-  command: string; // the line to run on the other machine
-  plainHTTP: boolean; // the server is reached without TLS
-}
-
 // A machine asking to join (GET /workers/join-requests: pending only, newest first). Allow or Deny answers it;
 // a denied request never shows again. name is what the machine calls itself; the server names it Worker-NNN at Allow.
 export interface JoinRequest {

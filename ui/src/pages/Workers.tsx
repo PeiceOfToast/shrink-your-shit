@@ -1,9 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { navigate, useLocation } from "../router.tsx";
 import { api, formatCount, onSummaryChanged, type Worker } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { AddWorker } from "./AddWorker.tsx";
-import { StatePill } from "./workerParts.tsx";
+import { WaitingToJoin } from "./WaitingToJoin.tsx";
+import { RemoveDialog, StatePill } from "./workerParts.tsx";
 import { encoderSummary, filesAtOnce } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
 import { olderBuildLine } from "../format/workerBuild.ts";
@@ -11,15 +12,17 @@ import { libraryHold, libraryPageHref } from "../format/noLibrary.ts";
 import { workerWhere } from "../format/workerWhere.ts";
 import { nowColumn, phoneNowText } from "../format/workerNow.ts";
 import { freeAbout } from "../format/time.ts";
+import { workerUpdateLine } from "../format/workerUpdate.ts";
 
 // Built from pages/10-workers.md. A row click opens the worker's page; ?add=1 opens Add worker.
 // On a phone (see .wkr in app.css) each worker is two lines: name and state, then address · encoders · Now.
 
-function WorkerRow({ w }: { w: Worker }) {
+function WorkerRow({ w, onRemove }: { w: Worker; onRemove: (w: Worker) => void }) {
   const open = () => navigate(`/workers/${w.id}`);
   const where = workerWhere(w);
   const hold = holdingBackLine(w.holdingBack);
   const build = olderBuildLine(w);
+  const update = workerUpdateLine(w);
   const nowCol = nowColumn(w.now);
   const free = freeAbout(w.busyUntil);
   return (
@@ -32,6 +35,19 @@ function WorkerRow({ w }: { w: Worker }) {
         <StatePill w={w} />
         {hold && <div className="muted sm wk-hold">{hold}</div>}
         {build && <div className="muted sm wk-hold">{build}</div>}
+        {update && <div className="muted sm wk-hold">{update}</div>}
+        {!w.local && (
+          <button
+            type="button"
+            className="btn bad sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove(w);
+            }}
+          >
+            Remove
+          </button>
+        )}
         {libraryHold(w) && (
           <button
             type="button"
@@ -78,6 +94,7 @@ function WorkerRow({ w }: { w: Worker }) {
         {phoneNowText(w.now, w.busyUntil)}
         {hold && <div className="wk-hold-phone">{hold}</div>}
         {build && <div className="wk-hold-phone">{build}</div>}
+        {update && <div className="wk-hold-phone">{update}</div>}
       </td>
     </tr>
   );
@@ -92,6 +109,7 @@ export function Workers() {
   useEffect(() => onSummaryChanged(list.reload), [list.reload]);
   const data = list.data;
   const addWorker = () => navigate("/workers?add=1");
+  const [removing, setRemoving] = useState<Worker | null>(null);
 
   return (
     <>
@@ -101,6 +119,8 @@ export function Workers() {
         <span className="sp"></span>
         <button type="button" className="btn primary sm" onClick={addWorker}>Add worker</button>
       </div>
+
+      <WaitingToJoin onAllowed={list.reload} />
 
       {data && data.length === 1 && data[0].local && (
         <div className="note">
@@ -146,13 +166,14 @@ export function Workers() {
             </thead>
             <tbody>
               {data.map((w) => (
-                <WorkerRow key={w.id} w={w} />
+                <WorkerRow key={w.id} w={w} onRemove={setRemoving} />
               ))}
             </tbody>
           </table>
         )}
       </section>
 
+      {removing && <RemoveDialog w={removing} onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); list.reload(); }} />}
       {adding && <AddWorker onClose={() => navigate("/workers")} />}
     </>
   );
