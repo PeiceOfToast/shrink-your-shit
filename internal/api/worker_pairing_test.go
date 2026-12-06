@@ -856,3 +856,24 @@ func TestAWaitingMachineIDFromAnotherAddressGetsJoinWaiting(t *testing.T) {
 		t.Fatalf("the waiting row after the takeover = %s (%v); want one row at 10.0.0.2", rec.Body, err)
 	}
 }
+
+// A join's os, arch and version lose control characters, as a name does: the page shows them as plain text.
+func TestAJoinStripsControlCharacters(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	body := map[string]any{"name": "Den PC", "os": "lin\x00ux\x1b[2J", "arch": "am\td64", "version": "1.0\x7f",
+		"encoders": []string{"cpu"}, "machineId": "machine-control"}
+	rec := e.do(http.MethodPost, "/api/worker/v2/join", mustJSON(t, body),
+		map[string]string{"X-SYP-Worker": "test; api=" + strconv.Itoa(remote.Protocol)}, false)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("join = %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do(http.MethodGet, "/api/v2/workers/join-requests", "", withSession(cookie), false)
+	var list []joinRequestJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list) != 1 {
+		t.Fatalf("join requests = %s (%v); want one", rec.Body, err)
+	}
+	if got := list[0]; got.OS != "linux[2J" || got.Arch != "amd64" || got.Version != "1.0" {
+		t.Errorf("os, arch, version = %q, %q, %q; want the control characters gone", got.OS, got.Arch, got.Version)
+	}
+}

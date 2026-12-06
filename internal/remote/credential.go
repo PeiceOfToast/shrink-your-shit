@@ -32,6 +32,10 @@ type Credential struct {
 	Name      string `json:"name"`
 	Token     string `json:"token"`
 	MachineID string `json:"machineId"`
+	// PendingID and PendingSecret are a join request this machine sent and has not had answered: a restart polls it
+	// rather than sending another.
+	PendingID     string `json:"pendingId,omitempty"`
+	PendingSecret string `json:"pendingSecret,omitempty"`
 }
 
 func credentialPath(work string) string { return filepath.Join(work, credentialName) }

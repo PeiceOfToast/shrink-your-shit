@@ -174,14 +174,6 @@ func (s *Store) Join(ctx context.Context, ask JoinAsk) (Join, error) {
 	if err := s.sweep(ctx, now); err != nil {
 		return Join{}, err
 	}
-	var recent int
-	if err := s.db.Read().QueryRowContext(ctx, `SELECT count(*) FROM worker_join_requests
-		WHERE address = ? AND created_at > ?`, ask.Address, now.Add(-JoinRateWindow).Unix()).Scan(&recent); err != nil {
-		return Join{}, err
-	}
-	if recent >= JoinRateLimit {
-		return Join{}, ErrTooManyTries
-	}
 	encoders, err := json.Marshal(ask.Encoders)
 	if err != nil {
 		return Join{}, err
@@ -192,6 +184,15 @@ func (s *Store) Join(ctx context.Context, ask JoinAsk) (Join, error) {
 	}
 	out := Join{Secret: secret}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
+		// The per-address count and the insert share this transaction, so concurrent joins cannot all pass the count.
+		var recent int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM worker_join_requests
+			WHERE address = ? AND created_at > ?`, ask.Address, now.Add(-JoinRateWindow).Unix()).Scan(&recent); err != nil {
+			return err
+		}
+		if recent >= JoinRateLimit {
+			return ErrTooManyTries
+		}
 		var denied int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM worker_join_requests
 			WHERE machine_id = ? AND state = 'denied'`, machine).Scan(&denied); err != nil {
