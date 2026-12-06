@@ -195,21 +195,12 @@ func (c *Client) run(ctx context.Context) error {
 		return err
 	}
 	if c.Address == "" {
-		// A request this machine sent and has not heard about is still worth waiting for.
-		if has && saved.Token == "" && saved.PendingID != "" {
-			state, ok, err := c.pending(ctx, saved.Server, joinAnswer{ID: saved.PendingID, Secret: saved.PendingSecret})
-			if err != nil {
-				return err
-			}
-			if ok {
-				return c.finishJoin(ctx, saved.Server, state, saved.MachineID, work)
-			}
-		}
-		if !has || saved.Token == "" {
+		// No --join: the saved credential names the server, and the run goes there for every call (the job and transfer
+		// calls read c.Address). A request still waiting is polled below, and asked again when the server has lost it.
+		if !has || saved.Server == "" || (saved.Token == "" && saved.PendingID == "") {
 			return ErrNotJoined
 		}
-		fmt.Fprintf(out, "join: resuming as %s on %s\n", saved.Name, saved.Server)
-		return resumed(c.start(ctx, saved.Server, saved.Token, work), work, saved.Server)
+		c.Address = saved.Server
 	}
 	base, err := baseURL(c.Address)
 	if err != nil {
@@ -256,10 +247,13 @@ func (c *Client) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// The request is saved with the machine id before anyone answers it, so a restart while it waits polls it.
-	if err := SaveCredential(work, Credential{Server: base, MachineID: machine,
-		PendingID: answer.ID, PendingSecret: answer.Secret}); err != nil {
-		return fmt.Errorf("the join request could not be saved in %s (%v)", work, err)
+	// The request is saved with the machine id before anyone answers it, so a restart while it waits polls it. A saved
+	// token for another server is not written over: it stays until this join is allowed.
+	if !has || saved.Token == "" {
+		if err := SaveCredential(work, Credential{Server: base, MachineID: machine,
+			PendingID: answer.ID, PendingSecret: answer.Secret}); err != nil {
+			return fmt.Errorf("the join request could not be saved in %s (%v)", work, err)
+		}
 	}
 	fmt.Fprintln(out, "join: waiting for this computer to allow it")
 	state, err := c.wait(ctx, base, answer)
