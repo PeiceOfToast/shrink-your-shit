@@ -467,10 +467,9 @@ func TestClientAnswersAFolderTest(t *testing.T) {
 	ts := httptest.NewServer(e.srv)
 	defer ts.Close()
 
-	p := createPairing(t, e, cookie)
 	out := &syncBuffer{}
 	c := &remote.Client{
-		Address: strings.TrimPrefix(ts.URL, "http://"), Code: p.Code, Name: "Den PC", Version: "test",
+		Address: strings.TrimPrefix(ts.URL, "http://"), Name: "Den PC", Version: "test",
 		Out: out, HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond,
 	}
 	ctx, cancel := context.WithCancel(context.Background())

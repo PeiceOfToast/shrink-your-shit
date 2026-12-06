@@ -72,6 +72,7 @@
     "speed": null,
     "state": "idle",
     "test": null,
+    "update": null,
     "version": "test-version"
   },
   "method": "PATCH",

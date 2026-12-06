@@ -21,6 +21,28 @@ func init() {
 	store.Register(store.Migration{Version: 19, Name: "worker-pairing", Up: createPairing})
 	store.Register(store.Migration{Version: 20, Name: "worker-libraries", Up: createWorkerLibraries})
 	store.Register(store.Migration{Version: 24, Name: "worker-names", Up: createWorkerNames})
+	store.Register(store.Migration{Version: 25, Name: "worker-join-machine", Up: createJoinMachine})
+}
+
+// createJoinMachine is migration 25: a join asks with no code, so a request carries the machine it came from (a
+// random id the machine keeps), what it runs on, and the encoder families it has. The pairing columns stay and are
+// no longer written; a request never depends on a pairing row.
+func createJoinMachine(tx *sql.Tx) error {
+	stmts := []string{
+		`ALTER TABLE worker_join_requests ADD COLUMN machine_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE worker_join_requests ADD COLUMN os TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE worker_join_requests ADD COLUMN arch TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE worker_join_requests ADD COLUMN version TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE worker_join_requests ADD COLUMN encoders TEXT NOT NULL DEFAULT '[]'`,
+		`CREATE INDEX worker_join_requests_machine ON worker_join_requests(machine_id, state)`,
+		`CREATE INDEX worker_join_requests_address ON worker_join_requests(address, created_at)`,
+	}
+	for _, s := range stmts {
+		if _, err := tx.Exec(s); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // createWorkerNames is migration 24: the server names a joining worker Worker-001, Worker-002, … from

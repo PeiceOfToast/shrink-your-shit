@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +22,11 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 )
 
-// Client is the other machine's half of pairing: ask to join with the page's code, wait for Allow, then say hello
-// every HeartbeatEvery and run the jobs the server gives it. Its token stays in this process.
+// Client is the other machine's half of joining: ask to join the server, wait for Allow, keep the credential it is
+// given in the work folder, then say hello every HeartbeatEvery and run the jobs the server gives it. A machine that
+// has its credential resumes from it with no request.
 type Client struct {
-	Address string // the server, as the pairing command carried it
-	Code    string
+	Address string // the server to join, as the person typed it; empty resumes the saved credential
 	Name    string // this machine's name; empty uses the host name
 	Version string // the binary's version, sent in X-SYP-Worker
 	HTTP    *http.Client
@@ -137,12 +138,49 @@ type stateAnswer struct {
 	Token    string `json:"token"`
 }
 
-// Run joins this machine and heartbeats until ctx ends. An error is something the person must fix
-// (a wrong code, a denial, a removed token); a network hiccup is retried.
+// Run joins this machine (or resumes its saved credential) and heartbeats until ctx ends. An error is something the
+// person must fix (a denial, a refused token, no saved credential to resume); a network hiccup is retried.
 func (c *Client) Run(ctx context.Context) error {
+	out := c.out()
+	// The work folder holds a no-mount job's bytes while it runs. It is made now, and what an earlier process left
+	// in it goes: those runs are over, and their folders would only take up room. The credential file is not a run.
+	work := c.workDir()
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		fmt.Fprintf(out, "join: the work folder %s could not be made (%v); a job that needs it will not run\n", work, err)
+	} else if err := SweepWork(work); err != nil {
+		fmt.Fprintf(out, "join: the work folder %s could not be cleaned (%v)\n", work, err)
+	}
+	saved, has, err := LoadCredential(work)
+	if err != nil {
+		return err
+	}
+	if c.Address == "" {
+		if !has || saved.Token == "" {
+			return ErrNotJoined
+		}
+		fmt.Fprintf(out, "join: resuming as %s on %s\n", saved.Name, saved.Server)
+		return c.start(ctx, saved.Server, saved.Token, work)
+	}
 	base, err := baseURL(c.Address)
 	if err != nil {
 		return err
+	}
+	if has && saved.Token != "" && saved.Server == base {
+		fmt.Fprintf(out, "join: resuming as %s on %s\n", saved.Name, saved.Server)
+		return c.start(ctx, base, saved.Token, work)
+	}
+	machine := saved.MachineID
+	if !has || machine == "" {
+		if machine, err = newMachineID(); err != nil {
+			return err
+		}
+	}
+	// Nothing saved yet to lose: the machine id is kept before the first request, so a denied or restarted machine
+	// keeps it. A credential for another server is left alone until this join is allowed.
+	if !has || saved.Token == "" {
+		if err := SaveCredential(work, Credential{Server: base, MachineID: machine}); err != nil {
+			return fmt.Errorf("this machine's id could not be saved in %s (%v)", work, err)
+		}
 	}
 	name := c.Name
 	if strings.TrimSpace(name) == "" {
@@ -152,17 +190,8 @@ func (c *Client) Run(ctx context.Context) error {
 			name = "this computer"
 		}
 	}
-	out := c.out()
-	// The work folder holds a no-mount job's bytes while it runs. It is made now, and what an earlier process left
-	// in it goes: those runs are over, and their folders would only take up room.
-	work := c.workDir()
-	if err := os.MkdirAll(work, 0o700); err != nil {
-		fmt.Fprintf(out, "join: the work folder %s could not be made (%v); a job that needs it will not run\n", work, err)
-	} else if err := SweepWork(work); err != nil {
-		fmt.Fprintf(out, "join: the work folder %s could not be cleaned (%v)\n", work, err)
-	}
-	fmt.Fprintf(out, "join: asking %s to join (this computer's hostname is %s)\n", base, name)
-	answer, err := c.ask(ctx, base, name)
+	fmt.Fprintf(out, "join: asking %s to join (this computer's name is %s)\n", base, name)
+	answer, err := c.ask(ctx, base, name, machine)
 	if err != nil {
 		return err
 	}
@@ -172,7 +201,16 @@ func (c *Client) Run(ctx context.Context) error {
 		return err
 	}
 	fmt.Fprintf(out, "join: allowed; this worker is %s\n", state.Name)
-	c.token = state.Token
+	if err := SaveCredential(work, Credential{Server: base, WorkerID: state.WorkerID, Name: state.Name,
+		Token: state.Token, MachineID: machine}); err != nil {
+		return fmt.Errorf("the server allowed this worker, but its credential could not be saved in %s (%v); join again to get a new one", work, err)
+	}
+	return c.start(ctx, base, state.Token, work)
+}
+
+// start runs a joined machine with its token: the detector, the job loop beside the heartbeat, and the heartbeat itself.
+func (c *Client) start(ctx context.Context, base, token, work string) error {
+	c.token = token
 	// The encoders the server lists for this machine are what its own tests found (the encoders API doc): the
 	// detector runs in the background from here, and the first heartbeat that has its pass carries the list. The
 	// same detector is what runs a test the page asks for (page 10's Test the encoders at a paired machine).
@@ -186,12 +224,15 @@ func (c *Client) Run(ctx context.Context) error {
 	// The jobs are claimed beside the heartbeat: a long encode must not stop this machine saying it is alive, and a
 	// job keeps its own lease alive while the heartbeat goes.
 	go c.workLoop(ctx)
-	return c.heartbeat(ctx, base, state.Token)
+	return c.heartbeat(ctx, base, token)
 }
 
-// ask posts the code and this machine's name.
-func (c *Client) ask(ctx context.Context, base, name string) (joinAnswer, error) {
-	body, err := json.Marshal(map[string]string{"code": c.Code, "name": name})
+// ask posts this machine's name, what it runs on, the encoder families it appears to have, and its machine id.
+func (c *Client) ask(ctx context.Context, base, name, machine string) (joinAnswer, error) {
+	body, err := json.Marshal(map[string]any{
+		"name": name, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": c.Version,
+		"encoders": joinEncoders(), "machineId": machine,
+	})
 	if err != nil {
 		return joinAnswer{}, err
 	}

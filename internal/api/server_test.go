@@ -238,7 +238,6 @@ func newEnv(t *testing.T, ready bool) *env {
 	e.notifySender = &notify.Sender{Client: &http.Client{Transport: stubTransport(http.StatusNoContent)}}
 	e.remoteStore = remote.Open(db)
 	e.remoteStore.Now = e.clock.Now
-	e.remoteStore.Sleep = e.clock.Sleep
 	e.doctor = system.NewDoctor(system.Sources{
 		Now:      e.clock.Now,
 		DataDir:  dir,
