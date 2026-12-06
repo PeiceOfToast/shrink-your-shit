@@ -59,8 +59,7 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wk, err := s.remoteStore(rs).Hello(ctx, token, workerProtocol(r))
-	if errors.Is(err, remote.ErrBadToken) {
-		writeWorkerToken(w)
+	if writeWorkerRefusal(w, err) {
 		return
 	}
 	if err != nil {
@@ -325,8 +324,7 @@ func (s *Server) workerRenew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := s.remoteStore(rs).Hello(ctx, token, workerProtocol(r)); err != nil {
-		if errors.Is(err, remote.ErrBadToken) {
-			writeWorkerToken(w)
+		if writeWorkerRefusal(w, err) {
 			return
 		}
 		internalError(w)
@@ -427,8 +425,7 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	wk, err := s.remoteStore(rs).Hello(ctx, token, workerProtocol(r))
 	if err != nil {
-		if errors.Is(err, remote.ErrBadToken) {
-			writeWorkerToken(w)
+		if writeWorkerRefusal(w, err) {
 			return
 		}
 		internalError(w)

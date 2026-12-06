@@ -142,8 +142,7 @@ func (s *Server) transferJob(w http.ResponseWriter, r *http.Request, rs *Deps) (
 		return jobs.Job{}, "", 0, false
 	}
 	wk, err := s.remoteStore(rs).Hello(ctx, token, workerProtocol(r))
-	if errors.Is(err, remote.ErrBadToken) {
-		writeWorkerToken(w)
+	if writeWorkerRefusal(w, err) {
 		return jobs.Job{}, "", 0, false
 	}
 	if err != nil {

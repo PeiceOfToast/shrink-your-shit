@@ -770,6 +770,46 @@ func (q *Queue) ExpireLeases(ctx context.Context, now time.Time, why string) ([]
 	return moved, nil
 }
 
+// ReleaseWorker puts back every job a worker is running, as an expired lease would: the attempt closes requeued, no
+// try is counted and the lease is cleared. The worker's removal has already refused its token, so nothing can finish
+// these jobs; the reason is not the lease's, so the jobs are not counted as lost leases. It answers the jobs that moved.
+func (q *Queue) ReleaseWorker(ctx context.Context, workerID, why string) ([]ExpiredLease, error) {
+	rows, err := q.db.Read().QueryContext(ctx, `SELECT id, COALESCE(path, ''), COALESCE(lease_id, '') FROM jobs
+		WHERE state = ? AND worker_id = ? ORDER BY id`, string(Running), workerID)
+	if err != nil {
+		return nil, err
+	}
+	var held []ExpiredLease
+	for rows.Next() {
+		var e ExpiredLease
+		if err := rows.Scan(&e.ID, &e.Path, &e.LeaseID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		e.WorkerID = workerID
+		held = append(held, e)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	moved := make([]ExpiredLease, 0, len(held))
+	for _, e := range held {
+		err := q.requeue(ctx, e.ID, why, nil)
+		var changed *ErrChangedSince
+		if errors.As(err, &changed) || errors.Is(err, ErrNotFound) {
+			continue // finished or moved since the list
+		}
+		if err != nil {
+			return moved, err
+		}
+		moved = append(moved, e)
+	}
+	return moved, nil
+}
+
 // LeaseLostCap is how many lease losses in a row a job takes before it ends failed rather than going back to waiting.
 // A lost lease is a worker that stopped answering with no result; each one costs its lease (a minute) and the job is
 // no nearer its result. Three in a row is a job no worker is finishing, so it ends with its reason (code
