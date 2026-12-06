@@ -126,6 +126,9 @@ func (s *Server) workerClaim(w http.ResponseWriter, r *http.Request) {
 	opts.LeaseUntil = now.Add(remote.LeaseFor)
 	opts.Rung = family
 	opts.Leave = func(ctx context.Context) jobs.Leaver { return s.leaveRule(ctx, rs, wkRow) }
+	if s.beforeClaim != nil {
+		s.beforeClaim()
+	}
 	job, err := rs.Jobs.Claim(ctx, wk.ID, opts)
 	if errors.Is(err, jobs.ErrWorkerGone) {
 		// Removed while this claim was being made: the same answer a later call gets.
