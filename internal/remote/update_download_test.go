@@ -5,12 +5,15 @@ package remote
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -19,16 +22,21 @@ import (
 // that was handed in has a short timeout.
 func TestASlowBuildDownloadCompletes(t *testing.T) {
 	skipOffLinux(t)
-	body := []byte(strings.Repeat("B", 3000))
+	// The bytes come 50 ms apart and the idle limit is 150 ms, while the whole download takes about 600 ms: it finishes
+	// only if each byte pushes the idle timer back.
+	defer func(old time.Duration) { buildIdle = old }(buildIdle)
+	buildIdle = 150 * time.Millisecond
+	const chunks, size = 12, 300
+	body := []byte(strings.Repeat("B", chunks*size))
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Length", "3000")
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 		w.Header().Set("X-SYP-Sha256", sha(body))
 		w.Header().Set("X-SYP-Version", "B")
 		fl := w.(http.Flusher)
-		for i := 0; i < 3; i++ {
-			_, _ = w.Write(body[i*1000 : (i+1)*1000])
+		for i := 0; i < chunks; i++ {
+			_, _ = w.Write(body[i*size : (i+1)*size])
 			fl.Flush()
-			time.Sleep(300 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
 		}
 	}))
 	t.Cleanup(srv.Close)
@@ -182,4 +190,65 @@ func assertNoBuildTemp(t *testing.T, dir string) {
 			t.Errorf("a temp file %s was left beside the executable", e.Name())
 		}
 	}
+}
+
+// A download that fails leaves no connection open: after several failed downloads the server sees every connection closed.
+func TestFailedBuildDownloadsLeaveNoConnectionsOpen(t *testing.T) {
+	skipOffLinux(t)
+	var open int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, "not here")
+	}))
+	srv.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+		switch st {
+		case http.StateNew:
+			atomic.AddInt64(&open, 1)
+		case http.StateClosed, http.StateHijacked:
+			atomic.AddInt64(&open, -1)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	c := &Client{Version: "A", Out: io.Discard}
+	exe := filepath.Join(t.TempDir(), "syp")
+	for i := 0; i < 5; i++ {
+		if _, _, err := c.fetchBuild(context.Background(), srv.URL, "tok", exe); err == nil {
+			t.Fatal("fetchBuild = nil; want the failed download")
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for atomic.LoadInt64(&open) != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := atomic.LoadInt64(&open); n != 0 {
+		t.Errorf("%d connections still open after five failed downloads; want none", n)
+	}
+}
+
+// A download that never sends a byte is given up after buildIdle, not left waiting.
+func TestANoByteBuildDownloadIsGivenUp(t *testing.T) {
+	skipOffLinux(t)
+	defer func(old time.Duration) { buildIdle = old }(buildIdle)
+	buildIdle = 100 * time.Millisecond
+	body := []byte("NEW BUILD")
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "9")
+		w.Header().Set("X-SYP-Sha256", sha(body))
+		w.Header().Set("X-SYP-Version", "B")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-release
+	}))
+	t.Cleanup(func() { close(release); srv.Close() })
+	c := &Client{Version: "A", Out: io.Discard}
+	exe, restarts := oldBuild(t, c)
+	if err := c.updateFromGate(context.Background(), srv.URL, "tok"); err == nil {
+		t.Fatal("updateFromGate = nil; want the silent download given up")
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "OLD BUILD" || len(*restarts) != 0 {
+		t.Errorf("executable %q, restarts %v; want the old build kept and no restart", got, *restarts)
+	}
+	assertNoBuildTemp(t, filepath.Dir(exe))
 }

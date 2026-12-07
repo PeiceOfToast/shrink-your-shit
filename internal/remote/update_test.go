@@ -3,6 +3,7 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -302,4 +303,53 @@ func TestAnUpdateRunsBeforeTheWorkerClaims(t *testing.T) {
 		t.Fatalf("the first call was %v; want the build fetched before any claim", order)
 	}
 	_ = exe
+}
+
+// An update says where it is going before it re-execs, so a successful update leaves a line the log can show.
+func TestAnUpdateSaysWhereItIsGoing(t *testing.T) {
+	skipOffLinux(t)
+	body := []byte("NEW BUILD")
+	srv := buildServer(t, body, sha(body), "B", nil, nil)
+	var out bytes.Buffer
+	c := &Client{Version: "A", Out: &out}
+	oldBuild(t, c)
+	if err := c.updateFromGate(context.Background(), srv.URL, "tok"); err != nil {
+		t.Fatalf("updateFromGate = %v", err)
+	}
+	if !strings.Contains(out.String(), "update: moving to B\n") {
+		t.Errorf("output = %q; want the line before the re-exec", out.String())
+	}
+}
+
+// A failed update in the work loop is logged once, by the loop, and the loop goes back to work.
+func TestAFailedUpdateIsLoggedOnce(t *testing.T) {
+	skipOffLinux(t)
+	withTools(t)
+	var mu sync.Mutex
+	var order []string
+	bad := []byte("NEW BUILD")
+	srv := buildServer(t, bad, sha([]byte("other")), "B", &order, &mu)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var out bytes.Buffer
+	c := &Client{Version: "A", Out: &out, WorkDir: t.TempDir(), Address: srv.URL, ClaimEvery: 5 * time.Millisecond}
+	oldBuild(t, c)
+	c.base, c.token = srv.URL, "tok"
+	c.noteServerVersion("B")
+	go func() {
+		for {
+			mu.Lock()
+			seen := len(order)
+			mu.Unlock()
+			if seen >= 2 {
+				cancel()
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	c.workLoop(ctx)
+	if n := strings.Count(out.String(), "update: "); n != 1 {
+		t.Errorf("the failed update was logged %d times; want once: %q", n, out.String())
+	}
 }

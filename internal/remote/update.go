@@ -100,7 +100,6 @@ func (c *Client) applyUpdate(ctx context.Context, base, token, to string) error 
 	err := c.swapBuild(ctx, base, token)
 	if err != nil {
 		c.setUpdate("failed", to, err)
-		fmt.Fprintf(c.out(), "update: %v\n", err)
 		return err
 	}
 	// Only a test gets here: the restart stub returned. The update is done, so nothing is wanted any more.
@@ -120,7 +119,7 @@ func (c *Client) swapBuild(ctx context.Context, base, token string) error {
 	if err != nil {
 		return err
 	}
-	tmp, _, err := c.fetchBuild(ctx, base, token, exe)
+	tmp, version, err := c.fetchBuild(ctx, base, token, exe)
 	if err != nil {
 		return err
 	}
@@ -128,7 +127,7 @@ func (c *Client) swapBuild(ctx context.Context, base, token string) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("could not put the new build in place of %s: %w", exe, err)
 	}
-	return c.restart(exe)
+	return c.restart(exe, version)
 }
 
 // maxBuildBytes is the largest build a worker takes; buildIdle is how long a download may go without a byte before it
@@ -150,6 +149,8 @@ func (c *Client) buildHTTP() *http.Client {
 			DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   30 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
+			// A download is one request: a connection kept alive here would stay open after the transport is dropped.
+			DisableKeepAlives: true,
 		}
 	}
 	return &http.Client{Transport: tr, CheckRedirect: base.CheckRedirect, Jar: base.Jar}
@@ -183,7 +184,10 @@ func (c *Client) fetchBuild(ctx context.Context, base, token, exe string) (tmp, 
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-SYP-Worker", c.protocol())
-	res, err := c.buildHTTP().Do(req)
+	dl := c.buildHTTP()
+	// Idle connections the download left behind are closed, also when the worker's own transport was used.
+	defer dl.CloseIdleConnections()
+	res, err := dl.Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("download the new build: %w", err)
 	}
@@ -265,7 +269,8 @@ func (c *Client) sweepBuildTemps() {
 
 // restart re-execs this program with the same arguments, so the new build takes over the process. It does not return
 // on success; a test replaces it.
-func (c *Client) restart(exe string) error {
+func (c *Client) restart(exe, version string) error {
+	fmt.Fprintf(c.out(), "update: moving to %s\n", version)
 	if c.reexec == nil {
 		return reexecSelf(exe, os.Args)
 	}
@@ -303,7 +308,7 @@ func (c *Client) updateFromGate(ctx context.Context, base, token string) error {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("could not put the new build in place of %s: %w", exe, err)
 	}
-	return c.restart(exe)
+	return c.restart(exe, version)
 }
 
 // jobSlot is the job slot (see Client.jobSem), made on first use.
