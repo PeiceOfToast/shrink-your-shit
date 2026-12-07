@@ -252,3 +252,49 @@ func TestANoByteBuildDownloadIsGivenUp(t *testing.T) {
 	}
 	assertNoBuildTemp(t, filepath.Dir(exe))
 }
+
+// Guard 1: a transport the download makes for itself does not keep connections alive.
+func TestTheBuildTransportWithoutAWorkerTransportHasNoKeepAlives(t *testing.T) {
+	c := &Client{Version: "A"}
+	tr, ok := c.buildHTTP().Transport.(*http.Transport)
+	if !ok || !tr.DisableKeepAlives {
+		t.Fatalf("build transport = %T keep-alives off %v; want its own transport with keep-alives off", c.buildHTTP().Transport, ok && tr.DisableKeepAlives)
+	}
+}
+
+// Guard 2: with the worker's own transport (keep-alives on), a whole build read to the end leaves no idle connection
+// behind: the server sees the connection closed.
+func TestAFinishedBuildDownloadLeavesNoIdleConnection(t *testing.T) {
+	skipOffLinux(t)
+	body := []byte(strings.Repeat("W", 4096))
+	var open int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+		w.Header().Set("X-SYP-Sha256", sha(body))
+		w.Header().Set("X-SYP-Version", "B")
+		_, _ = w.Write(body)
+	}))
+	srv.Config.ConnState = func(_ net.Conn, st http.ConnState) {
+		switch st {
+		case http.StateNew:
+			atomic.AddInt64(&open, 1)
+		case http.StateClosed, http.StateHijacked:
+			atomic.AddInt64(&open, -1)
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	c := &Client{Version: "A", Out: io.Discard, HTTP: &http.Client{Transport: &http.Transport{}}}
+	tmp, _, err := c.fetchBuild(context.Background(), srv.URL, "tok", filepath.Join(t.TempDir(), "syp"))
+	if err != nil {
+		t.Fatalf("fetchBuild = %v; want the whole build", err)
+	}
+	_ = os.Remove(tmp)
+	deadline := time.Now().Add(3 * time.Second)
+	for atomic.LoadInt64(&open) != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := atomic.LoadInt64(&open); n != 0 {
+		t.Errorf("%d connections still open after a finished download; want none idle", n)
+	}
+}
