@@ -169,7 +169,7 @@ func TestAGatedWorkerWithNoBuildForItsArchSaysWhy(t *testing.T) {
 	if !errors.As(err, &update) || !StopsForGood(err) {
 		t.Fatalf("heartbeat = %v; want the version refusal kept as the final stop", err)
 	}
-	if !strings.Contains(out.String(), "This server has no build for linux/arm64.") {
+	if !strings.Contains(out.String(), "update: This server has no build for linux/arm64.\n") {
 		t.Errorf("output = %q; want the server's sentence about the missing build", out.String())
 	}
 	if got, _ := os.ReadFile(exe); string(got) != "OLD BUILD" || len(*restarts) != 0 {
@@ -210,5 +210,48 @@ func TestAGateUpdateWaitsForTheJobRunningThroughRunOne(t *testing.T) {
 	}
 	if len(*restarts) != 1 {
 		t.Errorf("restart calls after the job = %v; want one", *restarts)
+	}
+}
+
+// A stop while a refused worker waits for its running job is a clean exit: the heartbeat returns nil, not the refusal,
+// so the unit ends without a failure, and nothing is swapped or re-exec'd.
+func TestAStopWhileTheRefusalWaitsForAJobEndsCleanly(t *testing.T) {
+	skipOffLinux(t)
+	body := []byte("NEW BUILD")
+	var served int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/worker/v2/binary" {
+			atomic.AddInt64(&served, 1)
+			w.Header().Set("X-SYP-Sha256", sha(body))
+			w.Header().Set("X-SYP-Version", "B")
+			_, _ = w.Write(body)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUpgradeRequired)
+		io.WriteString(w, `{"error":{"code":"update_worker","message":"Update this worker to B."}}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{Address: srv.URL, Version: "A", HeartbeatEvery: 5 * time.Millisecond, Out: io.Discard}
+	exe, restarts := oldBuild(t, c)
+	c.jobSlot() <- struct{}{} // a job is running
+	defer func() { <-c.jobSlot() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.heartbeat(ctx, srv.URL, "tok") }()
+	for deadline := time.Now().Add(5 * time.Second); atomic.LoadInt64(&served) == 0 && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("heartbeat = %v; want a clean stop (nil)", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("heartbeat kept running after the stop")
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "OLD BUILD" || len(*restarts) != 0 {
+		t.Errorf("executable %q, restarts %v; want the old build and no restart", got, *restarts)
 	}
 }

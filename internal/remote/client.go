@@ -502,9 +502,10 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 			// runs out, and the server puts it back; the update runs once runOne has returned. When the update fails,
 			// the failure is said and the refusal stands as the final stop (exit 3).
 			if gerr := c.updateFromGate(ctx, base, token); gerr != nil {
-				if ctx.Err() == nil {
-					fmt.Fprintf(c.out(), "update: %v\n", gerr)
+				if ctx.Err() != nil {
+					return nil // a stop while the update waited is a clean exit, not the refusal
 				}
+				fmt.Fprintf(c.out(), "update: %v\n", gerr)
 				return err
 			}
 			return errRestarted
