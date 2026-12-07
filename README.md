@@ -15,7 +15,7 @@ the main section, so the install needs no apt changes; Debian 12 has it in main 
 
 ## Run a worker on another machine
 
-The Workers page shows the line to copy: `syp worker install --join <host:port>`. Run it on the other machine, as root (`sudo`):
+The Workers page shows the line to copy: `sudo syp worker install --join <host:port>`. Run it on the other machine:
 
 ```sh
 sudo syp worker install --join 10.10.2.201:8484

@@ -1,6 +1,6 @@
 {
   "body": {
-    "command": "syp worker install --join 10.10.2.201:8484",
+    "command": "sudo syp worker install --join 10.10.2.201:8484",
     "plainHTTP": true
   },
   "method": "GET",
