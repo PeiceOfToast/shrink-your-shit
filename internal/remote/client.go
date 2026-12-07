@@ -53,6 +53,9 @@ type Client struct {
 	// loopHook, when set, runs first in the job loop. nil in production; a test holds the loop here to check that Run
 	// waits for the loop before it returns.
 	loopHook func()
+	// detector, when set, starts this machine's encoder detector in place of startDetector. nil in production; a test
+	// holds a pass open here to check that Run waits for the detector before it returns.
+	detector func(ctx context.Context, work string) *hw.Detector
 
 	// token is the bearer token the server minted at Allow; every job call carries it.
 	token string
@@ -303,7 +306,11 @@ func (c *Client) start(ctx context.Context, base, token, work string) error {
 	// same detector is what runs a test the page asks for (page 10's Test the encoders at a paired machine).
 	var det *hw.Detector
 	if c.Answer == nil {
-		if d := startDetector(run, work); d != nil {
+		start := c.detector
+		if start == nil {
+			start = startDetector
+		}
+		if d := start(run, work); d != nil {
 			det = d
 			c.Answer, c.RunTest = d.Current, d.RunTest
 		}
