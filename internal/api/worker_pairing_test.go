@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 )
 
@@ -633,6 +634,19 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 // A restart resumes from the saved credential with no join call, under the same worker name and token: the second
 // client has no --join, and the server counts no join from it.
 func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
+	// The claim loop takes no job on a machine without ffmpeg and ffprobe, and CI's unit tests run before those are
+	// installed. Both runs get stub tools, so the claim wait does not depend on the machine's own tools.
+	tools := t.TempDir()
+	for _, name := range []string{"ffmpeg", "ffprobe"} {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		if err := os.WriteFile(filepath.Join(tools, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	media.SetToolDir(tools)
+	defer media.SetToolDir("")
 	e := newEnv(t, true)
 	cookie := e.setup()
 	var joins, claims atomic.Int32
