@@ -244,3 +244,143 @@ func sameCalls(got, want [][]string) bool {
 	}
 	return true
 }
+
+// Install refuses a work folder that is relative, is the root, or has a control character in it, before it writes
+// anything: no unit, no folder, no systemctl.
+func TestInstallRefusesAWorkFolderThatCannotBeTheWorkersOwn(t *testing.T) {
+	cases := map[string]string{
+		"empty":    "",
+		"relative": "data/worker",
+		"root":     string(filepath.Separator),
+		"newline":  filepath.Join(t.TempDir(), "a\nb"),
+	}
+	for name, work := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := stubService(t, 0)
+			err := runServiceInstall([]string{"--join", "10.0.0.5:8484", "--work", work}, &bytes.Buffer{})
+			if err == nil {
+				t.Fatalf("install --work %q = nil; want a refusal", work)
+			}
+			if _, statErr := os.Stat(f.unit); !os.IsNotExist(statErr) {
+				t.Errorf("the refused install wrote the unit (%v)", statErr)
+			}
+			if len(f.calls) != 0 {
+				t.Errorf("the refused install ran systemctl: %v", f.calls)
+			}
+		})
+	}
+}
+
+// The unit quotes a path with a space and escapes % and $, so systemd reads each as one argument.
+func TestUnitQuotesPathsWithSpacesAndSigns(t *testing.T) {
+	text := unitText("/opt/my dir/syp", "10.0.0.5:8484", "/srv/a b%c$d")
+	want := `ExecStart="/opt/my dir/syp" worker --join 10.0.0.5:8484 --work "/srv/a b%%c$$d"`
+	if !strings.Contains(text, want) {
+		t.Fatalf("the unit's ExecStart is not quoted as systemd reads it.\nwant line: %s\nunit:\n%s", want, text)
+	}
+}
+
+// --purge deletes only the worker's own folder: absolute, not the root, a real folder, holding worker.json directly.
+func TestCheckPurgeFolderAcceptsOnlyTheWorkersFolder(t *testing.T) {
+	own := t.TempDir()
+	if err := os.WriteFile(filepath.Join(own, "worker.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkPurgeFolder(own); err != nil {
+		t.Fatalf("checkPurgeFolder(%q) = %v; want the worker's folder accepted", own, err)
+	}
+	refused := map[string]string{
+		"empty":          "",
+		"root":           string(filepath.Separator),
+		"relative":       "data/worker",
+		"no worker.json": t.TempDir(),
+		"a file":         filepath.Join(own, "worker.json"),
+	}
+	for name, dir := range refused {
+		if err := checkPurgeFolder(dir); err == nil {
+			t.Errorf("%s: checkPurgeFolder(%q) = nil; want a refusal", name, dir)
+		}
+	}
+}
+
+// A folder the unit names as a link is refused, even when the link leads to the worker's folder: --purge must not
+// follow a link out of the folder the unit names.
+func TestCheckPurgeFolderRefusesALink(t *testing.T) {
+	own := t.TempDir()
+	if err := os.WriteFile(filepath.Join(own, "worker.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(own, link); err != nil {
+		t.Skipf("symlinks are not available here: %v", err)
+	}
+	if err := checkPurgeFolder(link); err == nil {
+		t.Fatalf("checkPurgeFolder(link to the worker's folder) = nil; want a refusal")
+	}
+}
+
+// A unit that names a folder with no worker.json in it is refused by uninstall --purge, which leaves the service and
+// the folder as they were. (The root and relative cases are checked on checkPurgeFolder alone, so no test relies on
+// the guard holding to keep a delete from reaching /.)
+func TestUninstallPurgeLeavesAFolderThatIsNotTheWorkers(t *testing.T) {
+	f := stubService(t, 0)
+	bystander := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bystander, "keep.txt"), []byte("mine"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.unit, []byte(unitText("/usr/local/bin/syp", "10.0.0.5:8484", bystander)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := runServiceUninstall([]string{"--purge"}, &bytes.Buffer{}); err == nil {
+		t.Fatal("uninstall --purge of a folder with no worker.json = nil; want a refusal")
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("the refused purge ran systemctl: %v", f.calls)
+	}
+	if _, err := os.Stat(f.unit); err != nil {
+		t.Errorf("the refused purge removed the unit (%v)", err)
+	}
+	if _, err := os.Stat(filepath.Join(bystander, "keep.txt")); err != nil {
+		t.Errorf("the refused purge deleted the folder's file (%v)", err)
+	}
+}
+
+// --purge removes only what the worker made in its folder. A file the person put there is kept, and so is the folder
+// that holds it; the report says what was left.
+func TestUninstallPurgeKeepsAnUnrelatedFile(t *testing.T) {
+	f := stubService(t, 0)
+	work := t.TempDir()
+	for _, name := range []string{"worker.json", "family-photos.jpg"} {
+		if err := os.WriteFile(filepath.Join(work, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(work, "encoders"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	jobFolder := filepath.Join(work, "0123456789abcdef01234567")
+	if err := os.MkdirAll(jobFolder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.unit, []byte(unitText("/usr/local/bin/syp", "10.0.0.5:8484", work)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runServiceUninstall([]string{"--purge"}, &out); err != nil {
+		t.Fatalf("uninstall --purge: %v", err)
+	}
+	for _, gone := range []string{"worker.json", "encoders", "0123456789abcdef01234567"} {
+		if _, err := os.Stat(filepath.Join(work, gone)); !os.IsNotExist(err) {
+			t.Errorf("--purge left %s, which the worker made (%v)", gone, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(work, "family-photos.jpg")); err != nil {
+		t.Errorf("--purge deleted the person's file (%v)", err)
+	}
+	if _, err := os.Stat(work); err != nil {
+		t.Errorf("--purge deleted the folder that still holds the file (%v)", err)
+	}
+	if !strings.Contains(out.String(), "Kept the work folder") || !strings.Contains(out.String(), "family-photos.jpg") {
+		t.Errorf("the purge report does not say what was kept: %q", out.String())
+	}
+}
