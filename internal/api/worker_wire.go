@@ -202,7 +202,9 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setHolding(wk.ID, in.HoldingBack)
 	s.setCanTest(wk.ID, in.CanTest)
-	s.setUpdate(wk.ID, in.Update)
+	if s.setUpdate(wk.ID, in.Update, rs.now()) {
+		s.changed(rs, events.KindWorkerChanged, wk.ID)
+	}
 	if in.Encoders != nil {
 		if err := s.workerStore(rs).SetReport(r.Context(), wk.ID, cleanReports(in.Encoders)); err != nil {
 			internalError(w)

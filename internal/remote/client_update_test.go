@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -109,5 +110,36 @@ func TestTheWireAnswersThatAreRetried(t *testing.T) {
 	}
 	if (&transferError{Status: http.StatusBadRequest, Code: "too_large"}).permanent() {
 		t.Error("a part past its room is treated as permanent; it has its own answer")
+	}
+}
+
+// A heartbeat the version gate refuses with 426 takes the server's build from the build route and re-execs: the
+// refusal is not final when the update works. (The gate path in heartbeat; the update itself is tested by
+// TestAGatedWorkerTakesTheBuildFromTheHeader.)
+func TestAHeartbeatRefusedForAnUpdateTakesTheBuildAndRestarts(t *testing.T) {
+	skipOffLinux(t)
+	body := []byte("NEW BUILD")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/worker/v2/binary" {
+			w.Header().Set("X-SYP-Sha256", sha(body))
+			w.Header().Set("X-SYP-Version", "B")
+			_, _ = w.Write(body)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUpgradeRequired)
+		io.WriteString(w, `{"error":{"code":"update_worker","message":"Update this worker to B."}}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{Address: srv.URL, Version: "A", HeartbeatEvery: 5 * time.Millisecond, Out: io.Discard}
+	exe, restarts := oldBuild(t, c)
+	if err := c.heartbeat(context.Background(), srv.URL, "tok"); !errors.Is(err, errRestarted) {
+		t.Fatalf("heartbeat = %v; want the restart after the build was taken", err)
+	}
+	if got, _ := os.ReadFile(exe); string(got) != string(body) {
+		t.Errorf("the executable = %q; want the server's build", got)
+	}
+	if len(*restarts) != 1 {
+		t.Errorf("restart calls = %v; want one", *restarts)
 	}
 }

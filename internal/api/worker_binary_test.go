@@ -8,7 +8,12 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 )
 
 // The build route serves this server's own executable to a paired worker, with its sha256 and version in headers.
@@ -65,5 +70,65 @@ func TestTheBuildRouteAllowsAGatedWorker(t *testing.T) {
 	rec := e.do(http.MethodGet, "/api/worker/v2/binary?os="+runtime.GOOS+"&arch="+runtime.GOARCH, "", h, false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("build for a worker the version gate refuses = %d %s; want 200", rec.Code, rec.Body)
+	}
+}
+
+// A hello that carries a new self-update state tells the Workers page once; the same state again tells it nothing.
+func TestAHelloWithANewUpdateStateTellsThePageOnce(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	workers, stop := e.bus.Subscribe(events.Filter{Kind: events.KindWorkerChanged})
+	defer stop()
+	body := mustJSON(t, map[string]any{"update": map[string]any{"state": "failed", "to": "2.0", "error": "checksum mismatch"}})
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body, workerAuth(a.Token), false); rec.Code != http.StatusOK {
+		t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+	}
+	nextLeaseEvent(t, workers, events.KindWorkerChanged)
+	if d := workerDetailOf(t, e, cookie, a.WorkerID); d.Update == nil || d.Update.State != "failed" || d.Update.To != "2.0" {
+		t.Fatalf("the worker's update = %+v; want failed to 2.0 on the page", d.Update)
+	}
+	if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body, workerAuth(a.Token), false); rec.Code != http.StatusOK {
+		t.Fatalf("second hello = %d %s", rec.Code, rec.Body)
+	}
+	select {
+	case ev := <-workers:
+		t.Fatalf("the same state again told the page %+v; want no event", ev)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// The update state a worker sends is checked before the server keeps it: an unknown state is dropped, to and error are
+// clipped, and the time is when this server received the state, not the worker's clock.
+func TestAnUpdateStateFromAWorkerIsChecked(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	hello := func(update map[string]any) {
+		t.Helper()
+		body := mustJSON(t, map[string]any{"update": update})
+		if rec := e.do(http.MethodPost, "/api/worker/v2/hello", body, workerAuth(a.Token), false); rec.Code != http.StatusOK {
+			t.Fatalf("hello = %d %s", rec.Code, rec.Body)
+		}
+	}
+	hello(map[string]any{"state": "rebooting", "to": "2.0", "at": "1999-01-01T00:00:00Z"})
+	if d := workerDetailOf(t, e, cookie, a.WorkerID); d.Update != nil {
+		t.Errorf("an unknown state was kept: %+v; want no update", d.Update)
+	}
+	long := strings.Repeat("v", 100)
+	longErr := strings.Repeat("e", 400)
+	hello(map[string]any{"state": "failed", "to": long, "error": longErr, "at": "1999-01-01T00:00:00Z"})
+	d := workerDetailOf(t, e, cookie, a.WorkerID)
+	if d.Update == nil {
+		t.Fatal("the failed state was not kept")
+	}
+	if n := utf8.RuneCountInString(d.Update.To); n != 64 {
+		t.Errorf("to = %d characters; want it clipped to 64", n)
+	}
+	if d.Update.Error == nil || utf8.RuneCountInString(*d.Update.Error) != 300 {
+		t.Errorf("error = %v; want it clipped to 300 characters", d.Update.Error)
+	}
+	if want := e.clock.Now().UTC().Format(time.RFC3339); d.Update.At != want {
+		t.Errorf("at = %q; want the server's receive time %q, not the worker's 1999 clock", d.Update.At, want)
 	}
 }
