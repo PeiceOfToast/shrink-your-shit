@@ -109,19 +109,47 @@ func (s *Server) workerBinary(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, f)
 }
 
-// setUpdate keeps what a worker's hello says about its self-update. A hello with none clears it: a worker on the
-// server's build sends no update.
-func (s *Server) setUpdate(workerID string, u *remote.UpdateState) {
+// updateStates are the states a worker may report about its own update. The worker's words are checked here, so a
+// state the server does not know is not kept.
+var updateStates = map[string]bool{"waiting": true, "updating": true, "failed": true}
+
+// setUpdate keeps what a worker's hello says about its self-update, and reports whether what the page shows changed.
+// A hello with none clears it: a worker on the server's build sends no update. The worker's words are bounded: an
+// unknown state is dropped (so it clears too), `to` is clipped to 64 characters and `error` to 300, and `at` is when
+// this server received the change, not the worker's clock. A repeat of the same state keeps its time and changes
+// nothing.
+func (s *Server) setUpdate(workerID string, u *remote.UpdateState, now time.Time) bool {
 	s.updatesMu.Lock()
 	defer s.updatesMu.Unlock()
-	if u == nil {
+	prev, had := s.updates[workerID]
+	if u == nil || !updateStates[u.State] {
+		if !had {
+			return false
+		}
 		delete(s.updates, workerID)
-		return
+		return true
+	}
+	next := workerUpdateJSON{State: u.State, To: clipText(u.To, 64), At: now.UTC().Format(time.RFC3339)}
+	if u.Error != nil {
+		msg := clipText(*u.Error, 300)
+		next.Error = &msg
+	}
+	if had && prev.State == next.State && prev.To == next.To && sameText(prev.Error, next.Error) {
+		return false
 	}
 	if s.updates == nil {
 		s.updates = map[string]workerUpdateJSON{}
 	}
-	s.updates[workerID] = workerUpdateJSON{State: u.State, To: u.To, Error: u.Error, At: u.At}
+	s.updates[workerID] = next
+	return true
+}
+
+// sameText says whether two optional texts are the same: both absent, or both present and equal.
+func sameText(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // updateOf is the self-update state a worker row shows, or nil when there is none.
