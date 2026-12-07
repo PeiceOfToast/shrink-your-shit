@@ -22,6 +22,9 @@ const (
 	serviceName    = "syp-worker"
 	defaultWorkDir = "/var/lib/syp-worker"
 	workFolderLine = "# work folder: "
+	// workerCredential is the file remote keeps the worker's credential in, directly in the work folder. --purge
+	// deletes a folder only when it holds this file, so a unit that names some other folder deletes nothing.
+	workerCredential = "worker.json"
 )
 
 // The machine-touching parts of the service commands. Tests replace them, so nothing touches /etc or runs systemctl.
@@ -76,8 +79,17 @@ func runServiceInstall(args []string, out io.Writer) error {
 	if err := remote.CheckJoinAddress(*join); err != nil {
 		return err
 	}
-	workDir, err := filepath.Abs(*work)
-	if err != nil {
+	if err := checkUnitText("the server's address", *join); err != nil {
+		return err
+	}
+	if !filepath.IsAbs(*work) {
+		return fmt.Errorf("--work must be an absolute folder, such as %s; got %q", defaultWorkDir, *work)
+	}
+	workDir := filepath.Clean(*work)
+	if workDir == string(filepath.Separator) {
+		return errors.New("--work cannot be the root folder /: the worker keeps its files in its work folder")
+	}
+	if err := checkUnitText("--work", workDir); err != nil {
 		return err
 	}
 	bin, err := serviceExecutable()
@@ -88,6 +100,9 @@ func runServiceInstall(args []string, out io.Writer) error {
 		return fmt.Errorf("find this program: %w", err)
 	}
 	if bin, err = filepath.Abs(bin); err != nil {
+		return err
+	}
+	if err := checkUnitText("this program's path", bin); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
@@ -136,8 +151,11 @@ func runServiceUninstall(args []string, out io.Writer) error {
 		return err
 	}
 	workDir := unitWorkFolder(string(text))
-	if *purge && workDir == "" {
-		return fmt.Errorf("%s does not name a work folder, so --purge will not guess one; delete the folder by hand", serviceUnitPath)
+	if *purge {
+		// Checked before the service is touched, so a refused purge leaves the worker running and the folder alone.
+		if err := checkPurgeFolder(workDir); err != nil {
+			return err
+		}
 	}
 	if err := systemctl("disable", "--now", serviceName); err != nil {
 		return err
@@ -151,12 +169,71 @@ func runServiceUninstall(args []string, out io.Writer) error {
 	fmt.Fprintf(out, "Removed the %s service.\n", serviceName)
 	switch {
 	case *purge:
-		if err := os.RemoveAll(workDir); err != nil {
-			return fmt.Errorf("delete the work folder %s: %w", workDir, err)
-		}
-		fmt.Fprintf(out, "Deleted the work folder %s.\n", workDir)
+		return purgeWorkFolder(workDir, out)
 	case workDir != "":
 		fmt.Fprintf(out, "Kept the work folder %s (it holds the worker's credential). Delete it with --purge, or by hand.\n", workDir)
+	}
+	return nil
+}
+
+// purgeWorkFolder deletes what the worker itself keeps in its work folder: its credential, the encoder test folder and
+// its job folders (named by lease id). The folder goes only when nothing else is left in it; anything else the folder
+// holds is kept, and the report says what it was.
+func purgeWorkFolder(dir string, out io.Writer) error {
+	for _, name := range []string{workerCredential, workerCredential + ".tmp", "encoders"} {
+		if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+			return fmt.Errorf("delete %s in the work folder %s: %w", name, dir, err)
+		}
+	}
+	if err := remote.SweepWork(dir); err != nil {
+		return fmt.Errorf("delete the job folders in %s: %w", dir, err)
+	}
+	if err := os.Remove(dir); err != nil {
+		left, readErr := os.ReadDir(dir)
+		if readErr != nil || len(left) == 0 {
+			return fmt.Errorf("delete the work folder %s: %w", dir, err)
+		}
+		names := make([]string, 0, len(left))
+		for _, e := range left {
+			names = append(names, e.Name())
+		}
+		fmt.Fprintf(out, "Kept the work folder %s: it holds %s, which the worker did not make.\n", dir, strings.Join(names, ", "))
+		return nil
+	}
+	fmt.Fprintf(out, "Deleted the work folder %s.\n", dir)
+	return nil
+}
+
+// checkPurgeFolder says whether --purge may delete dir. It must be the unit's own work folder: absolute, not the root,
+// a real folder rather than a link, holding the worker's credential directly. Anything else, such as a unit edited to
+// name / or a relative folder, is refused, and nothing is deleted.
+func checkPurgeFolder(dir string) error {
+	if dir == "" {
+		return fmt.Errorf("%s does not name a work folder, so --purge will not guess one; delete the folder by hand", serviceUnitPath)
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) == string(filepath.Separator) {
+		return fmt.Errorf("--purge will not delete %q: the unit does not name an absolute folder of its own; delete it by hand", dir)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("--purge will not delete %s: %w", dir, err)
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("--purge will not delete %s: it is not a folder of its own (it is a link or a file)", dir)
+	}
+	cred, err := os.Lstat(filepath.Join(dir, workerCredential))
+	if err != nil || !cred.Mode().IsRegular() {
+		return fmt.Errorf("--purge will not delete %s: it holds no %s, so it is not the worker's folder", dir, workerCredential)
+	}
+	return nil
+}
+
+// checkUnitText refuses a value that cannot sit on one line of the unit: a control character would split the line.
+func checkUnitText(what, s string) error {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return fmt.Errorf("%s has a control character, which the service unit cannot hold: %q", what, s)
+		}
 	}
 	return nil
 }

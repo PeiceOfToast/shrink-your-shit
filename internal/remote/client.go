@@ -50,6 +50,9 @@ type Client struct {
 	// verdict and the finished pass. nil means this build cannot test here; the server is told the run is done with
 	// no findings rather than left waiting. Run wires it to the detector it starts.
 	RunTest func(runID string, onTest func(hw.Verdict), onDone func(hw.Answer)) bool
+	// loopHook, when set, runs first in the job loop. nil in production; a test holds the loop here to check that Run
+	// waits for the loop before it returns.
+	loopHook func()
 
 	// token is the bearer token the server minted at Allow; every job call carries it.
 	token string
@@ -313,6 +316,9 @@ func (c *Client) start(ctx context.Context, base, token, work string) error {
 	loops.Add(1)
 	go func() {
 		defer loops.Done()
+		if c.loopHook != nil {
+			c.loopHook()
+		}
 		c.workLoop(run)
 	}()
 	err := c.heartbeat(run, base, token)
@@ -616,6 +622,11 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 			return removedFrom(we)
 		}
 		if json.Unmarshal(body, &we) == nil && we.Error.Message != "" {
+			if res.StatusCode == http.StatusTooManyRequests {
+				// A rate limit is not a stop: the request is only too soon. A plain error ends the run with exit 1, and the
+				// service starts it again.
+				return fmt.Errorf("the server is limiting requests: %s", we.Error.Message)
+			}
 			if res.StatusCode < 500 {
 				return &ErrJoinRefused{Message: we.Error.Message, Code: we.Error.Code}
 			}
@@ -640,7 +651,8 @@ func resumed(err error, work, server string) error {
 		return err
 	}
 	return &ErrJoinRefused{Message: refused.Message + " Delete " + credentialPath(work) +
-		" and join again with: syp worker --join " + server}
+		" and join again: under the service, run sudo systemctl start syp-worker after deleting it; by hand, run syp worker --join " +
+		server}
 }
 
 // isRefusal says whether err is the server saying stop.

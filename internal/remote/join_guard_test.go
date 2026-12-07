@@ -190,7 +190,7 @@ func TestARefusedSavedTokenSaysHowToJoinAgain(t *testing.T) {
 	c := &Client{WorkDir: work, HeartbeatEvery: 5 * time.Millisecond, Out: io.Discard,
 		Answer: func() (hw.Answer, bool) { return hw.Answer{}, false }}
 	err := c.Run(context.Background())
-	want := "Delete " + credentialPath(work) + " and join again with: syp worker --join " + srv.URL
+	want := "Delete " + credentialPath(work) + " and join again: under the service, run sudo systemctl start syp-worker after deleting it; by hand, run syp worker --join " + srv.URL
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("a refused saved token = %v; want it to say %q", err, want)
 	}
