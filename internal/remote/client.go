@@ -66,9 +66,10 @@ type Client struct {
 	// failedAt say when an update last failed, so the same version is not tried again for an hour. exe and reexec are
 	// replaced in tests.
 	updMu sync.Mutex
-	// jobMu is held while a job runs. A gate-driven update takes it before it swaps the build, so the heartbeat never
-	// re-execs a worker in the middle of a job.
-	jobMu     sync.Mutex
+	// jobSem is the job slot: a job holds it while it runs, and a gate-driven update takes it before it swaps the build,
+	// so the heartbeat never re-execs a worker in the middle of a job. jobOnce makes it on first use.
+	jobOnce   sync.Once
+	jobSem    chan struct{}
 	base      string // the server's address the run goes to, for the work loop's update
 	upd       *UpdateState
 	wanted    string
@@ -313,6 +314,7 @@ func (c *Client) finishJoin(ctx context.Context, base string, state stateAnswer,
 func (c *Client) start(ctx context.Context, base, token, work string) error {
 	c.token = token
 	c.base = base
+	c.sweepBuildTemps()
 	// Everything this run starts lives under run, which is cancelled when the heartbeat ends. start waits for it before
 	// it returns, so nothing from this run outlives the call that made it.
 	run, stop := context.WithCancel(ctx)
@@ -494,9 +496,19 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 			}
 		case ctx.Err() != nil:
 			return nil
-		case isUpdateRequired(err) && c.updateFromGate(ctx, base, token) == nil:
+		case isUpdateRequired(err):
+			// The version gate refused this worker: take the server's build and restart. The server refuses renew and
+			// finish as well while the gate holds, so a running job is stopped at its next renew (runOne), its lease
+			// runs out, and the server puts it back; the update runs once runOne has returned. When the update fails,
+			// the failure is said and the refusal stands as the final stop (exit 3).
+			if gerr := c.updateFromGate(ctx, base, token); gerr != nil {
+				if ctx.Err() == nil {
+					fmt.Fprintf(c.out(), "update: %v\n", gerr)
+				}
+				return err
+			}
 			return errRestarted
-		case isUpdateRequired(err) || isRefusal(err):
+		case isRefusal(err):
 			return err
 		default:
 			if !saidDown {

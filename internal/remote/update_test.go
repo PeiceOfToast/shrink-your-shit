@@ -242,7 +242,7 @@ func TestAGateUpdateWaitsForTheRunningJob(t *testing.T) {
 	srv := buildServer(t, body, sha(body), "B", &order, &mu)
 	c := &Client{Version: "A", Out: io.Discard}
 	_, restarts := oldBuild(t, c)
-	c.jobMu.Lock() // a job is running
+	c.jobSlot() <- struct{}{} // a job is running
 	done := make(chan error, 1)
 	go func() { done <- c.updateFromGate(context.Background(), srv.URL, "tok") }()
 	// Wait until the build has been served, then give the rest of the update a clear window: with the job still
@@ -259,7 +259,7 @@ func TestAGateUpdateWaitsForTheRunningJob(t *testing.T) {
 	if len(*restarts) != 0 {
 		t.Fatalf("restart calls during a job = %v; want none", *restarts)
 	}
-	c.jobMu.Unlock()
+	<-c.jobSlot()
 	if err := <-done; err != nil {
 		t.Fatalf("updateFromGate = %v; want the update once the job ends", err)
 	}

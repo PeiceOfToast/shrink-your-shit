@@ -17,38 +17,56 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 )
 
-// exeDigest is the sha256 of this server's own executable, kept until the file's size or time changes.
+// exeDigest is the sha256 of this server's own build, kept until the file's size or time changes.
 type exeDigest struct {
 	mu   sync.Mutex
-	path string
 	size int64
 	mod  time.Time
 	sum  string
 }
 
-// sum returns the executable's sha256 and the file it was read from. It is computed once and recomputed when the
-// file's size or modification time changes.
-func (d *exeDigest) get(path string) (sum string, err error) {
-	info, err := os.Stat(path)
+// get is the sha256 of the open executable f. It is read once and kept until the file's size or time changes, and f is
+// left at its start, ready to be served.
+func (d *exeDigest) get(f *os.File) (sum string, err error) {
+	info, err := f.Stat()
 	if err != nil {
 		return "", err
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.sum != "" && d.path == path && d.size == info.Size() && d.mod.Equal(info.ModTime()) {
+	if d.sum != "" && d.size == info.Size() && d.mod.Equal(info.ModTime()) {
 		return d.sum, nil
 	}
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
 		return "", err
 	}
-	d.path, d.size, d.mod, d.sum = path, info.Size(), info.ModTime(), hex.EncodeToString(h.Sum(nil))
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", err
+	}
+	d.size, d.mod, d.sum = info.Size(), info.ModTime(), hex.EncodeToString(h.Sum(nil))
 	return d.sum, nil
+}
+
+// runningBuild opens the executable this process runs. On Linux that is /proc/self/exe: the file the process was
+// started from, which stays the same when a new build is put at its path without a restart. Serving the path instead
+// would send the new file under the old version, and a worker would fetch it, see the same version and ask again.
+// Elsewhere it is the executable's path. A test replaces it.
+var runningBuild = func() (*os.File, error) {
+	if runtime.GOOS == "linux" {
+		if f, err := os.Open("/proc/self/exe"); err == nil {
+			return f, nil
+		}
+	}
+	path, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	return os.Open(path)
 }
 
 // workerBinary streams this server's own executable to a worker that asks for the os and arch it runs, with the
@@ -77,25 +95,17 @@ func (s *Server) workerBinary(w http.ResponseWriter, r *http.Request) {
 			fmt.Sprintf("This server has no build for %s/%s.", goos, goarch), "", 0)
 		return
 	}
-	path, err := os.Executable()
-	if err == nil {
-		path, err = filepath.EvalSymlinks(path)
-	}
-	if err != nil {
-		internalError(w)
-		return
-	}
-	sum, err := s.exe.get(path)
-	if err != nil {
-		internalError(w)
-		return
-	}
-	f, err := os.Open(path)
+	f, err := runningBuild()
 	if err != nil {
 		internalError(w)
 		return
 	}
 	defer f.Close()
+	sum, err := s.exe.get(f)
+	if err != nil {
+		internalError(w)
+		return
+	}
 	info, err := f.Stat()
 	if err != nil {
 		internalError(w)
