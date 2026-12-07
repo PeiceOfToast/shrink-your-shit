@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -130,5 +131,80 @@ func TestAnUpdateStateFromAWorkerIsChecked(t *testing.T) {
 	}
 	if want := e.clock.Now().UTC().Format(time.RFC3339); d.Update.At != want {
 		t.Errorf("at = %q; want the server's receive time %q, not the worker's 1999 clock", d.Update.At, want)
+	}
+}
+
+// The build route serves the build this process runs, the file it opened, not whatever is at the path now: a new build
+// put in place without a restart must not be sent under this process's version.
+func TestTheBuildRouteServesTheBuildThisProcessRuns(t *testing.T) {
+	e, _, a, _, _, _, _ := stagedSetup(t)
+	old := filepath.Join(t.TempDir(), "syp")
+	if err := os.WriteFile(old, []byte("RUNNING BUILD"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prev := runningBuild
+	runningBuild = func() (*os.File, error) { return os.Open(old) }
+	t.Cleanup(func() { runningBuild = prev })
+	path := "/api/worker/v2/binary?os=" + runtime.GOOS + "&arch=" + runtime.GOARCH
+	rec := e.do(http.MethodGet, path, "", workerAuth(a.Token), false)
+	if rec.Code != http.StatusOK || rec.Body.String() != "RUNNING BUILD" {
+		t.Fatalf("build = %d %q; want the running build's bytes", rec.Code, rec.Body)
+	}
+	sum := sha256.Sum256([]byte("RUNNING BUILD"))
+	if got := rec.Header().Get("X-SYP-Sha256"); got != hex.EncodeToString(sum[:]) {
+		t.Errorf("X-SYP-Sha256 = %q; want the running build's sha256", got)
+	}
+}
+
+// The digest is recomputed when the file changes, even when its size stays the same and it is written in the same
+// second: a stale checksum would send a build that does not match its header.
+func TestTheBuildDigestIsRecomputedWhenTheFileChanges(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "syp")
+	if err := os.WriteFile(p, []byte("AAAA"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var d exeDigest
+	digest := func() string {
+		t.Helper()
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		sum, err := d.get(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sum
+	}
+	first := digest()
+	if err := os.WriteFile(p, []byte("BBBB"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(p, later, later); err != nil {
+		t.Fatal(err)
+	}
+	second := digest()
+	want := sha256.Sum256([]byte("BBBB"))
+	if second == first || second != hex.EncodeToString(want[:]) {
+		t.Errorf("digest after the change = %s; want the new file's sha256 (was %s)", second, first)
+	}
+}
+
+// A worker with a wrong token, or one that has been removed, gets no build.
+func TestTheBuildRouteRefusesAWrongOrRemovedWorker(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	a := pairWorker(t, e, cookie, "Den PC")
+	path := "/api/worker/v2/binary?os=" + runtime.GOOS + "&arch=" + runtime.GOARCH
+	if rec := e.do(http.MethodGet, path, "", workerAuth("not-a-token"), false); rec.Code != http.StatusUnauthorized {
+		t.Errorf("build with a wrong token = %d %s; want 401", rec.Code, rec.Body)
+	}
+	if rec := e.do(http.MethodDelete, "/api/v2/workers/"+a.WorkerID, "", write(withSession(cookie)), false); rec.Code != http.StatusNoContent {
+		t.Fatalf("remove = %d %s; want 204", rec.Code, rec.Body)
+	}
+	if rec := e.do(http.MethodGet, path, "", workerAuth(a.Token), false); rec.Code != http.StatusUnauthorized {
+		t.Errorf("build for a removed worker = %d %s; want 401", rec.Code, rec.Body)
 	}
 }

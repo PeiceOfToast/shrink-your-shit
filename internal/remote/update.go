@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -114,16 +116,9 @@ func (c *Client) swapBuild(ctx context.Context, base, token string) error {
 	if runtime.GOOS != "linux" {
 		return errors.New("Update this worker by hand.")
 	}
-	exe, err := c.exePath()
+	exe, err := c.exeToSwap()
 	if err != nil {
-		return fmt.Errorf("find this program: %w", err)
-	}
-	info, err := os.Lstat(exe)
-	if err != nil {
-		return fmt.Errorf("find this program: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file, so it is not swapped. Update this worker by hand.", exe)
+		return err
 	}
 	tmp, _, err := c.fetchBuild(ctx, base, token, exe)
 	if err != nil {
@@ -136,17 +131,59 @@ func (c *Client) swapBuild(ctx context.Context, base, token string) error {
 	return c.restart(exe)
 }
 
+// maxBuildBytes is the largest build a worker takes; buildIdle is how long a download may go without a byte before it
+// is given up. Both are vars so a test can use small ones.
+var (
+	maxBuildBytes int64 = 512 << 20
+	buildIdle           = 60 * time.Second
+)
+
+// buildHTTP is the client a build download uses. It has no total time limit: a build is tens of megabytes, and a slow
+// link is still a link. The connection is bounded by its own waits (the dial and the response headers), and the body
+// by buildIdle, which fetchBuild enforces.
+func (c *Client) buildHTTP() *http.Client {
+	base := c.http()
+	tr := base.Transport
+	if tr == nil {
+		tr = &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			DialContext:           (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   30 * time.Second,
+			ResponseHeaderTimeout: 60 * time.Second,
+		}
+	}
+	return &http.Client{Transport: tr, CheckRedirect: base.CheckRedirect, Jar: base.Jar}
+}
+
+// idleReader reads a body and pushes its idle timer back on every byte, so a download that keeps moving is never cut.
+type idleReader struct {
+	r    io.Reader
+	idle *time.Timer
+	d    time.Duration
+}
+
+func (b *idleReader) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	if n > 0 {
+		b.idle.Reset(b.d)
+	}
+	return n, err
+}
+
 // fetchBuild downloads the build to a temp file in the folder of exe and checks its sha256 against the one the server
-// sent. It returns the temp file's path and the version the server named. A failure removes the temp file.
+// sent. It returns the temp file's path and the version the server named. A build of this worker's own version, or one
+// that is too large, has no length, or stops short, is refused before a byte is written. A failure removes the temp file.
 func (c *Client) fetchBuild(ctx context.Context, base, token, exe string) (tmp, version string, err error) {
 	q := url.Values{"os": {runtime.GOOS}, "arch": {runtime.GOARCH}}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/worker/v2/binary?"+q.Encode(), nil)
 	if err != nil {
 		return "", "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("X-SYP-Worker", c.protocol())
-	res, err := c.http().Do(req)
+	res, err := c.buildHTTP().Do(req)
 	if err != nil {
 		return "", "", fmt.Errorf("download the new build: %w", err)
 	}
@@ -163,6 +200,15 @@ func (c *Client) fetchBuild(ctx context.Context, base, token, exe string) (tmp, 
 	if want == "" || version == "" {
 		return "", "", errors.New("the server's build came without its checksum or version")
 	}
+	if version == c.Version {
+		return "", "", errors.New("the server's build is the same version as this one")
+	}
+	if res.ContentLength < 0 || res.ContentLength > maxBuildBytes {
+		return "", "", fmt.Errorf("the server's build is not a size a worker takes (%d bytes; at most %d, with its length sent)", res.ContentLength, maxBuildBytes)
+	}
+	idle := time.AfterFunc(buildIdle, cancel)
+	defer idle.Stop()
+	body := &idleReader{r: res.Body, idle: idle, d: buildIdle}
 	dir := filepath.Dir(exe)
 	f, err := os.CreateTemp(dir, ".syp-update-*")
 	if err != nil {
@@ -175,8 +221,12 @@ func (c *Client) fetchBuild(ctx context.Context, base, token, exe string) (tmp, 
 		return "", "", e
 	}
 	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(f, h), res.Body); err != nil {
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, maxBuildBytes+1))
+	if err != nil {
 		return fail(fmt.Errorf("download the new build: %w", err))
+	}
+	if n != res.ContentLength {
+		return fail(fmt.Errorf("download the new build: it stopped at %d of %d bytes", n, res.ContentLength))
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
 		return fail(errors.New("the new build's checksum does not match the server's, so it was not used"))
@@ -192,6 +242,25 @@ func (c *Client) fetchBuild(ctx context.Context, base, token, exe string) (tmp, 
 		return "", "", err
 	}
 	return tmp, version, nil
+}
+
+// sweepBuildTemps removes the temp files an update left beside the executable when it was stopped part way: at start
+// no update is running, so any .syp-update-* file in that folder is stale.
+func (c *Client) sweepBuildTemps() {
+	exe, err := c.exePath()
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(exe)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".syp-update-") {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
 }
 
 // restart re-execs this program with the same arguments, so the new build takes over the process. It does not return
@@ -210,7 +279,7 @@ func (c *Client) updateFromGate(ctx context.Context, base, token string) error {
 	if runtime.GOOS != "linux" {
 		return errors.New("Update this worker by hand.")
 	}
-	exe, err := c.exePath()
+	exe, err := c.exeToSwap()
 	if err != nil {
 		return err
 	}
@@ -223,13 +292,42 @@ func (c *Client) updateFromGate(ctx context.Context, base, token string) error {
 		return errors.New("the server's build is the same version as this one")
 	}
 	// The heartbeat can get here while a job runs: the swap and the re-exec wait for it to finish.
-	c.jobMu.Lock()
-	defer c.jobMu.Unlock()
+	select {
+	case c.jobSlot() <- struct{}{}:
+	case <-ctx.Done():
+		_ = os.Remove(tmp)
+		return ctx.Err()
+	}
+	defer func() { <-c.jobSlot() }()
 	if err := os.Rename(tmp, exe); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("could not put the new build in place of %s: %w", exe, err)
 	}
 	return c.restart(exe)
+}
+
+// jobSlot is the job slot (see Client.jobSem), made on first use.
+func (c *Client) jobSlot() chan struct{} {
+	c.jobOnce.Do(func() { c.jobSem = make(chan struct{}, 1) })
+	return c.jobSem
+}
+
+// exeToSwap is the executable an update replaces, or the reason it cannot be replaced. Both update paths check it
+// before they download anything: only a regular file is swapped, so a directory, a fifo or a link is refused and
+// nothing is written beside it.
+func (c *Client) exeToSwap() (string, error) {
+	exe, err := c.exePath()
+	if err != nil {
+		return "", fmt.Errorf("find this program: %w", err)
+	}
+	info, err := os.Lstat(exe)
+	if err != nil {
+		return "", fmt.Errorf("find this program: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s is not a regular file, so it is not swapped. Update this worker by hand.", exe)
+	}
+	return exe, nil
 }
 
 // exePath is this program's own executable, resolved through symlinks. A test replaces it.

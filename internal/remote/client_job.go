@@ -240,8 +240,12 @@ func toolsHolding() *holdingWire {
 // runOne runs one job and reports it, renewing the lease meanwhile. A job whose lease was taken back stops: the run
 // is cancelled, the staging it made is removed, and nothing is reported (L-REM-3).
 func (c *Client) runOne(ctx context.Context, job ClaimedJob) {
-	c.jobMu.Lock()
-	defer c.jobMu.Unlock()
+	select {
+	case c.jobSlot() <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-c.jobSlot() }()
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	log := &eventLog{}

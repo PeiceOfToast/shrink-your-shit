@@ -3,12 +3,14 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -141,5 +143,72 @@ func TestAHeartbeatRefusedForAnUpdateTakesTheBuildAndRestarts(t *testing.T) {
 	}
 	if len(*restarts) != 1 {
 		t.Errorf("restart calls = %v; want one", *restarts)
+	}
+}
+
+// A gated worker whose server has no build for its arch says the server's sentence, and the refusal stands: the worker
+// stops for good rather than retrying.
+func TestAGatedWorkerWithNoBuildForItsArchSaysWhy(t *testing.T) {
+	skipOffLinux(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/worker/v2/binary" {
+			w.WriteHeader(http.StatusNotFound)
+			io.WriteString(w, `{"error":{"code":"no_build","message":"This server has no build for linux/arm64."}}`)
+			return
+		}
+		w.WriteHeader(http.StatusUpgradeRequired)
+		io.WriteString(w, `{"error":{"code":"update_worker","message":"Update this worker to B."}}`)
+	}))
+	t.Cleanup(srv.Close)
+	var out bytes.Buffer
+	c := &Client{Address: srv.URL, Version: "A", HeartbeatEvery: 5 * time.Millisecond, Out: &out}
+	exe, restarts := oldBuild(t, c)
+	err := c.heartbeat(context.Background(), srv.URL, "tok")
+	var update *ErrUpdateRequired
+	if !errors.As(err, &update) || !StopsForGood(err) {
+		t.Fatalf("heartbeat = %v; want the version refusal kept as the final stop", err)
+	}
+	if !strings.Contains(out.String(), "This server has no build for linux/arm64.") {
+		t.Errorf("output = %q; want the server's sentence about the missing build", out.String())
+	}
+	if got, _ := os.ReadFile(exe); string(got) != "OLD BUILD" || len(*restarts) != 0 {
+		t.Errorf("the executable = %q, restarts %v; want the old build kept and no restart", got, *restarts)
+	}
+}
+
+// The job lock through runOne itself: a gate-driven update does not swap or re-exec while a job is running, and
+// runs once that job has returned.
+func TestAGateUpdateWaitsForTheJobRunningThroughRunOne(t *testing.T) {
+	skipOffLinux(t)
+	body := []byte("NEW BUILD")
+	srv := buildServer(t, body, sha(body), "B", nil, nil)
+	started, release := make(chan struct{}), make(chan struct{})
+	c := &Client{Version: "A", Out: io.Discard, RenewEvery: time.Hour}
+	c.Runner = func(context.Context, ClaimedJob, func(Event)) Result {
+		close(started)
+		<-release
+		return Result{}
+	}
+	_, restarts := oldBuild(t, c)
+	ran := make(chan struct{})
+	go func() {
+		c.runOne(context.Background(), ClaimedJob{})
+		close(ran)
+	}()
+	<-started
+	done := make(chan error, 1)
+	go func() { done <- c.updateFromGate(context.Background(), srv.URL, "tok") }()
+	time.Sleep(200 * time.Millisecond)
+	if len(*restarts) != 0 {
+		t.Fatalf("restart calls while the job runs = %v; want none", *restarts)
+	}
+	close(release)
+	<-ran
+	if err := <-done; err != nil {
+		t.Fatalf("updateFromGate = %v; want the update once the job has returned", err)
+	}
+	if len(*restarts) != 1 {
+		t.Errorf("restart calls after the job = %v; want one", *restarts)
 	}
 }
