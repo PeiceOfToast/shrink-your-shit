@@ -58,6 +58,8 @@ type helloWireJSON struct {
 	// Test asks the machine to run the encoder test the page started; only a build whose hello said it can test
 	// is ever asked.
 	Test *remote.TestAsk `json:"test,omitempty"`
+	// ServerVersion is this server's version. A worker whose own version differs updates to it (worker wire only).
+	ServerVersion string `json:"serverVersion,omitempty"`
 }
 
 // pathTestWireJSON is one folder test the worker is asked to check: where the folder is on that
@@ -164,6 +166,8 @@ type helloBodyJSON struct {
 	// CanTest says this build understands a hello answer's test ask. Every hello carries it, so a machine that goes
 	// back to an older build stops being asked.
 	CanTest bool `json:"canTest,omitempty"`
+	// Update is the worker's self-update state. Absent when it has nothing to report, which clears what was kept.
+	Update *remote.UpdateState `json:"update,omitempty"`
 }
 
 // workerHello is the heartbeat: the token names the worker, and the time and protocol are kept. Its optional body
@@ -198,6 +202,7 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 	}
 	s.setHolding(wk.ID, in.HoldingBack)
 	s.setCanTest(wk.ID, in.CanTest)
+	s.setUpdate(wk.ID, in.Update)
 	if in.Encoders != nil {
 		if err := s.workerStore(rs).SetReport(r.Context(), wk.ID, cleanReports(in.Encoders)); err != nil {
 			internalError(w)
@@ -217,6 +222,7 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		WorkerID: wk.ID, Name: wk.Name,
 		HeartbeatSeconds:    int(remote.HeartbeatEvery.Seconds()),
 		OfflineAfterSeconds: int(remote.OfflineAfter.Seconds()),
+		ServerVersion:       s.version,
 	}
 	// The places come from the same resolved setting the Workers page reads, after this hello's report is stored.
 	stored, err := s.workerStore(rs).Get(r.Context(), wk.ID)

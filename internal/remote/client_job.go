@@ -159,6 +159,14 @@ func (c *Client) call(ctx context.Context, method, url string, body []byte) (*ht
 func (c *Client) workLoop(ctx context.Context) {
 	saidDown := false
 	for {
+		// An update the server asked for runs here, between jobs: the job the loop ran has finished, and nothing new is
+		// claimed until the update has run or failed. A failure is reported on the next hello, and the loop goes back to work.
+		if to := c.wantedUpdate(); to != "" {
+			if err := c.applyUpdate(ctx, c.base, c.token, to); err != nil && ctx.Err() == nil {
+				fmt.Fprintf(c.out(), "update: keeping this build: %v\n", err)
+			}
+			continue
+		}
 		// This machine does not take a job it cannot run: without ffmpeg or ffprobe every job would fail at its first
 		// step, so it claims nothing and says which tool is missing. The Workers page hears the reason on the next
 		// heartbeat, as it hears a full work folder.
@@ -232,6 +240,8 @@ func toolsHolding() *holdingWire {
 // runOne runs one job and reports it, renewing the lease meanwhile. A job whose lease was taken back stops: the run
 // is cancelled, the staging it made is removed, and nothing is reported (L-REM-3).
 func (c *Client) runOne(ctx context.Context, job ClaimedJob) {
+	c.jobMu.Lock()
+	defer c.jobMu.Unlock()
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	log := &eventLog{}

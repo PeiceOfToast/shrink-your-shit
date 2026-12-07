@@ -21,7 +21,10 @@ import (
 func updateGate(t *testing.T, message string, calls *int32) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		atomic.AddInt32(calls, 1)
+		// The build download is the worker's own next step after a refusal (PR4), not another ask; it is not counted.
+		if r.URL.Path != "/api/worker/v2/binary" {
+			atomic.AddInt32(calls, 1)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUpgradeRequired)
 		io.WriteString(w, `{"error":{"code":"update_worker","message":"`+message+`"}}`)

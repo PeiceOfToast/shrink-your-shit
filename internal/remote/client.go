@@ -60,7 +60,22 @@ type Client struct {
 	// token is the bearer token the server minted at Allow; every job call carries it.
 	token string
 	// testMu guards testRunID and testDone: the last run the server asked for, and whether its pass has finished.
-	testMu    sync.Mutex
+	testMu sync.Mutex
+
+	// The self-update state (update.go): updMu guards it. wanted is the server version a worker is to move to; failedTo and
+	// failedAt say when an update last failed, so the same version is not tried again for an hour. exe and reexec are
+	// replaced in tests.
+	updMu sync.Mutex
+	// jobMu is held while a job runs. A gate-driven update takes it before it swaps the build, so the heartbeat never
+	// re-execs a worker in the middle of a job.
+	jobMu     sync.Mutex
+	base      string // the server's address the run goes to, for the work loop's update
+	upd       *UpdateState
+	wanted    string
+	failedTo  string
+	failedAt  time.Time
+	exe       func() (string, error)
+	reexec    func(exe string, argv []string) error
 	testRunID string
 	testDone  bool
 	// watch is where the run has got to, written by the run and carried by the renew (the stall watch, L-REM-5).
@@ -297,6 +312,7 @@ func (c *Client) finishJoin(ctx context.Context, base string, state stateAnswer,
 // start runs a joined machine with its token: the detector, the job loop beside the heartbeat, and the heartbeat itself.
 func (c *Client) start(ctx context.Context, base, token, work string) error {
 	c.token = token
+	c.base = base
 	// Everything this run starts lives under run, which is cancelled when the heartbeat ends. start waits for it before
 	// it returns, so nothing from this run outlives the call that made it.
 	run, stop := context.WithCancel(ctx)
@@ -412,6 +428,8 @@ type helloAnswer struct {
 	FamilySlots map[encode.Family]int `json:"familySlots,omitempty"`
 	// Test asks this machine to run the page's encoder test; nil when none is going.
 	Test *TestAsk `json:"test,omitempty"`
+	// ServerVersion is the server's version: a worker whose own differs updates to it (update.go).
+	ServerVersion string `json:"serverVersion,omitempty"`
 }
 
 // sayHello sends one hello, carrying why this machine takes no work now (null when it does), the encoder families
@@ -423,7 +441,8 @@ func (c *Client) sayHello(ctx context.Context, base, token string) (helloAnswer,
 		HoldingBack *holdingWire      `json:"holdingBack"`
 		Encoders    []hw.FamilyReport `json:"encoders,omitempty"`
 		CanTest     bool              `json:"canTest,omitempty"`
-	}{c.holdingBack(), reports, true})
+		Update      *UpdateState      `json:"update,omitempty"`
+	}{c.holdingBack(), reports, true, c.updateReport()})
 	if err != nil {
 		return helloAnswer{}, err
 	}
@@ -462,6 +481,7 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 		switch {
 		case err == nil:
 			saidDown = false
+			c.noteServerVersion(answer.ServerVersion)
 			for _, p := range answer.PathTests {
 				c.runPathTest(ctx, base, token, p)
 			}
@@ -474,6 +494,8 @@ func (c *Client) heartbeat(ctx context.Context, base, token string) error {
 			}
 		case ctx.Err() != nil:
 			return nil
+		case isUpdateRequired(err) && c.updateFromGate(ctx, base, token) == nil:
+			return errRestarted
 		case isUpdateRequired(err) || isRefusal(err):
 			return err
 		default:

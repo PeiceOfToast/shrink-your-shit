@@ -298,7 +298,7 @@ func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk worker
 	row := workerJSON{
 		ID: wk.ID, Name: wk.Name, Hostname: wk.Hostname, Address: wk.Address, Local: wk.Local,
 		State: "idle", Slots: workers.SumSlots(fams), GPU: workerGPUOf(fams), Encoders: encodersJSON(fams),
-		Now: []workerNow{},
+		Now: []workerNow{}, Update: s.updateOf(wk.ID),
 	}
 	if err := s.fillBuild(ctx, rs, wk, &row); err != nil {
 		return workerJSON{}, err
