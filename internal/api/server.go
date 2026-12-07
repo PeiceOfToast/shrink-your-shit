@@ -167,7 +167,11 @@ type Server struct {
 	ui      fs.FS // the built web interface; nil answers every page with the JSON 404
 	csrf    http.CrossOriginProtection
 	mux     *http.ServeMux
-	jobs    atomic.Pointer[jobDeps]
+	exe     exeDigest // this server's own build, for the workers that update to it (worker_binary.go)
+	// updates is what each worker's hello last said about its self-update, by worker id (worker_binary.go).
+	updatesMu sync.Mutex
+	updates   map[string]workerUpdateJSON
+	jobs      atomic.Pointer[jobDeps]
 	// stopped closes when the server shuts down, so open event streams end. pingEvery overrides the 15 s ping in tests.
 	stopped   chan struct{}
 	closeOnce sync.Once
@@ -244,6 +248,7 @@ func New(version string) *Server {
 	s.mux.HandleFunc("POST /api/worker/v2/join", s.workerJoin)
 	s.mux.HandleFunc("GET /api/worker/v2/join/{id}", s.workerJoinState)
 	s.mux.HandleFunc("POST /api/worker/v2/hello", s.workerHello)
+	s.mux.HandleFunc("GET /api/worker/v2/binary", s.workerBinary)
 	s.mux.HandleFunc("POST /api/worker/v2/path-test", s.workerPathTest)
 	s.mux.HandleFunc("POST /api/worker/v2/probe", s.workerProbe)
 	// The lease wire: a paired machine claims a job, renews its lease while it runs, and reports the result.
