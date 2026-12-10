@@ -513,6 +513,7 @@ func TestJobLogIsOldestFirstAndHistoryKeepsLifecycle(t *testing.T) {
 // the job's attempt.
 func TestJobDetailHasStepDurationsAndWorker(t *testing.T) {
 	f := newJobsFixture(t)
+	setRunStartedAt(t, f.e, f.done, stepTimesRecordedFrom.Add(time.Hour))
 	bus := f.e.bus
 	if err := bus.Emit(events.Event{JobID: f.done, Attempt: 1, Kind: events.KindStepStart, Level: events.LevelInfo,
 		StepIndex: 1, StepName: "Video", Message: "1. Video"}); err != nil {
@@ -526,6 +527,7 @@ func TestJobDetailHasStepDurationsAndWorker(t *testing.T) {
 		StepIndex: 1, StepName: "Video", DurationMS: 2000}); err != nil {
 		t.Fatal(err)
 	}
+	shiftEventsAfterBoundary(t, f.e, f.done)
 	var d struct {
 		Job    struct{ Worker string } `json:"job"`
 		Worker string                  `json:"worker"`
@@ -575,6 +577,7 @@ func TestJobDetailStepsAreTheLatestAttemptOnly(t *testing.T) {
 	if err != nil || j == nil || j.ID != f.failed || j.Attempt != 2 {
 		t.Fatalf("claim after retry = %+v, %v; want the failed job as attempt 2", j, err)
 	}
+	setRunStartedAt(t, f.e, j.ID, stepTimesRecordedFrom.Add(time.Hour))
 	emit(events.Event{JobID: f.failed, Attempt: 2, Kind: events.KindStepStart, Level: events.LevelInfo, StepIndex: 1, StepName: "Video"})
 	f.e.clock.Advance(2 * time.Second)
 	// The end is written when the run finishes; it carries the step's own two seconds, and the clock has moved
@@ -582,6 +585,7 @@ func TestJobDetailStepsAreTheLatestAttemptOnly(t *testing.T) {
 	f.e.clock.Advance(5 * time.Second)
 	emit(events.Event{JobID: f.failed, Attempt: 2, Kind: events.KindStepEnd, Level: events.LevelInfo, StepIndex: 1, StepName: "Video", DurationMS: 2000})
 
+	shiftEventsAfterBoundary(t, f.e, f.failed)
 	var d struct {
 		Steps []struct {
 			DurationMs *int64 `json:"durationMs"`
