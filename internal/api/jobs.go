@@ -542,6 +542,12 @@ type stepJSON struct {
 	id string
 }
 
+// stepTimesRecordedFrom is when #1021 (job log step times, e627d5ce, merged 2026-12-03 00:38Z) began writing each
+// step's own time into its end event. A run that started before it wrote the plan-time elapsed instead, which reads as
+// about 0 s, so its steps show no time. A pre-#1021 binary that ran after this date still writes that ~0 s, and nothing
+// in the events marks it.
+var stepTimesRecordedFrom = time.Date(2026, 12, 3, 0, 38, 0, 0, time.UTC)
+
 // steps pairs each step's start and end events by index, in the order the steps started.
 func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 	if d.bus == nil {
@@ -585,6 +591,8 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 			}
 		}
 	}
+	// A job with no run start (never claimed) has no run to date, so its steps keep the times they have.
+	timed := j.StartedAt == nil || !j.StartedAt.Before(stepTimesRecordedFrom)
 	out := []stepJSON{}
 	for _, st := range starts {
 		if running > 0 && st.StepIndex > running {
@@ -594,8 +602,11 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 		if end, ok := endBy[st.StepIndex]; ok {
 			// The end carries the step's own time (it starts when the step starts and the run's end
 			// writes it), not the distance between the two end lines, which share the run's last moment.
-			ms := end.DurationMS
-			step.DurationMs = &ms
+			// A run from before #1021 wrote a plan-time figure here, not the step's time: no time is recorded.
+			if timed {
+				ms := end.DurationMS
+				step.DurationMs = &ms
+			}
 			step.Outcome = "done"
 			// A step whose decision was "nothing" did no work: the page says "Nothing to do", not "Done".
 			if nothing[st.StepIndex] {
