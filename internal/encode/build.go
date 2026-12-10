@@ -775,6 +775,10 @@ func qualityArgs(family Family, codec Codec, crf, quality int) []string {
 		// constqp, not vbr with -cq: with no bitrate, NVENC's VBR held grainy video at about 17-19 Mbit/s whatever the
 		// number was, so the slider did nothing for it (K4-REAL.md "NVENC rate control (12-10)"). constqp is the mode
 		// VA-API uses and it follows the number. Measured: 0.939 SSIM at QP 27 on grainy, against 0.914 with -cq.
+		// AV1 stays on vbr with -cq: av1_nvenc's constqp -qp runs 0-255, not the 0-51 this ladder is written for.
+		if codec == CodecAV1 {
+			return []string{"-rc:v:0", "vbr", "-cq:v:0", strconv.Itoa(n)}
+		}
 		return []string{"-rc:v:0", "constqp", "-qp:v:0", strconv.Itoa(n)}
 	}
 	return []string{"-crf:v:0", strconv.Itoa(n)}
