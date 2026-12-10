@@ -768,8 +768,18 @@ func qualityArgs(family Family, codec Codec, crf, quality int) []string {
 	n := crf + cardQualityOffset(family, codec, quality)
 	switch family {
 	case FamilyQSV:
+		if codec == CodecAV1 {
+			// av1_qsv's global_quality is ICQ on the 1-51 scale HEVC uses (qsvenc.c:955), so AV1 takes the HEVC number
+			// at the same slider position: the AV1 offset is undone here and the QSV HEVC measurement applied.
+			return []string{"-global_quality:v:0", strconv.Itoa(crf - av1CRFOffset + cardQualityOffset(family, CodecHEVC, quality))}
+		}
 		return []string{"-global_quality:v:0", strconv.Itoa(n)}
 	case FamilyVAAPI:
+		if codec == CodecAV1 {
+			// av1_vaapi has no -qp option (ffmpeg ignores it with a hidden warning); its quality is -global_quality on the
+			// qindex scale 0-255. The number here is the 0-63 one, mapped by av1QIndex.
+			return []string{"-rc_mode:v:0", "CQP", "-global_quality:v:0", strconv.Itoa(av1QIndex(n))}
+		}
 		return []string{"-rc_mode:v:0", "CQP", "-qp:v:0", strconv.Itoa(n)}
 	case FamilyNVENC:
 		return []string{"-rc:v:0", "vbr", "-cq:v:0", strconv.Itoa(n)}
@@ -1050,4 +1060,23 @@ func cardRateArgs(family Family, mode string, rate []string) []string {
 		return append([]string{"-rc_mode:v:0", strings.ToUpper(mode)}, out...)
 	}
 	return out
+}
+
+// av1CRFOffset is what the flow adds to AV1's CRF for SVT's 0-63 scale (flow steps/video.go videoCRFOffset). The card
+// paths that do not read that scale undo it here.
+const av1CRFOffset = 9
+
+// av1QIndex maps the app's AV1 number (0-63, SVT's CRF scale) to the qindex 0-255 av1_vaapi's -global_quality takes,
+// with libaom's quantizer_to_qindex table (av1_quantize.c:1012-1018): 4 x q for q 0..61, 62 -> 249, 63 -> 255. Numbers
+// outside 0..63 clamp to 1..255.
+func av1QIndex(n int) int {
+	switch {
+	case n >= 63:
+		return 255
+	case n == 62:
+		return 249
+	case 4*n < 1:
+		return 1
+	}
+	return 4 * n
 }
