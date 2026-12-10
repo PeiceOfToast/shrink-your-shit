@@ -113,8 +113,9 @@ func TestEachStepEndCarriesItsOwnTime(t *testing.T) {
 	if err != nil || j == nil {
 		t.Fatalf("claim the waiting job: %+v, %v", j, err)
 	}
+	setRunStartedAt(t, f.e, j.ID, stepTimesRecordedFrom.Add(time.Hour))
 	emit := emitStepEvents(t, f, j)
-	base := time.Unix(1000, 0)
+	base := stepTimesRecordedFrom.Add(time.Hour)
 	steps := []struct{ id, name string }{{"video", "Video"}, {"audio", "Audio"}, {"save", "Save"}}
 	for i, s := range steps {
 		emit(events.Event{Kind: events.KindStepStart, Level: events.LevelInfo, StepID: s.id, StepName: s.name,

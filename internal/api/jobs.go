@@ -542,6 +542,30 @@ type stepJSON struct {
 	id string
 }
 
+// stepTimesRecordedFrom is when #1021 (job log step times, e627d5ce, merged 2026-12-03 00:38Z) began writing each
+// step's own time into its end event. A run that started before it wrote the plan-time elapsed instead, which reads as
+// about 0 s, so its steps show no time. A pre-#1021 binary that ran after this date still writes that ~0 s, and nothing
+// in the events marks it.
+var stepTimesRecordedFrom = time.Date(2026, 12, 3, 0, 38, 0, 0, time.UTC)
+
+// stepTimesRecorded says whether the shown attempt's step times are the steps' own (see stepTimesRecordedFrom). A run is
+// old if either its run start or the earliest of its own step events is before the boundary. The events alone can read
+// as new for an old run: a late remote event is stamped with the server's clock (workerTS). The start alone can misdate
+// one too: a requeue clears the start but keeps the attempt. A run with no start (never claimed, or requeued) is decided
+// by its events alone, and a job with neither keeps the times it has.
+func stepTimesRecorded(evs []events.Event, startedAt *time.Time) bool {
+	var first time.Time
+	for _, e := range evs {
+		if !e.TS.IsZero() && (first.IsZero() || e.TS.Before(first)) {
+			first = e.TS
+		}
+	}
+	if !first.IsZero() && first.Before(stepTimesRecordedFrom) {
+		return false
+	}
+	return startedAt == nil || !startedAt.Before(stepTimesRecordedFrom)
+}
+
 // steps pairs each step's start and end events by index, in the order the steps started.
 func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 	if d.bus == nil {
@@ -585,6 +609,20 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 			}
 		}
 	}
+	// A requeue clears the job's run start but keeps its attempt, which keeps its own start (job_attempts.started_at):
+	// the rule reads that when the job has no start.
+	startedAt := j.StartedAt
+	if startedAt == nil && d.queue != nil {
+		if atts, err := d.queue.Attempts(ctx, j.ID); err == nil {
+			for _, a := range atts {
+				if a.Number == j.Attempt {
+					at := a.StartedAt
+					startedAt = &at
+				}
+			}
+		}
+	}
+	timed := stepTimesRecorded(append(append([]events.Event{}, starts...), ends...), startedAt)
 	out := []stepJSON{}
 	for _, st := range starts {
 		if running > 0 && st.StepIndex > running {
@@ -594,8 +632,11 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 		if end, ok := endBy[st.StepIndex]; ok {
 			// The end carries the step's own time (it starts when the step starts and the run's end
 			// writes it), not the distance between the two end lines, which share the run's last moment.
-			ms := end.DurationMS
-			step.DurationMs = &ms
+			// A run from before #1021 wrote a plan-time figure here, not the step's time: no time is recorded.
+			if timed {
+				ms := end.DurationMS
+				step.DurationMs = &ms
+			}
 			step.Outcome = "done"
 			// A step whose decision was "nothing" did no work: the page says "Nothing to do", not "Done".
 			if nothing[st.StepIndex] {

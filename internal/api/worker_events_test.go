@@ -132,7 +132,12 @@ func TestARemoteJobsLogKeepsTheKindsTheWorkerSent(t *testing.T) {
 func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 	e, cookie, a, jobID := eventsSetup(t)
 	c := claimed(t, claimAs(t, e, a.Token))
-	t0 := e.clock.Now().Add(-10 * time.Minute)
+	runID, err := strconv.ParseInt(c.Job.ID, 10, 64)
+	if err != nil {
+		t.Fatalf("job id %q: %v", c.Job.ID, err)
+	}
+	setRunStartedAt(t, e, runID, stepTimesRecordedFrom.Add(time.Hour))
+	t0 := stepTimesRecordedFrom.Add(time.Hour)
 	finishAs(t, e, a.Token, remote.FinishCall{
 		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
 		Result: remote.Result{Verdict: "done", Outcome: "smaller", SizeBefore: 1000, SizeAfter: 500},
@@ -150,6 +155,9 @@ func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 			{TS: t0.Add(45 * time.Second), Kind: "decision", Message: "Saved one.mkv"},
 		},
 	})
+	// The server stamps a worker's event with the server clock when its time is far from it, so these events read
+	// as the shared clock's 2026-11-27 (pre-#1021). Move them past the boundary, as a run of this date would be.
+	shiftEventsAfterBoundary(t, e, runID)
 	if err := e.closeBus(); err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +192,7 @@ func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 func TestAFailedSaveShowsSaveFailedAndTheEarlierStepsDone(t *testing.T) {
 	e, cookie, a, jobID := eventsSetup(t)
 	c := claimed(t, claimAs(t, e, a.Token))
-	t0 := e.clock.Now().Add(-10 * time.Minute)
+	t0 := stepTimesRecordedFrom.Add(time.Hour)
 	finishAs(t, e, a.Token, remote.FinishCall{
 		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
 		Result: remote.Result{Verdict: "fail", Reason: "The new file could not be placed.", FailedStep: "save", Code: "replace.record_unsettled"},
