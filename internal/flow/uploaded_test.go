@@ -195,10 +195,11 @@ func TestCommitNoMountProbeTimeoutDoesNotCancelTheRun(t *testing.T) {
 	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
 	want := filepath.Join(root, "clip-shrunk.mkv")
 	server := &fakeSafety{verify: safety.Verdict{OK: true}}
-	m := &fake.Media{
-		Probes:      map[string]media.Info{src: info, want: info},
-		ProbeErrors: map[string]error{stagedPath: context.DeadlineExceeded},
-	}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	// The lookup's child context really expires: a zero timeout is already past its deadline when the probe reads it,
+	// so the probe fails with the context's own DeadlineExceeded. Nothing is injected.
+	old := flow.SetUploadedEncoderProbeTimeoutForTest(0)
+	t.Cleanup(func() { flow.SetUploadedEncoderProbeTimeoutForTest(old) })
 	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
 	res := flow.Commit(context.Background(), flow.CommitInput{
 		RunInput: runInput(t, root, src),

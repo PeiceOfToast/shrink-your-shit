@@ -145,7 +145,7 @@ func (e *engine) commit(ctx context.Context, in CommitInput) Result {
 
 // uploadedEncoderProbeTimeout bounds the encoder lookup on an uploaded file. A probe of a small container is quick; a
 // file that hangs the probe must not hang the check.
-const uploadedEncoderProbeTimeout = 30 * time.Second
+var uploadedEncoderProbeTimeout = 30 * time.Second
 
 // uploadedEncoder is the encoder named in the uploaded file's own ENCODER tag, or "" when the file has none or cannot be
 // probed. It returns an error only when the run itself was cancelled.
