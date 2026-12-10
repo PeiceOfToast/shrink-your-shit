@@ -20,7 +20,7 @@ var _ = share.SafeOptions
 // pairedWorker allows a new machine and answers its id.
 func pairedWorker(t *testing.T, s *Store, name string) string {
 	t.Helper()
-	j, _ := joinPair(t, s, name, "10.0.0.9")
+	j := joinPair(t, s, name, "10.0.0.9")
 	id, err := s.Allow(context.Background(), j.ID)
 	if err != nil {
 		t.Fatal(err)

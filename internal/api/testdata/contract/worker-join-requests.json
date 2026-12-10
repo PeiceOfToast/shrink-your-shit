@@ -2,8 +2,16 @@
   "body": [
     {
       "address": "10.0.0.1",
+      "arch": "amd64",
+      "encoders": [
+        "cpu"
+      ],
+      "hostname": "Den PC",
       "id": "$DIR",
-      "name": "Den PC"
+      "name": "Den PC",
+      "os": "linux",
+      "requestedAt": "2026-11-27T04:00:00Z",
+      "version": "test"
     }
   ],
   "method": "GET",

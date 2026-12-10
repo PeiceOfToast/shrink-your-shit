@@ -21,9 +21,15 @@ import (
 // checked here and nowhere else, and one transport rule — plain HTTP only from this network. It
 // never sees the browser's session or the access token, and the browser's token never works here.
 
+// joinBodyJSON is what a machine sends when it asks to join: what it calls itself, what it runs on, the encoder
+// families it appears to have, and the random id it keeps.
 type joinBodyJSON struct {
-	Code string `json:"code"`
-	Name string `json:"name"`
+	Name      string   `json:"name"`
+	OS        string   `json:"os"`
+	Arch      string   `json:"arch"`
+	Version   string   `json:"version"`
+	Encoders  []string `json:"encoders"`
+	MachineID string   `json:"machineId"`
 }
 
 type joinWireJSON struct {
@@ -73,8 +79,9 @@ type pathTestReportJSON struct {
 	Message string `json:"message"`
 }
 
-// workerJoin is POST /api/worker/v2/join: the code and this machine's name. A wrong code answers
-// after 500 ms with the same sentence an expired one gets; too many from one address are refused.
+// workerJoin is POST /api/worker/v2/join: a machine asks to join, with no code. The request waits for the person's
+// Allow or Deny; a machine denied before is refused at once, and an address that asks too often is refused for a
+// while.
 func (s *Server) workerJoin(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	if !workerTransport(w, r) {
@@ -87,24 +94,33 @@ func (s *Server) workerJoin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) {
 		return
 	}
-	j, err := s.remoteStore(rs).Join(r.Context(), in.Code, in.Name, remoteHost(r), workerProtocol(r))
+	j, err := s.remoteStore(rs).Join(r.Context(), remote.JoinAsk{
+		Name: in.Name, Address: remoteHost(r), Protocol: workerProtocol(r), MachineID: in.MachineID,
+		OS: cleanSystemText(in.OS), Arch: cleanSystemText(in.Arch),
+		Version: cleanSystemText(in.Version), Encoders: cleanJoinEncoders(in.Encoders),
+	})
 	switch {
-	case errors.Is(err, remote.ErrBadCode):
-		writeError(w, http.StatusForbidden, "join_refused", "That code isn't right, or it has expired.", "", 0)
+	case errors.Is(err, remote.ErrJoinDenied):
+		writeError(w, http.StatusForbidden, "join_denied", "This computer was not allowed to join.", "", 0)
 	case errors.Is(err, remote.ErrTooManyTries):
 		writeError(w, http.StatusTooManyRequests, "too_many_tries",
-			"Too many wrong codes from this machine. Wait a while, then try again.", "",
-			int(remote.PairingFailWindow.Seconds()))
+			"Too many join requests from this machine. Wait a while, then try again.", "",
+			int(remote.JoinRateWindow.Seconds()))
+	case errors.Is(err, remote.ErrMachineWaiting):
+		writeError(w, http.StatusConflict, "join_waiting", "A request from this machine is already waiting.", "", 0)
 	case errors.Is(err, remote.ErrTooManyWaiting):
 		writeError(w, http.StatusServiceUnavailable, "too_many_join_requests",
 			"Too many machines are waiting to join. Answer one, then try again.", "", 0)
 	case errors.Is(err, remote.ErrBadName):
 		writeError(w, http.StatusBadRequest, "invalid_request",
 			"Enter a name for this computer, up to 64 characters.", "name", 0)
+	case errors.Is(err, remote.ErrBadMachine):
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			"This machine's id is missing or too long.", "machineId", 0)
 	case err != nil:
 		internalError(w)
 	default:
-		// A pairing request arrived: every open pairing page refetches the list (live-events-api.md v4).
+		// A join request arrived: every open page refetches the list (live-events-api.md v4).
 		s.changed(rs, events.KindPairingChanged, j.ID)
 		writeJSON(w, http.StatusOK, joinWireJSON{
 			ID: j.ID, Secret: j.Secret, ExpiresAt: j.ExpiresAt.UTC().Format(time.RFC3339),
@@ -127,7 +143,7 @@ func (s *Server) workerJoinState(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, remote.ErrJoinNotFound):
 		writeError(w, http.StatusNotFound, "join_not_found", "This join request isn't here any more.", "", 0)
 	case errors.Is(err, remote.ErrJoinExpired):
-		writeError(w, http.StatusGone, "join_expired", "This join request ran out of time. Make a new code.", "", 0)
+		writeError(w, http.StatusGone, "join_expired", "This join request ran out of time. Join again to send a new request.", "", 0)
 	case errors.Is(err, remote.ErrJoinDenied):
 		writeError(w, http.StatusForbidden, "join_denied", "This computer was not allowed to join.", "", 0)
 	case err != nil:
@@ -435,4 +451,38 @@ func familySlotsWire(fams []workers.Family) map[string]int {
 		out[f.Family] = f.Slots
 	}
 	return out
+}
+
+// joinTextLimit is the most characters a join keeps of its os, arch and version, as a hello's reports are clipped.
+const joinTextLimit = 64
+
+// joinEncodersMax is how many encoder families a join keeps.
+const joinEncodersMax = 8
+
+// cleanJoinEncoders keeps the families this build knows, at most joinEncodersMax of them: a join's list is shown on the
+// page, so anything else is dropped rather than recorded.
+func cleanJoinEncoders(in []string) []string {
+	out := []string{}
+	for _, name := range in {
+		if _, ok := knownFamily(name); !ok {
+			continue
+		}
+		if len(out) == joinEncodersMax {
+			break
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// cleanSystemText is a join's os, arch or version as the page may show it: control characters dropped, then clipped.
+func cleanSystemText(s string) string {
+	kept := make([]rune, 0, len(s))
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		kept = append(kept, r)
+	}
+	return clipText(string(kept), joinTextLimit)
 }

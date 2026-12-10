@@ -82,6 +82,7 @@ type Detector struct {
 	cur     Answer
 	has     bool
 	running bool
+	passes  sync.WaitGroup // one for each pass started, done when its goroutine returns
 	runs    int
 	runID   string // the id of the pass running now, when a person asked for it
 	test    TestState
@@ -131,8 +132,9 @@ func (d *Detector) Start(ctx context.Context) {
 		return
 	}
 	d.running = true
+	d.passes.Add(1)
 	d.mu.Unlock()
-	go d.runPass(ctx, "", "", nil, nil)
+	go d.pass(ctx, "", "", nil, nil)
 }
 
 // TestRun starts a pass over the encoders for the worker and returns the run's id at once (page 10's Test the
@@ -151,9 +153,10 @@ func (d *Detector) TestRun(workerID string) string {
 	id := d.runID
 	ctx := d.base
 	d.running = true
+	d.passes.Add(1)
 	d.test, d.hasTest = TestState{RunID: id, Running: true}, true
 	d.mu.Unlock()
-	go d.runPass(ctx, id, workerID, nil, nil)
+	go d.pass(ctx, id, workerID, nil, nil)
 	return id
 }
 
@@ -170,10 +173,21 @@ func (d *Detector) RunTest(runID string, onTest func(Verdict), onDone func(Answe
 	}
 	ctx := d.base
 	d.running = true
+	d.passes.Add(1)
 	d.mu.Unlock()
-	go d.runPass(ctx, runID, "", onTest, onDone)
+	go d.pass(ctx, runID, "", onTest, onDone)
 	return true
 }
+
+// pass is runPass as a goroutine's work: it is counted by passes, so Wait can see it end.
+func (d *Detector) pass(ctx context.Context, runID, workerID string, tell func(Verdict), done func(Answer)) {
+	defer d.passes.Done()
+	d.runPass(ctx, runID, workerID, tell, done)
+}
+
+// Wait returns once every pass this detector started has ended. A pass ends soon after the context it was started
+// with is cancelled, so a caller cancels first and then waits.
+func (d *Detector) Wait() { d.passes.Wait() }
 
 // runPass is one background pass: the tests, the device probes, and the answer Current serves. A run has an id, and
 // reports each verdict as a probe event of that run; tell and done, when set, carry the same findings to a caller

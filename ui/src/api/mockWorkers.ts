@@ -1,6 +1,6 @@
 // Workers for the mock. Writes change an in-memory copy, so a session behaves like the app.
 import { emitMockFrame } from "./mockEvents.ts";
-import type { EncoderFamily, JoinRequest, Pairing, Worker, WorkerDetail, WorkerLibrary } from "./types.ts";
+import type { EncoderFamily, JoinCommand, JoinRequest, Pairing, Worker, WorkerDetail, WorkerLibrary } from "./types.ts";
 import { countedSlots } from "../format/encoders.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, respond } from "./mockState.ts";
@@ -37,6 +37,7 @@ const JOINER: WorkerDetail = {
   lastSeen: "2026-11-27T04:00:00Z",
   speed: null,
   busyUntil: null,
+  update: null,
   hours: null,
   encoders: [],
   libraries: [],
@@ -67,6 +68,7 @@ const summary = (w: WorkerDetail): Worker => ({
   lastSeen: w.lastSeen,
   speed: w.speed,
   busyUntil: w.busyUntil,
+  update: w.update,
 });
 
 function copy(w: WorkerDetail): WorkerDetail {
@@ -247,6 +249,16 @@ export function resumeWorker(id: string): Promise<Worker> {
   return setOwnPause(id, false);
 }
 
+// The one join command (GET /workers/join-command); no code. The Add worker card moves to it with the page change.
+export function getJoinCommand(): Promise<JoinCommand> {
+  return respond(() => ({ command: "syp worker install --join 10.10.2.201:8484", plainHTTP: true }));
+}
+
+// The pending join requests (GET /workers/join-requests), newest first. The mock starts with none.
+export function listJoinRequests(): Promise<JoinRequest[]> {
+  return respond(() => []);
+}
+
 // The command the other machine runs. The mock's join request appears after the command runs (see waitForJoinRequest).
 export function createPairing(): Promise<Pairing> {
   return respond(() => ({
@@ -260,7 +272,7 @@ export function createPairing(): Promise<Pairing> {
 
 export function waitForJoinRequest(_pairingId: string): Promise<JoinRequest> {
   return new Promise((resolve) => {
-    setTimeout(() => resolve({ id: "join-1", name: JOINER.hostname, address: JOINER.address }), 2000);
+    setTimeout(() => resolve({ id: "join-1", name: JOINER.hostname, address: JOINER.address, hostname: JOINER.hostname, os: "linux", arch: "amd64", version: JOINER.version ?? "", encoders: ["qsv", "cpu"], requestedAt: new Date().toISOString() }), 2000);
   });
 }
 

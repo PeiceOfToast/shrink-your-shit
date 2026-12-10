@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -18,20 +19,22 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
 
-// The pairing limits (L-REM-1), one constant each so a manager can move one without reading the
-// code around it.
+// The join limits (L-REM-1), one constant each so a manager can move one without reading the code around it.
 const (
-	// PairingTTL is how long the code on the page works.
-	PairingTTL = 10 * time.Minute
-	// PairingFailDelay is how long a refused code is held before it is answered.
-	PairingFailDelay = 500 * time.Millisecond
-	// PairingFailWindow and PairingFailLimit block an address that fails this often in the window.
-	PairingFailWindow = 15 * time.Minute
-	PairingFailLimit  = 10
-	// JoinTTL is how long a join request waits for Allow or Deny.
-	JoinTTL = 10 * time.Minute
+	// JoinTTL is how long a join request waits for Allow or Deny, and how long an allowed one's token is kept
+	// for its machine's poll.
+	JoinTTL = 24 * time.Hour
+	// AllowedKeepFor is how long an allowed request keeps its token for the machine's poll, from the Allow. A late Allow
+	// must still leave the machine time to collect it.
+	AllowedKeepFor = time.Hour
 	// JoinMaxWaiting is how many requests may wait at once.
 	JoinMaxWaiting = 50
+	// JoinRateWindow and JoinRateLimit cap the requests one address may make in the window; a request past the
+	// cap is refused as too many tries.
+	JoinRateWindow = 15 * time.Minute
+	JoinRateLimit  = 10
+	// MaxMachineID is the longest machine id a join may carry.
+	MaxMachineID = 128
 	// OfflineAfter is how long a worker's row says idle rather than offline after its last heartbeat.
 	OfflineAfter = 60 * time.Second
 	// HeartbeatEvery is how often a joined worker says hello.
@@ -42,27 +45,26 @@ const (
 	Protocol = 1
 )
 
-// The answers a pairing can give.
+// The answers a join can give.
 var (
-	// ErrBadCode is a code that is not one of the live pairings. It answers the same for a code
-	// that never existed and one that has expired.
-	ErrBadCode = errors.New("remote: the code isn't right, or it has expired")
-	// ErrTooManyTries is an address that failed PairingFailLimit times inside PairingFailWindow.
-	ErrTooManyTries = errors.New("remote: too many wrong codes from this address")
+	// ErrTooManyTries is an address that made JoinRateLimit requests inside JoinRateWindow.
+	ErrTooManyTries = errors.New("remote: too many join requests from this address")
+	// ErrMachineWaiting is a join from a machine whose request is already waiting, from another address.
+	ErrMachineWaiting = errors.New("remote: a request from this machine is already waiting")
 	// ErrTooManyWaiting is a join while JoinMaxWaiting requests already wait.
 	ErrTooManyWaiting = errors.New("remote: too many join requests are waiting")
 	// ErrBadName is a name the page cannot show: empty, too long, or with control characters.
 	ErrBadName = errors.New("remote: that name can't be used")
+	// ErrBadMachine is a machine id that is empty or too long.
+	ErrBadMachine = errors.New("remote: that machine id can't be used")
 	// ErrJoinNotFound is an unknown join request or a wrong secret; both answer alike.
 	ErrJoinNotFound = errors.New("remote: no such join request")
 	// ErrJoinExpired is a join request whose JoinTTL ran out.
 	ErrJoinExpired = errors.New("remote: the join request has expired")
-	// ErrJoinDenied is a request the person denied.
+	// ErrJoinDenied is a request the person denied, or a machine whose request was denied before.
 	ErrJoinDenied = errors.New("remote: the join request was denied")
 	// ErrRequestAnswered is an Allow or Deny of a request that already has its answer.
 	ErrRequestAnswered = errors.New("remote: that join request was already answered")
-	// ErrPairingExpired is a page waiting for a join on a code that ran out.
-	ErrPairingExpired = errors.New("remote: the pairing code has expired")
 	// ErrBadToken is a worker token the server does not have.
 	ErrBadToken = errors.New("remote: that worker token is not valid")
 	// ErrOnline is a remove of a worker that is still heartbeating.
@@ -73,13 +75,6 @@ var (
 	ErrWorkerNotFound = errors.New("remote: no such worker")
 )
 
-// Pairing is a code the page shows and the other machine types.
-type Pairing struct {
-	ID        string
-	Code      string
-	ExpiresAt time.Time
-}
-
 // Join is a join request the joining machine knows: its id, the secret it polls with, and when the
 // request stops waiting.
 type Join struct {
@@ -88,11 +83,30 @@ type Join struct {
 	ExpiresAt time.Time
 }
 
+// JoinAsk is what a machine sends when it asks to join: what it calls itself, what it runs on, and the
+// encoder families it has. MachineID is random and kept on the machine, so a request from it can be told
+// from another's.
+type JoinAsk struct {
+	Name      string
+	Address   string
+	Protocol  string
+	MachineID string
+	OS        string
+	Arch      string
+	Version   string
+	Encoders  []string
+}
+
 // Pending is a waiting join request, as page 10 shows it.
 type Pending struct {
-	ID      string
-	Name    string
-	Address string
+	ID        string
+	Name      string
+	Address   string
+	OS        string
+	Arch      string
+	Version   string
+	Encoders  []string
+	CreatedAt time.Time
 }
 
 // Answer is what the joining machine's poll learns. State is "pending" or "allowed"; an allowed one
@@ -113,13 +127,10 @@ type Worker struct {
 	LastSeen time.Time
 }
 
-// Store is the pairing tables, the tokens and the presence. Now and Sleep are the clock and the wait;
-// a test moves them by hand. WaitEvery is how often a page's wait asks again.
+// Store is the join tables, the tokens and the presence. Now is the clock; a test moves it by hand.
 type Store struct {
-	db        *store.DB
-	Now       func() time.Time
-	Sleep     func(time.Duration)
-	WaitEvery time.Duration
+	db  *store.DB
+	Now func() time.Time
 }
 
 // Open returns the store over db.
@@ -132,114 +143,83 @@ func (s *Store) now() time.Time {
 	return time.Now()
 }
 
-func (s *Store) sleep(d time.Duration) {
-	if s.Sleep != nil {
-		s.Sleep(d)
-		return
-	}
-	time.Sleep(d)
-}
-
-func (s *Store) waitEvery() time.Duration {
-	if s.WaitEvery > 0 {
-		return s.WaitEvery
-	}
-	return PairingFailDelay
-}
-
-// sweep drops what has run out, so no table keeps a dead code or a readable token: a pairing past its
-// time, the plaintext token of a join request past its time (a machine that never polls must not
-// leave one behind), and refusals older than the window. Every call that touches these tables sweeps
-// first, so nothing dead waits for a worker that may never come.
+// sweep drops what has run out, so no table keeps a readable token or a request nobody answered: a pending
+// request past its JoinTTL is deleted, and an allowed one's plaintext token is cleared once it has run out.
+// Every call that touches these tables sweeps first.
 func (s *Store) sweep(ctx context.Context, now time.Time) error {
 	return s.db.Tx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_pairings WHERE expires_at <= ?`, now.Unix()); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM worker_join_requests
+			WHERE state = 'pending' AND expires_at <= ?`, now.Unix()); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE worker_join_requests SET token = ''
-			WHERE token <> '' AND expires_at <= ?`, now.Unix()); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM worker_pairing_tries WHERE at <= ?`,
-			now.Add(-PairingFailWindow).Unix())
+		_, err := tx.ExecContext(ctx, `UPDATE worker_join_requests SET token = ''
+			WHERE token <> '' AND expires_at <= ?`, now.Unix())
 		return err
 	})
 }
 
-// CreatePairing makes a code that works for PairingTTL.
-func (s *Store) CreatePairing(ctx context.Context) (Pairing, error) {
-	code, err := randomCode()
-	if err != nil {
-		return Pairing{}, err
-	}
-	now := s.now()
-	if err := s.sweep(ctx, now); err != nil {
-		return Pairing{}, err
-	}
-	p := Pairing{ID: newID(), Code: code, ExpiresAt: now.Add(PairingTTL)}
-	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO worker_pairings(id, code_hash, created_at, expires_at)
-			VALUES (?, ?, ?, ?)`, p.ID, hashSecret(code), now.Unix(), p.ExpiresAt.Unix())
-		return err
-	})
-	if err != nil {
-		return Pairing{}, err
-	}
-	return p, nil
-}
-
-// Join checks code and records a request waiting for the person. The code is single use: the first
-// request takes it, and a second join with the same code is a wrong code in every way. A wrong or
-// expired code waits PairingFailDelay before it answers; PairingFailLimit of them from one address in
-// PairingFailWindow refuse every attempt from then on.
-func (s *Store) Join(ctx context.Context, code, name, address, protocol string) (Join, error) {
-	name = strings.TrimSpace(name)
+// Join records a request waiting for the person. It needs no code: a request is refused when its address made
+// JoinRateLimit requests in JoinRateWindow, or its machine was denied before. A machine that is already waiting
+// reuses its request: the request keeps its id and gets a new secret, so there are never two for one machine.
+func (s *Store) Join(ctx context.Context, ask JoinAsk) (Join, error) {
+	name := strings.TrimSpace(ask.Name)
 	if err := checkName(name); err != nil {
 		return Join{}, err
 	}
+	machine := strings.TrimSpace(ask.MachineID)
+	if machine == "" || len(machine) > MaxMachineID {
+		return Join{}, ErrBadMachine
+	}
 	now := s.now()
 	if err := s.sweep(ctx, now); err != nil {
 		return Join{}, err
 	}
-	blocked, err := s.blocked(ctx, address, now)
+	encoders, err := json.Marshal(ask.Encoders)
 	if err != nil {
 		return Join{}, err
 	}
-	if blocked {
-		return Join{}, ErrTooManyTries
+	secret, err := randomToken()
+	if err != nil {
+		return Join{}, err
 	}
-	code = strings.ToLower(strings.TrimSpace(code))
-	have := hashSecret(code)
-	var out Join
-	var matched bool
-	var pairingID string
+	out := Join{Secret: secret}
 	err = s.db.Tx(ctx, func(tx *sql.Tx) error {
-		// Every live pairing is compared, in constant time, so a code that is nearly right takes as
-		// long as one that is not right at all.
-		rows, err := tx.QueryContext(ctx, `SELECT id, code_hash FROM worker_pairings WHERE expires_at > ?`, now.Unix())
-		if err != nil {
+		// The per-address count and the insert share this transaction, so concurrent joins cannot all pass the count.
+		var recent int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM worker_join_requests
+			WHERE address = ? AND created_at > ?`, ask.Address, now.Add(-JoinRateWindow).Unix()).Scan(&recent); err != nil {
 			return err
 		}
-		for rows.Next() {
-			var id, stored string
-			if err := rows.Scan(&id, &stored); err != nil {
-				rows.Close()
-				return err
+		if recent >= JoinRateLimit {
+			return ErrTooManyTries
+		}
+		var denied int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM worker_join_requests
+			WHERE machine_id = ? AND state = 'denied'`, machine).Scan(&denied); err != nil {
+			return err
+		}
+		if denied > 0 {
+			return ErrJoinDenied
+		}
+		var pendingID, pendingAddress string
+		var pendingExpires int64
+		err := tx.QueryRowContext(ctx, `SELECT id, address, expires_at FROM worker_join_requests
+			WHERE machine_id = ? AND state = 'pending' AND expires_at > ?`, machine, now.Unix()).
+			Scan(&pendingID, &pendingAddress, &pendingExpires)
+		if err == nil {
+			// The machine id travels in plain text, so it is not a password: only the address that made the request
+			// may ask again (a restart). Any other address leaves the row, its name, address and secret, as they are.
+			if pendingAddress != ask.Address {
+				return ErrMachineWaiting
 			}
-			if subtle.ConstantTimeCompare([]byte(have), []byte(stored)) == 1 {
-				matched = true
-				pairingID = id
-			}
-		}
-		if err := rows.Close(); err != nil {
+			out.ID = pendingID
+			out.ExpiresAt = time.Unix(pendingExpires, 0).UTC()
+			_, err = tx.ExecContext(ctx, `UPDATE worker_join_requests SET secret_hash = ?, name = ?, address = ?,
+				protocol = ?, os = ?, arch = ?, version = ?, encoders = ? WHERE id = ?`,
+				hashSecret(secret), name, ask.Address, ask.Protocol, ask.OS, ask.Arch, ask.Version, string(encoders), pendingID)
 			return err
 		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if !matched {
-			_, err := tx.ExecContext(ctx, `INSERT INTO worker_pairing_tries(address, at) VALUES (?, ?)`,
-				address, now.Unix())
+		if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		var waiting int
@@ -251,42 +231,20 @@ func (s *Store) Join(ctx context.Context, code, name, address, protocol string) 
 		if waiting >= JoinMaxWaiting {
 			return ErrTooManyWaiting
 		}
-		secret, err := randomToken()
-		if err != nil {
-			return err
-		}
-		out = Join{ID: newID(), Secret: secret, ExpiresAt: now.Add(JoinTTL)}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO worker_join_requests
-			(id, pairing_id, secret_hash, name, address, protocol, state, created_at, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
-			out.ID, pairingID, hashSecret(secret), name, address, protocol, now.Unix(), out.ExpiresAt.Unix()); err != nil {
-			return err
-		}
-		// The code goes with the request that used it: a second join with it matches no live pairing
-		// and answers exactly like any wrong code. Same transaction, so a failed join leaves it live.
-		_, err = tx.ExecContext(ctx, `DELETE FROM worker_pairings WHERE id = ?`, pairingID)
+		out.ID = newID()
+		out.ExpiresAt = now.Add(JoinTTL)
+		_, err = tx.ExecContext(ctx, `INSERT INTO worker_join_requests
+			(id, pairing_id, secret_hash, name, address, protocol, state, created_at, expires_at,
+			 machine_id, os, arch, version, encoders)
+			VALUES (?, '', ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`,
+			out.ID, hashSecret(secret), name, ask.Address, ask.Protocol, now.Unix(), out.ExpiresAt.Unix(),
+			machine, ask.OS, ask.Arch, ask.Version, string(encoders))
 		return err
 	})
 	if err != nil {
 		return Join{}, err
 	}
-	if !matched {
-		s.sleep(PairingFailDelay)
-		return Join{}, ErrBadCode
-	}
 	return out, nil
-}
-
-// blocked says whether address failed too often inside the window.
-func (s *Store) blocked(ctx context.Context, address string, now time.Time) (bool, error) {
-	var n int
-	err := s.db.Read().QueryRowContext(ctx,
-		`SELECT count(*) FROM worker_pairing_tries WHERE address = ? AND at > ?`,
-		address, now.Add(-PairingFailWindow).Unix()).Scan(&n)
-	if err != nil {
-		return false, err
-	}
-	return n >= PairingFailLimit, nil
 }
 
 // Poll is the joining machine asking where its request stands. An unknown id and a wrong secret
@@ -321,14 +279,15 @@ func (s *Store) Poll(ctx context.Context, id, secret string) (Answer, error) {
 	return Answer{State: "pending"}, nil
 }
 
-// Pending lists the requests waiting for the person, newest first.
+// Pending lists the requests waiting for the person, newest first. A request depends on no code or pairing:
+// it is listed until it is answered or runs out.
 func (s *Store) Pending(ctx context.Context) ([]Pending, error) {
 	now := s.now()
 	if err := s.sweep(ctx, now); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Read().QueryContext(ctx, `SELECT id, name, address FROM worker_join_requests
-		WHERE state = 'pending' AND expires_at > ? ORDER BY created_at DESC, id`, now.Unix())
+	rows, err := s.db.Read().QueryContext(ctx, `SELECT id, name, address, os, arch, version, encoders, created_at
+		FROM worker_join_requests WHERE state = 'pending' AND expires_at > ? ORDER BY created_at DESC, id`, now.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -336,61 +295,18 @@ func (s *Store) Pending(ctx context.Context) ([]Pending, error) {
 	out := []Pending{}
 	for rows.Next() {
 		var p Pending
-		if err := rows.Scan(&p.ID, &p.Name, &p.Address); err != nil {
+		var encoders string
+		var created int64
+		if err := rows.Scan(&p.ID, &p.Name, &p.Address, &p.OS, &p.Arch, &p.Version, &encoders, &created); err != nil {
 			return nil, err
 		}
+		if err := json.Unmarshal([]byte(encoders), &p.Encoders); err != nil {
+			return nil, err
+		}
+		p.CreatedAt = time.Unix(created, 0).UTC()
 		out = append(out, p)
 	}
 	return out, rows.Err()
-}
-
-// WaitJoinRequest holds until a request for the pairing waits or the code runs out. The page calls
-// it once and shows the request when it arrives.
-func (s *Store) WaitJoinRequest(ctx context.Context, pairingID string) (Pending, error) {
-	if err := s.sweep(ctx, s.now()); err != nil {
-		return Pending{}, err
-	}
-	for {
-		p, err := s.waitingRequest(ctx, pairingID)
-		if err == nil {
-			return p, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return Pending{}, err
-		}
-		var expires int64
-		err = s.db.Read().QueryRowContext(ctx, `SELECT expires_at FROM worker_pairings WHERE id = ?`, pairingID).Scan(&expires)
-		if errors.Is(err, sql.ErrNoRows) {
-			// The code is single use, so a request that arrived since the query above took it away:
-			// ask once more before calling the wait over.
-			if p, err := s.waitingRequest(ctx, pairingID); err == nil {
-				return p, nil
-			} else if !errors.Is(err, sql.ErrNoRows) {
-				return Pending{}, err
-			}
-			return Pending{}, ErrPairingExpired
-		}
-		if err != nil {
-			return Pending{}, err
-		}
-		if s.now().Unix() >= expires {
-			return Pending{}, ErrPairingExpired
-		}
-		select {
-		case <-ctx.Done():
-			return Pending{}, ctx.Err()
-		case <-time.After(s.waitEvery()):
-		}
-	}
-}
-
-// waitingRequest is the oldest request the pairing made that still waits for the person.
-func (s *Store) waitingRequest(ctx context.Context, pairingID string) (Pending, error) {
-	var p Pending
-	err := s.db.Read().QueryRowContext(ctx, `SELECT id, name, address FROM worker_join_requests
-		WHERE pairing_id = ? AND state = 'pending' AND expires_at > ?
-		ORDER BY created_at, id LIMIT 1`, pairingID, s.now().Unix()).Scan(&p.ID, &p.Name, &p.Address)
-	return p, err
 }
 
 // Allow makes the request's worker real under the next Worker-NNN, keeping the joining machine's
@@ -417,9 +333,14 @@ func (s *Store) Allow(ctx context.Context, requestID string) (string, error) {
 		if now.Unix() >= expires {
 			return ErrJoinExpired
 		}
+		// The token lives as long as the request, and at least AllowedKeepFor from this Allow.
+		keep := now.Add(AllowedKeepFor).Unix()
+		if expires > keep {
+			keep = expires
+		}
 		// Claiming the request first means a second Allow, or a Deny racing it, changes nothing.
-		res, err := tx.ExecContext(ctx, `UPDATE worker_join_requests SET state = 'allowed'
-			WHERE id = ? AND state = 'pending'`, requestID)
+		res, err := tx.ExecContext(ctx, `UPDATE worker_join_requests SET state = 'allowed', expires_at = ?
+			WHERE id = ? AND state = 'pending'`, keep, requestID)
 		if err != nil {
 			return err
 		}
@@ -592,16 +513,6 @@ func newID() string {
 		panic(fmt.Sprintf("remote: no random id: %v", err))
 	}
 	return hex.EncodeToString(b)
-}
-
-// randomCode is the code the person types: eight letters and digits in two groups, like 4f2a-9c31.
-func randomCode() (string, error) {
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	h := hex.EncodeToString(b)
-	return h[:4] + "-" + h[4:], nil
 }
 
 // randomToken is 32 random bytes as text: a join secret or a worker token.

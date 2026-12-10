@@ -13,7 +13,7 @@ import (
 // pairedSchema22 is a database at schema 22 with paired workers from before migrations 23 and 24:
 // Worker-002 and Worker-007 (names the counter must step past), "Den PC" (a hostname name), and each
 // with a token and a library. It is made the way cmd/syp's upgrade tests make old installs: migrate
-// to the newest schema, then take migrations 23 and 24 back out and pin the version at 22.
+// to the newest schema, then take migrations 23, 24 and 25 back out and pin the version at 22.
 func pairedSchema22(t *testing.T) (string, *store.DB) {
 	t.Helper()
 	dir := t.TempDir()
@@ -28,6 +28,13 @@ func pairedSchema22(t *testing.T) (string, *store.DB) {
 		for _, s := range []string{
 			`DROP TABLE worker_name_counter`,
 			`ALTER TABLE workers DROP COLUMN hostname`,
+			`DROP INDEX worker_join_requests_machine`,
+			`DROP INDEX worker_join_requests_address`,
+			`ALTER TABLE worker_join_requests DROP COLUMN machine_id`,
+			`ALTER TABLE worker_join_requests DROP COLUMN os`,
+			`ALTER TABLE worker_join_requests DROP COLUMN arch`,
+			`ALTER TABLE worker_join_requests DROP COLUMN version`,
+			`ALTER TABLE worker_join_requests DROP COLUMN encoders`,
 			`PRAGMA user_version = 22`,
 		} {
 			if _, err := tx.Exec(s); err != nil {

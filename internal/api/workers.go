@@ -26,6 +26,14 @@ import (
 // "local"; the store holds its settings, the queue says what it is doing, and the hardware detector
 // says which card it has.
 
+// workerUpdateJSON is a worker's self-update state, as types.ts shapes WorkerUpdate.
+type workerUpdateJSON struct {
+	State string  `json:"state"`
+	To    string  `json:"to"`
+	Error *string `json:"error"`
+	At    string  `json:"at"`
+}
+
 // workerJSON is one row of the Workers table, as types.ts shapes Worker. The live parts (state, now,
 // doneToday) come from the queue; the settings from the workers store.
 type workerJSON struct {
@@ -60,6 +68,8 @@ type workerJSON struct {
 	// BusyUntil is when it next has a free place; null when it has one now, or the wait is not known.
 	Speed     *float64 `json:"speed"`
 	BusyUntil *string  `json:"busyUntil"`
+	// Update says a waiting, updating or failed self-update. Nothing sets it yet: the self-update PR does. It is null.
+	Update *workerUpdateJSON `json:"update"`
 }
 
 // The codes a worker row's holdingBack carries (page 10). low_disk is the machine's own, from its hello; no_libraries

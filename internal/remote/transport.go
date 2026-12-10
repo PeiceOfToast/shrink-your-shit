@@ -12,8 +12,8 @@ import (
 	"strings"
 )
 
-// ErrUsage is a `syp worker` line that is not a join.
-var ErrUsage = errors.New("usage: syp worker --join <address> [--work <folder>] <code>")
+// ErrUsage is a `syp worker` line that is not a join or a resume.
+var ErrUsage = errors.New("usage: syp worker [--join <address>] [--work <folder>]")
 
 // InLAN says whether an address may use plain HTTP: this machine, or a private or link-local address
 // (10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10). Anything else needs TLS (L-REM-2).
@@ -26,27 +26,28 @@ func InLAN(host string) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
-// JoinCommand is the line page 10 shows for the other machine, exactly what `syp worker` takes.
-func JoinCommand(address, code string) string {
-	return "syp worker --join " + address + " " + code
+// JoinCommand is the line the Workers page shows for the other machine: the address it asks to join. The install
+// command it names is the next PR's; this one is what the page agreed on.
+func JoinCommand(address string) string {
+	return "syp worker install --join " + address
 }
 
-// ParseJoinArgs reads the words after `syp worker`: the flags --join <address> and optionally --work <folder>, where
-// a job in a library this machine does not see keeps its files while it runs, then the code. It is the one parser
-// the client and the test that the page's command works share.
-func ParseJoinArgs(args []string) (address, code, work string, err error) {
+// ParseJoinArgs reads the words after `syp worker`: the flag --join <address>, optionally --work <folder>, where a job
+// in a library this machine does not see keeps its files while it runs. With no --join the address is empty: the
+// machine resumes from its saved credential. A word that is not a flag is refused, so a code from the old command is
+// not silently ignored.
+func ParseJoinArgs(args []string) (address, work string, err error) {
 	fs := flag.NewFlagSet("syp worker", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	join := fs.String("join", "", "the server's address, e.g. 10.10.2.201:8484")
 	workDir := fs.String("work", "", "where a job from a library this machine does not see waits while it runs")
 	if err := fs.Parse(args); err != nil {
-		return "", "", "", ErrUsage
+		return "", "", ErrUsage
 	}
-	rest := fs.Args()
-	if *join == "" || len(rest) != 1 || strings.TrimSpace(rest[0]) == "" {
-		return "", "", "", ErrUsage
+	if len(fs.Args()) != 0 {
+		return "", "", ErrUsage
 	}
-	return *join, rest[0], *workDir, nil
+	return strings.TrimSpace(*join), *workDir, nil
 }
 
 // JoinAddress is the address a pairing command carries: the port this server listens on, on a private
