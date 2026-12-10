@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, ApiError, formatBytes, formatCount, type FolderCheck, type Library, type Watch } from "../api/index.ts";
 import { useKeys } from "../ui/useKeys.ts";
+import { suggestFolder } from "./folderFind.ts";
 import { LibrarySource, NO_SOURCE, baseName, toProblem, type Problem, type Source } from "./LibrarySource.tsx";
 
 // Add library, a side panel (draft A, drafts/add-library/a-side-panel.html#open). No workflow here: the new library's
@@ -19,6 +20,8 @@ export function AddLibrary({ onClose, onAdded }: { onClose: () => void; onAdded:
   const [watch, setWatch] = useState<Watch>("daily");
   const [check, setCheck] = useState<FolderCheck | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
+  // A "Did you mean" for the folder typed when Add was pressed; it is shown only while that text is still there.
+  const [suggest, setSuggest] = useState<{ typed: string; to: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
   useKeys((e) => {
@@ -32,6 +35,7 @@ export function AddLibrary({ onClose, onAdded }: { onClose: () => void; onAdded:
       if (!nameTouched) setName(baseName(patch.path));
       setCheck(null);
       setProblem(null);
+      setSuggest(null);
     }
   };
 
@@ -52,6 +56,7 @@ export function AddLibrary({ onClose, onAdded }: { onClose: () => void; onAdded:
   const add = async () => {
     setBusy(true);
     setProblem(null);
+    setSuggest(null);
     try {
       if (!name.trim()) throw new ApiError("name_required", "Give the library a name.", "name");
       if (src.where === "share" && !src.testRes) throw new ApiError("share_untested", "Test the connection first.");
@@ -75,6 +80,11 @@ export function AddLibrary({ onClose, onAdded }: { onClose: () => void; onAdded:
       onAdded(lib);
     } catch (e) {
       setProblem(toProblem(e));
+      if (src.where === "local" && e instanceof ApiError && e.field === "path") {
+        const typed = src.path.trim();
+        const to = await suggestFolder(typed, api.getFolders).catch(() => null);
+        if (to) setSuggest({ typed, to });
+      }
     } finally {
       setBusy(false);
     }
@@ -94,6 +104,19 @@ export function AddLibrary({ onClose, onAdded }: { onClose: () => void; onAdded:
 
         <div className="ovb">
           {problem && <p className="err" role="alert">{problem.message}</p>}
+          {suggest && suggest.typed === src.path.trim() && (
+            <button
+              type="button"
+              className="btn ghost sm"
+              style={{ display: "block", width: "100%", height: "auto", whiteSpace: "normal", overflowWrap: "anywhere", textAlign: "left", marginTop: 8 }}
+              onClick={() => {
+                change({ path: suggest.to });
+                setSuggest(null);
+              }}
+            >
+              Did you mean <span className="mono">{suggest.to}</span>?
+            </button>
+          )}
 
           <LibrarySource value={src} onChange={change} onProblem={setProblem} onBusy={setBusy} />
 
