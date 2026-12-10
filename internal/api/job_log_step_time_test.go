@@ -17,6 +17,13 @@ import (
 // when its run started, and returns the durations the job detail shows for the three steps.
 func stepDurationsOfRunStartedAt(t *testing.T, started time.Time) []*int64 {
 	t.Helper()
+	return stepDurationsOfRun(t, started, started)
+}
+
+// stepDurationsOfRun is stepDurationsOfRunStartedAt with the attempt's events at their own time, which may differ from
+// the run start (a late-arriving event is stamped when it arrives).
+func stepDurationsOfRun(t *testing.T, started, eventsAt time.Time) []*int64 {
+	t.Helper()
 	f := newJobsFixture(t)
 	ctx := context.Background()
 	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
@@ -26,7 +33,7 @@ func stepDurationsOfRunStartedAt(t *testing.T, started time.Time) []*int64 {
 	setRunStartedAt(t, f.e, j.ID, started)
 	emit := emitStepEvents(t, f, j)
 	// The attempt's events happen at the run start, so the start and the events agree.
-	base := started
+	base := eventsAt
 	steps := []struct{ id, name string }{{"video", "Video"}, {"audio", "Audio"}, {"save", "Save"}}
 	for i, s := range steps {
 		emit(events.Event{Kind: events.KindStepStart, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
@@ -202,12 +209,23 @@ func TestStepTimesRecordedDecidesWithoutEventTimeOrRunStart(t *testing.T) {
 		{"no events, pre-date start: old", nil, &pre, false},
 		{"no events, post-date start: timed", nil, &post, true},
 		{"pre-date event beats a post-date start", []events.Event{{TS: pre}}, &post, false},
-		{"post-date event beats a pre-date start", []events.Event{{TS: post}}, &pre, true},
+		{"a pre-date start makes a run old even with post-date events", []events.Event{{TS: post}}, &pre, false},
+		{"post-date events with no start are new", []events.Event{{TS: post}}, nil, true},
 		{"untimed events fall back to the start", []events.Event{{}}, &pre, false},
 	}
 	for _, c := range cases {
 		if got := stepTimesRecorded(c.evs, c.started); got != c.want {
 			t.Errorf("%s: stepTimesRecorded = %v; want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A run that started before the boundary is old even when its events arrive after it: the start decides as well as the
+// events, so a late event cannot make an old run read as new (#1100 r2).
+func TestAPreDateRunWithLateEventsShowsNoStepTime(t *testing.T) {
+	for i, got := range stepDurationsOfRun(t, stepTimesRecordedFrom.Add(-time.Hour), stepTimesRecordedFrom.Add(time.Hour)) {
+		if got != nil {
+			t.Errorf("step %d = %d ms; want no time for a run that started before #1021", i+1, *got)
 		}
 	}
 }
