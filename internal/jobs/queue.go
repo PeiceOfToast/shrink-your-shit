@@ -597,9 +597,17 @@ func doneSentence(r Result, warnings int) string {
 		}
 		return "Replaced anyway" + warn
 	case "bigger_kept":
+		// The size rule keeps a result that is not smaller: the same size is said as the same size, and a growth
+		// that rounds to 0% says it is under 1% rather than 0%.
+		if r.SizeBefore > 0 && r.SizeAfter == r.SizeBefore {
+			return "Same size · original kept" + warn
+		}
 		if r.SizeBefore > 0 && r.SizeAfter > r.SizeBefore {
 			grew := r.SizeAfter - r.SizeBefore
 			pct := int(math.Round(float64(grew) * 100 / float64(r.SizeBefore)))
+			if pct == 0 {
+				return "Less than 1% bigger · original kept" + warn
+			}
 			return fmt.Sprintf("%d%% bigger · original kept", pct) + warn
 		}
 		// A check kept the original: its reason is the part a person needs, so the line carries it.
