@@ -21,6 +21,7 @@ export const PREVIEW: Record<string, { wouldConvert: number; total: number; skip
 
 // The folder browser on this server (a-side-panel.html tree). note is what the draft shows beside the folder.
 export const FOLDERS: Record<string, { name: string; parent: string | null; children: string[]; note?: string; videos?: number; sizeBytes?: number }> = {
+  "/": { name: "/", parent: null, children: ["/media", "/downloads"] },
   "/media": { name: "/media", parent: null, children: ["/media/movies", "/media/tv", "/media/anime", "/media/concerts"] },
   "/media/movies": { name: "movies", parent: "/media", children: ["/media/movies/4k"], note: "library: Movies", videos: 1204, sizeBytes: 2.9e12 },
   "/media/movies/4k": { name: "4k", parent: "/media/movies", children: [], note: "inside Movies", videos: 88, sizeBytes: 0.9e12 },
