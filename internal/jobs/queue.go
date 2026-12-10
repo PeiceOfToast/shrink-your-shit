@@ -300,10 +300,6 @@ func (q *Queue) RunningRungs(ctx context.Context, workerID string) (map[string]i
 	return running, rows.Err()
 }
 
-// RenewLease extends the lease id holds on the running job's attempt. It answers ErrLeaseGone when the job is no
-// longer running under that attempt and lease, or when the lease had already run out: a renew that arrives late
-// must not take back a hold the sweep is about to release. A call on a lease taken back is refused the same way,
-// so the worker stops and reports nothing (L-REM-3).
 // BeginFinish is RenewLease for a finish that is about to commit or record: it also marks the job as finishing under
 // this lease, so a removal of the worker leaves the job to that finish. The renewal and the mark are one step under
 // finishMu. EndFinish clears the mark when the finish returns.
@@ -329,6 +325,10 @@ func (q *Queue) EndFinish(id int64, leaseID string) {
 	}
 }
 
+// RenewLease extends the lease id holds on the running job's attempt. It answers ErrLeaseGone when the job is no
+// longer running under that attempt and lease, or when the lease had already run out: a renew that arrives late
+// must not take back a hold the sweep is about to release. A call on a lease taken back is refused the same way,
+// so the worker stops and reports nothing (L-REM-3).
 func (q *Queue) RenewLease(ctx context.Context, id int64, attempt int, leaseID string, until time.Time) error {
 	if leaseID == "" {
 		return ErrLeaseGone
