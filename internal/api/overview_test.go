@@ -295,11 +295,3 @@ func pinNoon(e *env) {
 	e.clock.now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
 	e.clock.mu.Unlock()
 }
-
-// useWallClock moves the env's clock to the wall clock, for a test that seeds its rows at time.Now(): the server then
-// reads the same day as the rows (the env's default clock is fixed for the goldens).
-func useWallClock(e *env) {
-	e.clock.mu.Lock()
-	e.clock.now = time.Now()
-	e.clock.mu.Unlock()
-}
