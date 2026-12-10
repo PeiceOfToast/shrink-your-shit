@@ -48,9 +48,9 @@ export interface SegOption<T extends string> {
   title?: string;
 }
 
-export function Seg<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: SegOption<T>[]; onChange: (v: T) => void }) {
+export function Seg<T extends string>({ label, value, options, onChange, fill }: { label: string; value: T; options: SegOption<T>[]; onChange: (v: T) => void; fill?: boolean }) {
   return (
-    <div className="seg wf-seg" role="group" aria-label={label}>
+    <div className={`seg wf-seg${fill ? " wf-seg-fill" : ""}`} role="group" aria-label={label}>
       {options.map((o) => (
         <button key={o.value} type="button" aria-pressed={value === o.value} disabled={o.disabled} title={o.title} onClick={() => onChange(o.value)}>
           {o.label}
