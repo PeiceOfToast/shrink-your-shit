@@ -5,6 +5,8 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -245,6 +247,58 @@ func TestWorkflowImportRefusesFilesThatAreNotItsOwn(t *testing.T) {
 
 	if after := listWorkflowRows(t, e, cookie); len(after) != len(before) {
 		t.Errorf("the refusals added workflows: %d rows, want %d", len(after), len(before))
+	}
+}
+
+// TestWorkflowImportRefusesARealOldAppExport: a real old-app flow export (testdata/fileflows-flow.json) is refused
+// with the old app's sentence, and nothing is saved.
+func TestWorkflowImportRefusesARealOldAppExport(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	before := listWorkflowRows(t, e, cookie)
+	body, err := os.ReadFile(filepath.Join("testdata", "fileflows-flow.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := e.do(http.MethodPost, "/api/v2/workflows/import", string(body), write(withSession(cookie)), false)
+	code, message, _ := errorBody(t, rec)
+	if rec.Code != http.StatusBadRequest || code != "not_a_workflow" || message != oldAppFile {
+		t.Fatalf("import of the old app's export = %d %q %q, want 400 not_a_workflow %q", rec.Code, code, message, oldAppFile)
+	}
+	if after := listWorkflowRows(t, e, cookie); len(after) != len(before) {
+		t.Errorf("the old app's export was saved: %d rows, want %d", len(after), len(before))
+	}
+}
+
+// TestWorkflowImportRefusesAFlowWithTheWrongFormat: a file shaped as this app writes it, with a valid flow, but with no
+// format or another app's format, is refused by the format check alone (the flow is there, so only the format refuses it).
+func TestWorkflowImportRefusesAFlowWithTheWrongFormat(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	good := apiFlow(t, "Holidays", 4)
+	before := listWorkflowRows(t, e, cookie)
+
+	for _, c := range []struct {
+		name, format string
+	}{
+		{"no format", ""},
+		{"another app's format", "fileflows"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			file := map[string]any{"formatVersion": 1, "appVersion": "0.9.4", "flow": good}
+			if c.format != "" {
+				file["format"] = c.format
+			}
+			rec := e.do(http.MethodPost, "/api/v2/workflows/import", mustJSON(t, file), write(withSession(cookie)), false)
+			code, message, _ := errorBody(t, rec)
+			if rec.Code != http.StatusBadRequest || code != "not_a_workflow" || message != oldAppFile {
+				t.Fatalf("import = %d %q %q, want 400 not_a_workflow %q", rec.Code, code, message, oldAppFile)
+			}
+		})
+	}
+	if after := listWorkflowRows(t, e, cookie); len(after) != len(before) {
+		t.Errorf("the refused files were saved: %d rows, want %d", len(after), len(before))
 	}
 }
 
