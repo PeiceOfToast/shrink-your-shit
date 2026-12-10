@@ -26,10 +26,10 @@ func InLAN(host string) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
-// JoinCommand is the line the Workers page shows for the other machine: the address it asks to join. The install
-// command it names is the next PR's; this one is what the page agreed on.
+// JoinCommand is the line the Workers page shows for the other machine: the address it asks to join. It runs under
+// sudo, because the install writes the systemd service and refuses unless it is root.
 func JoinCommand(address string) string {
-	return "syp worker install --join " + address
+	return "sudo syp worker install --join " + address
 }
 
 // ParseJoinArgs reads the words after `syp worker`: the flag --join <address>, optionally --work <folder>, where a job
@@ -81,6 +81,12 @@ func JoinAddress(listen string) string {
 		}
 	}
 	return net.JoinHostPort("127.0.0.1", port)
+}
+
+// CheckJoinAddress says whether address is one a worker can join: a host:port, or an http or https URL.
+func CheckJoinAddress(address string) error {
+	_, err := baseURL(address)
+	return err
 }
 
 // baseURL turns an address a person typed into the URL the wire calls: a bare host:port is plain
