@@ -76,6 +76,65 @@ func TestRemovingAWorkerLeavesTheJobItIsCommittingToItsFinish(t *testing.T) {
 	}
 }
 
+// The #1089 N1 case: the commit overruns its bound by more than the release's margin (the reviewer's scenario: the fake
+// clock moves CommitTimeout+15 s while the commit is blocked), then the worker is removed. The job is committing, so the
+// removal leaves it to the finish: it stays running, and the finish is answered and the job ends done.
+func TestRemovingAWorkerLeavesAFinishThatOutlastsItsCommitBound(t *testing.T) {
+	e, cookie, a, jobID, libPath, folder, ident := stagedSetup(t)
+	c := claimed(t, claimAs(t, e, a.Token))
+	stagedPath := filepath.Join(folder, "out.mkv")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	e.commit = func(ctx context.Context, in flow.CommitInput) flow.Result {
+		close(started)
+		<-release
+		return flow.Result{Outcome: flow.OutcomeSmaller, SizeBefore: in.Size, SizeAfter: ident.Size,
+			OutputPath: filepath.Join(libPath, "one.mkv"), Message: "Saved one.mkv"}
+	}
+	e.ready()
+	body := mustJSON(t, remote.FinishCall{ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
+		Result: remote.Result{Verdict: "done", Outcome: "smaller", SizeBefore: 1000, SizeAfter: ident.Size,
+			Staged: &remote.StagedRun{Folder: folder, Path: stagedPath, Name: "one.mkv", Ident: ident,
+				SizeBefore: 1000, SizeAfter: ident.Size}}})
+	finished := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		finished <- e.do(http.MethodPost, "/api/worker/v2/finish", body, workerAuth(a.Token), false)
+	}()
+	select {
+	case <-started:
+	case fin := <-finished:
+		t.Fatalf("the finish answered %d %s before its commit ran", fin.Code, fin.Body)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the commit never started")
+	}
+
+	// The commit is still placing its file, past its bound by more than the release's margin.
+	e.clock.Advance(remote.CommitTimeout + 15*time.Second)
+	rec := e.do(http.MethodDelete, "/api/v2/workers/"+a.WorkerID, "", write(withSession(cookie)), false)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("remove during the overrun commit = %d %s; want 204", rec.Code, rec.Body)
+	}
+	if state, _, _, _ := jobLease(t, e, jobID); state != "running" {
+		t.Fatalf("the job is %s after the remove; want running: the removal put back a job whose commit is placing its file", state)
+	}
+	close(release)
+	var fin *httptest.ResponseRecorder
+	select {
+	case fin = <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the finish never returned")
+	}
+	if fin.Code != http.StatusOK {
+		t.Fatalf("the finish after the remove = %d %s; want the commit to complete and be answered", fin.Code, fin.Body)
+	}
+	if state, _, _, _ := jobLease(t, e, jobID); state != "done" {
+		t.Fatalf("the job = %s; want done", state)
+	}
+	if rec := claimAs(t, e, a.Token); rec.Code != http.StatusUnauthorized || !jsonHas(rec, `"worker_removed"`) {
+		t.Errorf("claim after the remove = %d %s; want 401 worker_removed", rec.Code, rec.Body)
+	}
+}
+
 // A removal puts back the upload folder of each job it released, and only those: the folder of a job the worker was
 // running is swept with it.
 func TestRemovingAWorkerSweepsTheUploadFolderOfTheJobsItHeld(t *testing.T) {
