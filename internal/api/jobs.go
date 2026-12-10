@@ -548,10 +548,11 @@ type stepJSON struct {
 // in the events marks it.
 var stepTimesRecordedFrom = time.Date(2026, 12, 3, 0, 38, 0, 0, time.UTC)
 
-// stepTimesRecorded says whether the shown attempt's step times are the steps' own (see stepTimesRecordedFrom). The
-// attempt's own step events decide: the earliest one's time is when the attempt's steps began. A requeue clears the
-// run start but keeps the attempt, so the start alone can misdate it. Only when the events carry no time does the run
-// start decide, and a job that was never claimed has no start, so its steps keep the times they have.
+// stepTimesRecorded says whether the shown attempt's step times are the steps' own (see stepTimesRecordedFrom). A run is
+// old if either its run start or the earliest of its own step events is before the boundary. The events alone can read
+// as new for an old run: a late remote event is stamped with the server's clock (workerTS). The start alone can misdate
+// one too: a requeue clears the start but keeps the attempt. A run with no start (never claimed, or requeued) is decided
+// by its events alone, and a job with neither keeps the times it has.
 func stepTimesRecorded(evs []events.Event, startedAt *time.Time) bool {
 	var first time.Time
 	for _, e := range evs {
@@ -559,8 +560,8 @@ func stepTimesRecorded(evs []events.Event, startedAt *time.Time) bool {
 			first = e.TS
 		}
 	}
-	if !first.IsZero() {
-		return !first.Before(stepTimesRecordedFrom)
+	if !first.IsZero() && first.Before(stepTimesRecordedFrom) {
+		return false
 	}
 	return startedAt == nil || !startedAt.Before(stepTimesRecordedFrom)
 }
