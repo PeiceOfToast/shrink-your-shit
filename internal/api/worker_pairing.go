@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
@@ -122,23 +123,46 @@ func (s *Server) denyJoinRequest(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// removeWorker forgets a remote worker that is not heartbeating (page 10's Remove).
+// removedWhy is the reason a removed worker's jobs carry in their History: not a lost lease, so it is never counted as one.
+const removedWhy = "its worker was removed"
+
+// removeWorker forgets a remote worker, online or not (page 10's Remove). Its token is refused as removed from then on,
+// and the jobs it was running go back to the queue in this request.
 func (s *Server) removeWorker(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
-	err := s.remoteStore(rs).Remove(r.Context(), r.PathValue("id"))
+	id := r.PathValue("id")
+	err := s.remoteStore(rs).Remove(r.Context(), id)
 	switch {
 	case errors.Is(err, remote.ErrWorkerNotFound):
 		writeError(w, http.StatusNotFound, "worker_not_found", "That worker doesn't exist.", "", 0)
 	case errors.Is(err, remote.ErrLocalWorker):
 		writeError(w, http.StatusConflict, "local_worker", "This computer can't be removed.", "", 0)
-	case errors.Is(err, remote.ErrOnline):
-		writeError(w, http.StatusConflict, "online", "Stop the worker before you remove it.", "", 0)
 	case err != nil:
 		internalError(w)
 	default:
+		s.releaseRemoved(r.Context(), rs, id)
 		// Remove changes the workers list alone: no pairing request was answered (live-events-api.md v4).
-		s.changed(rs, events.KindWorkerChanged, r.PathValue("id"))
+		s.changed(rs, events.KindWorkerChanged, id)
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// releaseRemoved puts back the jobs a removed worker was running, as an expired lease would. If that fails, their
+// leases run out and the sweep puts them back, so the error is not an answer to the caller.
+func (s *Server) releaseRemoved(ctx context.Context, rs *Deps, workerID string) {
+	if rs == nil || rs.Jobs == nil {
+		return
+	}
+	released, err := rs.Jobs.ReleaseWorker(ctx, workerID, removedWhy, remote.LeaseFor)
+	if err != nil {
+		return
+	}
+	for _, e := range released {
+		s.forgetProgress(e.LeaseID)
+		if e.Path == "" || !remote.IsLeaseID(e.LeaseID) {
+			continue
+		}
+		_ = os.RemoveAll(transferFolder(e.Path, e.ID, e.LeaseID))
 	}
 }
 

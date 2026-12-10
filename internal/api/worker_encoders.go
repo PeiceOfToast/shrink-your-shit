@@ -4,7 +4,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"reflect"
 	"strconv"
@@ -130,8 +129,7 @@ func (s *Server) workerProbe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wk, err := s.remoteStore(rs).Hello(r.Context(), token, workerProtocol(r))
-	if errors.Is(err, remote.ErrBadToken) {
-		writeWorkerToken(w)
+	if writeWorkerRefusal(w, err) {
 		return
 	}
 	if err != nil {

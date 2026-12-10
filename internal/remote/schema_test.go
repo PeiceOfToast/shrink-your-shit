@@ -26,6 +26,7 @@ func pairedSchema22(t *testing.T) (string, *store.DB) {
 	}
 	if err := db.Tx(context.Background(), func(tx *sql.Tx) error {
 		for _, s := range []string{
+			`DROP TABLE removed_worker_tokens`,
 			`DROP TABLE worker_name_counter`,
 			`ALTER TABLE workers DROP COLUMN hostname`,
 			`DROP INDEX worker_join_requests_machine`,
