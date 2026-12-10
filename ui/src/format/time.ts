@@ -72,7 +72,7 @@ export function timeLeft(ms: number | null): string | null {
 }
 
 // "14:41" for a time today; "tomorrow 00:20" or "16 Nov 09:05" for another day.
-function clockOrDay(iso: string, now: number): string {
+export function clockOrDay(iso: string, now: number): string {
   const text = dayClock(iso, now);
   return text.startsWith("today ") ? clock(iso) : text;
 }

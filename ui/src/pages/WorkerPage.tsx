@@ -9,6 +9,7 @@ import { PauseDialog, RemoveDialog, StatePill, errorText } from "./workerParts.t
 import { codecLabel, countedTotal, formEncoders, statusWords } from "../format/encoders.ts";
 import { holdingBackLine } from "../format/holdingBack.ts";
 import { olderBuildLine } from "../format/workerBuild.ts";
+import { workerUpdateLine } from "../format/workerUpdate.ts";
 import { SEND_FILES_LINE } from "../format/noLibrary.ts";
 import { workerWhere } from "../format/workerWhere.ts";
 
@@ -278,6 +279,7 @@ export function WorkerPage({ id }: { id: string }) {
         <StatePill w={w} />
         {holdingBackLine(w.holdingBack) && <span className="muted sm">{holdingBackLine(w.holdingBack)}</span>}
         {olderBuildLine(w) && <span className="muted sm">{olderBuildLine(w)}</span>}
+        {workerUpdateLine(w) && <span className="muted sm">{workerUpdateLine(w)}</span>}
         {!offline && !w.paused && (
           <button
             type="button"
@@ -300,7 +302,7 @@ export function WorkerPage({ id }: { id: string }) {
             Resume
           </button>
         )}
-        {offline && (
+        {!w.local && (
           <button type="button" className="btn bad sm" onClick={() => setDialog("remove")} disabled={busy}>Remove</button>
         )}
       </div>
