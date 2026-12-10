@@ -31,9 +31,20 @@ plain resume. Run the install again with a new server address to move the worker
   `encoders` folder and its job folders), and removes the folder only if nothing else is in it. Anything else in the
   folder is kept and named in the report. `--purge` refuses a folder that is not the worker's own (no `worker.json`),
   and refuses `/` and relative paths.
-- Exit code 3 is a final stop: the server refused the worker, removed it, or wants an update, or the machine has not
-  joined. systemd does not restart it. The worker's log line (`journalctl -u syp-worker`) says what to do; once that is
-  done, start the service again with `sudo systemctl start syp-worker`.
+- Updates: when the server runs a newer build, the worker updates itself. It downloads the build for its own OS and
+  architecture from the server, checks its sha256 against the one the server sends, replaces its program file, and
+  restarts with the same arguments. A normal update waits for the running job to finish. When the server refuses the
+  worker's version, it refuses the worker's renew and finish calls too: the running job is stopped at its next renew,
+  its lease runs out, and the server puts the job back before the update runs. A build that fails its checksum or
+  cannot be written is not used: the worker keeps its current build and says why, in its log, and on its next hello when the server takes one. It
+  tries the same version again after an hour, or as soon as the server's version changes. Only Linux is updated this
+  way; on other systems, update the worker by hand.
+- The download uses the server address the worker joined with. Over plain HTTP, the checksum shows the build was not
+  corrupted in transit; it does not show who sent it. Use HTTPS if that matters.
+- Exit code 3 is a final stop: the server refused the worker or removed it, the machine has not joined, or the worker
+  could not update to the server's build. systemd does not restart it. The worker's log line
+  (`journalctl -u syp-worker`) says what to do; once that is done, start the service again with
+  `sudo systemctl start syp-worker`.
 - Any other failure, such as a dropped network, is restarted after ten seconds.
 
 Only Linux with systemd is supported.
