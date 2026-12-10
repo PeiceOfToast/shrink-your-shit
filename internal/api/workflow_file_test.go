@@ -5,6 +5,8 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -245,6 +247,27 @@ func TestWorkflowImportRefusesFilesThatAreNotItsOwn(t *testing.T) {
 
 	if after := listWorkflowRows(t, e, cookie); len(after) != len(before) {
 		t.Errorf("the refusals added workflows: %d rows, want %d", len(after), len(before))
+	}
+}
+
+// TestWorkflowImportRefusesARealOldAppExport: a real old-app flow export (testdata/fileflows-flow.json) is refused
+// with the old app's sentence, and nothing is saved.
+func TestWorkflowImportRefusesARealOldAppExport(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	before := listWorkflowRows(t, e, cookie)
+	body, err := os.ReadFile(filepath.Join("testdata", "fileflows-flow.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := e.do(http.MethodPost, "/api/v2/workflows/import", string(body), write(withSession(cookie)), false)
+	code, message, _ := errorBody(t, rec)
+	if rec.Code != http.StatusBadRequest || code != "not_a_workflow" || message != oldAppFile {
+		t.Fatalf("import of the old app's export = %d %q %q, want 400 not_a_workflow %q", rec.Code, code, message, oldAppFile)
+	}
+	if after := listWorkflowRows(t, e, cookie); len(after) != len(before) {
+		t.Errorf("the old app's export was saved: %d rows, want %d", len(after), len(before))
 	}
 }
 
