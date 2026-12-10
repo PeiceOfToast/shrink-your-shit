@@ -188,3 +188,30 @@ func TestCommitNoMountRefusesANotMediaUploadAsBefore(t *testing.T) {
 		t.Errorf("the refused upload was placed at %q", want)
 	}
 }
+
+// TestCommitNoMountProbeTimeoutDoesNotCancelTheRun: the encoder lookup's own timeout (DeadlineExceeded) is a probe that
+// failed, not a run that was cancelled. The run's context is alive, so the check still runs, and the result is Verify's (#1101 r3).
+func TestCommitNoMountProbeTimeoutDoesNotCancelTheRun(t *testing.T) {
+	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	server := &fakeSafety{verify: safety.Verdict{OK: true}}
+	m := &fake.Media{
+		Probes:      map[string]media.Info{src: info, want: info},
+		ProbeErrors: map[string]error{stagedPath: context.DeadlineExceeded},
+	}
+	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+	if res.Outcome == flow.OutcomeCancelled {
+		t.Fatalf("a probe timeout cancelled the run (%s); the run was alive", res.Message)
+	}
+	if server.verifyCalls != 1 {
+		t.Fatalf("the check ran %d times, want once: a probe timeout must not stop the run before Verify", server.verifyCalls)
+	}
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Errorf("commit = %q (%s), want smaller: the result is Verify's", res.Outcome, res.Reason)
+	}
+}
