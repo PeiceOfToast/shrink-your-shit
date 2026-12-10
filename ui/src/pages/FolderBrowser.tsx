@@ -1,62 +1,113 @@
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/index.ts";
-import { useApi } from "../api/useApi.ts";
-import { currentListing } from "./folderPick.ts";
-import { missingNote, nearestFolder } from "./folderFind.ts";
+import { cleanPath, missingNote, nearestFolder } from "./folderFind.ts";
+import { FolderCache, ancestorsOf } from "./folderTree.ts";
 
-// Browses folders on this server (GET /api/v2/folders). Picking a folder means "use this one".
+// Browses folders on this server (GET /api/v2/folders) as a tree: a folder's toggle opens it in place, its name
+// selects it, and Use this folder picks the selected folder. Plain buttons in nested lists; the toggles carry
+// aria-expanded. The tree opens along the path to the typed start, so the folders above and beside it show.
 // A typed start that isn't there opens at its nearest folder that is, with a line saying so. The typed text stays in
 // the field until the person picks with Use this folder.
 export function FolderBrowser({ start, onPick }: { start?: string; onPick: (path: string) => void }) {
-  const [cur, setCur] = useState(start || "/media");
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const cache = useRef<FolderCache | null>(null);
+  if (cache.current === null) cache.current = new FolderCache(api.getFolders, redraw);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["/"]));
+  const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // The folder the notice is about: it goes once the person moves to another folder.
+  // The folder the notice is about: it goes once the person selects another folder.
   const [noticeAt, setNoticeAt] = useState<string | null>(null);
-  const dir = useApi(() => api.getFolders(cur), [cur], []);
-  const { path, listing } = currentListing(cur, dir);
 
+  // Open at the typed start, or its nearest folder that is there.
   useEffect(() => {
-    if (!start || cur !== start || !dir.error || notice) return;
     let alive = true;
-    nearestFolder(start, api.getFolders).then((f) => {
-      if (!alive || !f || f.path === start) return;
-      setNotice(missingNote(start, f.path));
-      setNoticeAt(f.path);
-      setCur(f.path);
+    const want = cleanPath(start || "/media");
+    nearestFolder(want, api.getFolders).then((f) => {
+      if (!alive) return;
+      const at = f ? f.path : "/";
+      setSelected(at);
+      setExpanded(new Set(ancestorsOf(at)));
+      if (!f || at !== want) {
+        setNotice(missingNote(want, at));
+        setNoticeAt(at);
+      }
     });
     return () => {
       alive = false;
     };
-  }, [start, cur, dir.error, notice]);
+  }, [start]);
 
+  // Every open folder's children are loaded once (FolderCache); a closed folder keeps what was loaded.
   useEffect(() => {
-    if (notice && cur !== noticeAt) setNotice(null);
-  }, [cur, notice, noticeAt]);
+    for (const p of expanded) cache.current?.ensure(p);
+  }, [expanded]);
+
+  const toggle = (path: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+
+  // One folder and, when open, its children. Each shows its own loading or error.
+  const node = (path: string, name: string, depth: number): ReactNode => {
+    const isOpen = expanded.has(path);
+    const entry = cache.current?.get(path);
+    return (
+      <li key={path}>
+        <div className="row" style={{ paddingLeft: depth * 14, alignItems: "center", justifyContent: "flex-start", gap: 4, flexWrap: "nowrap" }}>
+          <button
+            type="button"
+            className="btn ghost sm"
+            aria-expanded={isOpen}
+            aria-label={`${isOpen ? "Close" : "Open"} ${name}`}
+            style={{ width: "auto", flex: "0 0 auto" }}
+            onClick={() => toggle(path)}
+          >
+            {isOpen ? "▾" : "▸"}
+          </button>
+          <button
+            type="button"
+            className="btn ghost sm"
+            aria-current={selected === path ? "true" : undefined}
+            style={{ width: "auto", flex: "1 1 auto", minWidth: 0, textAlign: "left", overflowWrap: "anywhere", fontWeight: selected === path ? 700 : undefined }}
+            onClick={() => {
+              setSelected(path);
+              if (path !== noticeAt) setNotice(null);
+            }}
+          >
+            {name}
+          </button>
+        </div>
+        {isOpen && (
+          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+            {(!entry || entry.status === "loading") && <li className="muted" style={{ paddingLeft: (depth + 1) * 14 }}>Loading…</li>}
+            {entry?.status === "error" && <li className="err" style={{ paddingLeft: (depth + 1) * 14 }}>{entry.message}</li>}
+            {entry?.status === "ok" && entry.folders.length === 0 && (
+              <li className="muted" style={{ paddingLeft: (depth + 1) * 14 }}>No folders inside.</li>
+            )}
+            {entry?.status === "ok" && entry.folders.map((f) => node(f.path, f.name, depth + 1))}
+          </ul>
+        )}
+      </li>
+    );
+  };
 
   return (
     <div className="field">
       {notice && <p className="hint" style={{ margin: 0 }}>{notice}</p>}
       <div className="row">
-        <span className="mono sm" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{path}</span>
-        {listing?.parent && (
-          <button type="button" className="btn ghost sm" onClick={() => setCur(listing.parent!)}>
-            Up
-          </button>
-        )}
-        <button type="button" className="btn primary sm" onClick={() => onPick(path)}>
+        <span className="mono sm" style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>
+          {selected ?? "Opening…"}
+        </span>
+        <button type="button" className="btn primary sm" disabled={selected === null} onClick={() => selected && onPick(selected)}>
           Use this folder
         </button>
       </div>
-      <div className="tree" role="listbox" aria-label="Folders on this server">
-        {dir.error && <p className="err" style={{ padding: 10 }}>{dir.error}</p>}
-        {listing?.folders.map((f) => (
-          <button key={f.path} type="button" onClick={() => setCur(f.path)}>
-            {f.name}
-          </button>
-        ))}
-        {dir.loading && <p className="muted" style={{ padding: 10 }}>Loading…</p>}
-        {listing && listing.folders.length === 0 && <p className="muted" style={{ padding: 10 }}>No folders inside.</p>}
-      </div>
+      <ul className="tree" aria-label="Folders on this server" style={{ listStyle: "none", margin: 0, padding: 4 }}>
+        {node("/", "/", 0)}
+      </ul>
     </div>
   );
 }

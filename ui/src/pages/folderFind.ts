@@ -6,7 +6,7 @@ import type { FolderListing } from "../api/types.ts";
 
 export type ListFolders = (path: string) => Promise<FolderListing>;
 
-function trimmed(p: string): string {
+export function cleanPath(p: string): string {
   return p.trim().replace(/\/+$/, "") || "/";
 }
 
@@ -20,7 +20,7 @@ function parentOf(p: string): string | null {
 // the server says is not there (not_found) sends the search to its parent. Any other failure, such as an unreachable
 // share, is not evidence that the folder is missing, so it gives no answer rather than a parent.
 export async function nearestFolder(path: string, list: ListFolders): Promise<FolderListing | null> {
-  let p: string | null = trimmed(path);
+  let p: string | null = cleanPath(path);
   while (p !== null) {
     try {
       return await list(p);
@@ -36,7 +36,7 @@ export async function nearestFolder(path: string, list: ListFolders): Promise<Fo
 // is found and every missing segment matches exactly one folder, ignoring case. A typo like "shrint" gets no
 // suggestion. Returns the server's path of that folder, or null.
 export async function suggestFolder(typed: string, list: ListFolders): Promise<string | null> {
-  const want = trimmed(typed);
+  const want = cleanPath(typed);
   const found = await nearestFolder(want, list);
   if (!found) return null;
   const base = found.path === "/" ? "" : found.path;
@@ -61,5 +61,5 @@ export async function suggestFolder(typed: string, list: ListFolders): Promise<s
 
 // The line Browse shows when the typed folder isn't there and it opens at the nearest one that is.
 export function missingNote(typed: string, ancestor: string): string {
-  return `No folder at ${trimmed(typed)}; showing ${ancestor}`;
+  return `No folder at ${cleanPath(typed)}; showing ${ancestor}`;
 }
