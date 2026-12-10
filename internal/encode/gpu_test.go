@@ -104,7 +104,7 @@ func TestQualityFlagsPerFamily(t *testing.T) {
 		{"cpu", cpuRung(CodecHEVC), []string{"-crf:v:0", "22"}},
 		{"qsv", cardRung(FamilyQSV, CodecHEVC, ""), []string{"-global_quality:v:0", "22"}},
 		{"vaapi", cardRung(FamilyVAAPI, CodecHEVC, renderNode), []string{"-rc_mode:v:0", "CQP", "-qp:v:0", "22"}},
-		{"nvenc", cardRung(FamilyNVENC, CodecHEVC, ""), []string{"-rc:v:0", "vbr", "-cq:v:0", "22"}},
+		{"nvenc", cardRung(FamilyNVENC, CodecHEVC, ""), []string{"-rc:v:0", "constqp", "-qp:v:0", "22"}},
 	}
 	for _, c := range cases {
 		res := buildOK(t, basePlan(CodecHEVC), baseInfo(), c.rung)
@@ -136,7 +136,7 @@ func TestQSVHEVCOffsetPerSliderPosition(t *testing.T) {
 	}{
 		{"qsv-h264", CodecH264, cardRung(FamilyQSV, CodecH264, ""), "-global_quality:v:0"},
 		{"vaapi-hevc", CodecHEVC, cardRung(FamilyVAAPI, CodecHEVC, renderNode), "-qp:v:0"},
-		{"nvenc-hevc", CodecHEVC, cardRung(FamilyNVENC, CodecHEVC, ""), "-cq:v:0"},
+		{"nvenc-hevc", CodecHEVC, cardRung(FamilyNVENC, CodecHEVC, ""), "-qp:v:0"},
 	} {
 		plan := basePlan(c.codec)
 		plan.Video.Quality = 1
@@ -498,7 +498,7 @@ func TestNvencProfileMatchesTheSwitches(t *testing.T) {
 	res := buildOK(t, basePlan(CodecHEVC), ten, cardRung(FamilyNVENC, CodecHEVC, ""))
 	for flag, want := range map[string]string{
 		"-pix_fmt:v:0": "p010le", "-profile:v:0": "main10",
-		"-rc:v:0": "vbr", "-cq:v:0": "22",
+		"-rc:v:0": "constqp", "-qp:v:0": "22",
 	} {
 		if v, ok := flagValue(res.Argv, flag); !ok || v != want {
 			t.Errorf("ten bits: %s = %q (found %v), want %q", flag, v, ok, want)
@@ -522,7 +522,7 @@ func TestCardCRFCarriesOnlyMeasured(t *testing.T) {
 		flag string
 	}{
 		{"vaapi", cardRung(FamilyVAAPI, CodecHEVC, renderNode), "-qp:v:0"},
-		{"nvenc", cardRung(FamilyNVENC, CodecHEVC, ""), "-cq:v:0"},
+		{"nvenc", cardRung(FamilyNVENC, CodecHEVC, ""), "-qp:v:0"},
 	} {
 		for quality := 1; quality <= 5; quality++ {
 			plan := basePlan(CodecHEVC)
@@ -699,5 +699,20 @@ func TestQSVAV1MatchesHEVCAtBalanced(t *testing.T) {
 	gotHEVC, _ := flagValue(hev.Argv, "-global_quality:v:0")
 	if gotAV1 != "22" || gotHEVC != "22" {
 		t.Errorf("qsv Balanced 1080p: av1 global_quality = %q, hevc = %q; both want 22", gotAV1, gotHEVC)
+	}
+}
+
+// TestNvencAV1KeepsVBRAndCQ: av1_nvenc's constqp -qp runs 0-255, not the 0-51 the CRF ladder is written for, so
+// AV1 keeps vbr with -cq on the NVENC card. Only HEVC and H.264 move to constqp.
+func TestNvencAV1KeepsVBRAndCQ(t *testing.T) {
+	res := buildOK(t, basePlan(CodecAV1), baseInfo(), cardRung(FamilyNVENC, CodecAV1, ""))
+	if v, ok := flagValue(res.Argv, "-rc:v:0"); !ok || v != "vbr" {
+		t.Errorf("av1 nvenc: -rc:v:0 = %q (found %v), want vbr", v, ok)
+	}
+	if _, ok := flagValue(res.Argv, "-cq:v:0"); !ok {
+		t.Errorf("av1 nvenc: -cq:v:0 is missing: %v", res.Argv)
+	}
+	if _, ok := flagValue(res.Argv, "-qp:v:0"); ok {
+		t.Errorf("av1 nvenc: -qp:v:0 is set; constqp's range is wrong for AV1: %v", res.Argv)
 	}
 }
