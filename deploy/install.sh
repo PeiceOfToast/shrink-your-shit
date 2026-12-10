@@ -374,6 +374,8 @@ install -d -m 0700 -o root -g root "$HELPER_DIR"
 # The sibling goes in before the main binary, with the release version it belongs to: the server serves it only when that
 # version is its own (#1105 r2). A failure between the two installs then leaves the old server with its old sibling.
 install -d -m 0755 -o root -g root "$SIBLING_DIR"
+# The old version goes first: if the install stops after the new sibling is in place, no version vouches for it (#1105 r3).
+rm -f "$SIBLING_DIR/syp-linux-$OTHER.version"
 install -m 0755 -o root -g root "$WORK/syp-$OTHER" "$SIBLING_DIR/syp-linux-$OTHER.new"
 mv -f "$SIBLING_DIR/syp-linux-$OTHER.new" "$SIBLING_DIR/syp-linux-$OTHER"
 SYP_VERSION="$("$WORK/syp" version | awk '{ print $2 }')"
