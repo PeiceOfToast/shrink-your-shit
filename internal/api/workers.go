@@ -68,7 +68,7 @@ type workerJSON struct {
 	// BusyUntil is when it next has a free place; null when it has one now, or the wait is not known.
 	Speed     *float64 `json:"speed"`
 	BusyUntil *string  `json:"busyUntil"`
-	// Update says a waiting, updating or failed self-update. Nothing sets it yet: the self-update PR does. It is null.
+	// Update says a waiting, updating or failed self-update, as the worker last reported it; null when it has none.
 	Update *workerUpdateJSON `json:"update"`
 }
 
@@ -298,7 +298,7 @@ func (s *Server) workerRowWithLibraries(ctx context.Context, rs *Deps, wk worker
 	row := workerJSON{
 		ID: wk.ID, Name: wk.Name, Hostname: wk.Hostname, Address: wk.Address, Local: wk.Local,
 		State: "idle", Slots: workers.SumSlots(fams), GPU: workerGPUOf(fams), Encoders: encodersJSON(fams),
-		Now: []workerNow{},
+		Now: []workerNow{}, Update: s.updateOf(wk.ID),
 	}
 	if err := s.fillBuild(ctx, rs, wk, &row); err != nil {
 		return workerJSON{}, err
