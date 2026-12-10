@@ -47,6 +47,12 @@ type Queue struct {
 	// memory: a claim writes it, the job's own claim clears it, and a restart starts it empty.
 	leftMu sync.Mutex
 	left   map[int64]string
+	// finishing is the lease each job's finish has started under, kept in memory: a finish that has started is not
+	// put back by a removal of its worker (#1089 N1). finishMu makes the start of a finish and a removal's release of a
+	// job each happen whole, so a job is either marked first (the removal leaves it) or released first (the finish's
+	// renewal is refused).
+	finishMu  sync.Mutex
+	finishing map[int64]string
 }
 
 // Options are what a Queue needs. Clock defaults to time.Now.
@@ -298,6 +304,31 @@ func (q *Queue) RunningRungs(ctx context.Context, workerID string) (map[string]i
 // longer running under that attempt and lease, or when the lease had already run out: a renew that arrives late
 // must not take back a hold the sweep is about to release. A call on a lease taken back is refused the same way,
 // so the worker stops and reports nothing (L-REM-3).
+// BeginFinish is RenewLease for a finish that is about to commit or record: it also marks the job as finishing under
+// this lease, so a removal of the worker leaves the job to that finish. The renewal and the mark are one step under
+// finishMu. EndFinish clears the mark when the finish returns.
+func (q *Queue) BeginFinish(ctx context.Context, id int64, attempt int, leaseID string, until time.Time) error {
+	q.finishMu.Lock()
+	defer q.finishMu.Unlock()
+	if err := q.RenewLease(ctx, id, attempt, leaseID, until); err != nil {
+		return err
+	}
+	if q.finishing == nil {
+		q.finishing = map[int64]string{}
+	}
+	q.finishing[id] = leaseID
+	return nil
+}
+
+// EndFinish clears the finishing mark of a job whose finish under leaseID has returned.
+func (q *Queue) EndFinish(id int64, leaseID string) {
+	q.finishMu.Lock()
+	defer q.finishMu.Unlock()
+	if q.finishing[id] == leaseID {
+		delete(q.finishing, id)
+	}
+}
+
 func (q *Queue) RenewLease(ctx context.Context, id int64, attempt int, leaseID string, until time.Time) error {
 	if leaseID == "" {
 		return ErrLeaseGone
@@ -832,8 +863,16 @@ func (q *Queue) ReleaseWorker(ctx context.Context, workerID, why string, renewFo
 	}
 	moved := make([]ExpiredLease, 0, len(held))
 	for _, e := range held {
+		// A job whose finish has started under this lease is left to that finish (see BeginFinish). The check and the
+		// requeue are one step under finishMu, so a finish cannot start between them.
 		cond, condArgs := releaseFence(workerID, e.LeaseID, until)
+		q.finishMu.Lock()
+		if q.finishing[e.ID] == e.LeaseID {
+			q.finishMu.Unlock()
+			continue
+		}
 		err := q.requeueWhere(ctx, e.ID, why, cond, condArgs)
+		q.finishMu.Unlock()
 		var changed *ErrChangedSince
 		if errors.As(err, &changed) || errors.Is(err, ErrNotFound) {
 			continue // finished, moved or claimed by another since the list
