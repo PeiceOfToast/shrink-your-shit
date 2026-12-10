@@ -287,19 +287,11 @@ func TestOverviewWindowStartsAtLocalMidnightSixDaysBack(t *testing.T) {
 	}
 }
 
-// useWallClock moves the env's clock to the wall clock, for a test that seeds its rows at time.Now(): the server then
-// reads the same day as the rows (the env's default clock is fixed for the goldens).
 // pinNoon pins the server's clock to a fixed midday UTC. The overview reads the server clock, and the jobs the tests seed
 // are placed from the same clock, so no run depends on the time of day (#1092: seeding from the wall clock broke when a
 // run crossed UTC midnight, since the seeds then fell on yesterday).
 func pinNoon(e *env) {
 	e.clock.mu.Lock()
 	e.clock.now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
-	e.clock.mu.Unlock()
-}
-
-func useWallClock(e *env) {
-	e.clock.mu.Lock()
-	e.clock.now = time.Now()
 	e.clock.mu.Unlock()
 }

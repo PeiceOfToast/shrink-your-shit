@@ -646,7 +646,9 @@ func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
 		}
 	}
 	media.SetToolDir(tools)
-	defer media.SetToolDir("")
+	// Cleanups run last-in first-out: the runs below stop first, then the server closes, then the tool dir is reset. A
+	// defer would reset the tool dir before a run a failed check left going had stopped.
+	t.Cleanup(func() { media.SetToolDir("") })
 	e := newEnv(t, true)
 	cookie := e.setup()
 	var joins, claims atomic.Int32
@@ -659,7 +661,7 @@ func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
 		}
 		e.srv.ServeHTTP(w, r)
 	}))
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 	work := t.TempDir()
 	address := strings.TrimPrefix(ts.URL, "http://")
 
@@ -667,15 +669,13 @@ func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
 	out1 := &syncBuffer{}
 	first := &remote.Client{Address: address, Name: "Den PC", Version: "test", Out: out1, WorkDir: work,
 		HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond}
-	ctx1, cancel1 := context.WithCancel(context.Background())
-	done1 := make(chan error, 1)
-	go func() { done1 <- first.Run(ctx1) }()
+	stop1 := startRun(t, first)
 	var requestID string
 	for deadline := time.Now().Add(5 * time.Second); requestID == ""; {
 		if time.Now().After(deadline) {
 			t.Fatalf("the first run never waited: %s", out1)
 		}
-		pending, err := e.remoteStore.Pending(ctx1)
+		pending, err := e.remoteStore.Pending(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -687,8 +687,7 @@ func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
 	}
 	row := allowRequest(t, e, cookie, requestID)
 	waitFor(t, func() bool { return strings.Contains(out1.String(), "join: online") }, out1)
-	cancel1()
-	if err := <-done1; err != nil {
+	if err := stop1(); err != nil {
 		t.Fatalf("first run = %v", err)
 	}
 	if joins.Load() != 1 {
@@ -699,9 +698,7 @@ func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
 	out2 := &syncBuffer{}
 	second := &remote.Client{Name: "Den PC", Version: "test", Out: out2, WorkDir: work,
 		HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond}
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	done2 := make(chan error, 1)
-	go func() { done2 <- second.Run(ctx2) }()
+	stop2 := startRun(t, second)
 	claimsBefore := claims.Load()
 	waitFor(t, func() bool { return strings.Contains(out2.String(), "join: online") }, out2)
 	// A resumed worker must reach the server for its jobs, not only for its heartbeat: its claims are sent to the server
@@ -710,8 +707,7 @@ func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
 	if strings.Contains(out2.String(), "didn't answer the claim") {
 		t.Fatalf("the resumed worker could not reach the server for jobs: %s", out2)
 	}
-	cancel2()
-	if err := <-done2; err != nil {
+	if err := stop2(); err != nil {
 		t.Fatalf("second run = %v", err)
 	}
 	if joins.Load() != 1 {
@@ -728,17 +724,34 @@ func TestSavedCredentialResumesWithNoJoin(t *testing.T) {
 	out3 := &syncBuffer{}
 	third := &remote.Client{Address: address, Name: "Den PC", Version: "test", Out: out3, WorkDir: work,
 		HeartbeatEvery: 10 * time.Millisecond, PollEvery: 10 * time.Millisecond}
-	ctx3, cancel3 := context.WithCancel(context.Background())
-	done3 := make(chan error, 1)
-	go func() { done3 <- third.Run(ctx3) }()
+	stop3 := startRun(t, third)
 	waitFor(t, func() bool { return strings.Contains(out3.String(), "join: online") }, out3)
-	cancel3()
-	if err := <-done3; err != nil {
+	if err := stop3(); err != nil {
 		t.Fatalf("third run = %v", err)
 	}
 	if joins.Load() != 1 || strings.Contains(out3.String(), "asking") {
 		t.Fatalf("--join of the saved server made a request (%d joins in all): %s", joins.Load(), out3)
 	}
+}
+
+// startRun runs c in the background and returns stop, which cancels the run and waits for it to return with its error.
+// stop is safe to call more than once. The test's cleanup also stops a run that a failed check left going.
+func startRun(t *testing.T, c *remote.Client) (stop func() error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	var once sync.Once
+	var err error
+	stop = func() error {
+		once.Do(func() {
+			cancel()
+			err = <-done
+		})
+		return err
+	}
+	t.Cleanup(func() { _ = stop() })
+	return stop
 }
 
 // A refused token ends a resumed run with the server's own sentence, not a retry.
