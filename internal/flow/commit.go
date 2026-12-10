@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
@@ -142,6 +143,37 @@ func (e *engine) commit(ctx context.Context, in CommitInput) Result {
 	return res
 }
 
+// uploadedEncoderProbeTimeout bounds the encoder lookup on an uploaded file. A probe of a small container is quick; a
+// file that hangs the probe must not hang the check.
+var uploadedEncoderProbeTimeout = 30 * time.Second
+
+// uploadedEncoder is the encoder named in the uploaded file's own ENCODER tag, or "" when the file has none or cannot be
+// probed. It returns an error only when the run itself was cancelled.
+func (e *engine) uploadedEncoder(ctx context.Context, path string) (string, error) {
+	pctx, cancel := context.WithTimeout(ctx, uploadedEncoderProbeTimeout)
+	defer cancel()
+	info, err := e.env.Media.Probe(pctx, path)
+	if err != nil {
+		return "", ctx.Err()
+	}
+	for _, v := range info.Video {
+		if !v.AttachedPicture {
+			return encoderFromTag(v.Encoder), nil
+		}
+	}
+	return "", nil
+}
+
+// encoderFromTag turns an ENCODER tag into the encoder's name. Some muxers write the library version before it
+// ("Lavc60.3.100 hevc_qsv"), so the name is the last word, in lower case (libx265, hevc_qsv).
+func encoderFromTag(tag string) string {
+	fields := strings.Fields(tag)
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.ToLower(fields[len(fields)-1])
+}
+
 // checkUploaded re-runs a run's result check on a file that came over the wire (proposal §3, "No mount"). This
 // process probes the original from its own disk and plans the stored revision against it, then verifies the
 // uploaded file with the same safety check a local run uses, expects the subtitle files the plan names, and applies
@@ -179,6 +211,16 @@ func (e *engine) checkUploaded(ctx context.Context, w StagedRun) (encode.Plan, [
 	want, err := e.verifyWant(plan, info)
 	if err != nil {
 		return fail(fatal("encode.plan_failed", err.Error(), "save", NextFixWorkflow))
+	}
+	if want.Video.Compare && want.Video.Encoder == "" {
+		// This fresh engine did not run the encode, so the encoder that wrote the upload is read from the file. The
+		// lookup is best effort: a file that cannot be probed leaves the encoder unknown, and Verify keeps its own
+		// refusal and unavailable split. Only a cancelled run stops here.
+		enc, err := e.uploadedEncoder(ctx, w.Path)
+		if err != nil {
+			return fail(cancelled())
+		}
+		want.Video.Encoder = enc
 	}
 	verdict, err := e.env.Safety.Verify(ctx, e.env.Media, e.env.SafetyLog,
 		safety.Staged{Folder: w.Folder, Path: w.Path}, info, want, safety.DefaultVerifyTimeout)

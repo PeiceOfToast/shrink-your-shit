@@ -706,3 +706,34 @@ func TestAKilledEncoderStoppedUnexpectedly(t *testing.T) {
 func processorRungs() func(flow.Want) (flow.Attempt, error) {
 	return pickRungs(encode.Rung{Encoder: "libx265", Family: encode.FamilyCPU})
 }
+
+// The result check is told which encoder wrote the file, so it judges the picture at that encoder's floor (K4). Each
+// case runs the ladder and reads the encoder the check received.
+func TestTheCheckGetsTheEncoderThatWroteTheFile(t *testing.T) {
+	cases := []struct {
+		name string
+		pick func(flow.Want) (flow.Attempt, error)
+		runs []fake.RunScript
+		want string
+	}{
+		{"a card rung that succeeds", pickRungs(fullRung()), []fake.RunScript{{}}, "hevc_qsv"},
+		{"a card rung that fails and the processor finishes", pickRungs(fullRung(), hybridRung()),
+			[]fake.RunScript{
+				failRun("[hevc_qsv @ 0x55] Error creating a MFX session: -9."),
+				failRun("[hevc_qsv @ 0x55] Error creating a MFX session: -9."),
+				{},
+			}, "libx265"},
+		{"a run with no card", pickReason("the graphics card has not been tested yet"), []fake.RunScript{{}}, "libx265"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			res, _, sf, _ := ladderRun(t, "", c.pick, c.runs)
+			if res.Outcome != flow.OutcomeSmaller {
+				t.Fatalf("outcome = %q (%s: %s), want smaller", res.Outcome, res.Reason, res.Message)
+			}
+			if got := sf.gotWant.Video.Encoder; got != c.want {
+				t.Errorf("check got encoder %q, want %q (the rung that wrote the file)", got, c.want)
+			}
+		})
+	}
+}

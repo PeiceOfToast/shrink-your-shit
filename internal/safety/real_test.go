@@ -271,7 +271,7 @@ func TestRealPictureCheckPassesAnHonestEncode(t *testing.T) {
 }
 
 // TestRealPictureCheckRefusesAGreyEncode: an encode that loses the colour is a different picture,
-// and the result check keeps the original. Loosening MinMeanSSIM to 0 must make this test fail.
+// and the result check keeps the original. Loosening the floor to 0 must make this test fail.
 func TestRealPictureCheckRefusesAGreyEncode(t *testing.T) {
 	requireFFmpeg(t)
 	dir := t.TempDir()
@@ -288,7 +288,7 @@ func TestRealPictureCheckRefusesAGreyEncode(t *testing.T) {
 	if v == nil || v.Code != CodePicture {
 		t.Fatalf("verdict = %+v; want the grey picture refused", v)
 	}
-	if !strings.Contains(v.Message, "does not match") {
+	if !strings.Contains(v.Message, "lost too much detail") {
 		t.Errorf("message = %q", v.Message)
 	}
 }
