@@ -104,7 +104,7 @@ func TestQualityFlagsPerFamily(t *testing.T) {
 		{"cpu", cpuRung(CodecHEVC), []string{"-crf:v:0", "22"}},
 		{"qsv", cardRung(FamilyQSV, CodecHEVC, ""), []string{"-global_quality:v:0", "22"}},
 		{"vaapi", cardRung(FamilyVAAPI, CodecHEVC, renderNode), []string{"-rc_mode:v:0", "CQP", "-qp:v:0", "22"}},
-		{"nvenc", cardRung(FamilyNVENC, CodecHEVC, ""), []string{"-rc:v:0", "vbr", "-cq:v:0", "22"}},
+		{"nvenc", cardRung(FamilyNVENC, CodecHEVC, ""), []string{"-rc:v:0", "constqp", "-qp:v:0", "22"}},
 	}
 	for _, c := range cases {
 		res := buildOK(t, basePlan(CodecHEVC), baseInfo(), c.rung)
@@ -136,7 +136,7 @@ func TestQSVHEVCOffsetPerSliderPosition(t *testing.T) {
 	}{
 		{"qsv-h264", CodecH264, cardRung(FamilyQSV, CodecH264, ""), "-global_quality:v:0"},
 		{"vaapi-hevc", CodecHEVC, cardRung(FamilyVAAPI, CodecHEVC, renderNode), "-qp:v:0"},
-		{"nvenc-hevc", CodecHEVC, cardRung(FamilyNVENC, CodecHEVC, ""), "-cq:v:0"},
+		{"nvenc-hevc", CodecHEVC, cardRung(FamilyNVENC, CodecHEVC, ""), "-qp:v:0"},
 	} {
 		plan := basePlan(c.codec)
 		plan.Video.Quality = 1
@@ -498,7 +498,7 @@ func TestNvencProfileMatchesTheSwitches(t *testing.T) {
 	res := buildOK(t, basePlan(CodecHEVC), ten, cardRung(FamilyNVENC, CodecHEVC, ""))
 	for flag, want := range map[string]string{
 		"-pix_fmt:v:0": "p010le", "-profile:v:0": "main10",
-		"-rc:v:0": "vbr", "-cq:v:0": "22",
+		"-rc:v:0": "constqp", "-qp:v:0": "22",
 	} {
 		if v, ok := flagValue(res.Argv, flag); !ok || v != want {
 			t.Errorf("ten bits: %s = %q (found %v), want %q", flag, v, ok, want)
@@ -522,7 +522,7 @@ func TestCardCRFCarriesOnlyMeasured(t *testing.T) {
 		flag string
 	}{
 		{"vaapi", cardRung(FamilyVAAPI, CodecHEVC, renderNode), "-qp:v:0"},
-		{"nvenc", cardRung(FamilyNVENC, CodecHEVC, ""), "-cq:v:0"},
+		{"nvenc", cardRung(FamilyNVENC, CodecHEVC, ""), "-qp:v:0"},
 	} {
 		for quality := 1; quality <= 5; quality++ {
 			plan := basePlan(CodecHEVC)
