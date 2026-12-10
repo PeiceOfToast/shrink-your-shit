@@ -689,7 +689,8 @@ func TestAV1QindexMapping(t *testing.T) {
 // TestQSVAV1MatchesHEVCAtBalanced: av1_qsv's global_quality is ICQ on the 1-51 scale HEVC uses, so AV1 gets the
 // HEVC number at the same slider position (the +9 is undone for QSV only).
 func TestQSVAV1MatchesHEVCAtBalanced(t *testing.T) {
-	av1 := buildOK(t, av1Plan(32, 3), baseInfo(), cardRung(FamilyQSV, CodecAV1, ""))
+	// The flow's AV1 CRF at Balanced (slider 3, 1080p): HEVC's 23 plus AV1's offset, read from the one source.
+	av1 := buildOK(t, av1Plan(23+CRFOffsets()["av1"], 3), baseInfo(), cardRung(FamilyQSV, CodecAV1, ""))
 	hevc := basePlan(CodecHEVC)
 	hevc.Video.CRF = intp(23)
 	hevc.Video.Quality = 3

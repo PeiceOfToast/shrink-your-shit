@@ -109,7 +109,7 @@ var ladder = BitrateLadder{
 		{4, "Better quality", 21},
 		{5, "Best quality", 19},
 	},
-	CRFOffset: map[string]int{"hevc": 0, "h264": -5, "av1": 9},
+	CRFOffset: encode.CRFOffsets(),
 	RowCRFShift: map[string]int{
 		"2160": 1, "1440": 0, "1080": 0, "720": -1, "sd": -1,
 	},
