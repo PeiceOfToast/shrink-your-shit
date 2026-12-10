@@ -50,6 +50,12 @@ type Client struct {
 	// verdict and the finished pass. nil means this build cannot test here; the server is told the run is done with
 	// no findings rather than left waiting. Run wires it to the detector it starts.
 	RunTest func(runID string, onTest func(hw.Verdict), onDone func(hw.Answer)) bool
+	// loopHook, when set, runs first in the job loop. nil in production; a test holds the loop here to check that Run
+	// waits for the loop before it returns.
+	loopHook func()
+	// detector, when set, starts this machine's encoder detector in place of startDetector. nil in production; a test
+	// holds a pass open here to check that Run waits for the detector before it returns.
+	detector func(ctx context.Context, work string) *hw.Detector
 
 	// token is the bearer token the server minted at Allow; every job call carries it.
 	token string
@@ -300,7 +306,11 @@ func (c *Client) start(ctx context.Context, base, token, work string) error {
 	// same detector is what runs a test the page asks for (page 10's Test the encoders at a paired machine).
 	var det *hw.Detector
 	if c.Answer == nil {
-		if d := startDetector(run, work); d != nil {
+		start := c.detector
+		if start == nil {
+			start = startDetector
+		}
+		if d := start(run, work); d != nil {
 			det = d
 			c.Answer, c.RunTest = d.Current, d.RunTest
 		}
@@ -313,6 +323,9 @@ func (c *Client) start(ctx context.Context, base, token, work string) error {
 	loops.Add(1)
 	go func() {
 		defer loops.Done()
+		if c.loopHook != nil {
+			c.loopHook()
+		}
 		c.workLoop(run)
 	}()
 	err := c.heartbeat(run, base, token)
@@ -616,6 +629,11 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 			return removedFrom(we)
 		}
 		if json.Unmarshal(body, &we) == nil && we.Error.Message != "" {
+			if res.StatusCode == http.StatusTooManyRequests {
+				// A rate limit is not a stop: the request is only too soon. A plain error ends the run with exit 1, and the
+				// service starts it again.
+				return fmt.Errorf("the server is limiting requests: %s", we.Error.Message)
+			}
 			if res.StatusCode < 500 {
 				return &ErrJoinRefused{Message: we.Error.Message, Code: we.Error.Code}
 			}
@@ -640,7 +658,8 @@ func resumed(err error, work, server string) error {
 		return err
 	}
 	return &ErrJoinRefused{Message: refused.Message + " Delete " + credentialPath(work) +
-		" and join again with: syp worker --join " + server}
+		" and join again: under the service, run sudo systemctl start syp-worker after deleting it; by hand, run syp worker --join " +
+		server}
 }
 
 // isRefusal says whether err is the server saying stop.
@@ -654,6 +673,13 @@ func isRefusal(err error) bool {
 func isUpdateRequired(err error) bool {
 	var update *ErrUpdateRequired
 	return errors.As(err, &update)
+}
+
+// StopsForGood says whether err is a worker's final stop: the server refused it, removed it, or wants an update, or it
+// has no credential to resume. A supervisor must not restart such a worker, since it would only be told the same.
+// Anything else (a dropped network, a crash) is worth a restart.
+func StopsForGood(err error) bool {
+	return errors.Is(err, ErrNotJoined) || isRefusal(err) || isUpdateRequired(err)
 }
 
 func (c *Client) protocol() string {

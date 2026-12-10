@@ -190,7 +190,7 @@ func TestARefusedSavedTokenSaysHowToJoinAgain(t *testing.T) {
 	c := &Client{WorkDir: work, HeartbeatEvery: 5 * time.Millisecond, Out: io.Discard,
 		Answer: func() (hw.Answer, bool) { return hw.Answer{}, false }}
 	err := c.Run(context.Background())
-	want := "Delete " + credentialPath(work) + " and join again with: syp worker --join " + srv.URL
+	want := "Delete " + credentialPath(work) + " and join again: under the service, run sudo systemctl start syp-worker after deleting it; by hand, run syp worker --join " + srv.URL
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("a refused saved token = %v; want it to say %q", err, want)
 	}
@@ -316,7 +316,14 @@ func TestRunLeavesNoWorkLoopRunning(t *testing.T) {
 	}
 	c := &Client{WorkDir: work, HeartbeatEvery: 5 * time.Millisecond, Out: io.Discard,
 		Answer: func() (hw.Answer, bool) { return hw.Answer{}, false }}
-	if err := c.Run(context.Background()); err == nil {
+	// The limit makes a Run that never returns (a removed stop, say) fail here instead of hanging the package.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := c.Run(ctx)
+	if ctx.Err() != nil {
+		t.Fatal("Run did not return on its own: it was still running at the 10 s limit")
+	}
+	if err == nil {
 		t.Fatal("a refused saved token ended the run with no error")
 	}
 	buf := make([]byte, 1<<20)

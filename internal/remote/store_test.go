@@ -467,7 +467,7 @@ func TestInLAN(t *testing.T) {
 // parses exactly that tail. A worker with no --join resumes from its saved file, so it parses with nothing.
 func TestJoinCommandIsWhatTheWorkerTakes(t *testing.T) {
 	command := JoinCommand("192.168.1.10:8484")
-	if command != "syp worker install --join 192.168.1.10:8484" {
+	if command != "sudo syp worker install --join 192.168.1.10:8484" {
 		t.Fatalf("command = %q", command)
 	}
 	fields := strings.Fields(command)
