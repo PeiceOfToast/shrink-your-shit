@@ -137,7 +137,16 @@ func (s *Server) getSummary(w http.ResponseWriter, r *http.Request) {
 		ps.PausedGlobally = settings.Get(ctx, rs.DB, worker.AllKey, false)
 	}
 	out.Workers.Paused = ps.PausedGlobally
-	out.Workers.Finishing = ps.Finishing
+	// workers.finishing is every job still running while the pause for all is on, on this computer and on a
+	// paired one; it is 0 when that pause is off.
+	if ps.PausedGlobally && rs.DB != nil {
+		ids, err := runningIDs(ctx, rs.DB)
+		if err != nil {
+			internalError(w)
+			return
+		}
+		out.Workers.Finishing = len(ids)
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
