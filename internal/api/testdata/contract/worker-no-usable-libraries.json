@@ -62,6 +62,7 @@
     "speed": null,
     "state": "idle",
     "test": null,
+    "update": null,
     "version": "1.2"
   },
   "method": "GET",

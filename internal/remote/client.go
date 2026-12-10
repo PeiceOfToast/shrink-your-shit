@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -21,11 +22,11 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 )
 
-// Client is the other machine's half of pairing: ask to join with the page's code, wait for Allow, then say hello
-// every HeartbeatEvery and run the jobs the server gives it. Its token stays in this process.
+// Client is the other machine's half of joining: ask to join the server, wait for Allow, keep the credential it is
+// given in the work folder, then say hello every HeartbeatEvery and run the jobs the server gives it. A machine that
+// has its credential resumes from it with no request.
 type Client struct {
-	Address string // the server, as the pairing command carried it
-	Code    string
+	Address string // the server to join, as the person typed it; empty resumes the saved credential
 	Name    string // this machine's name; empty uses the host name
 	Version string // the binary's version, sent in X-SYP-Worker
 	HTTP    *http.Client
@@ -104,7 +105,11 @@ func (c *Client) holdingBack() *holdingWire {
 
 // ErrJoinRefused is a join the server would not take: a wrong or expired code, a refusal, or a
 // token it no longer knows. The message is the server's own sentence, ready for the person.
-type ErrJoinRefused struct{ Message string }
+type ErrJoinRefused struct {
+	Message string
+	// Code is the server's error code, when it sent one: a join's refusal is told apart by it (join_denied, join_expired).
+	Code string
+}
 
 func (e *ErrJoinRefused) Error() string { return e.Message }
 
@@ -137,12 +142,61 @@ type stateAnswer struct {
 	Token    string `json:"token"`
 }
 
-// Run joins this machine and heartbeats until ctx ends. An error is something the person must fix
-// (a wrong code, a denial, a removed token); a network hiccup is retried.
+// Run joins this machine (or resumes its saved credential) and heartbeats until ctx ends. An error is something the
+// person must fix (a denial, a refused token, no saved credential to resume); a network hiccup is retried.
 func (c *Client) Run(ctx context.Context) error {
+	out := c.out()
+	// The work folder holds a no-mount job's bytes while it runs. It is made now, and what an earlier process left
+	// in it goes: those runs are over, and their folders would only take up room. The credential file is not a run.
+	work := c.workDir()
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		fmt.Fprintf(out, "join: the work folder %s could not be made (%v); a job that needs it will not run\n", work, err)
+	} else if err := SweepWork(work); err != nil {
+		fmt.Fprintf(out, "join: the work folder %s could not be cleaned (%v)\n", work, err)
+	}
+	saved, has, err := LoadCredential(work)
+	if err != nil {
+		return err
+	}
+	if c.Address == "" {
+		// No --join: the saved credential names the server, and the run goes there for every call (the job and transfer
+		// calls read c.Address). A request still waiting is polled below, and asked again when the server has lost it.
+		if !has || saved.Server == "" || (saved.Token == "" && saved.PendingID == "") {
+			return ErrNotJoined
+		}
+		c.Address = saved.Server
+	}
 	base, err := baseURL(c.Address)
 	if err != nil {
 		return err
+	}
+	if has && saved.Token != "" && saved.Server == base {
+		fmt.Fprintf(out, "join: resuming as %s on %s\n", saved.Name, saved.Server)
+		return resumed(c.start(ctx, base, saved.Token, work), work, base)
+	}
+	machine := saved.MachineID
+	if !has || machine == "" {
+		if machine, err = newMachineID(); err != nil {
+			return err
+		}
+	}
+	// A request sent before a restart is polled first: allowed, it is taken; gone, a new one is sent below.
+	if has && saved.Token == "" && saved.PendingID != "" && saved.Server == base {
+		fmt.Fprintf(out, "join: waiting for the request sent earlier\n")
+		state, ok, err := c.pending(ctx, base, joinAnswer{ID: saved.PendingID, Secret: saved.PendingSecret})
+		if err != nil {
+			return err
+		}
+		if ok {
+			return c.finishJoin(ctx, base, state, machine, work)
+		}
+	}
+	// Nothing saved yet to lose: the machine id is kept before the first request, so a denied or restarted machine
+	// keeps it. A credential for another server is left alone until this join is allowed.
+	if !has || saved.Token == "" {
+		if err := SaveCredential(work, Credential{Server: base, MachineID: machine}); err != nil {
+			return fmt.Errorf("this machine's id could not be saved in %s (%v)", work, err)
+		}
 	}
 	name := c.Name
 	if strings.TrimSpace(name) == "" {
@@ -152,32 +206,66 @@ func (c *Client) Run(ctx context.Context) error {
 			name = "this computer"
 		}
 	}
-	out := c.out()
-	// The work folder holds a no-mount job's bytes while it runs. It is made now, and what an earlier process left
-	// in it goes: those runs are over, and their folders would only take up room.
-	work := c.workDir()
-	if err := os.MkdirAll(work, 0o700); err != nil {
-		fmt.Fprintf(out, "join: the work folder %s could not be made (%v); a job that needs it will not run\n", work, err)
-	} else if err := SweepWork(work); err != nil {
-		fmt.Fprintf(out, "join: the work folder %s could not be cleaned (%v)\n", work, err)
-	}
-	fmt.Fprintf(out, "join: asking %s to join (this computer's hostname is %s)\n", base, name)
-	answer, err := c.ask(ctx, base, name)
+	fmt.Fprintf(out, "join: asking %s to join (this computer's name is %s)\n", base, name)
+	answer, err := c.ask(ctx, base, name, machine)
 	if err != nil {
 		return err
+	}
+	// The request is saved with the machine id before anyone answers it, so a restart while it waits polls it. A saved
+	// token for another server is not written over: it stays until this join is allowed.
+	if !has || saved.Token == "" {
+		if err := SaveCredential(work, Credential{Server: base, MachineID: machine,
+			PendingID: answer.ID, PendingSecret: answer.Secret}); err != nil {
+			return fmt.Errorf("the join request could not be saved in %s (%v)", work, err)
+		}
 	}
 	fmt.Fprintln(out, "join: waiting for this computer to allow it")
 	state, err := c.wait(ctx, base, answer)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "join: allowed; this worker is %s\n", state.Name)
-	c.token = state.Token
+	return c.finishJoin(ctx, base, state, machine, work)
+}
+
+// pending polls a saved join request. Allowed: its state is returned with ok. Not found or expired: ok is false and the
+// caller sends a new request. Denied, or any other refusal, stands as the error.
+func (c *Client) pending(ctx context.Context, base string, p joinAnswer) (stateAnswer, bool, error) {
+	state, err := c.wait(ctx, base, p)
+	var refused *ErrJoinRefused
+	switch {
+	case err == nil:
+		return state, true, nil
+	case errors.As(err, &refused) && (refused.Code == "join_not_found" || refused.Code == "join_expired"):
+		return stateAnswer{}, false, nil
+	default:
+		return stateAnswer{}, false, err
+	}
+}
+
+// finishJoin saves the allowed worker's token and starts it.
+func (c *Client) finishJoin(ctx context.Context, base string, state stateAnswer, machine, work string) error {
+	fmt.Fprintf(c.out(), "join: allowed; this worker is %s\n", state.Name)
+	if err := SaveCredential(work, Credential{Server: base, WorkerID: state.WorkerID, Name: state.Name,
+		Token: state.Token, MachineID: machine}); err != nil {
+		return fmt.Errorf("the server allowed this worker, but its credential could not be saved in %s (%v); join again to get a new one", work, err)
+	}
+	return c.start(ctx, base, state.Token, work)
+}
+
+// start runs a joined machine with its token: the detector, the job loop beside the heartbeat, and the heartbeat itself.
+func (c *Client) start(ctx context.Context, base, token, work string) error {
+	c.token = token
+	// Everything this run starts lives under run, which is cancelled when the heartbeat ends. start waits for it before
+	// it returns, so nothing from this run outlives the call that made it.
+	run, stop := context.WithCancel(ctx)
+	defer stop()
 	// The encoders the server lists for this machine are what its own tests found (the encoders API doc): the
 	// detector runs in the background from here, and the first heartbeat that has its pass carries the list. The
 	// same detector is what runs a test the page asks for (page 10's Test the encoders at a paired machine).
+	var det *hw.Detector
 	if c.Answer == nil {
-		if d := startDetector(ctx, work); d != nil {
+		if d := startDetector(run, work); d != nil {
+			det = d
 			c.Answer, c.RunTest = d.Current, d.RunTest
 		}
 	}
@@ -185,13 +273,27 @@ func (c *Client) Run(ctx context.Context) error {
 	c.holding(toolsHolding())
 	// The jobs are claimed beside the heartbeat: a long encode must not stop this machine saying it is alive, and a
 	// job keeps its own lease alive while the heartbeat goes.
-	go c.workLoop(ctx)
-	return c.heartbeat(ctx, base, state.Token)
+	var loops sync.WaitGroup
+	loops.Add(1)
+	go func() {
+		defer loops.Done()
+		c.workLoop(run)
+	}()
+	err := c.heartbeat(run, base, token)
+	stop()
+	loops.Wait()
+	if det != nil {
+		det.Wait()
+	}
+	return err
 }
 
-// ask posts the code and this machine's name.
-func (c *Client) ask(ctx context.Context, base, name string) (joinAnswer, error) {
-	body, err := json.Marshal(map[string]string{"code": c.Code, "name": name})
+// ask posts this machine's name, what it runs on, the encoder families it appears to have, and its machine id.
+func (c *Client) ask(ctx context.Context, base, name, machine string) (joinAnswer, error) {
+	body, err := json.Marshal(map[string]any{
+		"name": name, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": c.Version,
+		"encoders": joinEncoders(), "machineId": machine,
+	})
 	if err != nil {
 		return joinAnswer{}, err
 	}
@@ -458,11 +560,14 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 		return err
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		if res.StatusCode == http.StatusConflict {
-			// The job calls' one 409 is lease_gone: the run this machine holds is not its any more.
-			return ErrLeaseGone
-		}
 		var we wireError
+		if res.StatusCode == http.StatusConflict {
+			// The job calls' 409 is lease_gone: the run this machine holds is not its any more. Any other 409 (a join
+			// that is already waiting, say) carries its own sentence and is read below like any other refusal.
+			if json.Unmarshal(body, &we) != nil || we.Error.Code == "" || we.Error.Code == "lease_gone" {
+				return ErrLeaseGone
+			}
+		}
 		if res.StatusCode == http.StatusUpgradeRequired && json.Unmarshal(body, &we) == nil && we.Error.Code == "update_worker" {
 			// The version gate: asking again cannot help, so this is its own answer rather than a refusal to retry.
 			message := we.Error.Message
@@ -473,7 +578,7 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 		}
 		if json.Unmarshal(body, &we) == nil && we.Error.Message != "" {
 			if res.StatusCode < 500 {
-				return &ErrJoinRefused{Message: we.Error.Message}
+				return &ErrJoinRefused{Message: we.Error.Message, Code: we.Error.Code}
 			}
 			return errors.New(we.Error.Message)
 		}
@@ -486,6 +591,17 @@ func (c *Client) doWith(cl *http.Client, req *http.Request, v any) error {
 		return fmt.Errorf("the server's answer is not JSON: %w", err)
 	}
 	return nil
+}
+
+// resumed answers a saved credential the server refused: the person is told how to join again. The file is left
+// alone here; a removed worker's file is deleted by the removal's own answer.
+func resumed(err error, work, server string) error {
+	var refused *ErrJoinRefused
+	if !errors.As(err, &refused) {
+		return err
+	}
+	return &ErrJoinRefused{Message: refused.Message + " Delete " + credentialPath(work) +
+		" and join again with: syp worker --join " + server}
 }
 
 // isRefusal says whether err is the server saying stop.

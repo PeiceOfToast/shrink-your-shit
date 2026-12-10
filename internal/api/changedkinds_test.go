@@ -595,8 +595,7 @@ func TestPairingWritesSendFrames(t *testing.T) {
 	waitPing(t, frames)
 
 	// The joining machine's POST /api/worker/v2/join is a request arriving.
-	p := createPairing(t, e, cookie)
-	j := joinAs(t, e, p.Code, "Den PC")
+	j := joinAs(t, e, "Den PC")
 	if id, _ := changedFrame(t, frames, "pairing.changed").(string); id != j.ID {
 		t.Fatalf("arrival sent pairing.changed %q; want %s", id, j.ID)
 	}
@@ -606,8 +605,7 @@ func TestPairingWritesSendFrames(t *testing.T) {
 	collectChanged(t, frames, map[string]any{"pairing.changed": j.ID, "worker.changed": row.ID})
 
 	// Deny answers a second machine's request: the pairing list alone changes, since no worker joined.
-	p2 := createPairing(t, e, cookie)
-	j2 := joinAs(t, e, p2.Code, "Other PC")
+	j2 := joinAs(t, e, "Other PC")
 	if id, _ := changedFrame(t, frames, "pairing.changed").(string); id != j2.ID {
 		t.Fatalf("second arrival sent pairing.changed %q; want %s", id, j2.ID)
 	}

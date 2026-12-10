@@ -70,6 +70,7 @@
       "runId": "1",
       "running": true
     },
+    "update": null,
     "version": "test-version"
   },
   "method": "POST",

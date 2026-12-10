@@ -1,5 +1,5 @@
 // Real client, workers group (contract section 1): the list, one worker, its own settings (PATCH), the pause, resume and
-// all-workers calls, the encoder test, and Add worker (pairing, join requests) and Remove. Testing a worker's folder has no
+// all-workers calls, the encoder test, Add worker (the join command, join requests) and Remove. Testing a worker's folder has no
 // route yet, so that answers with a plain sentence and sends nothing.
 import type * as mock from "../mock.ts";
 import { request, type Out } from "../http.ts";
@@ -19,12 +19,12 @@ export const resumeWorker: typeof mock.resumeWorker = (id) =>
 export const removeWorker: typeof mock.removeWorker = (id) =>
   request<void>("DELETE", `/workers/${encodeURIComponent(id)}`);
 
-// Add worker: the code and its command; the wait answers when the other machine asks to join (or 410 when the code ran out);
+// Add worker: the one-line command for the other machine; its join requests wait on the server until Allow or Deny.
 // Allow answers the new worker's row, Deny answers 204.
-export const createPairing: typeof mock.createPairing = () =>
-  request<Out<typeof mock.createPairing>>("POST", "/workers/pairings");
-export const waitForJoinRequest: typeof mock.waitForJoinRequest = (pairingId) =>
-  request<Out<typeof mock.waitForJoinRequest>>("GET", `/workers/pairings/${encodeURIComponent(pairingId)}/join-request`);
+export const getJoinCommand: typeof mock.getJoinCommand = () =>
+  request<Out<typeof mock.getJoinCommand>>("GET", "/workers/join-command");
+export const listJoinRequests: typeof mock.listJoinRequests = () =>
+  request<Out<typeof mock.listJoinRequests>>("GET", "/workers/join-requests");
 export const allowJoinRequest: typeof mock.allowJoinRequest = (requestId) =>
   request<Out<typeof mock.allowJoinRequest>>("POST", `/workers/join-requests/${encodeURIComponent(requestId)}/allow`);
 export const denyJoinRequest: typeof mock.denyJoinRequest = (requestId) =>
