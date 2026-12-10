@@ -226,6 +226,7 @@ func TestTheBuildRouteServesTheOtherLinuxBuildWithItsChecksum(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "syp-linux-"+c.other), body, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		writeSiblingVersion(t, dir, c.other, e.srv.version)
 		setHost(t, c.host, dir)
 		rec := e.do(http.MethodGet, "/api/worker/v2/binary?os=linux&arch="+c.other, "", workerAuth(a.Token), false)
 		if rec.Code != http.StatusOK || rec.Body.String() != string(body) {
@@ -251,6 +252,14 @@ func TestTheBuildRouteAnswersNoBuildWhenTheOtherLinuxBuildIsNotInstalled(t *test
 	}
 }
 
+// writeSiblingVersion writes the .version file install.sh writes beside the other build.
+func writeSiblingVersion(t *testing.T, dir, arch, version string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "syp-linux-"+arch+".version"), []byte(version+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The other build is only for Linux: another OS on the other processor type still gets no_build.
 func TestTheBuildRouteAnswersNoBuildForAnotherOSOfTheOtherArch(t *testing.T) {
 	e, _, a, _, _, _, _ := stagedSetup(t)
@@ -262,5 +271,35 @@ func TestTheBuildRouteAnswersNoBuildForAnotherOSOfTheOtherArch(t *testing.T) {
 	rec := e.do(http.MethodGet, "/api/worker/v2/binary?os=windows&arch=arm64", "", workerAuth(a.Token), false)
 	if rec.Code != http.StatusNotFound || !jsonHas(rec, `"no_build"`) {
 		t.Fatalf("build for windows/arm64 = %d %s; want 404 no_build", rec.Code, rec.Body)
+	}
+}
+
+// A sibling without its release version is not served: install.sh writes the version beside every build it installs.
+func TestTheBuildRouteAnswersNoBuildForAnOtherLinuxBuildWithoutAVersion(t *testing.T) {
+	e, _, a, _, _, _, _ := stagedSetup(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "syp-linux-arm64"), []byte("OTHER"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	setHost(t, "amd64", dir)
+	rec := e.do(http.MethodGet, "/api/worker/v2/binary?os=linux&arch=arm64", "", workerAuth(a.Token), false)
+	if rec.Code != http.StatusNotFound || !jsonHas(rec, `"no_build"`) {
+		t.Fatalf("build for linux/arm64 with no version file = %d %s; want 404 no_build", rec.Code, rec.Body)
+	}
+}
+
+// A sibling one version behind this server is not served, even though its bytes are there (#1105 r2: it would be sent
+// under the server's version header and the worker would loop).
+func TestTheBuildRouteAnswersNoBuildForAnOtherLinuxBuildOfAnotherVersion(t *testing.T) {
+	e, _, a, _, _, _, _ := stagedSetup(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "syp-linux-arm64"), []byte("OTHER"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSiblingVersion(t, dir, "arm64", e.srv.version+"-old")
+	setHost(t, "amd64", dir)
+	rec := e.do(http.MethodGet, "/api/worker/v2/binary?os=linux&arch=arm64", "", workerAuth(a.Token), false)
+	if rec.Code != http.StatusNotFound || !jsonHas(rec, `"no_build"`) {
+		t.Fatalf("build for linux/arm64 of another version = %d %s; want 404 no_build", rec.Code, rec.Body)
 	}
 }

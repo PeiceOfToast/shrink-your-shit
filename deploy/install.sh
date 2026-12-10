@@ -371,11 +371,18 @@ install -d -m 0750 -o root -g syp "$SHARES_DIR"
 # The helper's own record folder, root's alone: a stale record can never unmount a hand mount.
 install -d -m 0700 -o root -g root "$HELPER_DIR"
 
-install -m 0755 -o root -g root "$WORK/syp" "$BIN.new"
-mv -f "$BIN.new" "$BIN"
+# The sibling goes in before the main binary, with the release version it belongs to: the server serves it only when that
+# version is its own (#1105 r2). A failure between the two installs then leaves the old server with its old sibling.
 install -d -m 0755 -o root -g root "$SIBLING_DIR"
 install -m 0755 -o root -g root "$WORK/syp-$OTHER" "$SIBLING_DIR/syp-linux-$OTHER.new"
 mv -f "$SIBLING_DIR/syp-linux-$OTHER.new" "$SIBLING_DIR/syp-linux-$OTHER"
+SYP_VERSION="$("$WORK/syp" version | awk '{ print $2 }')"
+[ -n "$SYP_VERSION" ] || die "the new syp did not print its version"
+printf '%s\n' "$SYP_VERSION" > "$SIBLING_DIR/syp-linux-$OTHER.version.new"
+chmod 0644 "$SIBLING_DIR/syp-linux-$OTHER.version.new"
+mv -f "$SIBLING_DIR/syp-linux-$OTHER.version.new" "$SIBLING_DIR/syp-linux-$OTHER.version"
+install -m 0755 -o root -g root "$WORK/syp" "$BIN.new"
+mv -f "$BIN.new" "$BIN"
 
 cat > "$UNIT.new" <<EOF
 [Unit]
