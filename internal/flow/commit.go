@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/encode"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
@@ -142,11 +143,18 @@ func (e *engine) commit(ctx context.Context, in CommitInput) Result {
 	return res
 }
 
-// uploadedEncoder is the encoder named in the uploaded file's own ENCODER tag ("" when the file has none).
+// uploadedEncoderProbeTimeout bounds the encoder lookup on an uploaded file. A probe of a small container is quick; a
+// file that hangs the probe must not hang the check.
+const uploadedEncoderProbeTimeout = 30 * time.Second
+
+// uploadedEncoder is the encoder named in the uploaded file's own ENCODER tag, or "" when the file has none or cannot be
+// probed. It returns an error only when the run itself was cancelled.
 func (e *engine) uploadedEncoder(ctx context.Context, path string) (string, error) {
-	info, err := e.env.Media.Probe(ctx, path)
+	pctx, cancel := context.WithTimeout(ctx, uploadedEncoderProbeTimeout)
+	defer cancel()
+	info, err := e.env.Media.Probe(pctx, path)
 	if err != nil {
-		return "", err
+		return "", ctx.Err()
 	}
 	for _, v := range info.Video {
 		if !v.AttachedPicture {
@@ -205,15 +213,12 @@ func (e *engine) checkUploaded(ctx context.Context, w StagedRun) (encode.Plan, [
 		return fail(fatal("encode.plan_failed", err.Error(), "save", NextFixWorkflow))
 	}
 	if want.Video.Compare && want.Video.Encoder == "" {
-		// This fresh engine did not run the encode, so the encoder that wrote the upload is read from the file.
+		// This fresh engine did not run the encode, so the encoder that wrote the upload is read from the file. The
+		// lookup is best effort: a file that cannot be probed leaves the encoder unknown, and Verify keeps its own
+		// refusal and unavailable split. Only a cancelled run stops here.
 		enc, err := e.uploadedEncoder(ctx, w.Path)
 		if err != nil {
-			if ctx.Err() != nil {
-				return fail(cancelled())
-			}
-			return fail(Result{Outcome: OutcomeMayPass, Reason: "check.unavailable",
-				Message: fmt.Sprintf("The new file could not be checked: %v", err), SizeBefore: e.in.Size,
-				NextAction: NextTriedAgain})
+			return fail(cancelled())
 		}
 		want.Video.Encoder = enc
 	}
