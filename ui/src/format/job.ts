@@ -103,10 +103,12 @@ export function jobResultText(job: Job): string {
     }
     case "bigger_kept": {
       // The size is compared only when the new file is bigger (the size rule kept it). A check that kept the original
-      // (playback, picture, ...) has no size to compare: its reason says why.
+      // (playback, picture, ...) has no size to compare: its reason says why. As the server's done line: the same size
+      // says so, and a growth that rounds to 0% says under 1% rather than "0% bigger".
+      if (r.sizeAfter != null && r.sizeBefore > 0 && r.sizeAfter === r.sizeBefore) return `Same size · original kept${warn}`;
       if (r.sizeAfter != null && r.sizeAfter > r.sizeBefore) {
-        const grew = r.sizeAfter - r.sizeBefore;
-        return `${Math.round((grew / r.sizeBefore) * 100)}% bigger · original kept${warn}`;
+        const pct = Math.round(((r.sizeAfter - r.sizeBefore) / r.sizeBefore) * 100);
+        return `${pct === 0 ? "Less than 1%" : `${pct}%`} bigger · original kept${warn}`;
       }
       // A check kept the original: say so, then the reason (the user can tell nothing was converted).
       return r.reason ? `Original kept · ${r.reason}${warn}` : `Original kept${warn}`;
