@@ -22,6 +22,9 @@
 .wf-row-label { font-weight: 600; font-size: 14px; }
 .wf-row > .hint, .wf-hint { grid-column: 2; margin: 0; }
 .wf-seg { justify-self: start; }
+/* A choice that takes the field's width (Choose fill): its chips share the row and wrap rather than overflow. */
+.wf-seg.wf-seg-fill { justify-self: stretch; display: flex; }
+.wf-seg-fill button { flex: 1 1 auto; }
 .wf-row .sel, .wf-row .inp { max-width: 100%; }
 .wf-row input[type="range"] { width: 100%; accent-color: var(--accent); }
 .wf-quality { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: center; max-width: 380px; }
