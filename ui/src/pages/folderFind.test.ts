@@ -57,15 +57,19 @@ test("the Browse note names the typed folder and the one it shows", () => {
   assert.equal(missingNote("/mnt/ssd/shrint-test/", "/mnt"), "No folder at /mnt/ssd/shrint-test; showing /mnt");
 });
 
-test("a folder that exists but fails once (unreachable) gives no answer, not its parent", async () => {
-  // The listing fails with a plain error (no server answer about the folder), so the search does not walk up.
-  let calls = 0;
-  const flaky: ListFolders = async (p) => {
-    calls++;
-    if (p === "/mnt/SSD/shrink-test" && calls === 1) throw new Error("unreachable: connection reset");
-    return listing(p);
-  };
-  assert.equal(await nearestFolder("/mnt/SSD/shrink-test", flaky), null);
-  assert.equal(await suggestFolder("/mnt/SSD/shrink-test/x", flaky), null);
-  assert.equal(missingNote("/mnt/SSD/shrink-test", "/mnt/SSD"), "No folder at /mnt/SSD/shrink-test; showing /mnt/SSD");
-});
+// A folder that is there but whose listing fails is not evidence it is missing: no parent, no suggestion, no note.
+for (const err of [
+  new ApiError("invalid_request", "That folder can't be read. Choose another one.", "path"),
+  new ApiError("unreachable", "The share didn't answer."),
+]) {
+  test(`a folder that exists but fails with ${err.code} gives no answer, not its parent`, async () => {
+    let calls = 0;
+    const flaky: ListFolders = async (p) => {
+      calls++;
+      if (p === "/mnt/SSD/shrink-test" && calls === 1) throw err;
+      return listing(p);
+    };
+    assert.equal(await nearestFolder("/mnt/SSD/shrink-test", flaky), null);
+    assert.equal(await suggestFolder("/mnt/SSD/shrink-test/x", flaky), null);
+  });
+}

@@ -59,7 +59,7 @@ export function createLibrary(input: LibraryInput): Promise<Library> {
     if (!input.name.trim()) throw new ApiError("name_required", "Give the library a name.", "name");
     if (!input.path && !input.shareId) throw new ApiError("path_required", "Pick the folder with the videos.", "path");
     if (input.watch !== undefined) checkWatching(input.watch);
-    if (input.path && !FOLDERS[norm(input.path)]) throw new ApiError("not_found", "That folder isn't on this server.", "path");
+    if (input.path && !FOLDERS[norm(input.path)]) throw new ApiError("invalid_request", "That folder isn't on this server.", "path");
     return insertLibrary(input);
   });
 }
