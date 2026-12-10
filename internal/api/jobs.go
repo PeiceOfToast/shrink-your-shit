@@ -548,6 +548,23 @@ type stepJSON struct {
 // in the events marks it.
 var stepTimesRecordedFrom = time.Date(2026, 12, 3, 0, 38, 0, 0, time.UTC)
 
+// stepTimesRecorded says whether the shown attempt's step times are the steps' own (see stepTimesRecordedFrom). The
+// attempt's own step events decide: the earliest one's time is when the attempt's steps began. A requeue clears the
+// run start but keeps the attempt, so the start alone can misdate it. Only when the events carry no time does the run
+// start decide, and a job that was never claimed has no start, so its steps keep the times they have.
+func stepTimesRecorded(evs []events.Event, startedAt *time.Time) bool {
+	var first time.Time
+	for _, e := range evs {
+		if !e.TS.IsZero() && (first.IsZero() || e.TS.Before(first)) {
+			first = e.TS
+		}
+	}
+	if !first.IsZero() {
+		return !first.Before(stepTimesRecordedFrom)
+	}
+	return startedAt == nil || !startedAt.Before(stepTimesRecordedFrom)
+}
+
 // steps pairs each step's start and end events by index, in the order the steps started.
 func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 	if d.bus == nil {
@@ -591,8 +608,7 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 			}
 		}
 	}
-	// A job with no run start (never claimed) has no run to date, so its steps keep the times they have.
-	timed := j.StartedAt == nil || !j.StartedAt.Before(stepTimesRecordedFrom)
+	timed := stepTimesRecorded(append(append([]events.Event{}, starts...), ends...), j.StartedAt)
 	out := []stepJSON{}
 	for _, st := range starts {
 		if running > 0 && st.StepIndex > running {

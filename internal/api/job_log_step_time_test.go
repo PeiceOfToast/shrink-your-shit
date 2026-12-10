@@ -25,7 +25,8 @@ func stepDurationsOfRunStartedAt(t *testing.T, started time.Time) []*int64 {
 	}
 	setRunStartedAt(t, f.e, j.ID, started)
 	emit := emitStepEvents(t, f, j)
-	base := time.Unix(1000, 0)
+	// The attempt's events happen at the run start, so the start and the events agree.
+	base := started
 	steps := []struct{ id, name string }{{"video", "Video"}, {"audio", "Audio"}, {"save", "Save"}}
 	for i, s := range steps {
 		emit(events.Event{Kind: events.KindStepStart, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
@@ -100,6 +101,113 @@ func assertOwnStepTimes(t *testing.T, got []*int64) {
 	for i, want := range []int64{2400, 0, 300} {
 		if got[i] == nil || *got[i] != want {
 			t.Errorf("step %d = %v; want its own %d ms", i+1, got[i], want)
+		}
+	}
+}
+
+// shiftEventsAfterBoundary moves one job's stored events 14 days later. The shared test clock starts 2026-11-27, so
+// the events a test emits read as pre-#1021; a test about new runs moves its own events past the boundary. The step
+// durations asserted do not depend on event times; only the rule reads them.
+func shiftEventsAfterBoundary(t *testing.T, e *env, jobID int64) {
+	t.Helper()
+	// Emit queues the write; wait until the job's events are in the database before moving them.
+	if err := e.bus.WaitJob(context.Background(), jobID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.db.Tx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE events SET ts = ts + ? WHERE job_id = ?`, (14 * 24 * time.Hour).Milliseconds(), jobID)
+		return err
+	}); err != nil {
+		t.Fatalf("move the events: %v", err)
+	}
+}
+
+// stepDurationsAfterRequeue runs one job whose steps report their own times (2400, 0, 300 ms) on the shared clock, which
+// starts before #1021, then requeues it. A requeue clears the run start but keeps the attempt, so the steps shown are
+// still that attempt's. movedPastBoundary moves the attempt's events past the boundary first.
+func stepDurationsAfterRequeue(t *testing.T, movedPastBoundary bool) []*int64 {
+	t.Helper()
+	f := newJobsFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
+	if err != nil || j == nil {
+		t.Fatalf("claim the waiting job: %+v, %v", j, err)
+	}
+	emit := emitStepEvents(t, f, j)
+	base := f.e.clock.Now()
+	steps := []struct{ id, name string }{{"video", "Video"}, {"audio", "Audio"}, {"save", "Save"}}
+	for i, s := range steps {
+		emit(events.Event{Kind: events.KindStepStart, Level: events.LevelInfo, StepID: s.id, StepName: s.name,
+			StepIndex: i + 1, Message: fmt.Sprintf("%d. %s", i+1, s.name), TS: base})
+	}
+	for i, ms := range []int64{2400, 0, 300} {
+		emit(events.Event{Kind: events.KindStepEnd, Level: events.LevelInfo, StepID: steps[i].id, StepName: steps[i].name,
+			StepIndex: i + 1, TS: base.Add(time.Minute), DurationMS: ms})
+	}
+	if err := f.e.bus.WaitJob(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	if movedPastBoundary {
+		shiftEventsAfterBoundary(t, f.e, j.ID)
+	}
+	if err := f.q.Requeue(ctx, j.ID, "lease lost"); err != nil {
+		t.Fatalf("requeue: %v", err)
+	}
+	if err := f.e.closeBus(); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.get(fmt.Sprintf("/api/v2/jobs/%d", j.ID))
+	if rec.Code != 200 {
+		t.Fatalf("job detail: %d %s", rec.Code, rec.Body.String())
+	}
+	var detail jobDetailJSON
+	decodeInto(t, rec, &detail)
+	if len(detail.Steps) != 3 {
+		t.Fatalf("steps = %+v; want three", detail.Steps)
+	}
+	out := make([]*int64, 0, 3)
+	for _, st := range detail.Steps {
+		out = append(out, st.DurationMs)
+	}
+	return out
+}
+
+// A requeued run whose events are before the boundary is an old run: its steps show no time, not the ~0 s the requeue
+// would leave if the cleared run start decided.
+func TestARequeuedPreDateRunShowsNoStepTime(t *testing.T) {
+	for i, got := range stepDurationsAfterRequeue(t, false) {
+		if got != nil {
+			t.Errorf("step %d = %d ms; want no time for a requeued pre-#1021 run", i+1, *got)
+		}
+	}
+}
+
+// A requeued run whose events are past the boundary keeps its own step times: the requeue cleared only the run start.
+func TestARequeuedPostDateRunKeepsItsStepTimes(t *testing.T) {
+	assertOwnStepTimes(t, stepDurationsAfterRequeue(t, true))
+}
+
+// The rule with no event time and no run start: a job never claimed has no run to date, so its steps keep their times;
+// an event time or a run start decides otherwise.
+func TestStepTimesRecordedDecidesWithoutEventTimeOrRunStart(t *testing.T) {
+	pre := stepTimesRecordedFrom.Add(-time.Hour)
+	post := stepTimesRecordedFrom.Add(time.Hour)
+	cases := []struct {
+		name    string
+		evs     []events.Event
+		started *time.Time
+		want    bool
+	}{
+		{"no events, no start: keeps its times", nil, nil, true},
+		{"no events, pre-date start: old", nil, &pre, false},
+		{"no events, post-date start: timed", nil, &post, true},
+		{"pre-date event beats a post-date start", []events.Event{{TS: pre}}, &post, false},
+		{"post-date event beats a pre-date start", []events.Event{{TS: post}}, &pre, true},
+		{"untimed events fall back to the start", []events.Event{{}}, &pre, false},
+	}
+	for _, c := range cases {
+		if got := stepTimesRecorded(c.evs, c.started); got != c.want {
+			t.Errorf("%s: stepTimesRecorded = %v; want %v", c.name, got, c.want)
 		}
 	}
 }
