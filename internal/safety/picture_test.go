@@ -118,7 +118,7 @@ func TestSSIMAPairedFrameBelowTheFloorFails(t *testing.T) {
 }
 
 // TestSSIMGenuinelyBadStaysBadAtEveryAlignment: a picture that is different, not merely late, fails
-// at every alignment. (Loosening MinMeanSSIM to 0 must make this test fail: it is the threshold
+// at every alignment. (Loosening the floor to 0 must make this test fail: it is the threshold
 // that refuses the picture.)
 func TestSSIMGenuinelyBadStaysBadAtEveryAlignment(t *testing.T) {
 	src, out := comparedPair(20 * time.Second)

@@ -41,7 +41,7 @@ func TestCommitRechecksAnUploadedFile(t *testing.T) {
 	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
 	want := filepath.Join(root, "clip-shrunk.mkv")
 	server := &fakeSafety{verify: safety.Verdict{OK: true}}
-	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info, stagedPath: info}}
 	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
 	res := flow.Commit(context.Background(), flow.CommitInput{
 		RunInput: runInput(t, root, src),
@@ -76,7 +76,7 @@ func TestCommitKeepsTheOriginalWhenTheUploadFailsTheCheck(t *testing.T) {
 	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
 	server := &fakeSafety{verify: safety.Verdict{
 		Code: "streams.missing", Message: "The new file is missing a stream the flow keeps."}}
-	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, stagedPath: info}}
 	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
 	res := flow.Commit(context.Background(), flow.CommitInput{
 		RunInput: runInput(t, root, src),
@@ -118,7 +118,7 @@ func TestCommitNoMountKeepsTheOriginalWhenTheUploadIsBigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &fakeSafety{verify: safety.Verdict{OK: true}}
-	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, stagedPath: info}}
 	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
 	res := flow.Commit(context.Background(), flow.CommitInput{
 		RunInput: runInput(t, root, src),
@@ -134,5 +134,29 @@ func TestCommitNoMountKeepsTheOriginalWhenTheUploadIsBigger(t *testing.T) {
 	}
 	if after, err := os.Stat(src); err != nil || after.Size() != st.Size() {
 		t.Errorf("original = %v (%v); want it untouched at %d bytes", after, err, st.Size())
+	}
+}
+
+// TestCommitNoMountJudgesTheUploadAtItsEncodersFloor: the server's re-check has no encoder of its own, so it reads the
+// encoder from the uploaded file's ENCODER tag and judges the picture at that encoder's floor (K4).
+func TestCommitNoMountJudgesTheUploadAtItsEncodersFloor(t *testing.T) {
+	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	uploaded := info
+	uploaded.Video = append([]media.VideoTrack(nil), info.Video...)
+	uploaded.Video[0].Encoder = "Lavc60.3.100 HEVC_QSV"
+	server := &fakeSafety{verify: safety.Verdict{OK: true}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info, stagedPath: uploaded}}
+	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("commit = %q (%s: %s), want smaller", res.Outcome, res.Reason, res.Message)
+	}
+	if got := server.gotWant.Video.Encoder; got != "hevc_qsv" {
+		t.Errorf("the re-check got encoder %q, want hevc_qsv from the upload's ENCODER tag", got)
 	}
 }

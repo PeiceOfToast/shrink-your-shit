@@ -2,7 +2,13 @@
 
 package safety
 
-import "testing"
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/PeiceOfToast/shrink-your-shit/internal/media/fake"
+)
 
 // TestEachFamilyReadsItsOwnFloor: every encoder family reads its own table entry; a name the check does not know,
 // and no name at all, get the unknown floor (K4).
@@ -52,5 +58,29 @@ func TestChangingOneFloorChangesOnlyItsFamily(t *testing.T) {
 		if got := FloorFor(other).Mean; got != want {
 			t.Errorf("%s moved to %v when another family's entry changed; want %v", other, got, want)
 		}
+	}
+}
+
+// The same score passes for one encoder and is refused for another when their floors differ: the encoder the
+// check is given is the one whose floor it reads (K4). A mean of 0.925 sits between the two floors.
+func TestTheSameScoreFollowsTheEncodersOwnFloor(t *testing.T) {
+	oldQSV := cardFloors["_qsv"]
+	t.Cleanup(func() { cardFloors["_qsv"] = oldQSV })
+	cardFloors["_qsv"] = Floor{Mean: 0.92, Frame: 0.80}
+	frames := []string{"n:1 Y:0.93 U:0.93 V:0.93 All:0.925 (20)", "n:2 Y:0.93 U:0.93 V:0.93 All:0.925 (20)"}
+	src, out := comparedPair(20 * time.Second)
+	passes := func(encoder string) bool {
+		m := &fake.Media{Captures: []fake.CaptureScript{ssimScript("0.925", frames...)}}
+		v, err := pictureCheck(context.Background(), m, src, out, WantedVideo{Compare: true, Width: 320, Height: 180, Encoder: encoder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v == nil || v.OK
+	}
+	if !passes("hevc_qsv") {
+		t.Errorf("0.925 on hevc_qsv (floor 0.92) was refused; want it to pass")
+	}
+	if passes("libx265") {
+		t.Errorf("0.925 on libx265 (floor 0.93) passed; want it refused")
 	}
 }
