@@ -161,6 +161,9 @@ type engine struct {
 	trashed []trashedSub
 	// encoder is the video encoder the run chose for its encode, for the live progress.
 	encoder string
+	// videoEncoder is the ffmpeg name of the encoder that wrote the file (hevc_qsv, libx265 ...). The result check
+	// picks its picture floor from it (K4); "" when this run did not encode the file.
+	videoEncoder string
 	// decisions is the plan's answer for this file: the step refs enterStep looks up.
 	decisions Decisions
 	// cur is the step the run is in now: emit stamps the events written while it is set, so a job's
@@ -719,6 +722,7 @@ func (e *engine) verifyWant(plan encode.Plan, info media.Info) (safety.Want, err
 		want.SubtitleLanguages = append(want.SubtitleLanguages, subByIndex[i].Language)
 	}
 	want.Video = wantedVideo(plan, info)
+	want.Video.Encoder = e.videoEncoder
 	return want, nil
 }
 

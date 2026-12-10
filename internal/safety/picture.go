@@ -14,13 +14,45 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 )
 
-// K4's calibrated picture thresholds: the result fails when one compared stretch's mean SSIM is
-// below MinMeanSSIM, or when any single paired frame is below MinFrameSSIM (build-order K4,
-// 11-27; it replaces L-SAFE-3's uncalibrated 0.95).
-const (
-	MinMeanSSIM  = 0.93
-	MinFrameSSIM = 0.80
+// Floor is a picture threshold: the result fails when one compared stretch's mean SSIM is below Mean, or
+// when any single paired frame is below Frame.
+type Floor struct{ Mean, Frame float64 }
+
+// The picture floors, one per encoder (K4). Every family is 0.93 for now: the real-clip measurement on CT 221
+// (RESEARCH/k4-ssim/K4-REAL.md) put a good grainy Smallest-file encode at 0.923, and the manager set every family to
+// 0.93 (row d09fb821). The table stays one per encoder so each value can be tuned on its own later.
+var (
+	// unknownFloor applies to an encoder the check does not name, and to a result nobody says how it was encoded.
+	unknownFloor = Floor{Mean: 0.93, Frame: 0.80}
+	// softwareFloors are the processor encoders by name.
+	softwareFloors = map[string]Floor{
+		"libx265":   {Mean: 0.93, Frame: 0.80},
+		"libx264":   {Mean: 0.93, Frame: 0.80},
+		"libsvtav1": {Mean: 0.93, Frame: 0.80},
+	}
+	// cardFloors are the card encoders by their family suffix (hevc_qsv, h264_nvenc, av1_vaapi ...).
+	cardFloors = map[string]Floor{
+		"_nvenc": {Mean: 0.93, Frame: 0.80},
+		"_qsv":   {Mean: 0.93, Frame: 0.80},
+		"_vaapi": {Mean: 0.93, Frame: 0.80},
+	}
 )
+
+// floorText is a floor as the person reads it: its own digits, so a tuned 0.935 shows as 0.935, not 0.94.
+func floorText(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+
+// FloorFor is the picture floor for an encoder's name. An empty or unknown name gets unknownFloor.
+func FloorFor(encoder string) Floor {
+	if f, ok := softwareFloors[encoder]; ok {
+		return f
+	}
+	for suffix, f := range cardFloors {
+		if strings.HasSuffix(encoder, suffix) {
+			return f
+		}
+	}
+	return unknownFloor
+}
 
 // seekMargin is how far before a sample both files are sought. Where a seek lands is not exact:
 // in MPEG-TS, ffmpeg starts an H.264 original at the next keyframe after the seek point but an
@@ -69,6 +101,7 @@ func pictureCheck(ctx context.Context, c media.Capturer, src, out media.Info, wa
 		return nil, errors.New("picture: a file has no path to compare")
 	}
 
+	floor := FloorFor(want.Encoder)
 	frame := 1.0 / 25
 	if sv.FrameRate.Float() > 0 {
 		frame = 1 / sv.FrameRate.Float()
@@ -98,7 +131,7 @@ func pictureCheck(ctx context.Context, c media.Capturer, src, out media.Info, wa
 			if mean > best {
 				best, bestFrames = mean, frames
 			}
-			if mean >= MinMeanSSIM && worstFrame(frames, mean) >= MinFrameSSIM {
+			if mean >= floor.Mean && worstFrame(frames, mean) >= floor.Frame {
 				passed = true
 				nudges = nudgeFirst(nudges, nudge)
 				break
@@ -107,30 +140,30 @@ func pictureCheck(ctx context.Context, c media.Capturer, src, out media.Info, wa
 		done = append(done, placeScore{at: seg.start, score: best})
 		if !passed {
 			msg := fmt.Sprintf(
-				"The new file's picture does not match the original: similarity %.3f at %s, and %.2f is required.",
-				best, clock(seg.start), MinMeanSSIM)
-			if low := worstFrame(bestFrames, best); best >= MinMeanSSIM && low < MinFrameSSIM {
+				"The smaller file lost too much detail at %s (quality %.3f, needs %s).",
+				clock(seg.start), best, floorText(floor.Mean))
+			if low := worstFrame(bestFrames, best); best >= floor.Mean && low < floor.Frame {
 				msg = fmt.Sprintf(
-					"The new file's picture does not match the original at %s: one matched frame is only %.3f similar, and %.2f is required.",
-					clock(seg.start), low, MinFrameSSIM)
+					"The smaller file lost too much detail in one frame at %s (quality %.3f, needs %s).",
+					clock(seg.start), low, floorText(floor.Frame))
 			}
 			v := noVerdict(CodePicture, msg)
-			v.Detail = pictureDetail(segs, done, bestFrames, sv.FrameRate.Float())
+			v.Detail = pictureDetail(segs, done, bestFrames, sv.FrameRate.Float(), floor)
 			return &v, nil
 		}
 	}
 	// A pass still says its number: the scores are what the log needs to show the check did its
 	// work and how close the picture came to the floor.
-	return &Verdict{OK: true, Detail: []string{scoresLine(done)}}, nil
+	return &Verdict{OK: true, Detail: []string{scoresLine(done, floor)}}, nil
 }
 
 // scoresLine is the places compared and each mean score, with the floor they had to clear.
-func scoresLine(done []placeScore) string {
+func scoresLine(done []placeScore, floor Floor) string {
 	measured := make([]string, 0, len(done))
 	for _, p := range done {
 		measured = append(measured, fmt.Sprintf("%s %.3f", clock(p.at), p.score))
 	}
-	return strings.Join(measured, ", ") + fmt.Sprintf(" (%.2f required)", MinMeanSSIM)
+	return strings.Join(measured, ", ") + fmt.Sprintf(" (%s required)", floorText(floor.Mean))
 }
 
 // pictureShape compares the probe's picture size and colour description with what the plan writes:
@@ -203,7 +236,7 @@ func worstFrame(frames []frameScore, mean float64) float64 {
 
 // pictureDetail is the job log's account of a picture refusal: where the comparison ran, the score
 // at each place, and the worst frames of the failing place.
-func pictureDetail(segs []segment, done []placeScore, frames []frameScore, fps float64) []string {
+func pictureDetail(segs []segment, done []placeScore, frames []frameScore, fps float64, floor Floor) []string {
 	var lines []string
 	if len(segs) == 1 && segs[0].length < 30 {
 		lines = append(lines, "Check: picture comparison (SSIM) of the whole file")
@@ -215,7 +248,7 @@ func pictureDetail(segs []segment, done []placeScore, frames []frameScore, fps f
 		lines = append(lines, fmt.Sprintf("Check: picture comparison (SSIM) at %d places, %d s each: %s",
 			len(segs), int(segs[0].length), strings.Join(at, ", ")))
 	}
-	scores := scoresLine(done)
+	scores := scoresLine(done, floor)
 	if rest := segs[len(done):]; len(rest) > 0 {
 		var na []string
 		for _, s := range rest {
@@ -224,7 +257,7 @@ func pictureDetail(segs []segment, done []placeScore, frames []frameScore, fps f
 		scores += "; " + strings.Join(na, ", ")
 	}
 	lines = append(lines, "Scores: "+scores,
-		fmt.Sprintf("Alignment: the new file was also tried one frame earlier and later; %.2f is the lowest frame allowed", MinFrameSSIM))
+		fmt.Sprintf("Alignment: the new file was also tried one frame earlier and later; %s is the lowest frame allowed", floorText(floor.Frame)))
 	if len(frames) > 0 {
 		worst := append([]frameScore(nil), frames...)
 		sort.SliceStable(worst, func(i, j int) bool { return worst[i].score < worst[j].score })
