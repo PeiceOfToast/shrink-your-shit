@@ -1,36 +1,48 @@
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { api } from "../api/index.ts";
 import { cleanPath, missingNote, nearestFolder } from "./folderFind.ts";
-import { FolderCache, ancestorsOf } from "./folderTree.ts";
+import { FolderCache, ancestorChain, startPick } from "./folderTree.ts";
 
 // Browses folders on this server (GET /api/v2/folders) as a tree: a folder's toggle opens it in place, its name
 // selects it, and Use this folder picks the selected folder. Plain buttons in nested lists; the toggles carry
-// aria-expanded. The tree opens along the path to the typed start, so the folders above and beside it show.
-// A typed start that isn't there opens at its nearest folder that is, with a line saying so. The typed text stays in
-// the field until the person picks with Use this folder.
+// aria-expanded. The tree opens along the path the server reports for the start, so the folders above and beside it
+// show. A typed start that isn't there opens at its nearest folder that is, with a line saying so. The typed text
+// stays in the field until the person picks with Use this folder.
 export function FolderBrowser({ start, onPick }: { start?: string; onPick: (path: string) => void }) {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const cache = useRef<FolderCache | null>(null);
   if (cache.current === null) cache.current = new FolderCache(api.getFolders, redraw);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(["/"]));
+  // Set once the person selects or opens a folder: the start lookup then leaves their choices alone.
+  const acted = useRef(false);
+  const [root, setRoot] = useState("/");
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // The folder the notice is about: it goes once the person selects another folder.
-  const [noticeAt, setNoticeAt] = useState<string | null>(null);
 
-  // Open at the typed start, or its nearest folder that is there.
+  // A new start (LibraryPanel passes the typed folder on every keystroke) starts the tree again from its lookup.
   useEffect(() => {
     let alive = true;
-    const want = cleanPath(start || "/media");
-    nearestFolder(want, api.getFolders).then((f) => {
+    const given = (start ?? "").trim() !== "";
+    const want = cleanPath(given ? start! : "/media");
+    acted.current = false;
+    setSelected(null);
+    setNotice(null);
+    setExpanded(new Set());
+    setRoot("/");
+    nearestFolder(want, api.getFolders).then(async (f) => {
       if (!alive) return;
-      const at = f ? f.path : "/";
-      setSelected(at);
-      setExpanded(new Set(ancestorsOf(at)));
-      if (!f || at !== want) {
-        setNotice(missingNote(want, at));
-        setNoticeAt(at);
+      // No answer (nothing listed, or an unreachable share): no claim about the folder, and nothing selected.
+      if (!f) {
+        if (given) setNotice(`Couldn't open ${want}.`);
+        return;
       }
+      const chain = await ancestorChain(f, api.getFolders);
+      if (!alive) return;
+      setRoot(chain[0]);
+      setSelected((s) => startPick({ selected: s, acted: acted.current }, f.path, chain).selected);
+      const opened = startPick({ selected: null, acted: acted.current }, f.path, chain).opened;
+      if (opened) setExpanded(new Set(opened));
+      setNotice(given && f.path !== want ? missingNote(want, f.path) : null);
     });
     return () => {
       alive = false;
@@ -42,13 +54,21 @@ export function FolderBrowser({ start, onPick }: { start?: string; onPick: (path
     for (const p of expanded) cache.current?.ensure(p);
   }, [expanded]);
 
-  const toggle = (path: string) =>
+  const toggle = (path: string) => {
+    acted.current = true;
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
       else next.add(path);
       return next;
     });
+  };
+
+  const choose = (path: string) => {
+    acted.current = true;
+    setSelected(path);
+    setNotice(null);
+  };
 
   // One folder and, when open, its children. Each shows its own loading or error.
   const node = (path: string, name: string, depth: number): ReactNode => {
@@ -72,10 +92,7 @@ export function FolderBrowser({ start, onPick }: { start?: string; onPick: (path
             className="btn ghost sm"
             aria-current={selected === path ? "true" : undefined}
             style={{ width: "auto", flex: "1 1 auto", minWidth: 0, textAlign: "left", overflowWrap: "anywhere", fontWeight: selected === path ? 700 : undefined }}
-            onClick={() => {
-              setSelected(path);
-              if (path !== noticeAt) setNotice(null);
-            }}
+            onClick={() => choose(path)}
           >
             {name}
           </button>
@@ -106,7 +123,7 @@ export function FolderBrowser({ start, onPick }: { start?: string; onPick: (path
         </button>
       </div>
       <ul className="tree" aria-label="Folders on this server" style={{ listStyle: "none", margin: 0, padding: 4 }}>
-        {node("/", "/", 0)}
+        {node(root, root, 0)}
       </ul>
     </div>
   );
