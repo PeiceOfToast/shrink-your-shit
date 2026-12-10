@@ -125,6 +125,23 @@ test("jobResultText: a check-kept job keeps its warnings after the reason", () =
   assert.equal(jobResultText(job({ result: result({ sizeAfter: null, outcome: "bigger_kept", reason: "similarity 0.852 below 0.93", warnings: 2 }) })), "Original kept · similarity 0.852 below 0.93 · 2 warnings");
 });
 
+test("jobResultText: a kept result of the same size says so, as the server's done line does", () => {
+  assert.equal(jobResultText(job({ result: result({ sizeAfter: 10 * GB, outcome: "bigger_kept" }) })), "Same size · original kept");
+});
+
+test("jobResultText: a kept growth that rounds to 0% says less than 1%, not 0%", () => {
+  const r = result({ sizeBefore: 10_000_000_000, sizeAfter: 10_000_000_001, outcome: "bigger_kept", warnings: 1 });
+  assert.equal(jobResultText(job({ result: r })), "Less than 1% bigger · original kept · 1 warning");
+});
+
+test("jobResultText: a kept growth rounds a half as the server does (4 GB -> 6.3 GB is 58%)", () => {
+  assert.equal(jobResultText(job({ result: result({ sizeBefore: 4e9, sizeAfter: 6.3e9, outcome: "bigger_kept" }) })), "58% bigger · original kept");
+});
+
+test("jobResultText: a kept result from a 0-byte original says Original kept, not Infinity% (as the server)", () => {
+  assert.equal(jobResultText(job({ result: result({ sizeBefore: 0, sizeAfter: 5, outcome: "bigger_kept" }) })), "Original kept");
+});
+
 test("jobResultText: a check-kept job with no reason says Original kept", () => {
   assert.equal(jobResultText(job({ result: result({ sizeAfter: null, outcome: "bigger_kept" }) })), "Original kept");
 });
