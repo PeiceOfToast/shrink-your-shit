@@ -770,8 +770,8 @@ func qualityArgs(family Family, codec Codec, crf, quality int) []string {
 	case FamilyQSV:
 		if codec == CodecAV1 {
 			// av1_qsv's global_quality is ICQ on the 1-51 scale HEVC uses (qsvenc.c:955), so AV1 takes the HEVC number
-			// at the same slider position: the AV1 offset is undone here and the QSV HEVC measurement applied.
-			return []string{"-global_quality:v:0", strconv.Itoa(crf - av1CRFOffset + cardQualityOffset(family, CodecHEVC, quality))}
+			// at the same slider position: the AV1 offset (CRFOffsets) is undone here and the QSV HEVC measurement applied.
+			return []string{"-global_quality:v:0", strconv.Itoa(crf - CRFOffsets()["av1"] + cardQualityOffset(family, CodecHEVC, quality))}
 		}
 		return []string{"-global_quality:v:0", strconv.Itoa(n)}
 	case FamilyVAAPI:
@@ -1062,9 +1062,12 @@ func cardRateArgs(family Family, mode string, rate []string) []string {
 	return out
 }
 
-// av1CRFOffset is what the flow adds to AV1's CRF for SVT's 0-63 scale (flow steps/video.go videoCRFOffset). The card
-// paths that do not read that scale undo it here.
-const av1CRFOffset = 9
+// CRFOffsets is the number the flow adds to a slider's CRF for each software format. It is the one place these offsets
+// live: the flow's step and ladder read it, and the card paths that do not read SVT's 0-63 scale undo AV1's entry here
+// (qualityArgs). A function, so no caller can change a shared map.
+func CRFOffsets() map[string]int {
+	return map[string]int{"hevc": 0, "h264": -5, "av1": 9}
+}
 
 // av1QIndex maps the app's AV1 number (0-63, SVT's CRF scale) to the qindex 0-255 av1_vaapi's -global_quality takes,
 // with libaom's quantizer_to_qindex table (av1_quantize.c:1012-1018): 4 x q for q 0..61, 62 -> 249, 63 -> 255. Numbers
