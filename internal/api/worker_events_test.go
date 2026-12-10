@@ -132,6 +132,11 @@ func TestARemoteJobsLogKeepsTheKindsTheWorkerSent(t *testing.T) {
 func TestARemoteJobsStepsComeFromTheWorkerStepEvents(t *testing.T) {
 	e, cookie, a, jobID := eventsSetup(t)
 	c := claimed(t, claimAs(t, e, a.Token))
+	runID, err := strconv.ParseInt(c.Job.ID, 10, 64)
+	if err != nil {
+		t.Fatalf("job id %q: %v", c.Job.ID, err)
+	}
+	setRunStartedAt(t, e, runID, stepTimesRecordedFrom.Add(time.Hour))
 	t0 := e.clock.Now().Add(-10 * time.Minute)
 	finishAs(t, e, a.Token, remote.FinishCall{
 		ID: c.Job.ID, Attempt: c.Job.Attempt, LeaseID: c.Job.LeaseID,
