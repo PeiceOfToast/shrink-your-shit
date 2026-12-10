@@ -142,6 +142,30 @@ func (e *engine) commit(ctx context.Context, in CommitInput) Result {
 	return res
 }
 
+// uploadedEncoder is the encoder named in the uploaded file's own ENCODER tag ("" when the file has none).
+func (e *engine) uploadedEncoder(ctx context.Context, path string) (string, error) {
+	info, err := e.env.Media.Probe(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	for _, v := range info.Video {
+		if !v.AttachedPicture {
+			return encoderFromTag(v.Encoder), nil
+		}
+	}
+	return "", nil
+}
+
+// encoderFromTag turns an ENCODER tag into the encoder's name. Some muxers write the library version before it
+// ("Lavc60.3.100 hevc_qsv"), so the name is the last word, in lower case (libx265, hevc_qsv).
+func encoderFromTag(tag string) string {
+	fields := strings.Fields(tag)
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.ToLower(fields[len(fields)-1])
+}
+
 // checkUploaded re-runs a run's result check on a file that came over the wire (proposal §3, "No mount"). This
 // process probes the original from its own disk and plans the stored revision against it, then verifies the
 // uploaded file with the same safety check a local run uses, expects the subtitle files the plan names, and applies
@@ -179,6 +203,19 @@ func (e *engine) checkUploaded(ctx context.Context, w StagedRun) (encode.Plan, [
 	want, err := e.verifyWant(plan, info)
 	if err != nil {
 		return fail(fatal("encode.plan_failed", err.Error(), "save", NextFixWorkflow))
+	}
+	if want.Video.Compare && want.Video.Encoder == "" {
+		// This fresh engine did not run the encode, so the encoder that wrote the upload is read from the file.
+		enc, err := e.uploadedEncoder(ctx, w.Path)
+		if err != nil {
+			if ctx.Err() != nil {
+				return fail(cancelled())
+			}
+			return fail(Result{Outcome: OutcomeMayPass, Reason: "check.unavailable",
+				Message: fmt.Sprintf("The new file could not be checked: %v", err), SizeBefore: e.in.Size,
+				NextAction: NextTriedAgain})
+		}
+		want.Video.Encoder = enc
 	}
 	verdict, err := e.env.Safety.Verify(ctx, e.env.Media, e.env.SafetyLog,
 		safety.Staged{Folder: w.Folder, Path: w.Path}, info, want, safety.DefaultVerifyTimeout)
