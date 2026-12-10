@@ -609,7 +609,20 @@ func (s *Server) steps(ctx context.Context, d *jobDeps, j jobs.Job) []stepJSON {
 			}
 		}
 	}
-	timed := stepTimesRecorded(append(append([]events.Event{}, starts...), ends...), j.StartedAt)
+	// A requeue clears the job's run start but keeps its attempt, which keeps its own start (job_attempts.started_at):
+	// the rule reads that when the job has no start.
+	startedAt := j.StartedAt
+	if startedAt == nil && d.queue != nil {
+		if atts, err := d.queue.Attempts(ctx, j.ID); err == nil {
+			for _, a := range atts {
+				if a.Number == j.Attempt {
+					at := a.StartedAt
+					startedAt = &at
+				}
+			}
+		}
+	}
+	timed := stepTimesRecorded(append(append([]events.Event{}, starts...), ends...), startedAt)
 	out := []stepJSON{}
 	for _, st := range starts {
 		if running > 0 && st.StepIndex > running {

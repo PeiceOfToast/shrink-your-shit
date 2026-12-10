@@ -134,6 +134,13 @@ func shiftEventsAfterBoundary(t *testing.T, e *env, jobID int64) {
 // still that attempt's. movedPastBoundary moves the attempt's events past the boundary first.
 func stepDurationsAfterRequeue(t *testing.T, movedPastBoundary bool) []*int64 {
 	t.Helper()
+	return stepDurationsAfterRequeueAt(t, movedPastBoundary, movedPastBoundary)
+}
+
+// stepDurationsAfterRequeueAt is stepDurationsAfterRequeue with the events and the attempt moved separately: the events
+// may be post-date while the attempt (its own start) is pre-date.
+func stepDurationsAfterRequeueAt(t *testing.T, movedEvents, movedAttempt bool) []*int64 {
+	t.Helper()
 	f := newJobsFixture(t)
 	ctx := context.Background()
 	j, err := f.q.Claim(ctx, "local", jobs.ClaimOptions{})
@@ -154,8 +161,11 @@ func stepDurationsAfterRequeue(t *testing.T, movedPastBoundary bool) []*int64 {
 	if err := f.e.bus.WaitJob(ctx, j.ID); err != nil {
 		t.Fatal(err)
 	}
-	if movedPastBoundary {
+	if movedEvents {
 		shiftEventsAfterBoundary(t, f.e, j.ID)
+	}
+	if movedAttempt {
+		shiftAttemptAfterBoundary(t, f.e, j.ID)
 	}
 	if err := f.q.Requeue(ctx, j.ID, "lease lost"); err != nil {
 		t.Fatalf("requeue: %v", err)
@@ -226,6 +236,28 @@ func TestAPreDateRunWithLateEventsShowsNoStepTime(t *testing.T) {
 	for i, got := range stepDurationsOfRun(t, stepTimesRecordedFrom.Add(-time.Hour), stepTimesRecordedFrom.Add(time.Hour)) {
 		if got != nil {
 			t.Errorf("step %d = %d ms; want no time for a run that started before #1021", i+1, *got)
+		}
+	}
+}
+
+// shiftAttemptAfterBoundary moves one job's attempt start 14 days later, past the boundary (see shiftEventsAfterBoundary).
+func shiftAttemptAfterBoundary(t *testing.T, e *env, jobID int64) {
+	t.Helper()
+	if err := e.db.Tx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE job_attempts SET started_at = started_at + ? WHERE job_id = ?`,
+			(14 * 24 * time.Hour).Milliseconds(), jobID)
+		return err
+	}); err != nil {
+		t.Fatalf("move the attempt's start: %v", err)
+	}
+}
+
+// A requeued run whose events are post-date but whose attempt started before the boundary is an old run: the attempt's
+// own start decides once the job has no run start (#1100 r3).
+func TestARequeuedPreDateAttemptWithLateEventsShowsNoStepTime(t *testing.T) {
+	for i, got := range stepDurationsAfterRequeueAt(t, true, false) {
+		if got != nil {
+			t.Errorf("step %d = %d ms; want no time for a requeued run whose attempt started pre-#1021", i+1, *got)
 		}
 	}
 }
