@@ -73,3 +73,21 @@ for (const err of [
     assert.equal(await suggestFolder("/mnt/SSD/shrink-test/x", flaky), null);
   });
 }
+
+test("Windows: a missing folder on a drive walks up to the folder that is there", async () => {
+  const win: Record<string, string[]> = { "D:\\": ["Media"], "D:\\Media": ["Movies"] };
+  const wlist: ListFolders = async (p) => {
+    if (!(p in win)) throw new ApiError("not_found", "That folder isn't there.", "path");
+    return { path: p, parent: null, folders: win[p].map((n) => ({ name: n, path: `${p.endsWith("\\") ? p : p + "\\"}${n}` })) };
+  };
+  assert.equal((await nearestFolder("D:\\Media\\Missing\\", wlist))?.path, "D:\\Media");
+  assert.equal((await nearestFolder("D:\\Nope", wlist))?.path, "D:\\");
+});
+
+test("a path with nothing on it at all gives no answer and does not loop", async () => {
+  const none: ListFolders = async () => {
+    throw new ApiError("not_found", "That folder isn't there.", "path");
+  };
+  assert.equal(await nearestFolder("E:\\x\\y", none), null);
+  assert.equal(await nearestFolder("/a/b", none), null);
+});
