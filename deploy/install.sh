@@ -378,12 +378,13 @@ install -d -m 0755 -o root -g root "$SIBLING_DIR"
 rm -f "$SIBLING_DIR/syp-linux-$OTHER.version"
 install -m 0755 -o root -g root "$WORK/syp-$OTHER" "$SIBLING_DIR/syp-linux-$OTHER.new"
 mv -f "$SIBLING_DIR/syp-linux-$OTHER.new" "$SIBLING_DIR/syp-linux-$OTHER"
-SYP_VERSION="$("$WORK/syp" version | awk '{ print $2 }')"
+# The version is read from the copy in $BIN.new, not from $WORK: the work folder may not allow programs to run (#1105 r4).
+install -m 0755 -o root -g root "$WORK/syp" "$BIN.new"
+SYP_VERSION="$("$BIN.new" version | awk '{ print $2 }')"
 [ -n "$SYP_VERSION" ] || die "the new syp did not print its version"
 printf '%s\n' "$SYP_VERSION" > "$SIBLING_DIR/syp-linux-$OTHER.version.new"
 chmod 0644 "$SIBLING_DIR/syp-linux-$OTHER.version.new"
 mv -f "$SIBLING_DIR/syp-linux-$OTHER.version.new" "$SIBLING_DIR/syp-linux-$OTHER.version"
-install -m 0755 -o root -g root "$WORK/syp" "$BIN.new"
 mv -f "$BIN.new" "$BIN"
 
 cat > "$UNIT.new" <<EOF
