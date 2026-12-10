@@ -652,3 +652,51 @@ func TestCardAV1PresetIsTheCardsOwn(t *testing.T) {
 		t.Errorf("processor av1 faster: -preset = %q, want 8", got)
 	}
 }
+
+// av1Plan is an AV1 plan with the CRF the flow computes for a slider position (1080p, so no row shift): AV1 is
+// 36/34/32/30/28 at positions 1..5 (flow steps/video.go videoCRFOffset adds 9 to SVT's CRF).
+func av1Plan(crf, quality int) Plan {
+	plan := basePlan(CodecAV1)
+	plan.Video.CRF = intp(crf)
+	plan.Video.Quality = quality
+	return plan
+}
+
+// TestVAAPIAV1SetsTheQindexNotQP: av1_vaapi has no -qp option (ffmpeg only warns and ignores it), so the card
+// quality is -global_quality on AV1's qindex scale 0-255: 4 times the 0-63 number, 62 -> 249, 63 -> 255.
+func TestVAAPIAV1SetsTheQindexNotQP(t *testing.T) {
+	res := buildOK(t, av1Plan(32, 3), baseInfo(), cardRung(FamilyVAAPI, CodecAV1, renderNode))
+	if v, ok := flagValue(res.Argv, "-global_quality:v:0"); !ok || v != "128" {
+		t.Errorf("av1 vaapi Balanced (CRF 32): -global_quality = %q (found %v), want 128 (4 x 32)", v, ok)
+	}
+	if v, _ := flagValue(res.Argv, "-rc_mode:v:0"); v != "CQP" {
+		t.Errorf("av1 vaapi: -rc_mode = %q, want CQP", v)
+	}
+	if _, ok := flagValue(res.Argv, "-qp:v:0"); ok {
+		t.Errorf("av1 vaapi: -qp is set; av1_vaapi has no qp option: %v", res.Argv)
+	}
+}
+
+// TestAV1QindexMapping pins the 0-63 to 0-255 mapping at its ends and clamps (libaom quantizer_to_qindex).
+func TestAV1QindexMapping(t *testing.T) {
+	for n, want := range map[int]int{1: 4, 34: 136, 61: 244, 62: 249, 63: 255, 70: 255} {
+		if got := av1QIndex(n); got != want {
+			t.Errorf("av1QIndex(%d) = %d, want %d", n, got, want)
+		}
+	}
+}
+
+// TestQSVAV1MatchesHEVCAtBalanced: av1_qsv's global_quality is ICQ on the 1-51 scale HEVC uses, so AV1 gets the
+// HEVC number at the same slider position (the +9 is undone for QSV only).
+func TestQSVAV1MatchesHEVCAtBalanced(t *testing.T) {
+	av1 := buildOK(t, av1Plan(32, 3), baseInfo(), cardRung(FamilyQSV, CodecAV1, ""))
+	hevc := basePlan(CodecHEVC)
+	hevc.Video.CRF = intp(23)
+	hevc.Video.Quality = 3
+	hev := buildOK(t, hevc, baseInfo(), cardRung(FamilyQSV, CodecHEVC, ""))
+	gotAV1, _ := flagValue(av1.Argv, "-global_quality:v:0")
+	gotHEVC, _ := flagValue(hev.Argv, "-global_quality:v:0")
+	if gotAV1 != "22" || gotHEVC != "22" {
+		t.Errorf("qsv Balanced 1080p: av1 global_quality = %q, hevc = %q; both want 22", gotAV1, gotHEVC)
+	}
+}
