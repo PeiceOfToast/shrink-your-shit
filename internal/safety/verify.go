@@ -125,6 +125,9 @@ type Want struct {
 type WantedVideo struct {
 	// Compare is false when the video was copied: the picture is the original's bytes.
 	Compare bool
+	// Encoder is the ffmpeg name of the encoder that wrote the picture (hevc_qsv, libx265 ...); it picks the
+	// picture floor (K4). "" means the check does not know it, and the unknown floor applies.
+	Encoder string
 	// Width and Height are the upright picture the plan writes: the source's own when it scales
 	// nothing, else the box it fits in. An encoder may pad the coded size (an AMD VAAPI encoder
 	// writes 1920x1088 for a 1080p picture), so the check allows alignment padding.

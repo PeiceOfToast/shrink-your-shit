@@ -224,6 +224,7 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		e.command(argv)
 
 		e.encoder = encoderLabel(argv, rung.Vendor)
+		e.videoEncoder = rung.Encoder
 		progress, finishProgress := e.progress(info.Format.Duration)
 		run, err = e.env.Media.Run(ctx, argv, progress)
 		finishProgress()

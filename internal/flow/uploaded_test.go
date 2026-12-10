@@ -41,7 +41,7 @@ func TestCommitRechecksAnUploadedFile(t *testing.T) {
 	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
 	want := filepath.Join(root, "clip-shrunk.mkv")
 	server := &fakeSafety{verify: safety.Verdict{OK: true}}
-	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info, stagedPath: info}}
 	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
 	res := flow.Commit(context.Background(), flow.CommitInput{
 		RunInput: runInput(t, root, src),
@@ -76,7 +76,7 @@ func TestCommitKeepsTheOriginalWhenTheUploadFailsTheCheck(t *testing.T) {
 	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
 	server := &fakeSafety{verify: safety.Verdict{
 		Code: "streams.missing", Message: "The new file is missing a stream the flow keeps."}}
-	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, stagedPath: info}}
 	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
 	res := flow.Commit(context.Background(), flow.CommitInput{
 		RunInput: runInput(t, root, src),
@@ -118,7 +118,7 @@ func TestCommitNoMountKeepsTheOriginalWhenTheUploadIsBigger(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := &fakeSafety{verify: safety.Verdict{OK: true}}
-	m := &fake.Media{Probes: map[string]media.Info{src: info}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, stagedPath: info}}
 	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
 	res := flow.Commit(context.Background(), flow.CommitInput{
 		RunInput: runInput(t, root, src),
@@ -134,5 +134,85 @@ func TestCommitNoMountKeepsTheOriginalWhenTheUploadIsBigger(t *testing.T) {
 	}
 	if after, err := os.Stat(src); err != nil || after.Size() != st.Size() {
 		t.Errorf("original = %v (%v); want it untouched at %d bytes", after, err, st.Size())
+	}
+}
+
+// TestCommitNoMountJudgesTheUploadAtItsEncodersFloor: the server's re-check has no encoder of its own, so it reads the
+// encoder from the uploaded file's ENCODER tag and judges the picture at that encoder's floor (K4).
+func TestCommitNoMountJudgesTheUploadAtItsEncodersFloor(t *testing.T) {
+	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	uploaded := info
+	uploaded.Video = append([]media.VideoTrack(nil), info.Video...)
+	uploaded.Video[0].Encoder = "Lavc60.3.100 HEVC_QSV"
+	server := &fakeSafety{verify: safety.Verdict{OK: true}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info, stagedPath: uploaded}}
+	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("commit = %q (%s: %s), want smaller", res.Outcome, res.Reason, res.Message)
+	}
+	if got := server.gotWant.Video.Encoder; got != "hevc_qsv" {
+		t.Errorf("the re-check got encoder %q, want hevc_qsv from the upload's ENCODER tag", got)
+	}
+}
+
+// TestCommitNoMountRefusesANotMediaUploadAsBefore: an upload that is not media cannot be probed for its encoder. The
+// lookup is best effort, so the check still reaches Verify, and Verify's own refusal stands (not a retry) (#1101 r2).
+func TestCommitNoMountRefusesANotMediaUploadAsBefore(t *testing.T) {
+	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	server := &fakeSafety{verify: safety.Verdict{OK: false, Code: safety.CodePicture,
+		Message: "The new file's picture could not be read.", NextAction: safety.NextKeepOriginal}}
+	m := &fake.Media{
+		Probes:      map[string]media.Info{src: info, want: info},
+		ProbeErrors: map[string]error{stagedPath: media.ErrNotMedia},
+	}
+	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+	if server.verifyCalls != 1 {
+		t.Fatalf("the check ran %d times, want once: a not-media upload must reach Verify", server.verifyCalls)
+	}
+	if res.Outcome != flow.OutcomeBiggerKept || res.Reason != safety.CodePicture {
+		t.Errorf("commit = %q (%s), want bigger_kept with Verify's %s", res.Outcome, res.Reason, safety.CodePicture)
+	}
+	if _, err := os.Stat(want); !os.IsNotExist(err) {
+		t.Errorf("the refused upload was placed at %q", want)
+	}
+}
+
+// TestCommitNoMountProbeTimeoutDoesNotCancelTheRun: the encoder lookup's own timeout (DeadlineExceeded) is a probe that
+// failed, not a run that was cancelled. The run's context is alive, so the check still runs, and the result is Verify's (#1101 r3).
+func TestCommitNoMountProbeTimeoutDoesNotCancelTheRun(t *testing.T) {
+	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	server := &fakeSafety{verify: safety.Verdict{OK: true}}
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	// The lookup's child context really expires: a zero timeout is already past its deadline when the probe reads it,
+	// so the probe fails with the context's own DeadlineExceeded. Nothing is injected.
+	old := flow.SetUploadedEncoderProbeTimeoutForTest(0)
+	t.Cleanup(func() { flow.SetUploadedEncoderProbeTimeoutForTest(old) })
+	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+	if res.Outcome == flow.OutcomeCancelled {
+		t.Fatalf("a probe timeout cancelled the run (%s); the run was alive", res.Message)
+	}
+	if server.verifyCalls != 1 {
+		t.Fatalf("the check ran %d times, want once: a probe timeout must not stop the run before Verify", server.verifyCalls)
+	}
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Errorf("commit = %q (%s), want smaller: the result is Verify's", res.Outcome, res.Reason)
 	}
 }
