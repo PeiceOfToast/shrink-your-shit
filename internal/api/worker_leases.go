@@ -495,7 +495,7 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	until := rs.now().Add(hold)
-	if err := rs.Jobs.RenewLease(ctx, jobID, attempt, in.LeaseID, until); err != nil {
+	if err := rs.Jobs.BeginFinish(ctx, jobID, attempt, in.LeaseID, until); err != nil {
 		if errors.Is(err, jobs.ErrLeaseGone) {
 			s.forgetProgress(in.LeaseID)
 			writeLeaseGone(w)
@@ -504,6 +504,8 @@ func (s *Server) workerFinish(w http.ResponseWriter, r *http.Request) {
 		internalError(w)
 		return
 	}
+	// The job is marked as finishing from here to the finish's return, so a removal leaves it to this finish (#1089 N1).
+	defer rs.Jobs.EndFinish(jobID, in.LeaseID)
 	s.workerEvents(rs, jobID, attempt, in.Events)
 	res := jobs.Result{
 		Verdict: jobs.Verdict(in.Result.Verdict), Outcome: in.Result.Outcome,
