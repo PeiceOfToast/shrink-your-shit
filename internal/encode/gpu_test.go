@@ -652,3 +652,18 @@ func TestCardAV1PresetIsTheCardsOwn(t *testing.T) {
 		t.Errorf("processor av1 faster: -preset = %q, want 8", got)
 	}
 }
+
+// TestNvencAV1KeepsVBRAndCQ: av1_nvenc's constqp -qp runs 0-255, not the 0-51 the CRF ladder is written for, so
+// AV1 keeps vbr with -cq on the NVENC card. Only HEVC and H.264 move to constqp.
+func TestNvencAV1KeepsVBRAndCQ(t *testing.T) {
+	res := buildOK(t, basePlan(CodecAV1), baseInfo(), cardRung(FamilyNVENC, CodecAV1, ""))
+	if v, ok := flagValue(res.Argv, "-rc:v:0"); !ok || v != "vbr" {
+		t.Errorf("av1 nvenc: -rc:v:0 = %q (found %v), want vbr", v, ok)
+	}
+	if _, ok := flagValue(res.Argv, "-cq:v:0"); !ok {
+		t.Errorf("av1 nvenc: -cq:v:0 is missing: %v", res.Argv)
+	}
+	if _, ok := flagValue(res.Argv, "-qp:v:0"); ok {
+		t.Errorf("av1 nvenc: -qp:v:0 is set; constqp's range is wrong for AV1: %v", res.Argv)
+	}
+}
