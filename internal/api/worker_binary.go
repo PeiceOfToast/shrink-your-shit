@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -87,6 +88,15 @@ func siblingBuild(goos, goarch string) (string, bool) {
 	return filepath.Join(siblingDir, "syp-linux-"+goarch), true
 }
 
+// siblingCurrent reports whether the sibling build at path is this server's release: install.sh writes the release
+// version beside it (path + ".version"), and the file must hold this server's version exactly. A missing file, an error
+// reading it, or another version is not served, so a sibling left behind by an earlier release never reaches a worker
+// (#1105 r2).
+func siblingCurrent(path, version string) bool {
+	raw, err := os.ReadFile(path + ".version")
+	return err == nil && strings.TrimSpace(string(raw)) == version
+}
+
 // workerBinary streams a build to a worker that asks for the os and arch it runs, with the sha256 and version of the
 // build in headers: this server's own executable for its own os and arch, the other Linux processor type's build
 // from siblingDir for that one. Anything else, or a sibling that is not installed, gets no_build. The version gate does
@@ -124,7 +134,7 @@ func (s *Server) workerBinary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path, ok := siblingBuild(goos, goarch)
-	if !ok {
+	if !ok || !siblingCurrent(path, s.version) {
 		noBuild()
 		return
 	}

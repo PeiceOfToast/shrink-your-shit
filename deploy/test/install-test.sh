@@ -292,6 +292,14 @@ if [ -n "$other_sha" ] && [ "$other_sha" = "$want_sha" ]; then
 else
   fail "$OTHER_PATH is missing, not root 0755, or does not match its checksum (got '${other_sha:-nothing}', want '${want_sha:-unknown}')"
 fi
+# The server serves that build only while its version file equals the installed syp's version (#1105 r2).
+other_version=$(ct "cat $OTHER_PATH.version" 2>/dev/null)
+installed_version=$(ct '/usr/local/bin/syp version' 2>/dev/null | awk '{ print $2 }')
+if [ -n "$installed_version" ] && [ "$other_version" = "$installed_version" ]; then
+  pass "$OTHER_PATH.version is the installed syp's version ($installed_version)"
+else
+  fail "$OTHER_PATH.version is '${other_version:-nothing}' but the installed syp is '${installed_version:-nothing}'"
+fi
 if curl -fsS -o /dev/null "$BASE/api/v2/health"; then
   pass "health answers from outside the container"
 else
