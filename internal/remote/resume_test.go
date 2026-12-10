@@ -134,7 +134,15 @@ func TestJoiningAnotherServerKeepsTheSavedToken(t *testing.T) {
 	}
 
 	client := &Client{Address: other.URL, WorkDir: work, Out: io.Discard, Answer: func() (hw.Answer, bool) { return hw.Answer{}, false }}
-	if err := client.Run(context.Background()); err == nil {
+	// A denial comes on the first poll (JoinPollEvery is 2 s). A regression that resumes the first server instead keeps the
+	// run going: the deadline makes that a clean failure, not a hang until the package's timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := client.Run(ctx)
+	if errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		t.Fatal("the join was still going after 10 s: the client did not ask the other server (it resumed the first one)")
+	}
+	if err == nil {
 		t.Fatal("a denied join ended with no error")
 	}
 	got, ok, err := LoadCredential(work)

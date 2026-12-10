@@ -62,8 +62,9 @@ func mustFailedJob(t *testing.T, e *env, lib library.Library, rel string) int64 
 	return id
 }
 
-// emitAttention emits one event with the time the test picked. The grouping tests leave the server's clock at its
-// default (the wall clock) and stamp their events then; only the contract golden fixes the clock.
+// emitAttention emits one event with the time the test picked. The grouping tests stamp their events from the env's
+// clock, the same clock the server reads for the window, so no run depends on the wall clock (#1093 did the same for
+// the overview).
 func emitAttention(t *testing.T, e *env, ev events.Event) {
 	t.Helper()
 	if err := e.bus.Emit(ev); err != nil {
@@ -71,8 +72,8 @@ func emitAttention(t *testing.T, e *env, ev events.Event) {
 	}
 }
 
-// attentionSince is the start of the window when the server has no fixed clock: the last day of the wall clock.
-func attentionSince() time.Time { return time.Now().Add(-attentionWindow) }
+// attentionSince is the start of the window on the env's clock: the last day before it.
+func attentionSince(e *env) time.Time { return e.clock.Now().Add(-attentionWindow) }
 
 // waitAttentionEvents waits until the bus's database sink has written n warn or error events at or after since. The
 // sink batches, so the wait is on its condition, not on a sleep sized to it.
@@ -115,12 +116,12 @@ func TestAttentionGroupsFailedJobsIntoOneRow(t *testing.T) {
 	lib := mustAttentionLibrary(t, e)
 	first := mustFailedJob(t, e, lib, "first.mkv")
 	second := mustFailedJob(t, e, lib, "second.mkv")
-	now := time.Now().Truncate(time.Second)
+	now := e.clock.Now().Truncate(time.Second)
 	emitAttention(t, e, events.Event{JobID: first, Attempt: 1, Level: events.LevelError, Kind: events.KindFailed,
 		Source: "jobs", Message: "The new file was shorter than the original.", TS: now.Add(-2 * time.Minute)})
 	emitAttention(t, e, events.Event{JobID: second, Attempt: 1, Level: events.LevelError, Kind: events.KindFailed,
 		Source: "jobs", Message: "The new file was shorter than the original.", TS: now})
-	waitAttentionEvents(t, e, attentionSince(), 2)
+	waitAttentionEvents(t, e, attentionSince(e), 2)
 
 	items := getAttentionItems(t, e, cookie.String())
 	if len(items) != 1 {
@@ -155,9 +156,8 @@ func TestAttentionGroupsFailedJobsIntoOneRow(t *testing.T) {
 // keeps the warn tone. Each source is a row of its own, and an event older than the window is not in it.
 func TestAttentionLevelIsTheHighestInTheGroup(t *testing.T) {
 	e := newEnv(t, true)
-	useWallClock(e)
 	cookie := e.setup()
-	now := time.Now().Truncate(time.Second)
+	now := e.clock.Now().Truncate(time.Second)
 	for _, ev := range []events.Event{
 		{Level: events.LevelWarn, Kind: events.KindWarning, Source: "library", Message: "The folder is not reachable.", TS: now},
 		{Level: events.LevelWarn, Kind: events.KindWarning, Source: "hw", Message: "hevc paused for 60 min", TS: now},
@@ -166,7 +166,7 @@ func TestAttentionLevelIsTheHighestInTheGroup(t *testing.T) {
 	} {
 		emitAttention(t, e, ev)
 	}
-	waitAttentionEvents(t, e, attentionSince(), 3)
+	waitAttentionEvents(t, e, attentionSince(e), 3)
 
 	items := getAttentionItems(t, e, cookie.String())
 	if len(items) != 2 {
@@ -206,12 +206,12 @@ func TestAttentionRetryListsOnlyJobsStillFailed(t *testing.T) {
 	if err := e.queue.Finish(ctx, done, job.Attempt, jobs.Result{Verdict: jobs.VerdictDone, Outcome: "smaller"}); err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().Truncate(time.Second)
+	now := e.clock.Now().Truncate(time.Second)
 	for _, id := range []int64{failed, done} {
 		emitAttention(t, e, events.Event{JobID: id, Attempt: job.Attempt, Level: events.LevelError,
 			Kind: events.KindFailed, Source: "jobs", Message: "The new file was shorter than the original.", TS: now})
 	}
-	waitAttentionEvents(t, e, attentionSince(), 2)
+	waitAttentionEvents(t, e, attentionSince(e), 2)
 
 	items := getAttentionItems(t, e, cookie.String())
 	if len(items) != 1 {
