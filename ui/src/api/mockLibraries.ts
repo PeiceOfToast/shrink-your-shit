@@ -59,7 +59,7 @@ export function createLibrary(input: LibraryInput): Promise<Library> {
     if (!input.name.trim()) throw new ApiError("name_required", "Give the library a name.", "name");
     if (!input.path && !input.shareId) throw new ApiError("path_required", "Pick the folder with the videos.", "path");
     if (input.watch !== undefined) checkWatching(input.watch);
-    if (input.path && !FOLDERS[norm(input.path)]) throw new ApiError("folder_not_found", "That folder isn't on this server.", "path");
+    if (input.path && !FOLDERS[norm(input.path)]) throw new ApiError("invalid_request", "That folder isn't on this server.", "path");
     return insertLibrary(input);
   });
 }
@@ -182,7 +182,7 @@ export function checkFolder(target: { path?: string; shareId?: string }): Promis
     // The server's folder check takes a path only (a share id is not accepted yet): a share is checked by its own test.
     if (target.shareId) throw new ApiError("path_required", "Pick the folder with the videos.", "path");
     const info = FOLDERS[norm(target.path!)];
-    if (!info) throw new ApiError("folder_not_found", "That folder isn't on this server.", "path");
+    if (!info) throw new ApiError("not_found", "That folder isn't on this server.", "path");
     const hit = conflict(target.path!);
     return {
       videos: info.videos ?? 0,
@@ -196,7 +196,7 @@ export function getFolders(path: string): Promise<FolderListing> {
   return respond(() => {
     const p = norm(path || "/media");
     const info = FOLDERS[p];
-    if (!info) throw new ApiError("folder_not_found", "That folder isn't on this server.", "path");
+    if (!info) throw new ApiError("not_found", "That folder isn't on this server.", "path");
     return {
       path: p,
       parent: info.parent,
