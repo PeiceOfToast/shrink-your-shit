@@ -529,7 +529,7 @@ export interface JoinRequest {
   requestedAt: string; // RFC 3339
 }
 
-// GET /workers/join-command: the line to run on the other machine ("syp worker install --join <host:port>").
+// GET /workers/join-command: the line to run on the other machine ("sudo syp worker install --join <host:port>").
 export interface JoinCommand {
   command: string;
   plainHTTP: boolean; // the server is reached without TLS

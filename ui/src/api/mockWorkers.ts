@@ -256,7 +256,7 @@ export function resumeWorker(id: string): Promise<Worker> {
 
 // The line the other machine runs. No code: its request waits on the server until an admin allows or denies it.
 export function getJoinCommand(): Promise<JoinCommand> {
-  return respond(() => ({ command: "syp worker install --join 10.10.2.201:8484", plainHTTP: true }));
+  return respond(() => ({ command: "sudo syp worker install --join 10.10.2.201:8484", plainHTTP: true }));
 }
 
 // Join requests start waiting with the page: two machines asked, the newest first. Each allowed one becomes its worker.

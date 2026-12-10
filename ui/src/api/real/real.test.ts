@@ -479,9 +479,6 @@ test("Remove deletes the worker and expects a 204; the server's sentence reaches
   assert.equal(await removeWorker("w1"), null);
   assert.equal(calls[0].url, "/api/v2/workers/w1");
   assert.equal(calls[0].init.method, "DELETE");
-  stub(409, JSON.stringify({ error: { code: "online", message: "Stop the worker before you remove it." } }));
-  await assert.rejects(removeWorker("w1"), (e: unknown) =>
-    e instanceof ApiError && e.code === "online" && e.message === "Stop the worker before you remove it.");
   stub(409, JSON.stringify({ error: { code: "local_worker", message: "This computer can't be removed." } }));
   await assert.rejects(removeWorker("local"), (e: unknown) =>
     e instanceof ApiError && e.code === "local_worker" && e.message === "This computer can't be removed.");

@@ -34,7 +34,7 @@ test("Remove is offered on every remote row and the worker page, and not on this
 
 test("the mock's command is the one the page shows, and Remove refuses this computer as the server does", () => {
   const mock = src("../api/mockWorkers.ts");
-  assert.match(mock, /command: "syp worker install --join 10\.10\.2\.201:8484"/);
+  assert.match(mock, /command: "sudo syp worker install --join 10\.10\.2\.201:8484"/);
   assert.match(mock, /if \(w\.local\) throw new ApiError\("local_worker", "This computer can't be removed\."\);/);
 });
 
