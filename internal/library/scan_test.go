@@ -1164,6 +1164,45 @@ func TestQueueFilesSkipsARowWhoseFileMovedSinceTheCount(t *testing.T) {
 	wantQueued(t, st.queue.names(), "clip.mp4")
 }
 
+// TestQueueFilesSkipsAFileThatGrewWithItsMtimeUnchanged: on a share with a coarse mtime (FAT or SMB granularity, or a
+// writer that keeps the mtime) a file can grow while its mtime stays the same. Only the size differs here: the file is
+// rewritten bigger, then its mtime is set back to the row's recorded one. QueueFiles must not queue it as settled.
+func TestQueueFilesSkipsAFileThatGrewWithItsMtimeUnchanged(t *testing.T) {
+	ctx := context.Background()
+	st := newScanTest(t)
+	st.decide = func(File, media.Info) (bool, string) { return false, "needs_workflow" }
+	// A whole-second mtime: the same on filesystems with coarse timestamps (Windows included).
+	settled := time.Date(2026, 11, 27, 4, 0, 0, 0, time.UTC)
+	path := st.write("clip.mp4", "0123")
+	if err := os.Chtimes(path, settled, settled); err != nil {
+		t.Fatal(err)
+	}
+	st.run()
+
+	// It grew, and the mtime went back to what the count recorded.
+	st.write("clip.mp4", "0123456789")
+	if err := os.Chtimes(path, settled, settled); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 10 || !info.ModTime().Equal(settled) {
+		t.Fatalf("setup: size %d mtime %v; want size 10 with the mtime unchanged at %v", info.Size(), info.ModTime(), settled)
+	}
+
+	st.decide = func(File, media.Info) (bool, string) { return true, "" }
+	n, err := st.scanner.QueueFiles(ctx, st.lib)
+	if err != nil {
+		t.Fatalf("queue files: %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("queued %d files, want 0 for a file that grew since the count", n)
+	}
+	wantQueued(t, st.queue.names())
+}
+
 // TestScanCountsOnlyVideoFiles: a TV folder holds artwork, .nfo and subtitles beside the videos. Only
 // the videos are found; the rest are not counted, probed, skipped or given a row (user 11-28: 34 mkv
 // among 110 files were reported as 94 found, 94 skipped).
