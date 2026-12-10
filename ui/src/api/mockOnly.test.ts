@@ -8,10 +8,6 @@ import { readdirSync } from "node:fs";
 import * as mock from "./mock.ts";
 
 const MOCK_ONLY: Record<string, string> = {
-  // The server removed the code routes (workers-join-request); Add worker moves to getJoinCommand in the page PR (#1087),
-  // which deletes these two.
-  createPairing: "removed server route: Add worker's old code, until the page PR moves to getJoinCommand",
-  waitForJoinRequest: "removed server route: Add worker's old wait, until the page PR lists join requests",
   // Helpers the mock uses inside itself. Pages do not call them.
   answersToFlow: "mock helper: builds a flow from the guided answers",
   assertThreeSteps: "mock helper: checks a flow has its three steps",

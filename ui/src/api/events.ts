@@ -60,9 +60,8 @@ export function viewsFor(kind: string, data?: unknown): string[] {
   // Library cards, the Dashboard workflow column and the Jobs rows name the workflow.
   if (kind === "workflow.changed") return ["workflows", "libraries", "overview", "jobs"];
   if (kind === "notify.changed") return ["settings:notifications"];
-  // No page reloads on it: AddWorker's code is minted by a POST, so a frame must not run it again (the join request
-  // arrives on the open long-poll).
-  if (kind === "pairing.changed") return [];
+  // A join request came or was answered: the Waiting to join list reads again, on any page of Workers.
+  if (kind === "pairing.changed") return ["join-requests"];
   // A warn or error line was written: the status line's new-errors count is read again (live.ts), on every page.
   if (kind === "log.counts") return [];
   // The Dashboard shows the saving still in the trash.
