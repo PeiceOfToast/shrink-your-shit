@@ -9,11 +9,29 @@ const FAMILY_NAMES: Record<GpuFamily, string> = { qsv: "Intel (QSV)", nvenc: "NV
 // ladder the server sends: slider crf, plus the format offset, plus the size's row shift, plus the card's offset for
 // its family for HEVC on a card. A family the ladder has no offsets for, and the processor, get no card offset.
 // Sizes the ladder does not name (custom, keep) use the 1080p row.
+// AV1 on a card is the number the server's qualityArgs writes: QSV reads HEVC's 1-51 scale, so the AV1 offset comes off
+// and QSV's HEVC offset goes on; VA-API takes a 0-255 qindex (av1QIndex); NVENC and AMF keep the 0-63 number.
 export function qualityCrf(ladder: BitrateLadder, position: number, format: string, family: GpuFamily | null, size: string | null): number {
   const row = ladder.resolutionRow[size ?? "1080"] ?? "1080";
   const base = (ladder.slider.find((s) => s.position === position)?.crf ?? 0) + (ladder.crfOffset[format] ?? 0) + (ladder.rowCrfShift[row] ?? 0);
-  if (family && format === "hevc") return base + (ladder.cardOffsets[family]?.[String(position)] ?? 0);
+  const cardOffset = (f: GpuFamily) => ladder.cardOffsets[f]?.[String(position)] ?? 0;
+  if (family && format === "hevc") return base + cardOffset(family);
+  if (family === "qsv" && format === "av1") return base - (ladder.crfOffset.av1 ?? 0) + cardOffset("qsv");
+  if (family === "vaapi" && format === "av1") return av1QIndex(base);
   return base;
+}
+
+// The 0-255 qindex av1_vaapi's -global_quality takes for the app's 0-63 AV1 number, as the server maps it (libaom's
+// quantizer_to_qindex): 4 x n up to 61, 62 -> 249, 63 and over -> 255, and never below 1.
+export function av1QIndex(n: number): number {
+  if (n >= 63) return 255;
+  if (n === 62) return 249;
+  return Math.max(1, 4 * n);
+}
+
+// The scale a family's number is on when it is not the processor's, for the line to name it; empty otherwise.
+function ownScale(format: string, family: GpuFamily): string {
+  return format === "av1" && family === "vaapi" ? " (of 255)" : "";
 }
 
 // The distinct graphics-card families the workers have, in a fixed order. Workers without a card add nothing.
@@ -23,13 +41,13 @@ export function cardFamilies(workers: { gpu: { family: GpuFamily } | null }[]): 
 }
 
 // The one-line meaning of a Quality setting. `families` are the card families to show a number for: pass none when
-// the card is not used. Each family gets its own number (HEVC only; other formats use the processor CRF).
+// the card is not used. Each family gets its own number for HEVC and AV1; H.264 uses the processor CRF.
 // `size` is the picture size the number is for (null = 1080p, the default).
 export function qualityMeaning(ladder: BitrateLadder, value: number, format: string, families: GpuFamily[], size: string | null): string {
   const where = size == null ? "at 1080p (one lower at 720p and below, one higher at 2160p)" : size === "custom" ? "at the custom size" : `for ${size}p`;
   const crf = qualityCrf(ladder, value, format, null, size);
-  if (format === "hevc" && families.length > 0) {
-    const numbers = families.map((f) => `${FAMILY_NAMES[f]} ${qualityCrf(ladder, value, format, f, size)}`).join(", ");
+  if ((format === "hevc" || format === "av1") && families.length > 0) {
+    const numbers = families.map((f) => `${FAMILY_NAMES[f]} ${qualityCrf(ladder, value, format, f, size)}${ownScale(format, f)}`).join(", ");
     return `Uses the card's number when it can: ${numbers}; otherwise the processor CRF ${crf} ${where}. Lower means a better picture and a bigger file.`;
   }
   return `Uses the processor CRF ${crf} ${where}. Lower means a better picture and a bigger file.`;

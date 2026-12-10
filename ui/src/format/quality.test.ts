@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { getBitrateLadder } from "../api/mockFlow.ts";
-import { cardFamilies, qualityCrf, qualityMeaning } from "./quality.ts";
+import { av1QIndex, cardFamilies, qualityCrf, qualityMeaning } from "./quality.ts";
 
 const ladder = await getBitrateLadder();
 
@@ -75,4 +75,41 @@ test("no card, or the processor, adds no card offset", () => {
 test("the card offset is HEVC only", () => {
   assert.equal(qualityCrf(ladder, 3, "h264", "qsv", "1080"), 18);
   assert.equal(qualityCrf({ ...ladder, cardOffsets: { nvenc: { "3": -3 } } }, 3, "h264", "nvenc", "1080"), 18);
+});
+
+// AV1 on a card: the number each encoder is given, as the server's qualityArgs writes it (#1108).
+test("AV1 on the Intel card takes HEVC's QSV number at the same position", () => {
+  for (const pos of [1, 2, 3, 4, 5]) {
+    for (const size of ["720", "1080", "2160"]) {
+      assert.equal(qualityCrf(ladder, pos, "av1", "qsv", size), qualityCrf(ladder, pos, "hevc", "qsv", size), `position ${pos} ${size}p`);
+    }
+  }
+  assert.equal(qualityCrf(ladder, 3, "av1", "qsv", "1080"), 22);
+});
+
+test("AV1 on VA-API is the 0-255 qindex of the AV1 number", () => {
+  assert.equal(qualityCrf(ladder, 3, "av1", "vaapi", "1080"), 128);
+  assert.equal(qualityCrf(ladder, 3, "av1", "vaapi", "2160"), 132);
+});
+
+test("AV1 on NVIDIA keeps the 0-63 number, with no card offset", () => {
+  const nvidia = { ...ladder, cardOffsets: { ...ladder.cardOffsets, nvenc: { "3": -3 } } };
+  assert.equal(qualityCrf(nvidia, 3, "av1", "nvenc", "1080"), 32);
+});
+
+test("av1QIndex follows libaom's table at the ends", () => {
+  assert.equal(av1QIndex(0), 1);
+  assert.equal(av1QIndex(1), 4);
+  assert.equal(av1QIndex(61), 244);
+  assert.equal(av1QIndex(62), 249);
+  assert.equal(av1QIndex(63), 255);
+  assert.equal(av1QIndex(70), 255);
+});
+
+test("the AV1 Quality line gives each card's own number and names the VA-API scale", () => {
+  assert.equal(
+    qualityMeaning(ladder, 3, "av1", ["qsv", "nvenc", "vaapi"], null),
+    "Uses the card's number when it can: Intel (QSV) 22, NVIDIA (NVENC) 32, VA-API 128 (of 255); otherwise the processor CRF 32 at 1080p (one lower at 720p and below, one higher at 2160p). Lower means a better picture and a bigger file.",
+  );
+  assert.match(qualityMeaning(ladder, 3, "av1", [], null), /^Uses the processor CRF 32 at 1080p/);
 });
