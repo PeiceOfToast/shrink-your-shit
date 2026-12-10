@@ -288,7 +288,7 @@ func TestRealPictureCheckRefusesAGreyEncode(t *testing.T) {
 	if v == nil || v.Code != CodePicture {
 		t.Fatalf("verdict = %+v; want the grey picture refused", v)
 	}
-	if !strings.Contains(v.Message, "does not match") {
+	if !strings.Contains(v.Message, "lost too much detail") {
 		t.Errorf("message = %q", v.Message)
 	}
 }
