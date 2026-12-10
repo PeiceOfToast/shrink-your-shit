@@ -527,6 +527,7 @@ func TestJobDetailHasStepDurationsAndWorker(t *testing.T) {
 		StepIndex: 1, StepName: "Video", DurationMS: 2000}); err != nil {
 		t.Fatal(err)
 	}
+	shiftEventsAfterBoundary(t, f.e, f.done)
 	var d struct {
 		Job    struct{ Worker string } `json:"job"`
 		Worker string                  `json:"worker"`
@@ -584,6 +585,7 @@ func TestJobDetailStepsAreTheLatestAttemptOnly(t *testing.T) {
 	f.e.clock.Advance(5 * time.Second)
 	emit(events.Event{JobID: f.failed, Attempt: 2, Kind: events.KindStepEnd, Level: events.LevelInfo, StepIndex: 1, StepName: "Video", DurationMS: 2000})
 
+	shiftEventsAfterBoundary(t, f.e, f.failed)
 	var d struct {
 		Steps []struct {
 			DurationMs *int64 `json:"durationMs"`
