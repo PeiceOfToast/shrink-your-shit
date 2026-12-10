@@ -106,8 +106,9 @@ export function jobResultText(job: Job): string {
       // (playback, picture, ...) has no size to compare: its reason says why. As the server's done line: the same size
       // says so, and a growth that rounds to 0% says under 1% rather than "0% bigger".
       if (r.sizeAfter != null && r.sizeBefore > 0 && r.sizeAfter === r.sizeBefore) return `Same size · original kept${warn}`;
-      if (r.sizeAfter != null && r.sizeAfter > r.sizeBefore) {
-        const pct = Math.round(((r.sizeAfter - r.sizeBefore) / r.sizeBefore) * 100);
+      if (r.sizeAfter != null && r.sizeBefore > 0 && r.sizeAfter > r.sizeBefore) {
+        // Multiplied before dividing, as the server does, so both round a half the same way (4 GB -> 6.3 GB is 58%).
+        const pct = Math.round(((r.sizeAfter - r.sizeBefore) * 100) / r.sizeBefore);
         return `${pct === 0 ? "Less than 1%" : `${pct}%`} bigger · original kept${warn}`;
       }
       // A check kept the original: say so, then the reason (the user can tell nothing was converted).
