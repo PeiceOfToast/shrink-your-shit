@@ -10,6 +10,8 @@ import { missingNote, nearestFolder } from "./folderFind.ts";
 export function FolderBrowser({ start, onPick }: { start?: string; onPick: (path: string) => void }) {
   const [cur, setCur] = useState(start || "/media");
   const [notice, setNotice] = useState<string | null>(null);
+  // The folder the notice is about: it goes once the person moves to another folder.
+  const [noticeAt, setNoticeAt] = useState<string | null>(null);
   const dir = useApi(() => api.getFolders(cur), [cur], []);
   const { path, listing } = currentListing(cur, dir);
 
@@ -19,12 +21,17 @@ export function FolderBrowser({ start, onPick }: { start?: string; onPick: (path
     nearestFolder(start, api.getFolders).then((f) => {
       if (!alive || !f || f.path === start) return;
       setNotice(missingNote(start, f.path));
+      setNoticeAt(f.path);
       setCur(f.path);
     });
     return () => {
       alive = false;
     };
   }, [start, cur, dir.error, notice]);
+
+  useEffect(() => {
+    if (notice && cur !== noticeAt) setNotice(null);
+  }, [cur, notice, noticeAt]);
 
   return (
     <div className="field">

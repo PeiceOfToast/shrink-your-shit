@@ -2,6 +2,7 @@
 // (USER report 12-04: "/mnt/ssd/shrint-test" was typed and the path ended up at /mnt.)
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ApiError } from "../api/errors.ts";
 import type { FolderListing } from "../api/types.ts";
 import { missingNote, nearestFolder, suggestFolder, type ListFolders } from "./folderFind.ts";
 
@@ -17,7 +18,7 @@ const dirs: Record<string, string[]> = {
 
 function listing(path: string): FolderListing {
   const names = dirs[path];
-  if (!names) throw new Error(`no folder ${path}`);
+  if (!names) throw new ApiError("not_found", "That folder isn't there.", "path");
   const parent = path === "/" ? null : path.slice(0, path.lastIndexOf("/")) || "/";
   return { path, parent, folders: names.map((n) => ({ name: n, path: path === "/" ? `/${n}` : `${path}/${n}` })) };
 }
@@ -54,4 +55,17 @@ test("a path that exists is its own nearest folder", async () => {
 
 test("the Browse note names the typed folder and the one it shows", () => {
   assert.equal(missingNote("/mnt/ssd/shrint-test/", "/mnt"), "No folder at /mnt/ssd/shrint-test; showing /mnt");
+});
+
+test("a folder that exists but fails once (unreachable) gives no answer, not its parent", async () => {
+  // The listing fails with a plain error (no server answer about the folder), so the search does not walk up.
+  let calls = 0;
+  const flaky: ListFolders = async (p) => {
+    calls++;
+    if (p === "/mnt/SSD/shrink-test" && calls === 1) throw new Error("unreachable: connection reset");
+    return listing(p);
+  };
+  assert.equal(await nearestFolder("/mnt/SSD/shrink-test", flaky), null);
+  assert.equal(await suggestFolder("/mnt/SSD/shrink-test/x", flaky), null);
+  assert.equal(missingNote("/mnt/SSD/shrink-test", "/mnt/SSD"), "No folder at /mnt/SSD/shrink-test; showing /mnt/SSD");
 });

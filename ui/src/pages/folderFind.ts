@@ -1,3 +1,4 @@
+import { ApiError } from "../api/errors.ts";
 import type { FolderListing } from "../api/types.ts";
 
 // Finding a folder that was typed but isn't there: the nearest folder that is, and a case-only fix for the spelling.
@@ -15,13 +16,16 @@ function parentOf(p: string): string | null {
   return i <= 0 ? "/" : p.slice(0, i);
 }
 
-// The listing of the nearest folder that exists: the path itself, else its nearest parent that lists.
+// The listing of the nearest folder that exists: the path itself, else its nearest parent that lists. Only a folder
+// the server says is not there (not_found) sends the search to its parent. Any other failure, such as an unreachable
+// share, is not evidence that the folder is missing, so it gives no answer rather than a parent.
 export async function nearestFolder(path: string, list: ListFolders): Promise<FolderListing | null> {
   let p: string | null = trimmed(path);
   while (p !== null) {
     try {
       return await list(p);
-    } catch {
+    } catch (e) {
+      if (!(e instanceof ApiError && e.code === "not_found")) return null;
       p = parentOf(p);
     }
   }
