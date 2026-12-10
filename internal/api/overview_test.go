@@ -81,10 +81,10 @@ func wireJobs(t *testing.T, e *env) {
 // Seeded jobs: all-time and today's savings, the 24-hour counts, the failed percent, and a running job.
 func TestOverviewCountsFromTheJobRows(t *testing.T) {
 	e := newEnv(t, true)
-	useWallClock(e)
+	pinNoon(e)
 	cookie := e.setup().String()
 	wireJobs(t, e)
-	now := time.Now()
+	now := e.clock.Now()
 	nowMS := now.UnixMilli()
 	insertJob(t, e, "done", "smaller", nowMS-60_000, nowMS-30_000, 1000, 600, 1) // saves 400, today
 	insertJob(t, e, "done", "smaller", nowMS-120_000, nowMS-90_000, 500, 400, 2) // saves 100, today
@@ -115,9 +115,9 @@ func TestOverviewCountsFromTheJobRows(t *testing.T) {
 // Local day: a job that finished a minute before local midnight counts toward yesterday, not today.
 func TestOverviewLocalDayBoundary(t *testing.T) {
 	e := newEnv(t, true)
-	useWallClock(e)
+	pinNoon(e)
 	cookie := e.setup().String()
-	midnight := time.Date(time.Now().Year(), time.Now().Month(), time.Now().Day(), 0, 0, 0, 0, time.Local)
+	midnight := time.Date(e.clock.Now().Year(), e.clock.Now().Month(), e.clock.Now().Day(), 0, 0, 0, 0, time.Local)
 	yesterdayLate := midnight.Add(-time.Minute).UnixMilli()
 	insertJob(t, e, "done", "smaller", yesterdayLate-10_000, yesterdayLate, 900, 300, 7)
 	m := overviewOf(t, e, cookie)
@@ -187,9 +187,9 @@ func TestOverviewReadsTheServerClock(t *testing.T) {
 // #894 review: perDay is a whole number; 1 done in seven days is 0, 4 is 1.
 func TestOverviewPerDayIsRoundedPerDay(t *testing.T) {
 	e := newEnv(t, true)
-	useWallClock(e)
+	pinNoon(e)
 	cookie := e.setup().String()
-	now := time.Now().UnixMilli()
+	now := e.clock.Now().UnixMilli()
 	insertJob(t, e, "done", "smaller", now-20_000, now-10_000, 1000, 500, 1)
 	if got := num(overviewOf(t, e, cookie), "converted", "perDay"); got != 0 {
 		t.Errorf("1 done in 7 days: perDay = %v, want 0", got)
@@ -206,7 +206,7 @@ func TestOverviewPerDayIsRoundedPerDay(t *testing.T) {
 func TestOverviewSecPerGBIsPerDecimalGB(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup().String()
-	now := time.Now().UnixMilli()
+	now := e.clock.Now().UnixMilli()
 	insertJob(t, e, "done", "smaller", now-100_000, now, 2_000_000_000, 1_000_000_000, 1)
 	if got := num(overviewOf(t, e, cookie), "avgShrink", "secPerGB"); got != 50 {
 		t.Errorf("secPerGB = %v, want 50 (100 s over 2 GB)", got)
@@ -216,11 +216,11 @@ func TestOverviewSecPerGBIsPerDecimalGB(t *testing.T) {
 // #894 review: avgShrink.pct reads the last seven local days, like secPerGB. An old saving of half does not count.
 func TestOverviewShrinkPctIsTheSevenDayWindow(t *testing.T) {
 	e := newEnv(t, true)
-	useWallClock(e) // the jobs are placed by the wall clock, so the server reads the same days
+	pinNoon(e) // the jobs are placed by the server clock, so the server reads the same days
 	cookie := e.setup().String()
-	old := time.Now().Add(-30 * 24 * time.Hour).UnixMilli()
+	old := e.clock.Now().Add(-30 * 24 * time.Hour).UnixMilli()
 	insertJob(t, e, "done", "smaller", old-20_000, old-10_000, 1000, 500, 1)
-	now := time.Now().UnixMilli()
+	now := e.clock.Now().UnixMilli()
 	insertJob(t, e, "done", "bigger_kept", now-20_000, now-10_000, 1000, 1000, 2)
 	if got := num(overviewOf(t, e, cookie), "avgShrink", "pct"); got != 0 {
 		t.Errorf("pct = %v, want 0 for the last 7 days (the old half saving is outside the window)", got)
@@ -230,9 +230,9 @@ func TestOverviewShrinkPctIsTheSevenDayWindow(t *testing.T) {
 // #894 review: after the first finished job, a day with nothing is 0 in every figure; only days before it are null.
 func TestOverviewSeriesZeroAfterTheFirstJob(t *testing.T) {
 	e := newEnv(t, true)
-	useWallClock(e) // the jobs are placed by the wall clock, so the server reads the same days
+	pinNoon(e) // the jobs are placed by the server clock, so the server reads the same days
 	cookie := e.setup().String()
-	twoDaysAgo := time.Now().Add(-48 * time.Hour).UnixMilli()
+	twoDaysAgo := e.clock.Now().Add(-48 * time.Hour).UnixMilli()
 	insertJob(t, e, "done", "smaller", twoDaysAgo-20_000, twoDaysAgo-10_000, 1000, 600, 1)
 	m := overviewOf(t, e, cookie)
 	days := m["series"].(map[string]any)["days"].([]any)
@@ -261,7 +261,7 @@ func TestOverviewSeriesZeroAfterTheFirstJob(t *testing.T) {
 func TestOverviewSavingIsClampedAtZero(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup().String()
-	now := time.Now().UnixMilli()
+	now := e.clock.Now().UnixMilli()
 	insertJob(t, e, "done", "smaller", now-20_000, now-10_000, 1000, 1500, 1)
 	insertJob(t, e, "done", "smaller", now-20_000, now-10_000, 1000, 800, 2)
 	m := overviewOf(t, e, cookie)
@@ -274,9 +274,9 @@ func TestOverviewSavingIsClampedAtZero(t *testing.T) {
 // is in it; one finished just before that midnight is out, even though it is within 168 hours of now.
 func TestOverviewWindowStartsAtLocalMidnightSixDaysBack(t *testing.T) {
 	e := newEnv(t, true)
-	useWallClock(e)
+	pinNoon(e)
 	cookie := e.setup().String()
-	now := time.Now()
+	now := e.clock.Now()
 	start := time.Date(now.Year(), now.Month(), now.Day()-6, 0, 0, 0, 0, time.Local)
 	inside := start.Add(30 * time.Second).UnixMilli()
 	outside := start.Add(-30 * time.Second).UnixMilli()
@@ -289,6 +289,15 @@ func TestOverviewWindowStartsAtLocalMidnightSixDaysBack(t *testing.T) {
 
 // useWallClock moves the env's clock to the wall clock, for a test that seeds its rows at time.Now(): the server then
 // reads the same day as the rows (the env's default clock is fixed for the goldens).
+// pinNoon pins the server's clock to a fixed midday UTC. The overview reads the server clock, and the jobs the tests seed
+// are placed from the same clock, so no run depends on the time of day (#1092: seeding from the wall clock broke when a
+// run crossed UTC midnight, since the seeds then fell on yesterday).
+func pinNoon(e *env) {
+	e.clock.mu.Lock()
+	e.clock.now = time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	e.clock.mu.Unlock()
+}
+
 func useWallClock(e *env) {
 	e.clock.mu.Lock()
 	e.clock.now = time.Now()
