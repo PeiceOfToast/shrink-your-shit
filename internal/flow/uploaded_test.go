@@ -160,3 +160,31 @@ func TestCommitNoMountJudgesTheUploadAtItsEncodersFloor(t *testing.T) {
 		t.Errorf("the re-check got encoder %q, want hevc_qsv from the upload's ENCODER tag", got)
 	}
 }
+
+// TestCommitNoMountRefusesANotMediaUploadAsBefore: an upload that is not media cannot be probed for its encoder. The
+// lookup is best effort, so the check still reaches Verify, and Verify's own refusal stands (not a retry) (#1101 r2).
+func TestCommitNoMountRefusesANotMediaUploadAsBefore(t *testing.T) {
+	root, src, info, folder, stagedPath := uploadedSetup(t, bytes.Repeat([]byte("x"), 300))
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	server := &fakeSafety{verify: safety.Verdict{OK: false, Code: safety.CodePicture,
+		Message: "The new file's picture could not be read.", NextAction: safety.NextKeepOriginal}}
+	m := &fake.Media{
+		Probes:      map[string]media.Info{src: info, want: info},
+		ProbeErrors: map[string]error{stagedPath: media.ErrNotMedia},
+	}
+	env := newEnv(m, server, &recorder{}, starterFlow(t), nil)
+	res := flow.Commit(context.Background(), flow.CommitInput{
+		RunInput: runInput(t, root, src),
+		Staged:   flow.StagedRun{Folder: folder, Path: stagedPath, Name: "clip-shrunk.mkv"},
+		NoMount:  true,
+	}, env)
+	if server.verifyCalls != 1 {
+		t.Fatalf("the check ran %d times, want once: a not-media upload must reach Verify", server.verifyCalls)
+	}
+	if res.Outcome != flow.OutcomeBiggerKept || res.Reason != safety.CodePicture {
+		t.Errorf("commit = %q (%s), want bigger_kept with Verify's %s", res.Outcome, res.Reason, safety.CodePicture)
+	}
+	if _, err := os.Stat(want); !os.IsNotExist(err) {
+		t.Errorf("the refused upload was placed at %q", want)
+	}
+}
