@@ -6,14 +6,21 @@ import type { FolderListing } from "../api/types.ts";
 
 export type ListFolders = (path: string) => Promise<FolderListing>;
 
+// Both separators: the server runs on Windows too. A drive root keeps its backslash ("D:\\").
 export function cleanPath(p: string): string {
-  return p.trim().replace(/\/+$/, "") || "/";
+  const t = p.trim();
+  if (/^[A-Za-z]:[\\/]*$/.test(t)) return t.slice(0, 2) + "\\";
+  return t.replace(/[\\/]+$/, "") || "/";
 }
 
 function parentOf(p: string): string | null {
-  if (p === "/") return null;
-  const i = p.lastIndexOf("/");
-  return i <= 0 ? "/" : p.slice(0, i);
+  if (p === "/" || /^[A-Za-z]:\\$/.test(p)) return null;
+  const i = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\"));
+  if (i < 0) return null;
+  const up = p.slice(0, i);
+  if (up === "") return "/";
+  if (/^[A-Za-z]:$/.test(up)) return up + "\\";
+  return up;
 }
 
 // The listing of the nearest folder that exists: the path itself, else its nearest parent that lists. Only a folder
