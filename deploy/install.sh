@@ -4,7 +4,7 @@
 #   wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
 #   (as a user without root, or with sudo: wget -qO- <the same URL> | sudo sh)
 #
-# SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt and syp-linux-<arch>. Each download is checked against
+# SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt, syp-linux-amd64 and syp-linux-arm64. Each download is checked against
 # checksums.txt before it is put in place. ffmpeg 8 is the pinned BtbN static build below; the distro ffmpeg is
 # never installed. This script never edits apt sources and never installs an NVIDIA driver. A re-run updates
 # the program and keeps /var/lib/syp, after a backup copy.
@@ -36,6 +36,8 @@ MAX_BYTES=536870912 # 512 MiB: no download may be larger
 FFMPEG_DIR=/opt/syp/ffmpeg
 DATA_DIR=/var/lib/syp
 BIN=/usr/local/bin/syp
+# The other Linux processor type's build, for workers of that type to update to (siblingBuild in internal/api).
+SIBLING_DIR=/usr/local/lib/syp
 UNIT=/etc/systemd/system/syp.service
 # The root mount helper (S3-7): socket-activated, so it runs only while a share is being mounted.
 MOUNT_SOCKET=/run/syp/mount.sock
@@ -135,6 +137,14 @@ expect="$(awk -v n="syp-linux-$ARCH" '$2 == n { print $1 }' "$WORK/checksums.txt
 say "Fetching syp-linux-$ARCH"
 fetch "$BASE/syp-linux-$ARCH" "$WORK/syp"
 verify "$WORK/syp" "$expect" "syp-linux-$ARCH"
+
+# The other processor type's build comes from the same release, so workers of that type can update from this server.
+if [ "$ARCH" = amd64 ]; then OTHER=arm64; else OTHER=amd64; fi
+other_expect="$(awk -v n="syp-linux-$OTHER" '$2 == n { print $1 }' "$WORK/checksums.txt")"
+[ -n "$other_expect" ] || die "checksums.txt has no entry for syp-linux-$OTHER"
+say "Fetching syp-linux-$OTHER for workers of that processor type"
+fetch "$BASE/syp-linux-$OTHER" "$WORK/syp-$OTHER"
+verify "$WORK/syp-$OTHER" "$other_expect" "syp-linux-$OTHER"
 
 # ffmpeg: left alone when the installed copy was made from the pinned archive.
 MARK="$FFMPEG_DIR/.archive-sha256"
@@ -363,6 +373,9 @@ install -d -m 0700 -o root -g root "$HELPER_DIR"
 
 install -m 0755 -o root -g root "$WORK/syp" "$BIN.new"
 mv -f "$BIN.new" "$BIN"
+install -d -m 0755 -o root -g root "$SIBLING_DIR"
+install -m 0755 -o root -g root "$WORK/syp-$OTHER" "$SIBLING_DIR/syp-linux-$OTHER.new"
+mv -f "$SIBLING_DIR/syp-linux-$OTHER.new" "$SIBLING_DIR/syp-linux-$OTHER"
 
 cat > "$UNIT.new" <<EOF
 [Unit]

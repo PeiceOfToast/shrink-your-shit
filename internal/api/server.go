@@ -168,6 +168,7 @@ type Server struct {
 	csrf    http.CrossOriginProtection
 	mux     *http.ServeMux
 	exe     exeDigest // this server's own build, for the workers that update to it (worker_binary.go)
+	sibling exeDigest // the other Linux processor type's build beside it (siblingBuild)
 	// updates is what each worker's hello last said about its self-update, by worker id (worker_binary.go).
 	updatesMu sync.Mutex
 	updates   map[string]workerUpdateJSON

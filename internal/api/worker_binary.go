@@ -5,8 +5,10 @@ package api
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -69,9 +71,26 @@ var runningBuild = func() (*os.File, error) {
 	return os.Open(path)
 }
 
-// workerBinary streams this server's own executable to a worker that asks for the os and arch it runs, with the
-// sha256 and version of the build in headers. Another os or arch gets no_build. The version gate does not apply to
-// this route: a worker the gate refuses is the one that needs this build. The token is still checked.
+// hostOS and hostArch are the platform this server runs on. Tests set them to exercise the other platforms.
+var hostOS, hostArch = runtime.GOOS, runtime.GOARCH
+
+// siblingDir holds the build for the other Linux processor type, installed beside this server by deploy/install.sh
+// from the same release (#1091 gap: an arm64 worker on an amd64 server could never self-update).
+var siblingDir = "/usr/local/lib/syp"
+
+// siblingBuild is the file for a worker on the other Linux processor type: amd64 for an arm64 server and the reverse.
+// Any other os or arch has none.
+func siblingBuild(goos, goarch string) (string, bool) {
+	if hostOS != "linux" || goos != "linux" || goarch == hostArch || (goarch != "amd64" && goarch != "arm64") {
+		return "", false
+	}
+	return filepath.Join(siblingDir, "syp-linux-"+goarch), true
+}
+
+// workerBinary streams a build to a worker that asks for the os and arch it runs, with the sha256 and version of the
+// build in headers: this server's own executable for its own os and arch, the other Linux processor type's build
+// from siblingDir for that one. Anything else, or a sibling that is not installed, gets no_build. The version gate does
+// not apply to this route: a worker the gate refuses is the one that needs this build. The token is still checked.
 func (s *Server) workerBinary(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	if !workerTransport(w, r) {
@@ -90,18 +109,41 @@ func (s *Server) workerBinary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	goos, goarch := r.URL.Query().Get("os"), r.URL.Query().Get("arch")
-	if goos != runtime.GOOS || goarch != runtime.GOARCH {
+	noBuild := func() {
 		writeError(w, http.StatusNotFound, "no_build",
 			fmt.Sprintf("This server has no build for %s/%s.", goos, goarch), "", 0)
+	}
+	if goos == hostOS && goarch == hostArch {
+		f, err := runningBuild()
+		if err != nil {
+			internalError(w)
+			return
+		}
+		defer f.Close()
+		s.serveBuild(w, f, &s.exe)
 		return
 	}
-	f, err := runningBuild()
+	path, ok := siblingBuild(goos, goarch)
+	if !ok {
+		noBuild()
+		return
+	}
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		noBuild() // the other processor type's build was not installed beside this server
+		return
+	}
 	if err != nil {
 		internalError(w)
 		return
 	}
 	defer f.Close()
-	sum, err := s.exe.get(f)
+	s.serveBuild(w, f, &s.sibling)
+}
+
+// serveBuild writes the open build f with its sha256 (kept in digest) and this server's version.
+func (s *Server) serveBuild(w http.ResponseWriter, f *os.File, digest *exeDigest) {
+	sum, err := digest.get(f)
 	if err != nil {
 		internalError(w)
 		return
