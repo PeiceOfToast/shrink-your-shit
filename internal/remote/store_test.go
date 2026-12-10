@@ -433,12 +433,15 @@ func TestPresenceAndRemove(t *testing.T) {
 	if last, ok, err := s.Presence(ctx, a.WorkerID); err != nil || !ok || !last.Equal(c.Now()) {
 		t.Fatalf("presence after a hello = %v, %v, %v", last, ok, err)
 	}
-	if err := s.Remove(ctx, a.WorkerID); !errors.Is(err, ErrOnline) {
-		t.Fatalf("remove online = %v, want ErrOnline", err)
-	}
-	c.Advance(OfflineAfter + time.Second)
+	// An online worker is removable too; its token is then refused as removed, not as unknown.
 	if err := s.Remove(ctx, a.WorkerID); err != nil {
-		t.Fatalf("remove after the offline wait: %v", err)
+		t.Fatalf("remove online: %v", err)
+	}
+	if _, err := s.Hello(ctx, a.Token, "1.2; api=1"); !errors.Is(err, ErrWorkerRemoved) {
+		t.Fatalf("hello after remove = %v, want ErrWorkerRemoved", err)
+	}
+	if _, err := s.Hello(ctx, "never-issued", "1.2; api=1"); !errors.Is(err, ErrBadToken) {
+		t.Fatalf("unknown token = %v, want ErrBadToken", err)
 	}
 	if _, _, err := s.Presence(ctx, a.WorkerID); !errors.Is(err, ErrWorkerNotFound) {
 		t.Fatalf("presence after remove = %v, want ErrWorkerNotFound", err)

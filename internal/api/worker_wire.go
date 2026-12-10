@@ -179,8 +179,7 @@ func (s *Server) workerHello(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wk, err := s.remoteStore(rs).Hello(r.Context(), token, workerProtocol(r))
-	if errors.Is(err, remote.ErrBadToken) {
-		writeWorkerToken(w)
+	if writeWorkerRefusal(w, err) {
 		return
 	}
 	if err != nil {
@@ -307,8 +306,7 @@ func (s *Server) workerPathTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wk, err := s.remoteStore(rs).Hello(r.Context(), token, workerProtocol(r))
-	if errors.Is(err, remote.ErrBadToken) {
-		writeWorkerToken(w)
+	if writeWorkerRefusal(w, err) {
 		return
 	}
 	if err != nil {
@@ -379,6 +377,20 @@ func workerSentence(s string) string {
 func writeWorkerToken(w http.ResponseWriter) {
 	writeError(w, http.StatusUnauthorized, "worker_token",
 		"This worker was removed, or its token is no longer valid. Pair it again.", "", 0)
+}
+
+// writeWorkerRefusal answers a worker call whose token the store refused: a worker the server removed is told so, and an
+// unknown token keeps the old answer. It reports whether it answered.
+func writeWorkerRefusal(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, remote.ErrWorkerRemoved):
+		writeError(w, http.StatusUnauthorized, "worker_removed", "This worker was removed by the server.", "", 0)
+	case errors.Is(err, remote.ErrBadToken):
+		writeWorkerToken(w)
+	default:
+		return false
+	}
+	return true
 }
 
 // workerTransport refuses plain HTTP from outside this network, and plain HTTP through a proxy. A

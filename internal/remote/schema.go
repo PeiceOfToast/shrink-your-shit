@@ -22,6 +22,7 @@ func init() {
 	store.Register(store.Migration{Version: 20, Name: "worker-libraries", Up: createWorkerLibraries})
 	store.Register(store.Migration{Version: 24, Name: "worker-names", Up: createWorkerNames})
 	store.Register(store.Migration{Version: 25, Name: "worker-join-machine", Up: createJoinMachine})
+	store.Register(store.Migration{Version: 26, Name: "worker-removed-tokens", Up: createRemovedTokens})
 }
 
 // createJoinMachine is migration 25: a join asks with no code, so a request carries the machine it came from (a
@@ -172,4 +173,15 @@ func createPairing(tx *sql.Tx) error {
 		}
 	}
 	return nil
+}
+
+// createRemovedTokens remembers the token of each removed worker, so a worker that comes back with it is told it was
+// removed rather than given the answer for a token the server never had.
+func createRemovedTokens(tx *sql.Tx) error {
+	_, err := tx.Exec(`CREATE TABLE removed_worker_tokens (
+		token_hash TEXT PRIMARY KEY,
+		worker_id  TEXT NOT NULL,
+		removed_at INTEGER NOT NULL
+	)`)
+	return err
 }
