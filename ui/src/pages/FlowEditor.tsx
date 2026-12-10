@@ -252,6 +252,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           choices={choicesOf(V, "format")}
           value={valueOf(V, video, "format")}
           off={greyed("video", "format")}
+          fill
           hint={valueOf(V, video, "format") === "hevc" ? "Small files that play on most TVs and phones since 2016." : undefined}
           onChange={(v) => set("video", { format: v, ...(v === "av1" && video.rateControl === "vbr" ? { rateControl: null } : {}) })}
         />
@@ -293,7 +294,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
     ),
     audio: (
       <>
-        <Choose label="Format" choices={choicesOf(A, "format")} value={valueOf(A, audio, "format")} off={formatOff()} onChange={(v) => set("audio", { format: v })} />
+        <Choose label="Format" fill choices={choicesOf(A, "format")} value={valueOf(A, audio, "format")} off={formatOff()} onChange={(v) => set("audio", { format: v })} />
         <Choose label="Channels" widget="select" choices={choicesOf(A, "channels")} value={valueOf(A, audio, "channels")} onChange={(v) => set("audio", { channels: v })} />
         {audio.channels === "5.1" && (
           <div className="note" style={{ margin: "0 0 8px" }}>
@@ -530,6 +531,7 @@ function Choose({
   widget = "seg",
   hint,
   full,
+  fill,
   children,
 }: {
   label: string;
@@ -540,6 +542,8 @@ function Choose({
   widget?: "seg" | "select";
   hint?: string;
   full?: boolean;
+  // The chips take the whole width of the field (the two Format choices); other choices keep their width.
+  fill?: boolean;
   children?: ReactNode;
 }) {
   const { options, stale } = offeredChoices(choices, value);
@@ -559,6 +563,7 @@ function Choose({
           value={key}
           options={options.map((c) => ({ value: choiceKey(c.value), label: c.label, disabled: isOff(choiceKey(c.value)), title: off[choiceKey(c.value)] }))}
           onChange={pick}
+          fill={fill}
         />
       ) : (
         <select className="sel" aria-label={label} value={key} onChange={(e) => pick(e.target.value)}>
