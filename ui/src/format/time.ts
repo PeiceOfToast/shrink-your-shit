@@ -4,6 +4,7 @@ import type { Job } from "../api/types.ts";
 // whole milliseconds; every screen formats them here, in the browser's local time.
 
 const MIN = 60_000;
+const HOUR = 60 * MIN;
 const DAY = 86_400_000;
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -84,11 +85,16 @@ export function doneAbout(etaMs: number | null, now = Date.now()): string | null
   return `done about ${clockOrDay(new Date(now + etaMs).toISOString(), now)}`;
 }
 
-// "free about 14:41": when a busy worker next frees a slot. Null when there is no such time, or it has already passed
-// (a stale value would name a time that is gone).
+// When a busy worker next frees a slot, in words: "free in about 21 min" within the hour, else "free at 16:05" or
+// "free tomorrow 00:20". Null when there is no such time, or it has already passed (a stale value would name a time that is gone).
 export function freeAbout(busyUntil: string | null, now = Date.now()): string | null {
-  if (busyUntil == null || Date.parse(busyUntil) <= now) return null;
-  return `free about ${clockOrDay(busyUntil, now)}`;
+  if (busyUntil == null) return null;
+  const ms = Date.parse(busyUntil) - now;
+  if (ms <= 0) return null;
+  if (ms < MIN) return "free in under a minute";
+  if (ms < HOUR) return `free in about ${Math.ceil(ms / MIN)} min`;
+  const at = clockOrDay(busyUntil, now);
+  return /^\d{1,2}:\d{2}$/.test(at) ? `free at ${at}` : `free ${at}`;
 }
 
 // The When column: "from 14:02 · done about 14:41" while running, "queued 13:20", "today 13:10" when skipped,

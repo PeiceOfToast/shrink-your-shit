@@ -92,7 +92,7 @@ test("a step must carry a finite index and count and a name; a partial step is n
 test("a string speed never reaches the detail line's arithmetic: the line is built without it", () => {
   const f = parseProgressFrame({ jobId: "j1", pct: 5, speed: "2.3", fps: 30 })!;
   assert.equal(f.speed, null);
-  assert.equal(progressLine(f, null), "30 fps");
+  assert.equal(progressLine(f, null), null); // fps is not on the dashboard line any more
 });
 
 test("a reset tells the subscribers when it cleared something; a reset of an empty store tells no one", () => {
