@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -19,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/remote"
 )
@@ -927,5 +929,34 @@ func TestJoinCommandNeverCarriesAHostileHost(t *testing.T) {
 	}
 	if jc.Command != "" {
 		t.Fatalf("a hostile Host got the line %q; want no line", jc.Command)
+	}
+}
+
+// TestAFailedAllowLogsItsCause: when Allow fails on the server, the cause goes to the event log with the request
+// id. The person sees only "Something went wrong. Try again.", so without this line the server log shows nothing.
+func TestAFailedAllowLogsItsCause(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	j := joinAs(t, e, "Den PC")
+	// Dropping the workers table makes the insert inside Allow fail after the request is claimed.
+	if err := e.db.Tx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DROP TABLE workers`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ch, cancel := e.bus.Subscribe(events.Filter{Kind: events.KindError})
+	defer cancel()
+	rec := e.do(http.MethodPost, "/api/v2/workers/join-requests/"+j.ID+"/allow", "", write(withSession(cookie)), false)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("allow with the workers table gone = %d %s", rec.Code, rec.Body)
+	}
+	select {
+	case ev := <-ch:
+		if ev.Code != "pairing.failed" || !strings.Contains(ev.Message, j.ID) || !strings.Contains(ev.Message, "workers") {
+			t.Fatalf("the logged failure = code %q message %q", ev.Code, ev.Message)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failed allow wrote nothing to the event log")
 	}
 }
