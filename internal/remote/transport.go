@@ -26,10 +26,13 @@ func InLAN(host string) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
-// JoinCommand is the line the Workers page shows for the other machine: the address it asks to join. It runs under
-// sudo, because the install writes the systemd service and refuses unless it is root.
+// InstallerURL is the published installer. The server one-liner and the worker one-liner both run it.
+const InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh"
+
+// JoinCommand is the line the Workers page shows for the other machine: the published installer, run as a worker that
+// asks to join address. It runs as root, as the server one-liner does (README); a user who is not root adds sudo.
 func JoinCommand(address string) string {
-	return "sudo syp worker install --join " + address
+	return "wget -qO- " + InstallerURL + " | sh -s -- --worker " + address
 }
 
 // ParseJoinArgs reads the words after `syp worker`: the flag --join <address>, optionally --work <folder>, where a job
