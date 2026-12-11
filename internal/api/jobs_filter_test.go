@@ -162,6 +162,18 @@ func TestJobsFilterByQueuedDate(t *testing.T) {
 	f.wantIDs(t, "/api/v2/jobs?from=2026-03-12")
 }
 
+// The days are the server's own, not UTC's: in a zone five hours behind UTC, a job queued at 23:59 on the 10th (04:59
+// UTC on the 11th) is still on the 10th. CI runs in UTC, where the two readings agree, so this test moves the zone.
+// No test in this package runs in parallel, so swapping time.Local is safe here.
+func TestJobsFilterDaysAreTheServersZone(t *testing.T) {
+	old := time.Local
+	time.Local = time.FixedZone("UTC-5", -5*60*60)
+	t.Cleanup(func() { time.Local = old })
+	f := newFilterFixture(t)
+	f.wantIDs(t, "/api/v2/jobs?from=2026-03-10&to=2026-03-10", "1")
+	f.wantIDs(t, "/api/v2/jobs?from=2026-03-11&to=2026-03-11", "4", "2")
+}
+
 func TestJobsFilterCombined(t *testing.T) {
 	f := newFilterFixture(t)
 	f.wantIDs(t, "/api/v2/jobs?worker=local&to=2026-03-11", "3", "2")
