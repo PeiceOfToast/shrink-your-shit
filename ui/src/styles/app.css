@@ -111,7 +111,7 @@ pre.cmd{margin:8px 0 14px;padding:12px 14px;border:1px solid var(--border);borde
 /* Jobs list at phone width: the same card as a worker's recent jobs, inset 14 px from both card edges, with each fact's value on one line. */
 @media (max-width:900px){
   table.tbl.jobs-list tr{display:flex;flex-wrap:wrap;column-gap:14px;row-gap:4px;padding:10px 14px}
-  table.tbl.jobs-list td.full{flex-basis:100%}
+  table.tbl.jobs-list td.full{flex-basis:100%;min-width:0;overflow-wrap:anywhere}
   table.tbl.jobs-list td[data-l]{flex:none}
   /* A result can be a long reason or a put-back line: it takes its own full-width line and wraps inside the card. */
   table.tbl.jobs-list td[data-l="Result"]{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
