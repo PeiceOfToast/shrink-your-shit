@@ -13,6 +13,15 @@ test("the Jobs list's tables carry jobs-list, and at phone width their rows are 
   assert.match(css, /table\.tbl\.jobs-list td\[data-l\]\{flex:none\}/);
 });
 
+// Review of #1121: the loading placeholder had no full class, so the flex row shrank it to 0 px; a long Result ran past the card.
+test("the loading cell is full width, and a long Result wraps inside the card", () => {
+  const src = readFileSync(new URL("./Jobs.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");
+  assert.match(src, /<td className="full" colSpan=\{6\}>\s*<span className="skel" \/>/);
+  assert.doesNotMatch(src, /<td colSpan=\{6\}>/);
+  assert.match(css, /table\.tbl\.jobs-list td\[data-l="Result"\]\{flex:1 1 100%;min-width:0;overflow-wrap:anywhere\}/);
+});
+
 test("the jobs-list rule reaches no other page, and the Worker page's recent-jobs rule is unchanged", () => {
   const pages = ["Dashboard", "Libraries", "Workers", "WorkerPage", "Workflows", "SystemLog", "Placeholder"].map(
     (p) => readFileSync(new URL(`./${p}.tsx`, import.meta.url), "utf8"),
