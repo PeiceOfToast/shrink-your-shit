@@ -44,7 +44,14 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
             <p className="bad">Can't create the command. <button type="button" className="btn ghost sm" onClick={join.reload}>Try now</button></p>
           ))}
           {join.loading && !join.data && <span className="skel" style={{ height: 80 }} />}
-          {join.data && (
+          {join.data && !join.data.command && (
+            // The server gives no line when its address isn't a plain host:port (#1111): nothing to copy, so say how to get one.
+            <p className="note" role="status">
+              This server's address can't be put in a command. Open this page at the server's IP and port, such as
+              http://192.168.1.10:8484, and Add worker again.
+            </p>
+          )}
+          {join.data?.command && (
             <>
               <p>Run this on the new machine as root. It installs syp and asks to join this server.</p>
               <pre className="cmd">{join.data.command}</pre>

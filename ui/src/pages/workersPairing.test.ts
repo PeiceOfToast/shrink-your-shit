@@ -14,6 +14,10 @@ test("Add worker shows the join command and holds no code, expiry or wait", () =
   assert.match(add, /Run this on the new machine as root\. It installs syp and asks to join this server\./);
   assert.match(add, /Not root\? Put <code>sudo<\/code> before <code>sh<\/code>\./);
   assert.match(add, /Its request will show under <b>Waiting to join<\/b>/);
+  // No line from the server (address not a plain host:port): no command, no copy button, a sentence instead.
+  assert.match(add, /\{join\.data && !join\.data\.command && \(/);
+  assert.match(add, /This server's address can't be put in a command\./);
+  assert.match(add, /\{join\.data\?\.command && \(\n\s*<>\n\s*<p>Run this on the new machine as root\./);
 });
 
 test("Waiting to join reads its own list, on the join-requests view, not from the Add worker card", () => {
