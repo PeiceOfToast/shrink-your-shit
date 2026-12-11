@@ -3,7 +3,7 @@ import { api } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { useKeys } from "../ui/useKeys.ts";
 
-// Add worker (page 10): the one line to run on the other machine. There is no code and no wait here: the machine's request
+// Add worker (page 10): the one line to run on the new machine. There is no code and no wait here: the machine's request
 // shows under Waiting to join on the Workers page, where it is allowed or denied.
 export function AddWorker({ onClose }: { onClose: () => void }) {
   const join = useApi(() => api.getJoinCommand(), [], []);
@@ -46,11 +46,13 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
           {join.loading && !join.data && <span className="skel" style={{ height: 80 }} />}
           {join.data && (
             <>
-              <p>Run this on the new machine. It installs syp and asks to join this server.</p>
+              <p>Run this on the new machine as root. It installs syp and asks to join this server.</p>
               <pre className="cmd">{join.data.command}</pre>
               <div className="row">
                 <button type="button" className="btn sm" onClick={copy}>{copied ? "Copied" : "Copy command"}</button>
               </div>
+              {/* The installer stops unless it is root, and its own hint drops --worker (#1111), so say how up front. */}
+              <p className="muted">Not root? Put <code>sudo</code> before <code>sh</code>.</p>
               <p className="muted">
                 Its request will show under <b>Waiting to join</b> on this page. Allow it there to add the worker.
               </p>

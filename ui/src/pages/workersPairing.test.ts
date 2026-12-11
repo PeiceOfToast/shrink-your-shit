@@ -11,7 +11,8 @@ test("Add worker shows the join command and holds no code, expiry or wait", () =
   const add = src("./AddWorker.tsx");
   assert.match(add, /useApi\(\(\) => api\.getJoinCommand\(\), \[\], \[\]\)/);
   assert.doesNotMatch(add, /createPairing|waitForJoinRequest|expiresAt|pairing_expired/);
-  assert.match(add, /Run this on the new machine\. It installs syp and asks to join this server\./);
+  assert.match(add, /Run this on the new machine as root\. It installs syp and asks to join this server\./);
+  assert.match(add, /Not root\? Put <code>sudo<\/code> before <code>sh<\/code>\./);
   assert.match(add, /Its request will show under <b>Waiting to join<\/b>/);
 });
 
