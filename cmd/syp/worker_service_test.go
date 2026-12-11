@@ -409,18 +409,35 @@ func TestAReRunWithoutWorkKeepsTheWorkFolder(t *testing.T) {
 func TestInstallSaysTheWorkerIsAlreadyJoined(t *testing.T) {
 	stubService(t, 0)
 	work := t.TempDir()
-	if err := remote.SaveCredential(work, remote.Credential{Server: "10.9.9.9:8484", WorkerID: "0ea837d2f8c5e83b", Name: "Worker-001", Token: "t", MachineID: "m"}); err != nil {
+	if err := remote.SaveCredential(work, remote.Credential{Server: "http://10.9.9.9:8484", WorkerID: "0ea837d2f8c5e83b", Name: "Worker-001", Token: "t", MachineID: "m"}); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
 	if err := runServiceInstall([]string{"--join", "10.9.9.9:8484", "--work", work}, &out); err != nil {
 		t.Fatalf("re-run: %v", err)
 	}
-	if !strings.Contains(out.String(), "already Worker-001 on 10.9.9.9:8484; it was updated and is running") {
+	if !strings.Contains(out.String(), "joined as Worker-001 on 10.9.9.9:8484 and is updated") {
 		t.Errorf("a joined worker's re-run does not say so:\n%s", out.String())
 	}
 	if strings.Contains(out.String(), "Waiting for approval") {
 		t.Errorf("a joined worker's re-run still says it is waiting:\n%s", out.String())
+	}
+}
+
+// A worker moved to another server asks that server to join, so the install says to approve it there and does not name
+// the old server's worker.
+func TestInstallToAnotherServerSaysWaiting(t *testing.T) {
+	stubService(t, 0)
+	work := t.TempDir()
+	if err := remote.SaveCredential(work, remote.Credential{Server: "http://10.1.1.1:8484", WorkerID: "0ea837d2f8c5e83b", Name: "Worker-007", Token: "t", MachineID: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runServiceInstall([]string{"--join", "10.9.9.9:8484", "--work", work}, &out); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if strings.Contains(out.String(), "Worker-007") || !strings.Contains(out.String(), "Waiting for approval: open http://10.9.9.9:8484 > Workers > Waiting to join") {
+		t.Errorf("a worker moved to another server is not told to wait for approval:\n%s", out.String())
 	}
 }
 

@@ -38,6 +38,13 @@ type Credential struct {
 	PendingSecret string `json:"pendingSecret,omitempty"`
 }
 
+// Resumes reports whether a worker started with this credential and server address resumes as the saved worker,
+// rather than asking that server to join again. Run and the installer's last line share this one rule.
+func (c Credential) Resumes(address string) bool {
+	base, err := baseURL(address)
+	return err == nil && c.Token != "" && c.Server == base
+}
+
 func credentialPath(work string) string { return filepath.Join(work, credentialName) }
 
 // LoadCredential reads the saved credential from the work folder; ok is false when there is none.

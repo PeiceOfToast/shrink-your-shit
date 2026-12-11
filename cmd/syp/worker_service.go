@@ -111,6 +111,11 @@ func runServiceInstall(args []string, out io.Writer) error {
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return fmt.Errorf("the work folder %s could not be made: %w", workDir, err)
 	}
+	// The last line follows the worker's own rule: a saved credential for this same server resumes as that worker; any
+	// other (none, still pending, another server's, unreadable) asks to join, so the person is told to approve it. It is
+	// read before the service (re)starts, because the restarted worker may rewrite or delete it.
+	cred, _, credErr := remote.LoadCredential(workDir)
+	resumes := credErr == nil && cred.Resumes(*join)
 	_, statErr := os.Stat(serviceUnitPath)
 	existed := statErr == nil
 	if err := os.WriteFile(serviceUnitPath, []byte(unitText(bin, *join, workDir)), 0o644); err != nil {
@@ -129,14 +134,8 @@ func runServiceInstall(args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "Replacing the existing %s service: it now runs with server %s and work folder %s.\n", serviceName, *join, workDir)
 	}
-	// The install knows the state from the saved credential: a machine the server already allowed was only updated; one
-	// still waiting says so, and the line the person needs is the last one.
-	cred, _, err := remote.LoadCredential(workDir)
-	if err != nil {
-		return err
-	}
-	if cred.WorkerID != "" {
-		fmt.Fprintf(out, "Installed. This machine is already %s on %s; it was updated and is running. Logs: journalctl -u %s -f. Remove with: sudo syp worker uninstall\n", cred.Name, *join, serviceName)
+	if resumes {
+		fmt.Fprintf(out, "Installed. This machine was joined as %s on %s and is updated; check it is running with: journalctl -u %s -f. Remove with: sudo syp worker uninstall\n", cred.Name, *join, serviceName)
 		return nil
 	}
 	fmt.Fprintf(out, "Installed. Approve this machine on the server's Workers page. Logs: journalctl -u %s -f. Remove with: sudo syp worker uninstall\n", serviceName)
