@@ -75,7 +75,7 @@ export function Jobs() {
 
   return (
     <>
-      <div className="pagehead">
+      <div className="pagehead jobs-head">
         <h1>Jobs</h1>
         <span className="muted sm">Every file the workers picked up, and what happened to it.</span>
         <span className="sp"></span>
