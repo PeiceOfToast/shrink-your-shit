@@ -105,7 +105,7 @@ export function SettingsPage({ section }: { section: SettingsSection | null }) {
       </div>
       {leave && (
         <div className="scrim">
-          <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="leave-q">
+          <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="leave-q" onKeyDown={(e) => e.key === "Escape" && setLeave(null)}>
             <h2 id="leave-q">Leave without saving?</h2>
             <p className="muted sm">Your changes on this page will be lost.</p>
             <div className="row dlg-actions">

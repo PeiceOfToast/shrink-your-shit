@@ -130,7 +130,7 @@ export function Backup() {
 
       {preview && (
         <div className="scrim">
-        <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="restore-q">
+        <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="restore-q" onKeyDown={(e) => e.key === "Escape" && !busy && setPreview(null)}>
           <h2 id="restore-q">Replace your set-up (settings, workflows, libraries, shares, connections, notifications, appearance) with this backup from {dayMonth(preview.createdAt)}?</h2>
           <p className="muted sm">Jobs, history, the trash and your files aren't touched.</p>
           {preview.warnings.map((w) => <p className="bad sm" key={w}>{w}</p>)}
