@@ -99,7 +99,7 @@ export function Jobs() {
           </p>
         )}
         {page.loading && !page.data && (
-          <table className="tbl" aria-busy="true">
+          <table className="tbl jobs-list" aria-busy="true">
             <thead>
               <tr>
                 <th>Status</th>
@@ -133,7 +133,7 @@ export function Jobs() {
           </p>
         )}
         {page.data && page.data.items.length > 0 && (
-          <table className="tbl">
+          <table className="tbl jobs-list">
             <thead>
               <tr>
                 <th>Status</th>
