@@ -153,5 +153,5 @@ test("a custom size uses the row nearest the fitted widescreen height, as the se
   assert.equal(crf({ width: 3840, height: 2160 }), qualityCrf(ladder, 3, "hevc", null, "2160"));
   assert.equal(crf({ width: 640, height: 360 }), qualityCrf(ladder, 3, "hevc", null, "480"));
   assert.equal(crf({ width: null, height: null }), qualityCrf(ladder, 3, "hevc", null, null));
-  assert.match(qualityMeaning(ladder, 3, "hevc", [], "custom", { width: 1280, height: 720 }), /^The encoder gets 22 at the custom size, for a widescreen picture\./);
+  assert.match(qualityMeaning(ladder, 3, "hevc", [], "custom", { width: 1280, height: 720 }), /^The encoder gets 22 at the custom size, for a widescreen picture that fills it \(a smaller picture isn\'t enlarged and gets its own size\'s number\)\./);
 });
