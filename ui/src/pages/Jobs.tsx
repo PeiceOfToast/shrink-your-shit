@@ -37,7 +37,7 @@ export function JobRow({ j, filter }: { j: Job; filter: string }) {
   // A running job's step follows its live frame, like the card; the overview's step is the fallback.
   const live = liveWhileRunning(j.state, useLiveProgress(j.id));
   return (
-    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>
+    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); open(); } }}>
       <td className="full">
         <span className={`pill ${PILL[j.state].cls}`}>{PILL[j.state].label}</span>
       </td>

@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/useDialogFocus.ts";
 import { useState } from "react";
 import { navigate } from "../router.tsx";
 import { api } from "../api/index.ts";
@@ -11,6 +12,7 @@ type Starter = Awaited<ReturnType<typeof api.getStarters>>[number];
 // Start always opens the editor (07), with the starter's name and steps; Blank opens it with defaults. Nothing is saved yet.
 
 export function NewWorkflow() {
+  const dlg = useDialogFocus<HTMLDivElement>(true);
   const starters = useApi(() => api.getStarters(), [], ["workflows"]);
   // The Blank card is the page's own (plan 05): the editor with defaults, no starter. The server's starters come first.
   const BLANK: Starter = { id: "blank", kind: "video", name: "Blank", line: "Opens the editor with defaults.", icon: "", guided: false };
@@ -45,7 +47,7 @@ export function NewWorkflow() {
   return (
     <>
       <div className="scrim" onClick={() => navigate("/workflows")} />
-      <div className="dlg wf-dlg" role="dialog" aria-modal="true" aria-labelledby="new-wf-title">
+      <div className="dlg wf-dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="new-wf-title">
         <div className="wf-dlg-head">
           <h2 id="new-wf-title">New workflow</h2>
           <button type="button" className="wf-close" aria-label="Close" onClick={() => navigate("/workflows")}>×</button>
