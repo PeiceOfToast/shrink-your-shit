@@ -66,16 +66,16 @@ test("the Quality line gives one card number per family found", () => {
   const nvidia = { ...ladder, cardOffsets: { ...ladder.cardOffsets, nvenc: { "3": -3 } } };
   const both = qualityMeaning(nvidia, 3, "hevc", ["qsv", "nvenc"], null);
   assert.match(both, /Intel \(QSV\) 22, NVIDIA \(NVENC\) 20\. /);
-  assert.match(both, /^Quality number 23 at 1080p .*, or the card's own number when a graphics card does the work: /);
+  assert.match(both, /^The encoder gets 23 at 1080p .*, or its own number on a graphics card: /);
   const qsvOnly = qualityMeaning(nvidia, 3, "hevc", ["qsv"], null);
   assert.match(qsvOnly, /Intel \(QSV\) 22\. /);
   assert.doesNotMatch(qsvOnly, /NVENC/);
 });
 
 test("the Quality line names no card when none is used or the format is not HEVC", () => {
-  assert.equal(qualityMeaning(ladder, 3, "hevc", [], null),"Quality number 23 at 1080p (one lower at 720p and below, one higher at 2160p). Lower means a better picture and a bigger file.");
+  assert.equal(qualityMeaning(ladder, 3, "hevc", [], null),"The encoder gets 23 at 1080p (one lower at 720p and below, one higher at 2160p). For the encoder, a lower number means a better picture and a bigger file.");
   assert.doesNotMatch(qualityMeaning(ladder, 3, "h264", ["qsv"], null), /card/);
-  assert.match(qualityMeaning(ladder, 3, "h264", ["qsv"], null), /^Quality number 18 /);
+  assert.match(qualityMeaning(ladder, 3, "h264", ["qsv"], null), /^The encoder gets 18 /);
 });
 
 test("a card family the ladder has no offsets for adds nothing", () => {
@@ -124,17 +124,17 @@ test("av1QIndex follows libaom's table at the ends", () => {
 test("the AV1 Quality line gives each card's own number and names the VA-API scale", () => {
   assert.equal(
     qualityMeaning(ladder, 3, "av1", ["qsv", "nvenc", "vaapi"], null),
-    "Quality number 32 at 1080p (one lower at 720p and below, one higher at 2160p), or the card's own number when a graphics card does the work: Intel (QSV) 22, NVIDIA (NVENC) 32, VA-API 128 (of 255). Lower means a better picture and a bigger file.",
+    "The encoder gets 32 at 1080p (one lower at 720p and below, one higher at 2160p), or its own number on a graphics card: Intel (QSV) 22, NVIDIA (NVENC) 32, VA-API 128 (of 255). For the encoder, a lower number means a better picture and a bigger file.",
   );
-  assert.match(qualityMeaning(ladder, 3, "av1", [], null), /^Quality number 32 at 1080p/);
+  assert.match(qualityMeaning(ladder, 3, "av1", [], null), /^The encoder gets 32 at 1080p/);
 });
 
-test("the Quality line has no jargon: no CRF, no processor (sweep-6014d0d P2-3)", () => {
+test("the Quality line has no jargon (no CRF, no processor) and never calls its number a quality, which the slider is (sweep-6014d0d P2-3, review2-1115)", () => {
   for (const format of ["hevc", "h264", "av1"]) {
     for (const families of [[], ["qsv", "nvenc", "vaapi"]] as const) {
       for (const size of [null, "720", "custom"]) {
         const line = qualityMeaning(ladder, 3, format, [...families], size);
-        assert.doesNotMatch(line, /CRF|processor/, `${format} ${families.join("+")} ${size}`);
+        assert.doesNotMatch(line, /CRF|processor|[Qq]uality/, `${format} ${families.join("+")} ${size}`);
       }
     }
   }
