@@ -173,7 +173,7 @@ export function Workflows() {
                       </thead>
                       <tbody>
                         {items.map((w) => (
-                          <tr key={w.id} className="row-link" tabIndex={0} onClick={() => navigate(`/workflows/${w.id}`)} onKeyDown={(e) => e.key === "Enter" && navigate(`/workflows/${w.id}`)}>
+                          <tr key={w.id} className="row-link" tabIndex={0} onClick={() => navigate(`/workflows/${w.id}`)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); navigate(`/workflows/${w.id}`); } }}>
                             <td className="full wft-name">
                               <b>{w.name}</b>
                               <br />
