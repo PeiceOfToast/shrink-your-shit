@@ -26,10 +26,38 @@ func InLAN(host string) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
-// JoinCommand is the line the Workers page shows for the other machine: the address it asks to join. It runs under
-// sudo, because the install writes the systemd service and refuses unless it is root.
+// InstallerURL is the published installer. The server one-liner and the worker one-liner both run it.
+const InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh"
+
+// JoinCommand is the line the Workers page shows for the other machine: the published installer, run as a worker that
+// asks to join address. It is empty when address is not a plain host:port. It runs as root, as the server one-liner does (README); a user who is not root adds sudo.
 func JoinCommand(address string) string {
-	return "sudo syp worker install --join " + address
+	if !plainJoinAddress(address) {
+		return ""
+	}
+	return "wget -qO- " + InstallerURL + " | sh -s -- --worker " + address
+}
+
+// plainJoinAddress is the one rule for an address in that line: a host that starts with a letter or digit, then letters,
+// digits, dot, dash and underscore; a colon; and a port of digits only. install.sh applies the same rule to --worker, so
+// the two cannot disagree. Anything else would put text into a line a person runs as root.
+func plainJoinAddress(address string) bool {
+	host, port, ok := strings.Cut(address, ":")
+	if !ok || host == "" || port == "" {
+		return false
+	}
+	for i, r := range host {
+		alnum := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+		if i == 0 && !alnum || i > 0 && !alnum && r != '.' && r != '-' && r != '_' {
+			return false
+		}
+	}
+	for _, r := range port {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ParseJoinArgs reads the words after `syp worker`: the flag --join <address>, optionally --work <folder>, where a job
