@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../../ui/useDialogFocus.ts";
 import { useRef, useState } from "react";
 import { api, type BackupItem, type BackupPreview, type BackupRestored } from "../../api/index.ts";
 import { useApi } from "../../api/useApi.ts";
@@ -24,6 +25,7 @@ export function Backup() {
   const [err, setErr] = useState<string | null>(null);
   const [preview, setPreview] = useState<BackupPreview | null>(null);
   const [restored, setRestored] = useState<BackupRestored | null>(null);
+  const dlg = useDialogFocus<HTMLDivElement>(preview !== null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const saveKeep = () => {
@@ -128,7 +130,7 @@ export function Backup() {
 
       {preview && (
         <div className="scrim">
-        <div className="dlg" role="dialog" aria-modal="true" aria-labelledby="restore-q">
+        <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="restore-q">
           <h2 id="restore-q">Replace your set-up (settings, workflows, libraries, shares, connections, notifications, appearance) with this backup from {dayMonth(preview.createdAt)}?</h2>
           <p className="muted sm">Jobs, history, the trash and your files aren't touched.</p>
           {preview.warnings.map((w) => <p className="bad sm" key={w}>{w}</p>)}

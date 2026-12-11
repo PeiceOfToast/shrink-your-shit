@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/useDialogFocus.ts";
 import { useRef, useState } from "react";
 import { navigate } from "../router.tsx";
 import { api, type WorkflowKind, type WorkflowRow } from "../api/index.ts";
@@ -31,6 +32,7 @@ export function Workflows() {
   const [q, setQ] = useState("");
   const [menuFor, setMenuFor] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const dlg = useDialogFocus<HTMLElement>(dialog !== null);
   const [actErr, setActErr] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -218,7 +220,7 @@ export function Workflows() {
 
       {dialog && (
         <div className="scrim" onClick={() => setDialog(null)}>
-          <section className="card" role="dialog" aria-modal="true" aria-labelledby="wf-dlg" style={{ width: "min(440px, 100%)", height: "fit-content" }} onClick={(e) => e.stopPropagation()}>
+          <section className="card" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="wf-dlg" style={{ width: "min(440px, 100%)", height: "fit-content" }} onClick={(e) => e.stopPropagation()}>
             {dialog.kind === "refused" ? (
               <>
                 <h2 id="wf-dlg">Can't delete {dialog.name}</h2>
