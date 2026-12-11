@@ -46,7 +46,7 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
           {join.loading && !join.data && <span className="skel" style={{ height: 80 }} />}
           {join.data && (
             <>
-              <p>Run this on the other machine:</p>
+              <p>Run this on the new machine. It installs syp and asks to join this server.</p>
               <pre className="cmd">{join.data.command}</pre>
               <div className="row">
                 <button type="button" className="btn sm" onClick={copy}>{copied ? "Copied" : "Copy command"}</button>
