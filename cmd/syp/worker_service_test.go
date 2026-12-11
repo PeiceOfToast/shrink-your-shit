@@ -384,3 +384,21 @@ func TestUninstallPurgeKeepsAnUnrelatedFile(t *testing.T) {
 		t.Errorf("the purge report does not say what was kept: %q", out.String())
 	}
 }
+
+// TestAReRunWithoutWorkKeepsTheWorkFolder: the saved credential lives in the work folder, so a re-run that names no
+// folder must keep the one the unit already records, not move the worker to the default and make it join again.
+func TestAReRunWithoutWorkKeepsTheWorkFolder(t *testing.T) {
+	f := stubService(t, 0)
+	kept := t.TempDir()
+	if err := os.WriteFile(f.unit, []byte(unitText("/usr/local/bin/syp", "10.9.9.9:8484", kept)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runServiceInstall([]string{"--join", "10.9.9.9:8484"}, &out); err != nil {
+		t.Fatalf("re-run without --work: %v", err)
+	}
+	unit, _ := os.ReadFile(f.unit)
+	if !strings.Contains(string(unit), "--work "+kept) || strings.Contains(string(unit), defaultWorkDir) {
+		t.Errorf("a re-run without --work moved the worker; the unit is:\n%s", unit)
+	}
+}

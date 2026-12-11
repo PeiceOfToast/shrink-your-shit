@@ -905,3 +905,27 @@ func TestAJoinStripsControlCharacters(t *testing.T) {
 		t.Errorf("os, arch, version = %q, %q, %q; want the control characters gone", got.OS, got.Arch, got.Version)
 	}
 }
+
+// TestJoinCommandNeverCarriesAHostileHost: with no join base set, the page falls back to the request's Host. A Host
+// that is not a plain host:port must not reach the line the person copies and runs as root.
+func TestJoinCommandNeverCarriesAHostileHost(t *testing.T) {
+	e := newEnv(t, true)
+	cookie := e.setup()
+	e.srv.ready.Load().JoinBase = ""
+	req := httptest.NewRequest(http.MethodGet, "/api/v2/workers/join-command", nil)
+	req.RemoteAddr = lanAddr
+	req.Host = "x;rm -rf $(id)"
+	req.Header.Set("Cookie", cookie.Name+"="+cookie.Value)
+	rec := httptest.NewRecorder()
+	e.srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("join command = %d %s", rec.Code, rec.Body)
+	}
+	var jc joinCommandJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &jc); err != nil {
+		t.Fatal(err)
+	}
+	if jc.Command != "" {
+		t.Fatalf("a hostile Host got the line %q; want no line", jc.Command)
+	}
+}

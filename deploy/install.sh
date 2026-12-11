@@ -43,6 +43,8 @@ BIN=/usr/local/bin/syp
 # The other Linux processor type's build, for workers of that type to update to (siblingBuild in internal/api).
 SIBLING_DIR=/usr/local/lib/syp
 UNIT=/etc/systemd/system/syp.service
+# The worker unit `syp worker install` writes (cmd/syp/worker_service.go).
+WORKER_UNIT=/etc/systemd/system/syp-worker.service
 # The root mount helper (S3-7): socket-activated, so it runs only while a share is being mounted.
 MOUNT_SOCKET=/run/syp/mount.sock
 MOUNT_SERVICE=/etc/systemd/system/syp-mount.service
@@ -56,45 +58,69 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
 # Options. --worker <host:port> makes this machine a worker of that server; --work <folder> is where the worker keeps
-# its files (default: the one `syp worker install` uses).
+# its files. Each may be given once. An empty or malformed value is refused here, before anything else runs, so a
+# script that passes an unset variable can never fall through to the server install.
+WORKER_MODE=no
 WORKER_JOIN=""
+WORK_MODE=no
 WORKER_FOLDER=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --worker)
       [ "$#" -ge 2 ] || die "--worker needs the server's address, for example --worker 10.10.2.201:8484"
-      WORKER_JOIN="$2"; shift 2 ;;
+      [ "$WORKER_MODE" = no ] || die "--worker was given twice; give the server's address once"
+      WORKER_MODE=yes; WORKER_JOIN="$2"; shift 2 ;;
     --work)
       [ "$#" -ge 2 ] || die "--work needs a folder"
-      WORKER_FOLDER="$2"; shift 2 ;;
+      [ "$WORK_MODE" = no ] || die "--work was given twice; give the folder once"
+      WORK_MODE=yes; WORKER_FOLDER="$2"; shift 2 ;;
     *) die "unknown option: $1" ;;
   esac
 done
-if [ -n "$WORKER_JOIN" ]; then
-  case "$WORKER_JOIN" in
-    ""|*[!A-Za-z0-9.:_-]*|*:*:*) die "--worker wants host:port, for example 10.10.2.201:8484; got '$WORKER_JOIN'" ;;
-  esac
-  case "$WORKER_JOIN" in
-    *:*) ;;
-    *) die "--worker wants host:port, for example 10.10.2.201:8484; got '$WORKER_JOIN'" ;;
-  esac
+if [ "$WORKER_MODE" = yes ]; then
+  # The same rule as remote.plainJoinAddress: a host that starts with a letter or digit, then letters, digits, dot, dash
+  # and underscore; a port of digits only.
+  join_host="${WORKER_JOIN%%:*}"; join_port="${WORKER_JOIN#*:}"
+  case "$WORKER_JOIN" in *:*) ;; *) join_port="" ;; esac
+  case "$join_host" in ""|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) join_port="" ;; esac
+  case "$join_port" in ""|*[!0-9]*) die "--worker wants host:port, for example 10.10.2.201:8484; got '$WORKER_JOIN'" ;; esac
 fi
-if [ -n "$WORKER_FOLDER" ]; then
-  [ -n "$WORKER_JOIN" ] || die "--work goes with --worker"
+if [ "$WORK_MODE" = yes ]; then
+  [ "$WORKER_MODE" = yes ] || die "--work goes with --worker"
   case "$WORKER_FOLDER" in
     /*) ;;
     *) die "--work needs an absolute folder, such as /var/lib/syp-worker" ;;
   esac
 fi
 
-# need_root: the installer writes to system folders.
-if [ "$(id -u)" -ne 0 ]; then
-  die "run this as root, for example: curl -fsSL \$SYP_BASE_URL/install.sh | sudo SYP_BASE_URL=\$SYP_BASE_URL sh"
-fi
-
 # The rolling pre-release the rebuild branch publishes to. SYP_BASE_URL overrides it (a test folder, a mirror).
 BASE="${SYP_BASE_URL:-https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild}"
 BASE="${BASE%/}"
+
+# shell_word: a value as a person can paste it into a shell: left bare when it is plain, quoted otherwise.
+shell_word() {
+  case "$1" in
+    ""|*[!A-Za-z0-9._:/=@%+,-]*) printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# need_root: the installer writes to system folders. The hint repeats the line the person ran: the same URL, the same
+# arguments, and SYP_BASE_URL only when it was set. A hint without --worker would install a server here.
+if [ "$(id -u)" -ne 0 ]; then
+  hint="wget -qO- $(shell_word "$BASE/install.sh") | sudo"
+  if [ -n "${SYP_BASE_URL:-}" ]; then
+    hint="$hint SYP_BASE_URL=$(shell_word "$SYP_BASE_URL")"
+  fi
+  hint="$hint sh"
+  if [ "$WORKER_MODE" = yes ]; then
+    hint="$hint -s -- --worker $(shell_word "$WORKER_JOIN")"
+    if [ "$WORK_MODE" = yes ]; then
+      hint="$hint --work $(shell_word "$WORKER_FOLDER")"
+    fi
+  fi
+  die "run this as root, for example: $hint"
+fi
 
 # Which system is this?
 [ -r /etc/os-release ] || die "this system has no /etc/os-release; supported: Debian 12, Debian 13, Ubuntu 24.04"
@@ -114,7 +140,7 @@ esac
 [ -d /run/systemd/system ] || die "systemd is not running here. This installer needs systemd."
 
 # A machine that is a server stays one: --worker must not turn it into a worker. Checked before anything changes.
-if [ -n "$WORKER_JOIN" ] && [ -f "$UNIT" ]; then
+if [ "$WORKER_MODE" = yes ] && [ -f "$UNIT" ]; then
   die "this machine is already a syp server, so it cannot also be a worker; nothing was changed."
 fi
 
@@ -130,7 +156,7 @@ if [ -x "$BIN" ] || [ -f "$UNIT" ]; then
 fi
 
 say "shrink-your-shit installer: $PRETTY_NAME, $ARCH"
-if [ -n "$WORKER_JOIN" ]; then
+if [ "$WORKER_MODE" = yes ]; then
   say "This machine becomes a worker of $WORKER_JOIN: the program and ffmpeg are installed here, and no server is set up."
 elif [ "$UPDATE" = yes ]; then
   say "This is an update: the services stop, $DATA_DIR is copied to $DATA_DIR.bak-<time>, then the program and units are replaced. Data is kept."
@@ -378,7 +404,7 @@ if has_gpu amd; then
   say "      needed on this machine (L-HW-22)."
 fi
 
-if [ -z "$WORKER_JOIN" ]; then
+if [ "$WORKER_MODE" = no ]; then
   # The system user and the data folder.
   if ! id -u syp >/dev/null 2>&1; then
     useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin syp
@@ -432,10 +458,20 @@ chmod 0644 "$SIBLING_DIR/syp-linux-$OTHER.version.new"
 mv -f "$SIBLING_DIR/syp-linux-$OTHER.version.new" "$SIBLING_DIR/syp-linux-$OTHER.version"
 mv -f "$BIN.new" "$BIN"
 
-if [ -n "$WORKER_JOIN" ]; then
-  # `syp worker install` writes the worker's own unit and starts it, or restarts it when it is already there. A
-  # re-run keeps the saved credential, so the machine comes back as the same worker.
-  if [ -n "$WORKER_FOLDER" ]; then
+if [ "$WORKER_MODE" = yes ]; then
+  # A re-run without --work keeps the work folder the worker already uses. The saved credential lives in that folder, so
+  # a default folder here would make the worker ask to join again as a new Worker-NNN. The unit records the folder in a
+  # comment line that `syp worker install` writes unescaped.
+  if [ "$WORK_MODE" = no ] && [ -f "$WORKER_UNIT" ]; then
+    existing="$(sed -n 's/^# work folder: //p' "$WORKER_UNIT" | head -n 1)"
+    if [ -n "$existing" ]; then
+      WORKER_FOLDER="$existing"
+      WORK_MODE=yes
+      say "Keeping this worker's work folder: $existing"
+    fi
+  fi
+  # `syp worker install` writes the worker's own unit and starts it, or restarts it when it is already there.
+  if [ "$WORK_MODE" = yes ]; then
     "$BIN" worker install --join "$WORKER_JOIN" --work "$WORKER_FOLDER"
   else
     "$BIN" worker install --join "$WORKER_JOIN"

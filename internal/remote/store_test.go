@@ -472,6 +472,12 @@ func TestJoinCommandIsTheWorkerInstaller(t *testing.T) {
 	if address, work, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484"}); err != nil || address != "10.10.2.201:8484" || work != "" {
 		t.Fatalf("parsed %q, %q, %v", address, work, err)
 	}
+	if _, work, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484", "--work", "/var/tmp/syp-work"}); err != nil || work != "/var/tmp/syp-work" {
+		t.Fatalf("the work folder = %q, %v; want it parsed", work, err)
+	}
+	if address, _, err := ParseJoinArgs(nil); err != nil || address != "" {
+		t.Fatalf("no arguments = %q, %v; want a resume with no address", address, err)
+	}
 	if _, _, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484", "4f2a-9c31"}); !errors.Is(err, ErrUsage) {
 		t.Fatalf("a leftover code = %v, want ErrUsage", err)
 	}
@@ -489,5 +495,20 @@ func TestJoinAddressUsesThePortItListensOn(t *testing.T) {
 	host, port, err := net.SplitHostPort(got)
 	if err != nil || port != "8484" || host == "" || host == "0.0.0.0" {
 		t.Fatalf("unspecified host = %q (%v)", got, err)
+	}
+}
+
+// TestJoinCommandRefusesAnythingButHostPort: the line runs as root on the other machine, so an address that is not a
+// plain host:port gets no line at all, rather than text the person would copy.
+func TestJoinCommandRefusesAnythingButHostPort(t *testing.T) {
+	for _, bad := range []string{"", ":8484", "10.0.0.1", "10.0.0.1:", "1:2:3", "10.0.0.1:8484;id", "$(id):8484", "a b:8484", "10.0.0.1:8484\nrm -rf /", "[::1]:8484", "-x:1", "10.0.0.1:80a", "10.0.0.1:8484:1"} {
+		if command := JoinCommand(bad); command != "" {
+			t.Fatalf("JoinCommand(%q) = %q, want no line", bad, command)
+		}
+	}
+	for _, good := range []string{"nas.lan:8484", "10.10.2.201:8484", "a-b_c.d:1"} {
+		if JoinCommand(good) == "" {
+			t.Fatalf("JoinCommand(%q) has no line; a plain host:port must get one", good)
+		}
 	}
 }
