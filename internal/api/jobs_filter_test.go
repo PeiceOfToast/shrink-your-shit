@@ -109,6 +109,37 @@ func TestJobsFilterByWorker(t *testing.T) {
 	f.wantIDs(t, "/api/v2/jobs", "4", "3", "2", "1")
 }
 
+// A job retried on one worker and finished on another shows under the one that finished it, its latest attempt, and
+// not under the first.
+func TestJobsFilterFollowsTheLatestAttempt(t *testing.T) {
+	f := newFilterFixture(t)
+	ctx := context.Background()
+	j, err := f.q.Claim(ctx, "wk-a", jobs.ClaimOptions{})
+	if err != nil || j == nil || j.ID != f.waiting {
+		t.Fatalf("worker A claims the waiting job: %+v, %v; want %d", j, err, f.waiting)
+	}
+	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{Verdict: jobs.VerdictRetry, Reason: "lost the source"}); err != nil {
+		t.Fatalf("send the job back to retry: %v", err)
+	}
+	if err := f.e.db.Tx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE jobs SET next_try_at = 0 WHERE id = ?`, j.ID)
+		return err
+	}); err != nil {
+		t.Fatalf("make the retry due: %v", err)
+	}
+	k, err := f.q.Claim(ctx, "wk-b", jobs.ClaimOptions{})
+	if err != nil || k == nil || k.ID != j.ID {
+		t.Fatalf("worker B claims the retried job: %+v, %v; want %d", k, err, j.ID)
+	}
+	if err := f.q.Finish(ctx, k.ID, k.Attempt, jobs.Result{Verdict: jobs.VerdictDone, Outcome: "smaller",
+		SizeBefore: 1000, SizeAfter: 500, OutputPath: filepath.Join(f.videos, "one-shrunk.mkv")}); err != nil {
+		t.Fatalf("worker B finishes it: %v", err)
+	}
+	id := fmt.Sprint(j.ID)
+	f.wantIDs(t, "/api/v2/jobs?worker=wk-b", id)
+	f.wantIDs(t, "/api/v2/jobs?worker=wk-a")
+}
+
 func TestJobsFilterByLibraryAndWorkflow(t *testing.T) {
 	f := newFilterFixture(t)
 	all := []string{"4", "3", "2", "1"}
