@@ -441,6 +441,27 @@ func TestInstallToAnotherServerSaysWaiting(t *testing.T) {
 	}
 }
 
+// An unreadable credential stops the install before the service is written, with the worker's own message: the worker
+// could not start with it, so telling the person to approve a request would leave them waiting for nothing.
+func TestInstallWithAnUnreadableCredentialStops(t *testing.T) {
+	f := stubService(t, 0)
+	work := t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "worker.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := runServiceInstall([]string{"--join", "10.9.9.9:8484", "--work", work}, &out)
+	if err == nil {
+		t.Fatalf("an unreadable credential installed anyway:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "Waiting for approval") {
+		t.Errorf("an unreadable credential says it is waiting:\n%s", out.String())
+	}
+	if _, statErr := os.Stat(f.unit); statErr == nil {
+		t.Errorf("the service was written though its credential is unreadable")
+	}
+}
+
 // Until the server allows the request, the install keeps saying it is waiting.
 func TestInstallSaysWaitingWhileApprovalIsPending(t *testing.T) {
 	stubService(t, 0)

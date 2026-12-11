@@ -112,10 +112,14 @@ func runServiceInstall(args []string, out io.Writer) error {
 		return fmt.Errorf("the work folder %s could not be made: %w", workDir, err)
 	}
 	// The last line follows the worker's own rule: a saved credential for this same server resumes as that worker; any
-	// other (none, still pending, another server's, unreadable) asks to join, so the person is told to approve it. It is
-	// read before the service (re)starts, because the restarted worker may rewrite or delete it.
-	cred, _, credErr := remote.LoadCredential(workDir)
-	resumes := credErr == nil && cred.Resumes(*join)
+	// other (none, still pending, another server's) asks to join, so the person is told to approve it. An unreadable one
+	// stops the install here, before the service is written: the worker could not start with it either. It is read
+	// before the service (re)starts, because the restarted worker may rewrite or delete it.
+	cred, _, err := remote.LoadCredential(workDir)
+	if err != nil {
+		return err
+	}
+	resumes := cred.Resumes(*join)
 	_, statErr := os.Stat(serviceUnitPath)
 	existed := statErr == nil
 	if err := os.WriteFile(serviceUnitPath, []byte(unitText(bin, *join, workDir)), 0o644); err != nil {
