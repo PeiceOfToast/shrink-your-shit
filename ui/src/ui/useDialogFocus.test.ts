@@ -45,3 +45,12 @@ for (const [rel, count] of dialogFiles) {
     assert.equal(src.split("useDialogFocus<").length - 1, count, "one hook call per dialog");
   });
 }
+
+// The hook focuses a dialog's first control, so a confirm that changes files must not have its action first: a second
+// Enter would run it. Trash's Put back deletes the converted file (review2-1117).
+test("the Trash confirm opens on Cancel, not on Put back", () => {
+  const src = readFileSync(new URL("../pages/settings/Trash.tsx", import.meta.url), "utf8");
+  const actions = src.slice(src.indexOf('aria-labelledby="trash-q"'));
+  assert.ok(actions.indexOf(">\n              Cancel") < actions.indexOf(">\n              Put back"), "Cancel comes before Put back");
+  assert.ok(actions.indexOf(">\n              Cancel") > 0);
+});

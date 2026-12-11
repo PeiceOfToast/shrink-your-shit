@@ -68,12 +68,13 @@ export function Trash() {
       {asking && (
         <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="trash-q">
           <h2 id="trash-q">{putBackConfirmText(asking)}</h2>
+          {/* Cancel first: the dialog focuses its first control, and Put back deletes the converted file (review2-1117). */}
           <div className="row dlg-actions">
-            <button type="button" className="btn primary" disabled={busy} onClick={() => restore(asking)}>
-              Put back
-            </button>
             <button type="button" className="btn" disabled={busy} onClick={() => setAsking(null)}>
               Cancel
+            </button>
+            <button type="button" className="btn primary" disabled={busy} onClick={() => restore(asking)}>
+              Put back
             </button>
           </div>
         </div>
