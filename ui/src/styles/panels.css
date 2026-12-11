@@ -682,8 +682,8 @@
     flex: none;
     white-space: nowrap;
   }
-  /* The steps table's rows have no side padding of their own, so a time sat flush with the card's edge. */
-  .jd table.tbl tr {
+  /* The Summary steps card's rows have no side padding of their own, so a time sat flush with the card's edge. Only that card: the Steps and Before-and-after tables sit outside a card. */
+  .jd .card > table.tbl tr {
     padding-left: 14px;
     padding-right: 14px;
   }
