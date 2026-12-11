@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { jobWhen } from "../format/time.ts";
 import { jobResultText, jobResultTone, jobStepText, progressCell, putBackSizesText } from "../format/job.ts";
 import { navigate, Link, useLocation } from "../router.tsx";
@@ -5,6 +6,7 @@ import { api, formatCount, type Job, type JobCounts, type JobState } from "../ap
 import { useApi } from "../api/useApi.ts";
 import { useLiveProgress } from "../ui/useLiveProgress.ts";
 import { liveWhileRunning } from "../api/progressLive.ts";
+import { takeJobToFocus } from "./returnFocus.ts";
 
 // Built exactly as draft-b/jobs.html. The only addition is the row click (opens /jobs/:id, with the list's filter kept).
 
@@ -37,7 +39,7 @@ export function JobRow({ j, filter }: { j: Job; filter: string }) {
   // A running job's step follows its live frame, like the card; the overview's step is the fallback.
   const live = liveWhileRunning(j.state, useLiveProgress(j.id));
   return (
-    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); open(); } }}>
+    <tr className="row-link" data-job-id={j.id} tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); open(); } }}>
       <td className="full">
         <span className={`pill ${PILL[j.state].cls}`}>{PILL[j.state].label}</span>
       </td>
@@ -65,13 +67,19 @@ export function JobRow({ j, filter }: { j: Job; filter: string }) {
 }
 
 export function Jobs() {
-  const { query } = useLocation();
+  const { query, pathname } = useLocation();
   const raw = query.get("state");
   const state = (TABS.find((t) => t.key === raw)?.key ?? "all") as JobState | "all";
   const page = useApi(() => api.getJobs({ state }), [state], ["jobs"]);
   const counts = page.data?.counts;
   // The panel's ‹ › walk and Close keep this list's filter.
   const filter = state === "all" ? "" : `?state=${state}`;
+  // Closing a job's panel returns focus to its row once the list is back with its rows (the list re-mounts after the panel).
+  useEffect(() => {
+    if (!page.data) return;
+    const id = takeJobToFocus();
+    if (id) document.querySelector<HTMLElement>(`tr[data-job-id="${id}"]`)?.focus();
+  }, [page.data, pathname]);
 
   return (
     <>
