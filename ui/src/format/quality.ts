@@ -50,7 +50,8 @@ export function qualityMeaning(ladder: BitrateLadder, value: number, format: str
   const crf = qualityCrf(ladder, value, format, null, size);
   if ((format === "hevc" || format === "av1") && families.length > 0) {
     const numbers = families.map((f) => `${FAMILY_NAMES[f]} ${qualityCrf(ladder, value, format, f, size)}${ownScale(format, f)}`).join(", ");
-    return `Uses the card's number when it can: ${numbers}; otherwise the processor CRF ${crf} ${where}. Lower means a better picture and a bigger file.`;
+    return `Quality number ${crf} ${where}, or the card's own number when a graphics card does the work: ${numbers}. Lower means a better picture and a bigger file.`;
   }
-  return `Uses the processor CRF ${crf} ${where}. Lower means a better picture and a bigger file.`;
+  // Plain words for a non-technical reader: no "CRF" or "processor" (sweep-6014d0d P2-3). The number is still the CRF.
+  return `Quality number ${crf} ${where}. Lower means a better picture and a bigger file.`;
 }
