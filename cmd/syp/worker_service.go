@@ -84,13 +84,7 @@ func runServiceInstall(args []string, out io.Writer) error {
 	}
 	// A re-run without --work keeps the folder the worker already uses: its saved credential is in that folder, so a
 	// default here would make the worker ask to join again as a new Worker-NNN. A first install gets the default.
-	workFolder := *work
-	if !flagGiven(flags, "work") {
-		workFolder = recordedWorkFolder()
-		if workFolder == "" {
-			workFolder = defaultWorkDir
-		}
-	}
+	workFolder := workFolderFor(flagGiven(flags, "work"), *work, recordedWorkFolder())
 	if !filepath.IsAbs(workFolder) {
 		return fmt.Errorf("--work must be an absolute folder, such as %s; got %q", defaultWorkDir, workFolder)
 	}
@@ -135,8 +129,31 @@ func runServiceInstall(args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "Replacing the existing %s service: it now runs with server %s and work folder %s.\n", serviceName, *join, workDir)
 	}
+	// The install knows the state from the saved credential: a machine the server already allowed was only updated; one
+	// still waiting says so, and the line the person needs is the last one.
+	cred, _, err := remote.LoadCredential(workDir)
+	if err != nil {
+		return err
+	}
+	if cred.WorkerID != "" {
+		fmt.Fprintf(out, "Installed. This machine is already %s on %s; it was updated and is running. Logs: journalctl -u %s -f. Remove with: sudo syp worker uninstall\n", cred.Name, *join, serviceName)
+		return nil
+	}
 	fmt.Fprintf(out, "Installed. Approve this machine on the server's Workers page. Logs: journalctl -u %s -f. Remove with: sudo syp worker uninstall\n", serviceName)
+	fmt.Fprintf(out, "Waiting for approval: open http://%s > Workers > Waiting to join\n", *join)
 	return nil
+}
+
+// workFolderFor is the work folder an install uses: the one --work names; else the folder the installed unit already
+// records (a re-run keeps the saved credential there); else the default for a first install.
+func workFolderFor(given bool, flagValue, recorded string) string {
+	if given {
+		return flagValue
+	}
+	if recorded != "" {
+		return recorded
+	}
+	return defaultWorkDir
 }
 
 // flagGiven reports whether the flag was written on the command line, as opposed to left at its default.
