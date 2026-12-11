@@ -9,7 +9,7 @@ test("the Jobs list's tables carry jobs-list, and at phone width their rows are 
   const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");
   assert.equal((src.match(/<table className="tbl jobs-list"/g) ?? []).length, 2, "the loading and the loaded table");
   assert.match(css, /@media \(max-width:900px\)\{\s*table\.tbl\.jobs-list tr\{display:flex;flex-wrap:wrap;column-gap:14px;row-gap:4px;padding:10px 14px\}/);
-  assert.match(css, /table\.tbl\.jobs-list td\.full\{flex-basis:100%\}/);
+  assert.match(css, /table\.tbl\.jobs-list td\.full\{flex-basis:100%;min-width:0;overflow-wrap:anywhere\}/); // a long name with no spaces wraps (review2-1121-f1c21a4)
   assert.match(css, /table\.tbl\.jobs-list td\[data-l\]\{flex:none\}/);
 });
 
