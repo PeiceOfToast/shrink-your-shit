@@ -66,7 +66,10 @@ export function SettingsPage({ section }: { section: SettingsSection | null }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
 
-  const current = SECTIONS.find((s) => s.key === section);
+  // With no section in the URL, the page shows the first one (desktop). On a phone the CSS hides this body until a section opens
+  // (.set:not(.open) .set-main), so the list is still the first screen there.
+  const shown = section ?? SECTIONS[0].key;
+  const current = SECTIONS.find((s) => s.key === shown);
   return (
     <>
       <div className={`pagehead${section ? " pagehead-desk" : ""}`}>
@@ -83,7 +86,7 @@ export function SettingsPage({ section }: { section: SettingsSection | null }) {
             </div>
           </section>
           {SECTIONS.map((s) => (
-            <Link key={s.key} to={`/settings/${s.key}`} aria-current={s.key === section ? "page" : undefined}>
+            <Link key={s.key} to={`/settings/${s.key}`} aria-current={s.key === shown ? "page" : undefined}>
               {s.label}
               {s.key === "health" && healthBad && <span className="dot" aria-label="Problem found" />}
             </Link>
@@ -91,14 +94,12 @@ export function SettingsPage({ section }: { section: SettingsSection | null }) {
           <Link to="/settings/log" className="set-log">System log</Link>
         </nav>
         <div className="set-main">
-          {section && current ? (
+          {current ? (
             <>
-              <Link to="/settings" className="set-back">← Settings</Link>
-              <Body section={section} onDoctor={setFreshDoc} />
+              {section && <Link to="/settings" className="set-back">← Settings</Link>}
+              <Body section={shown} onDoctor={setFreshDoc} />
             </>
-          ) : (
-            <p className="muted">Choose a section.</p>
-          )}
+          ) : null}
         </div>
       </div>
       {leave && (
