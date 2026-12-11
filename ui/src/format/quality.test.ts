@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { getBitrateLadder } from "../api/mockFlow.ts";
-import { av1QIndex, cardFamilies, qualityCrf, qualityMeaning } from "./quality.ts";
+import { av1QIndex, boxHeight, cardFamilies, qualityCrf, qualityMeaning } from "./quality.ts";
 
 const ladder = await getBitrateLadder();
 
@@ -138,4 +138,20 @@ test("the Quality line has no jargon (no CRF, no processor) and never calls its 
       }
     }
   }
+});
+
+// A custom box: the server uses the ladder row nearest the height the picture gets inside it (review2-1115-e04913e:
+// 1280x720 at position 3 is 22, not the 1080p 23).
+test("a custom size uses the row nearest the fitted widescreen height, as the server does", () => {
+  assert.equal(boxHeight({ width: 1280, height: 720 }), 720);
+  assert.equal(boxHeight({ width: 1280, height: null }), 720);
+  assert.equal(boxHeight({ width: null, height: 1600 }), 1600);
+  assert.equal(boxHeight({ width: 3840, height: 1000 }), 1000);
+  assert.equal(boxHeight({ width: null, height: null }), null);
+  const crf = (box: { width: number | null; height: number | null }) => qualityCrf(ladder, 3, "hevc", null, "custom", box);
+  assert.equal(crf({ width: 1280, height: 720 }), qualityCrf(ladder, 3, "hevc", null, "720"));
+  assert.equal(crf({ width: 3840, height: 2160 }), qualityCrf(ladder, 3, "hevc", null, "2160"));
+  assert.equal(crf({ width: 640, height: 360 }), qualityCrf(ladder, 3, "hevc", null, "480"));
+  assert.equal(crf({ width: null, height: null }), qualityCrf(ladder, 3, "hevc", null, null));
+  assert.match(qualityMeaning(ladder, 3, "hevc", [], "custom", { width: 1280, height: 720 }), /^The encoder gets 22 at the custom size, for a widescreen picture\./);
 });
