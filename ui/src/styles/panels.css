@@ -611,7 +611,7 @@
   }
 }
 
-/* Phone: head is two rows (name, state and X; then ‹ › Retry and ⋯), tabs scroll sideways on one row. */
+/* Phone: head is two rows (name, state and X; then ‹ › Retry and ⋯), tabs wrap onto as many rows as they need (as the Jobs tabs do). */
 @media (max-width: 900px) {
   .jd .ovh {
     display: grid;
@@ -676,12 +676,16 @@
     background: none;
   }
   .jd .tabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
+    flex-wrap: wrap;
   }
   .jd .tabs button {
     flex: none;
     white-space: nowrap;
+  }
+  /* The steps table's rows have no side padding of their own, so a time sat flush with the card's edge. */
+  .jd table.tbl tr {
+    padding-left: 14px;
+    padding-right: 14px;
   }
   /* The dev state chip never sits over an open panel. */
   body:has(.ov.panel) .dev-chip,
