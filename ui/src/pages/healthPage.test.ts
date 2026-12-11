@@ -15,7 +15,7 @@ test("the problem dot follows the settings group: real settings, and a bad check
 });
 
 test("the dot follows the answer Health shows: Health reports it up, and the page takes it", () => {
-  assert.match(page(), /<Body section=\{shown\} onDoctor=\{setFreshDoc\} \/>/);
+  assert.match(page(), /<Body key=\{section \?\? ""\} section=\{shown\} onDoctor=\{setFreshDoc\} \/>/);
   assert.match(page(), /<Health onDoctor=\{onDoctor\} \/>/);
   const src = readFileSync(new URL("./settings/Health.tsx", import.meta.url), "utf8");
   assert.match(src, /useEffect\(\(\) => \{ if \(current\) onDoctor\?\.\(current\); \}, \[current, onDoctor\]\);/);
