@@ -37,6 +37,9 @@ func TestContractGoldensForJobs(t *testing.T) {
 		scrub(f.get(fmt.Sprintf("/api/v2/jobs/%d/events", f.done))))
 	writeGolden(t, "job-history", "HistoryLine[]", http.MethodGet, fmt.Sprintf("/api/v2/jobs/%d/history", f.done),
 		scrub(f.get(fmt.Sprintf("/api/v2/jobs/%d/history", f.done))))
+	// A filtered list (the worker and state filters): the same JobsPage type, with the counts under the worker filter.
+	writeGolden(t, "jobs-list-filtered", "JobsPage", http.MethodGet, "/api/v2/jobs?worker=local&state=done",
+		scrub(f.get("/api/v2/jobs?worker=local&state=done")))
 	// The actions answer (S3-6a): one id done and one refused, from the live route. Move to the top changes
 	// the waiting job's pick order, which no other golden shows.
 	writeGolden(t, "jobs-actions", "JobsActionDone", http.MethodPost, "/api/v2/jobs/actions",

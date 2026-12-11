@@ -1,0 +1,43 @@
+{
+  "body": {
+    "counts": {
+      "all": 2,
+      "done": 1,
+      "failed": 1,
+      "running": 0,
+      "skipped": 0,
+      "waiting": 0
+    },
+    "items": [
+      {
+        "encoder": null,
+        "file": "three.mkv",
+        "finishedAt": "2026-11-27T04:00:00.000Z",
+        "id": "3",
+        "library": "Clips",
+        "progress": null,
+        "putBack": null,
+        "queuedAt": "2026-11-27T04:00:00.000Z",
+        "result": {
+          "failedStep": null,
+          "outcome": "smaller",
+          "reason": null,
+          "sizeAfter": 400,
+          "sizeBefore": 1000,
+          "warnings": 0
+        },
+        "startedAt": "2026-11-27T04:00:00.000Z",
+        "state": "done",
+        "step": null,
+        "tookMs": 0,
+        "worker": "This computer",
+        "workflow": "Shrink"
+      }
+    ],
+    "next": null
+  },
+  "method": "GET",
+  "path": "/api/v2/jobs?worker=local\u0026state=done",
+  "status": 200,
+  "type": "JobsPage"
+}
