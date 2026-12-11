@@ -66,7 +66,7 @@ export function Trash() {
         ))}
       </ul>
       {asking && (
-        <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="trash-q">
+        <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="trash-q" onKeyDown={(e) => e.key === "Escape" && !busy && setAsking(null)}>
           <h2 id="trash-q">{putBackConfirmText(asking)}</h2>
           {/* Cancel first: the dialog focuses its first control, and Put back deletes the converted file (review2-1117). */}
           <div className="row dlg-actions">

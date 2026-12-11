@@ -54,3 +54,22 @@ test("the Trash confirm opens on Cancel, not on Put back", () => {
   assert.ok(actions.indexOf(">\n              Cancel") < actions.indexOf(">\n              Put back"), "Cancel comes before Put back");
   assert.ok(actions.indexOf(">\n              Cancel") > 0);
 });
+
+// Enter on a row opens a dialog whose hook focuses its first control in the same keypress; without preventDefault the
+// keypress's default action then clicks that control (Close), so the panel shut at once (qa-1117-caa7a93 F1).
+for (const rel of ["../pages/Libraries.tsx", "../pages/Jobs.tsx", "../pages/Workers.tsx", "../pages/Workflows.tsx"]) {
+  test(`Enter on a row in ${rel} opens without its default action`, () => {
+    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+    const rows = src.split('className="row-link"').slice(1).map((r) => r.slice(0, r.indexOf(">\n")));
+    assert.ok(rows.length > 0, "has a row-link");
+    for (const row of rows) if (row.includes('"Enter"')) assert.match(row, /e\.key === "Enter"\) \{ e\.preventDefault\(\);/);
+  });
+}
+
+// Escape takes a confirm's safe action, never the file- or settings-changing one (qa-1117-caa7a93 F2).
+test("Escape cancels the Backup restore, Settings leave and Trash put-back confirms", () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+  assert.match(read("../pages/settings/Backup.tsx"), /aria-labelledby="restore-q" onKeyDown=\{\(e\) => e\.key === "Escape" && !busy && setPreview\(null\)\}/);
+  assert.match(read("../pages/settings/SettingsPage.tsx"), /aria-labelledby="leave-q" onKeyDown=\{\(e\) => e\.key === "Escape" && setLeave\(null\)\}/);
+  assert.match(read("../pages/settings/Trash.tsx"), /aria-labelledby="trash-q" onKeyDown=\{\(e\) => e\.key === "Escape" && !busy && setAsking\(null\)\}/);
+});
