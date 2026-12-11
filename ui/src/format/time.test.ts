@@ -55,10 +55,11 @@ test("doneAbout names the day past midnight", () => {
 });
 
 test("freeAbout gives when a busy worker frees a slot", () => {
-  assert.equal(freeAbout(local(2026, 10, 26, 14, 41), NOW), "free about 14:41");
+  assert.equal(freeAbout(local(2026, 10, 26, 14, 41), NOW), "free in about 21 min");
+  assert.equal(freeAbout(local(2026, 10, 26, 14, 20, 30), NOW), "free in under a minute");
+  assert.equal(freeAbout(local(2026, 10, 26, 16, 5), NOW), "free at 16:05");
   assert.equal(freeAbout(null, NOW), null);
-  const lateNow = Date.parse(local(2026, 10, 26, 23, 50));
-  assert.equal(freeAbout(local(2026, 10, 27, 0, 20), lateNow), "free about tomorrow 00:20");
+  assert.equal(freeAbout(local(2026, 10, 27, 0, 20), NOW), "free tomorrow 00:20");
 });
 
 test("freeAbout says nothing once that time has passed", () => {

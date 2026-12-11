@@ -14,16 +14,14 @@ export function progressPill(j: { state: string; step: JobStepRef | null; progre
   return j.state === "waiting" ? "Waiting for a worker" : "Checking the file";
 }
 
-// "38 fps · 2.3x · 4 min left (done about 14:24) · Intel Quick Sync": each part is left out while it is unknown; null when
-// none is known.
+// "4 min left (done about 14:24) · Intel Quick Sync": the time left, then the encoder. Frames per second and the speed
+// multiple are encoder numbers, so the dashboard leaves them out. Each part is left out while it is unknown; null when none is known.
 export function progressLine(
-  p: { speed?: number | null; fps?: number | null; etaMs?: number | null } | null,
+  p: { etaMs?: number | null } | null,
   encoder: string | null | undefined,
   now = Date.now(),
 ): string | null {
   const parts: string[] = [];
-  if (p?.fps != null) parts.push(`${Math.round(p.fps)} fps`);
-  if (p?.speed != null) parts.push(`${p.speed.toFixed(1)}x`);
   const left = timeLeft(p?.etaMs ?? null);
   const done = doneAbout(p?.etaMs ?? null, now);
   if (left) parts.push(done ? `${left} (${done})` : left);
