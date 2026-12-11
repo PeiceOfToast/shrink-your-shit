@@ -1,7 +1,7 @@
 #!/bin/sh
 # shrink-your-shit installer for Debian 12, Debian 13 and Ubuntu 24.04 (amd64 and arm64), with systemd.
 #
-#   if command -v wget >/dev/null 2>&1; then g="wget -nv -O-"; elif command -v curl >/dev/null 2>&1; then g="curl -fsSL"; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$($g https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && sh -c "$s"
+#   if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"
 #   (as a user without root, put sudo before the last sh; the line the Workers page shows is the same, see README.md)
 #
 # A worker, not a server: add --worker <host:port> (and optionally --work <folder>). The machine gets the program and
@@ -110,7 +110,7 @@ shell_word() {
 # header: the same URL, the same arguments, and SYP_BASE_URL only when it was set. A hint without --worker would
 # install a server here.
 if [ "$(id -u)" -ne 0 ]; then
-  hint="if command -v wget >/dev/null 2>&1; then g=\"wget -nv -O-\"; elif command -v curl >/dev/null 2>&1; then g=\"curl -fsSL\"; else echo \"install: needs wget or curl; install one with: apt install wget\" >&2; false; fi && s=\$(\$g $(shell_word "$BASE/install.sh")) && sudo"
+  hint="if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- \"\$1\"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL \"\$1\"; }; else echo \"install: needs wget or curl; install one with: apt install wget\" >&2; false; fi && s=\$(get_syp $(shell_word "$BASE/install.sh")) && { [ -n \"\$s\" ] || { echo \"install: the download was empty; try again\" >&2; false; }; } && sudo"
   if [ -n "${SYP_BASE_URL:-}" ]; then
     hint="$hint SYP_BASE_URL=$(shell_word "$SYP_BASE_URL")"
   fi

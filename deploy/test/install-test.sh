@@ -30,9 +30,9 @@ LIBRARY=/srv/syp-clips
 KEEP="${KEEP:-0}"
 KEY="${SYP_SSH_KEY:-$HOME/.ssh/openrig_proxmox_test}"
 SLICES="${SYP_SLICES:-/home/mb/.openrig/workspace/missions/shrink-your-shit/slices/15-rebuild}"
-# The installer's own documented command, word for word. Its $g and $s are the remote shell's, not this script's.
+# The installer's own documented command, word for word. Its get_syp and $s are the remote shell's, not this script's.
 # shellcheck disable=SC2016
-ONE_LINER='if command -v wget >/dev/null 2>&1; then g="wget -nv -O-"; elif command -v curl >/dev/null 2>&1; then g="curl -fsSL"; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$($g https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && sh -c "$s"'
+ONE_LINER='if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"'
 RELEASE_BASE=https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild
 
 if [ -z "$VMID" ] || [ -z "$TEMPLATE" ]; then

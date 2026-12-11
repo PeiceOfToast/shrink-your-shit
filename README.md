@@ -7,7 +7,7 @@ Being rebuilt on this branch; see ui/ for the interface.
 On a Linux machine, run this as root (a fresh Debian container has no `sudo`), or put `sudo` before the last `sh`. It uses `wget` or `curl`, whichever the machine has:
 
 ```sh
-if command -v wget >/dev/null 2>&1; then g="wget -nv -O-"; elif command -v curl >/dev/null 2>&1; then g="curl -fsSL"; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$($g https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && sh -c "$s"
+if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"
 ```
 
 If the download fails, nothing runs and the line exits with an error.
@@ -20,7 +20,7 @@ the main section, so the install needs no apt changes; Debian 12 has it in main 
 The Workers page shows the line to copy. Run it on the other machine (as root, or with `sudo` as shown on the page):
 
 ```sh
-if command -v wget >/dev/null 2>&1; then g="wget -nv -O-"; elif command -v curl >/dev/null 2>&1; then g="curl -fsSL"; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$($g https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && sh -c "$s" sh --worker 10.10.2.201:8484
+if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 10.10.2.201:8484
 ```
 
 This installs syp and ffmpeg on that machine, and makes it a worker of the server at `10.10.2.201:8484`. It sets up no
