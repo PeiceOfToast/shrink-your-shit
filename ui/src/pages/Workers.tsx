@@ -128,8 +128,7 @@ export function Workers() {
         <div className="note">
           <span>
             Add a worker to convert files on another computer or a NAS as well. Each worker converts its own files, so more
-            workers get more done at once.{" "}
-            <button type="button" className="btn sm" onClick={addWorker}>Add worker</button>
+            workers get more done at once.
           </span>
         </div>
       )}
