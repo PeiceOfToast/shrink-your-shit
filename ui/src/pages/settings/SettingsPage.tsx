@@ -97,7 +97,8 @@ export function SettingsPage({ section }: { section: SettingsSection | null }) {
           {current ? (
             <>
               {section && <Link to="/settings" className="set-back">← Settings</Link>}
-              <Body section={shown} onDoctor={setFreshDoc} />
+              {/* Keyed by the URL, so going from /settings to /settings/general starts a fresh form: "Leave" then really drops the edits (review-1123-437d0bd). */}
+              <Body key={section ?? ""} section={shown} onDoctor={setFreshDoc} />
             </>
           ) : null}
         </div>

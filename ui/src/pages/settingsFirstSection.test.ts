@@ -10,7 +10,7 @@ const css = () => readFileSync(new URL("../styles/app.css", import.meta.url), "u
 test("with no section in the URL, Settings shows the first section, not an empty state", () => {
   const src = page();
   assert.match(src, /const shown = section \?\? SECTIONS\[0\]\.key;/);
-  assert.match(src, /<Body section=\{shown\} onDoctor=\{setFreshDoc\} \/>/);
+  assert.match(src, /<Body key=\{section \?\? ""\} section=\{shown\} onDoctor=\{setFreshDoc\} \/>/);
   assert.doesNotMatch(src, /Choose a section\./);
   assert.equal(SECTIONS_FIRST(src), "general");
 });
@@ -32,3 +32,9 @@ function SECTIONS_FIRST(src: string): string {
   assert.ok(m, "SECTIONS starts with a keyed entry");
   return m[1];
 }
+
+// /settings shows General without a section in the URL; /settings/general must be a fresh form, or "Leave" on the
+// leave question keeps the edits on screen with the guard off (review-1123-437d0bd).
+test("the section body is keyed by the URL's section", () => {
+  assert.match(page(), /<Body key=\{section \?\? ""\} section=\{shown\}/);
+});
