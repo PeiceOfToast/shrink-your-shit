@@ -66,10 +66,11 @@ for (const rel of ["../pages/Libraries.tsx", "../pages/Jobs.tsx", "../pages/Work
   });
 }
 
-// Escape takes a confirm's safe action, never the file- or settings-changing one (qa-1117-caa7a93 F2).
+// Escape takes a confirm's safe action, never the file- or settings-changing one (qa-1117-caa7a93 F2), from the page like
+// the other dialogs, so it works after a click takes focus off the dialog (review-1117-506a32b).
 test("Escape cancels the Backup restore, Settings leave and Trash put-back confirms", () => {
   const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
-  assert.match(read("../pages/settings/Backup.tsx"), /aria-labelledby="restore-q" onKeyDown=\{\(e\) => e\.key === "Escape" && !busy && setPreview\(null\)\}/);
-  assert.match(read("../pages/settings/SettingsPage.tsx"), /aria-labelledby="leave-q" onKeyDown=\{\(e\) => e\.key === "Escape" && setLeave\(null\)\}/);
-  assert.match(read("../pages/settings/Trash.tsx"), /aria-labelledby="trash-q" onKeyDown=\{\(e\) => e\.key === "Escape" && !busy && setAsking\(null\)\}/);
+  assert.match(read("../pages/settings/Backup.tsx"), /useKeys\(\(e\) => \{ if \(e\.key === "Escape" && preview && !busy\) setPreview\(null\); \}\);/);
+  assert.match(read("../pages/settings/SettingsPage.tsx"), /useKeys\(\(e\) => \{ if \(e\.key === "Escape" && leave\) setLeave\(null\); \}\);/);
+  assert.match(read("../pages/settings/Trash.tsx"), /useKeys\(\(e\) => \{ if \(e\.key === "Escape" && asking && !busy\) setAsking\(null\); \}\);/);
 });
