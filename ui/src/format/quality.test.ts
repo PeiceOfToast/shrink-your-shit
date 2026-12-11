@@ -153,5 +153,13 @@ test("a custom size uses the row nearest the fitted widescreen height, as the se
   assert.equal(crf({ width: 3840, height: 2160 }), qualityCrf(ladder, 3, "hevc", null, "2160"));
   assert.equal(crf({ width: 640, height: 360 }), qualityCrf(ladder, 3, "hevc", null, "480"));
   assert.equal(crf({ width: null, height: null }), qualityCrf(ladder, 3, "hevc", null, null));
-  assert.match(qualityMeaning(ladder, 3, "hevc", [], "custom", { width: 1280, height: 720 }), /^The encoder gets 22 at the custom size, for a widescreen picture that fills it \(a smaller picture isn\'t enlarged and gets its own size\'s number\)\./);
+  assert.match(qualityMeaning(ladder, 3, "hevc", [], "custom", { width: 1280, height: 720 }), /^The encoder gets 22 at the custom size, for a 16:9 picture that fills it \(a smaller picture isn't enlarged, so it gets the number for its size\)\./);
+});
+
+// An empty custom box scales nothing: the server uses the source's size, so the line reads as with no size (review2-1115-cef6119).
+test("a custom size with an empty box reads like no size at all", () => {
+  for (const box of [{ width: null, height: null }, { width: 0, height: 0 }]) {
+    assert.equal(qualityMeaning(ladder, 3, "hevc", [], "custom", box), qualityMeaning(ladder, 3, "hevc", [], null));
+  }
+  assert.equal(qualityMeaning(ladder, 3, "hevc", [], "custom"), qualityMeaning(ladder, 3, "hevc", [], null));
 });

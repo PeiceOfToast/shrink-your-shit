@@ -71,7 +71,9 @@ export function cardFamilies(workers: { gpu: { family: GpuFamily } | null }[]): 
 // `size` is the picture size the number is for (null = 1080p, the default).
 export function qualityMeaning(ladder: BitrateLadder, value: number, format: string, families: GpuFamily[], size: string | null, box?: CustomBox): string {
   const fit = size === "custom" && box ? boxHeight(box) : null;
-  const where = size == null ? "at 1080p (one lower at 720p and below, one higher at 2160p)" : size === "custom" ? (fit != null ? "at the custom size, for a widescreen picture that fills it (a smaller picture isn't enlarged and gets its own size's number)" : "at the custom size") : `for ${size}p`;
+  // An empty custom box scales nothing, so the server uses the source's own size: the same words as no size (review2-1115-cef6119).
+  const bySource = "at 1080p (one lower at 720p and below, one higher at 2160p)";
+  const where = size == null || (size === "custom" && fit == null) ? bySource : size === "custom" ? "at the custom size, for a 16:9 picture that fills it (a smaller picture isn't enlarged, so it gets the number for its size)" : `for ${size}p`;
   const crf = qualityCrf(ladder, value, format, null, size, box);
   if ((format === "hevc" || format === "av1") && families.length > 0) {
     const numbers = families.map((f) => `${FAMILY_NAMES[f]} ${qualityCrf(ladder, value, format, f, size, box)}${ownScale(format, f)}`).join(", ");
