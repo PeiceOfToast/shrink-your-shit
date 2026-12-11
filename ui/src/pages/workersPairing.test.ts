@@ -16,7 +16,9 @@ test("Add worker shows the join command and holds no code, expiry or wait", () =
   assert.match(add, /Its request will show under <b>Waiting to join<\/b>/);
   // No line from the server (address not a plain host:port): no command, no copy button, a sentence instead.
   assert.match(add, /\{join\.data && !join\.data\.command && \(/);
-  assert.match(add, /This server's address can't be put in a command\./);
+  assert.match(add, /This server listens on an IPv6 address, which can't go in a worker's command\./);
+  assert.match(add, /start\n\s*the server with <code>-listen 0\.0\.0\.0:8484<\/code>/);
+  assert.doesNotMatch(add, /Open this page at the server's IP/);
   assert.match(add, /\{join\.data\?\.command && \(\n\s*<>\n\s*<p>Run this on the new machine as root\./);
 });
 

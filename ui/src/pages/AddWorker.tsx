@@ -45,10 +45,11 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
           ))}
           {join.loading && !join.data && <span className="skel" style={{ height: 80 }} />}
           {join.data && !join.data.command && (
-            // The server gives no line when its address isn't a plain host:port (#1111): nothing to copy, so say how to get one.
+            // The server gives no line when its -listen address isn't a plain host:port (#1111). The line comes from -listen,
+            // not from the address in the browser, and only an explicit IPv6 one gets here; the installer's 0.0.0.0 never does.
             <p className="note" role="status">
-              This server's address can't be put in a command. Open this page at the server's IP and port, such as
-              http://192.168.1.10:8484, and Add worker again.
+              This server listens on an IPv6 address, which can't go in a worker's command. Workers join over IPv4: start
+              the server with <code>-listen 0.0.0.0:8484</code> (the installer's setting), then Add worker again.
             </p>
           )}
           {join.data?.command && (
