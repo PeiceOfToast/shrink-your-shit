@@ -113,7 +113,7 @@ export function Jobs() {
             <tbody>
               {[0, 1, 2, 3, 4].map((i) => (
                 <tr key={i}>
-                  <td colSpan={6}>
+                  <td className="full" colSpan={6}>
                     <span className="skel" />
                   </td>
                 </tr>
