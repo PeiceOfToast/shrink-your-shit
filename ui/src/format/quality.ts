@@ -1,8 +1,9 @@
 import type { BitrateLadder } from "../api/flowTypes.ts";
 import type { GpuFamily } from "../api/types.ts";
 
-// The order the families are named in, when more than one card is found.
-const FAMILY_ORDER: GpuFamily[] = ["qsv", "nvenc", "vaapi", "amf"];
+// The order the families are named in, when more than one card is found. AMF is left out: the server has no AMF card
+// encode (internal/encode/build.go returns ErrRungNotBuilt for it), so an AMD card's number would be a false promise.
+const FAMILY_ORDER: GpuFamily[] = ["qsv", "nvenc", "vaapi"];
 const FAMILY_NAMES: Record<GpuFamily, string> = { qsv: "Intel (QSV)", nvenc: "NVIDIA (NVENC)", vaapi: "VA-API", amf: "AMD (AMF)" };
 
 // The Quality slider's number for one position, format, card family and picture size. All the numbers come from the
@@ -10,7 +11,7 @@ const FAMILY_NAMES: Record<GpuFamily, string> = { qsv: "Intel (QSV)", nvenc: "NV
 // its family for HEVC on a card. A family the ladder has no offsets for, and the processor, get no card offset.
 // Sizes the ladder does not name (custom, keep) use the 1080p row.
 // AV1 on a card is the number the server's qualityArgs writes: QSV reads HEVC's 1-51 scale, so the AV1 offset comes off
-// and QSV's HEVC offset goes on; VA-API takes a 0-255 qindex (av1QIndex); NVENC and AMF keep the 0-63 number.
+// and QSV's HEVC offset goes on; VA-API takes a 0-255 qindex (av1QIndex); NVENC keeps the 0-63 number.
 export function qualityCrf(ladder: BitrateLadder, position: number, format: string, family: GpuFamily | null, size: string | null): number {
   const row = ladder.resolutionRow[size ?? "1080"] ?? "1080";
   const base = (ladder.slider.find((s) => s.position === position)?.crf ?? 0) + (ladder.crfOffset[format] ?? 0) + (ladder.rowCrfShift[row] ?? 0);
@@ -34,7 +35,8 @@ function ownScale(format: string, family: GpuFamily): string {
   return format === "av1" && family === "vaapi" ? " (of 255)" : "";
 }
 
-// The distinct graphics-card families the workers have, in a fixed order. Workers without a card add nothing.
+// The distinct graphics-card families the workers have that the server encodes on, in a fixed order. Workers without a
+// card, and AMD cards, add nothing.
 export function cardFamilies(workers: { gpu: { family: GpuFamily } | null }[]): GpuFamily[] {
   const found = new Set(workers.flatMap((w) => (w.gpu ? [w.gpu.family] : [])));
   return FAMILY_ORDER.filter((f) => found.has(f));

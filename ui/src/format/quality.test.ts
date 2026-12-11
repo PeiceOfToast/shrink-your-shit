@@ -45,6 +45,21 @@ test("cardFamilies lists each family the workers have once, in a fixed order, an
   assert.deepEqual(cardFamilies([{ gpu: null }, { gpu: null }]), []);
   assert.deepEqual(cardFamilies([{ gpu: { family: "qsv" } }, { gpu: null }, { gpu: { family: "qsv" } }]), ["qsv"]);
   assert.deepEqual(cardFamilies([{ gpu: { family: "nvenc" } }, { gpu: { family: "qsv" } }]), ["qsv", "nvenc"]);
+  assert.deepEqual(cardFamilies([{ gpu: { family: "vaapi" } }, { gpu: { family: "nvenc" } }, { gpu: { family: "qsv" } }]), ["qsv", "nvenc", "vaapi"]);
+});
+
+// The server has no AMF card encode: internal/encode/build.go returns ErrRungNotBuilt for the amf family, so an AMD
+// card never encodes and its number must not appear in the Quality line.
+test("cardFamilies drops AMD (AMF), which the server never encodes on", () => {
+  assert.deepEqual(cardFamilies([{ gpu: { family: "amf" } }]), []);
+  assert.deepEqual(cardFamilies([{ gpu: { family: "amf" } }, { gpu: { family: "qsv" } }]), ["qsv"]);
+});
+
+test("the Quality line names no AMD number for an AMD card, for HEVC or AV1", () => {
+  const amd = cardFamilies([{ gpu: { family: "amf" } }]);
+  assert.equal(qualityMeaning(ladder, 3, "hevc", amd, null), qualityMeaning(ladder, 3, "hevc", [], null));
+  assert.equal(qualityMeaning(ladder, 3, "av1", amd, null), qualityMeaning(ladder, 3, "av1", [], null));
+  assert.doesNotMatch(qualityMeaning(ladder, 3, "hevc", cardFamilies([{ gpu: { family: "amf" } }, { gpu: { family: "qsv" } }]), null), /AMD/);
 });
 
 test("the Quality line gives one card number per family found", () => {
