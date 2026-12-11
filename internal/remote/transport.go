@@ -35,8 +35,13 @@ func JoinCommand(address string) string {
 	if !plainJoinAddress(address) {
 		return ""
 	}
-	return "wget -qO- " + InstallerURL + " | sh -s -- --worker " + address
+	return installCommand + " sh --worker " + address
 }
+
+// installCommand is the one-liner that runs the installer with wget or curl, whichever the machine has. It keeps the
+// script in a variable first, so a failed download stops the line before sh runs. The server one-liner in README.md
+// is this text alone; the worker one-liner adds --worker. Keep them in step with deploy/install.sh's header.
+const installCommand = `if command -v wget >/dev/null 2>&1; then g="wget -nv -O-"; elif command -v curl >/dev/null 2>&1; then g="curl -fsSL"; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$($g ` + InstallerURL + `) && sh -c "$s"`
 
 // plainJoinAddress is the one rule for an address in that line: a host that starts with a letter or digit, then letters,
 // digits, dot, dash and underscore; a colon; and a port of digits only. install.sh applies the same rule to --worker, so
