@@ -557,7 +557,7 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 
 	// The page's command names the address; the client joins the server under test, on loopback, with the same words.
 	command := remote.JoinCommand("10.10.2.201:8484")
-	if command != "sudo syp worker install --join 10.10.2.201:8484" {
+	if command != "wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh -s -- --worker 10.10.2.201:8484" {
 		t.Fatalf("the page's command = %q", command)
 	}
 	out := &syncBuffer{}

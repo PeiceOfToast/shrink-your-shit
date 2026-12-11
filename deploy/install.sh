@@ -4,6 +4,10 @@
 #   wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
 #   (as a user without root, or with sudo: wget -qO- <the same URL> | sudo sh)
 #
+# A worker, not a server: add --worker <host:port> (and optionally --work <folder>). The machine gets the program and
+# ffmpeg, then joins that server as a worker; no server is set up here.
+#   wget -qO- <the same URL> | sh -s -- --worker 10.10.2.201:8484   (as a user without root: | sudo sh -s -- ...)
+#
 # SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt, syp-linux-amd64 and syp-linux-arm64. Each download is checked against
 # checksums.txt before it is put in place. ffmpeg 8 is the pinned BtbN static build below; the distro ffmpeg is
 # never installed. This script never edits apt sources and never installs an NVIDIA driver. A re-run updates
@@ -51,6 +55,38 @@ PORT=8484
 say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
+# Options. --worker <host:port> makes this machine a worker of that server; --work <folder> is where the worker keeps
+# its files (default: the one `syp worker install` uses).
+WORKER_JOIN=""
+WORKER_FOLDER=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --worker)
+      [ "$#" -ge 2 ] || die "--worker needs the server's address, for example --worker 10.10.2.201:8484"
+      WORKER_JOIN="$2"; shift 2 ;;
+    --work)
+      [ "$#" -ge 2 ] || die "--work needs a folder"
+      WORKER_FOLDER="$2"; shift 2 ;;
+    *) die "unknown option: $1" ;;
+  esac
+done
+if [ -n "$WORKER_JOIN" ]; then
+  case "$WORKER_JOIN" in
+    ""|*[!A-Za-z0-9.:_-]*|*:*:*) die "--worker wants host:port, for example 10.10.2.201:8484; got '$WORKER_JOIN'" ;;
+  esac
+  case "$WORKER_JOIN" in
+    *:*) ;;
+    *) die "--worker wants host:port, for example 10.10.2.201:8484; got '$WORKER_JOIN'" ;;
+  esac
+fi
+if [ -n "$WORKER_FOLDER" ]; then
+  [ -n "$WORKER_JOIN" ] || die "--work goes with --worker"
+  case "$WORKER_FOLDER" in
+    /*) ;;
+    *) die "--work needs an absolute folder, such as /var/lib/syp-worker" ;;
+  esac
+fi
+
 # need_root: the installer writes to system folders.
 if [ "$(id -u)" -ne 0 ]; then
   die "run this as root, for example: curl -fsSL \$SYP_BASE_URL/install.sh | sudo SYP_BASE_URL=\$SYP_BASE_URL sh"
@@ -77,6 +113,11 @@ esac
 
 [ -d /run/systemd/system ] || die "systemd is not running here. This installer needs systemd."
 
+# A machine that is a server stays one: --worker must not turn it into a worker. Checked before anything changes.
+if [ -n "$WORKER_JOIN" ] && [ -f "$UNIT" ]; then
+  die "this machine is already a syp server, so it cannot also be a worker; nothing was changed."
+fi
+
 if [ "$ARCH" = amd64 ]; then
   FF_URL="$FFMPEG_AMD64_URL"; FF_SHA="$FFMPEG_AMD64_SHA256"
 else
@@ -89,7 +130,9 @@ if [ -x "$BIN" ] || [ -f "$UNIT" ]; then
 fi
 
 say "shrink-your-shit installer: $PRETTY_NAME, $ARCH"
-if [ "$UPDATE" = yes ]; then
+if [ -n "$WORKER_JOIN" ]; then
+  say "This machine becomes a worker of $WORKER_JOIN: the program and ffmpeg are installed here, and no server is set up."
+elif [ "$UPDATE" = yes ]; then
   say "This is an update: the services stop, $DATA_DIR is copied to $DATA_DIR.bak-<time>, then the program and units are replaced. Data is kept."
 else
   say "This is a first install: a user 'syp', $DATA_DIR, $BIN, the units, the root mount helper's folders, and ffmpeg 8 in $FFMPEG_DIR."
@@ -335,41 +378,43 @@ if has_gpu amd; then
   say "      needed on this machine (L-HW-22)."
 fi
 
-# The system user and the data folder.
-if ! id -u syp >/dev/null 2>&1; then
-  useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin syp
-fi
-for g in render video; do
-  if getent group "$g" >/dev/null 2>&1; then
-    usermod -aG "$g" syp
+if [ -z "$WORKER_JOIN" ]; then
+  # The system user and the data folder.
+  if ! id -u syp >/dev/null 2>&1; then
+    useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin syp
   fi
-done
+  for g in render video; do
+    if getent group "$g" >/dev/null 2>&1; then
+      usermod -aG "$g" syp
+    fi
+  done
 
-if [ "$UPDATE" = yes ]; then
-  if systemctl is-active --quiet syp 2>/dev/null; then
-    say "Stopping syp"
-    systemctl stop syp
+  if [ "$UPDATE" = yes ]; then
+    if systemctl is-active --quiet syp 2>/dev/null; then
+      say "Stopping syp"
+      systemctl stop syp
+    fi
+    # The helper is socket-activated, so it is often not running; stop it when an old copy is.
+    if systemctl is-active --quiet syp-mount.service 2>/dev/null; then
+      say "Stopping the mount helper"
+      systemctl stop syp-mount.service
+    fi
+    if [ -d "$DATA_DIR" ]; then
+      stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+      say "Backing up $DATA_DIR to $DATA_DIR.bak-$stamp"
+      # The shares' mount points are not under here, so a copy never descends into a network folder.
+      cp -a "$DATA_DIR" "$DATA_DIR.bak-$stamp"
+    fi
   fi
-  # The helper is socket-activated, so it is often not running; stop it when an old copy is.
-  if systemctl is-active --quiet syp-mount.service 2>/dev/null; then
-    say "Stopping the mount helper"
-    systemctl stop syp-mount.service
-  fi
-  if [ -d "$DATA_DIR" ]; then
-    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-    say "Backing up $DATA_DIR to $DATA_DIR.bak-$stamp"
-    # The shares' mount points are not under here, so a copy never descends into a network folder.
-    cp -a "$DATA_DIR" "$DATA_DIR.bak-$stamp"
-  fi
-fi
 
-install -d -m 0750 -o syp -g syp "$DATA_DIR"
-chown -R syp:syp "$DATA_DIR"
-# The mount helper's folders. The shares' points are root's to write and the syp user's to read: kept
-# outside $DATA_DIR, whose owner can swap anything inside it, so the helper can trust the folder.
-install -d -m 0750 -o root -g syp "$SHARES_DIR"
-# The helper's own record folder, root's alone: a stale record can never unmount a hand mount.
-install -d -m 0700 -o root -g root "$HELPER_DIR"
+  install -d -m 0750 -o syp -g syp "$DATA_DIR"
+  chown -R syp:syp "$DATA_DIR"
+  # The mount helper's folders. The shares' points are root's to write and the syp user's to read: kept
+  # outside $DATA_DIR, whose owner can swap anything inside it, so the helper can trust the folder.
+  install -d -m 0750 -o root -g syp "$SHARES_DIR"
+  # The helper's own record folder, root's alone: a stale record can never unmount a hand mount.
+  install -d -m 0700 -o root -g root "$HELPER_DIR"
+fi
 
 # The sibling goes in before the main binary, with the release version it belongs to: the server serves it only when that
 # version is its own (#1105 r2). A failure between the two installs then leaves the old server with its old sibling.
@@ -386,6 +431,18 @@ printf '%s\n' "$SYP_VERSION" > "$SIBLING_DIR/syp-linux-$OTHER.version.new"
 chmod 0644 "$SIBLING_DIR/syp-linux-$OTHER.version.new"
 mv -f "$SIBLING_DIR/syp-linux-$OTHER.version.new" "$SIBLING_DIR/syp-linux-$OTHER.version"
 mv -f "$BIN.new" "$BIN"
+
+if [ -n "$WORKER_JOIN" ]; then
+  # `syp worker install` writes the worker's own unit and starts it, or restarts it when it is already there. A
+  # re-run keeps the saved credential, so the machine comes back as the same worker.
+  if [ -n "$WORKER_FOLDER" ]; then
+    "$BIN" worker install --join "$WORKER_JOIN" --work "$WORKER_FOLDER"
+  else
+    "$BIN" worker install --join "$WORKER_JOIN"
+  fi
+  say "Waiting for approval: open http://$WORKER_JOIN > Workers > Waiting to join"
+  exit 0
+fi
 
 cat > "$UNIT.new" <<EOF
 [Unit]
