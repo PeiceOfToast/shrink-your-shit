@@ -1,6 +1,6 @@
 {
   "body": {
-    "command": "wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh -s -- --worker 10.10.2.201:8484",
+    "command": "if command -v wget \u003e/dev/null 2\u003e\u00261; then g=\"wget -nv -O-\"; elif command -v curl \u003e/dev/null 2\u003e\u00261; then g=\"curl -fsSL\"; else echo \"install: needs wget or curl; install one with: apt install wget\" \u003e\u00262; false; fi \u0026\u0026 s=$($g https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) \u0026\u0026 sh -c \"$s\" sh --worker 10.10.2.201:8484",
     "plainHTTP": true
   },
   "method": "GET",

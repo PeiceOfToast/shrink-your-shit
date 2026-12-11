@@ -30,8 +30,9 @@ LIBRARY=/srv/syp-clips
 KEEP="${KEEP:-0}"
 KEY="${SYP_SSH_KEY:-$HOME/.ssh/openrig_proxmox_test}"
 SLICES="${SYP_SLICES:-/home/mb/.openrig/workspace/missions/shrink-your-shit/slices/15-rebuild}"
-# The installer's own documented command, word for word.
-ONE_LINER='wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh'
+# The installer's own documented command, word for word. Its $g and $s are the remote shell's, not this script's.
+# shellcheck disable=SC2016
+ONE_LINER='if command -v wget >/dev/null 2>&1; then g="wget -nv -O-"; elif command -v curl >/dev/null 2>&1; then g="curl -fsSL"; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$($g https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && sh -c "$s"'
 RELEASE_BASE=https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild
 
 if [ -z "$VMID" ] || [ -z "$TEMPLATE" ]; then
@@ -250,9 +251,10 @@ fi
 # install_once runs the one-liner itself: the published URL, or the prepared folder on loopback.
 install_once() {
   if [ -n "$ART" ]; then
-    # The variable inside the remote command is the container's, not this shell's.
+    # The same one-liner, its URL pointed at the container's loopback server: SYP_BASE_URL sends install.sh's own
+    # downloads there too.
     # shellcheck disable=SC2016
-    ct 'SYP_BASE_URL=http://127.0.0.1:18080; export SYP_BASE_URL; wget -qO- "$SYP_BASE_URL/install.sh" | sh'
+    ct "SYP_BASE_URL=http://127.0.0.1:18080; export SYP_BASE_URL; $(printf '%s' "$ONE_LINER" | sed "s#$RELEASE_BASE#http://127.0.0.1:18080#")"
   else
     ct "$ONE_LINER"
   fi

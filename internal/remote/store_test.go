@@ -465,7 +465,7 @@ func TestInLAN(t *testing.T) {
 // TestJoinCommandIsTheWorkerInstaller: the page shows the one line that installs this build as a worker and joins the
 // address, the same published installer the server one-liner uses. `syp worker` still takes --join itself.
 func TestJoinCommandIsTheWorkerInstaller(t *testing.T) {
-	want := "wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh -s -- --worker 10.10.2.201:8484"
+	want := `if command -v wget >/dev/null 2>&1; then g="wget -nv -O-"; elif command -v curl >/dev/null 2>&1; then g="curl -fsSL"; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$($g https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && sh -c "$s" sh --worker 10.10.2.201:8484`
 	if command := JoinCommand("10.10.2.201:8484"); command != want {
 		t.Fatalf("command = %q, want %q", command, want)
 	}
