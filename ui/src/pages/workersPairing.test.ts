@@ -59,7 +59,7 @@ test("Allow and Deny name the machine they answer, and Remove names its worker",
 });
 
 test("Enter on a row opens the worker page only when the row itself has focus", () => {
-  assert.match(src("./Workers.tsx"), /onKeyDown=\{\(e\) => e\.target === e\.currentTarget && e\.key === "Enter" && open\(\)\}/);
+  assert.match(src("./Workers.tsx"), /onKeyDown=\{\(e\) => \{ if \(e\.target === e\.currentTarget && e\.key === "Enter"\) \{ e\.preventDefault\(\); open\(\); \} \}\}/);
 });
 
 test("the Remove dialog says jobs when the worker runs more than one", () => {
