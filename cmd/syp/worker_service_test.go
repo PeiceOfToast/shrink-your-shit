@@ -398,7 +398,9 @@ func TestAReRunWithoutWorkKeepsTheWorkFolder(t *testing.T) {
 		t.Fatalf("re-run without --work: %v", err)
 	}
 	unit, _ := os.ReadFile(f.unit)
-	if !strings.Contains(string(unit), "--work "+kept) || strings.Contains(string(unit), defaultWorkDir) {
+	// The folder is compared as the unit writes it (unitArg quotes a Windows path and doubles its backslashes).
+	if unitWorkFolder(string(unit)) != kept || !strings.Contains(string(unit), "--work "+unitArg(kept)) ||
+		strings.Contains(string(unit), defaultWorkDir) {
 		t.Errorf("a re-run without --work moved the worker; the unit is:\n%s", unit)
 	}
 }
