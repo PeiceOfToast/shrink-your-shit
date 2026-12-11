@@ -5,6 +5,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"time"
@@ -83,16 +84,15 @@ func (s *Server) listJoinRequests(w http.ResponseWriter, r *http.Request) {
 func (s *Server) allowJoinRequest(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	ctx := r.Context()
-	id, err := s.remoteStore(rs).Allow(ctx, r.PathValue("id"))
-	if !s.pairingError(w, err) {
+	reqID := r.PathValue("id")
+	id, err := s.remoteStore(rs).Allow(ctx, reqID)
+	if !s.pairingError(rs, w, "allow", reqID, err) {
 		return
 	}
 	wk, err := s.workerStore(rs).Get(ctx, id)
-	if errors.Is(err, workers.ErrNotFound) {
-		internalError(w)
-		return
-	}
 	if err != nil {
+		// The worker row was committed by Allow, so this is a read that failed after it, not a refused join.
+		s.logPairingFailure(rs, "allow", reqID, err)
 		internalError(w)
 		return
 	}
@@ -105,6 +105,7 @@ func (s *Server) allowJoinRequest(w http.ResponseWriter, r *http.Request) {
 	s.changed(rs, events.KindWorkerChanged, wk.ID)
 	row, err := s.workerRow(ctx, rs, wk)
 	if err != nil {
+		s.logPairingFailure(rs, "allow", reqID, err)
 		internalError(w)
 		return
 	}
@@ -115,7 +116,7 @@ func (s *Server) allowJoinRequest(w http.ResponseWriter, r *http.Request) {
 func (s *Server) denyJoinRequest(w http.ResponseWriter, r *http.Request) {
 	rs := s.ready.Load()
 	err := s.remoteStore(rs).Deny(r.Context(), r.PathValue("id"))
-	if !s.pairingError(w, err) {
+	if !s.pairingError(rs, w, "deny", r.PathValue("id"), err) {
 		return
 	}
 	// Deny changes the pairing list alone: no worker joined (live-events-api.md v4).
@@ -168,7 +169,7 @@ func (s *Server) releaseRemoved(ctx context.Context, rs *Deps, workerID string) 
 
 // pairingError writes the answer to an Allow or Deny that did not happen. It reports whether the
 // caller may carry on.
-func (s *Server) pairingError(w http.ResponseWriter, err error) bool {
+func (s *Server) pairingError(rs *Deps, w http.ResponseWriter, action, requestID string, err error) bool {
 	switch {
 	case err == nil:
 		return true
@@ -179,9 +180,22 @@ func (s *Server) pairingError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, remote.ErrLocalWorker):
 		writeError(w, http.StatusConflict, "local_worker", "That name belongs to this computer. Give the other machine another name.", "", 0)
 	default:
+		s.logPairingFailure(rs, action, requestID, err)
 		internalError(w)
 	}
 	return false
+}
+
+// logPairingFailure writes the cause of an Allow or Deny that failed inside the server into the event log, with the
+// request id. The person is told only "Something went wrong. Try again.", so this line is the only record of why.
+func (s *Server) logPairingFailure(rs *Deps, action, requestID string, err error) {
+	if rs == nil || rs.Events == nil {
+		return
+	}
+	_ = rs.Events.Emit(events.Event{
+		Level: events.LevelError, Kind: events.KindError, Code: "pairing.failed", Source: "workers",
+		Message: fmt.Sprintf("%s of join request %s failed: %v", action, requestID, err),
+	})
 }
 
 // workerPresence marks a remote worker offline after OfflineAfter without a hello, with the time it
