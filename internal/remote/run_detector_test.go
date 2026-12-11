@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,7 +25,15 @@ import (
 // The release comes a little after Run starts waiting, so Run must not return before it.
 func TestRunWaitsForItsDetectorBeforeItReturns(t *testing.T) {
 	withTools(t)
+	// The server refuses only once the pass is inside a held call. Refusing sooner can cancel the pass before its first
+	// media call, and a pass that ends cleanly there proves nothing about Run waiting.
+	entered := make(chan struct{})
+	var enterOnce sync.Once
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
 		io.WriteString(w, `{"error":{"code":"worker_token","message":"This worker was removed, or its token is no longer valid. Pair it again."}}`)
@@ -38,6 +47,7 @@ func TestRunWaitsForItsDetectorBeforeItReturns(t *testing.T) {
 	held := make(chan struct{})
 	var released atomic.Bool
 	hold := func(ctx context.Context) error {
+		enterOnce.Do(func() { close(entered) })
 		<-held // a slow encode: it keeps going whatever the context says
 		return errors.New("released")
 	}
