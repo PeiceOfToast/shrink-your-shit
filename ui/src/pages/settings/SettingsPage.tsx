@@ -1,4 +1,5 @@
 import { useDialogFocus } from "../../ui/useDialogFocus.ts";
+import { useKeys } from "../../ui/useKeys.ts";
 import { useEffect, useState } from "react";
 import { api, isReal, sampleOnly, type Doctor, type SettingsSection } from "../../api/index.ts";
 import { SampleBanner } from "../../ui/SampleBanner.tsx";
@@ -55,6 +56,8 @@ export function SettingsPage({ section }: { section: SettingsSection | null }) {
   const healthBad = !sampleOnly("settings") && ((freshDoc ?? doctor.data)?.checks.some((c) => c.status === "bad") ?? false);
   const [leave, setLeave] = useState<(() => void) | null>(null);
   const dlg = useDialogFocus<HTMLDivElement>(leave !== null);
+  // Escape keeps you on the page (Stay), on the page like the other dialogs (review-1117-506a32b).
+  useKeys((e) => { if (e.key === "Escape" && leave) setLeave(null); });
 
   useEffect(() => {
     setAsker((go) => setLeave(() => go));
@@ -105,7 +108,7 @@ export function SettingsPage({ section }: { section: SettingsSection | null }) {
       </div>
       {leave && (
         <div className="scrim">
-          <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="leave-q" onKeyDown={(e) => e.key === "Escape" && setLeave(null)}>
+          <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="leave-q">
             <h2 id="leave-q">Leave without saving?</h2>
             <p className="muted sm">Your changes on this page will be lost.</p>
             <div className="row dlg-actions">
