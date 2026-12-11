@@ -254,9 +254,13 @@ export function resumeWorker(id: string): Promise<Worker> {
   return setOwnPause(id, false);
 }
 
-// The line the other machine runs. No code: its request waits on the server until an admin allows or denies it.
+// The line the new machine runs: it installs syp and asks to join. No code: its request waits on the server until an
+// admin allows or denies it. The same line as the server's contract golden (worker-join-command.json).
 export function getJoinCommand(): Promise<JoinCommand> {
-  return respond(() => ({ command: "sudo syp worker install --join 10.10.2.201:8484", plainHTTP: true }));
+  return respond(() => ({
+    command: "wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh -s -- --worker 10.10.2.201:8484",
+    plainHTTP: true,
+  }));
 }
 
 // Join requests start waiting with the page: two machines asked, the newest first. Each allowed one becomes its worker.
