@@ -27,7 +27,7 @@ function WorkerRow({ w, onRemove }: { w: Worker; onRemove: (w: Worker) => void }
   const free = freeAbout(w.busyUntil);
   return (
     // Enter opens the page only on the row itself: Enter on Remove or a library button inside it is that button's.
-    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.target === e.currentTarget && e.key === "Enter" && open()}>
+    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === "Enter") { e.preventDefault(); open(); } }}>
       <td className="wk-name">
         <b>{w.name}</b>
         <div className="muted sm wk-addr">{where}</div>

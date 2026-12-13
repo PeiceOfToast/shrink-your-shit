@@ -20,7 +20,7 @@ export function useBitrateLadder(): BitrateLadder | null {
   return useApi(() => api.getBitrateLadder(), [], []).data ?? null;
 }
 
-// The graphics-card families the workers have, for a Quality line. `useGpu` false (Graphics card Off) gives none, so the line shows only the processor CRF. null while the workers load.
+// The graphics-card families the workers have, for a Quality line. `useGpu` false (Graphics card Off) gives none, so the line shows only the number without a card. null while the workers load.
 export function useCardFamilies(useGpu: boolean): GpuFamily[] {
   const workers = useApi(() => api.getWorkers(), [], ["workers"]).data;
   // The sample cards would add made-up GPU lines: only while the workers group is sample data.
