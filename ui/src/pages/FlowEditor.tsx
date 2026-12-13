@@ -4,7 +4,7 @@ import { api, type Flow, type FlowCheck, type FlowStep, type StepDefinition, typ
 import { useApi } from "../api/useApi.ts";
 import { QUALITY_NAMES, Row, Seg, toErr, useBitrateLadder, useCardFamilies, type Err } from "./flowParts.tsx";
 import { DRAWN, NO_LONGER_OFFERED, choiceKey, greyedChoices, nextOpenStep, offeredChoices, valueGreys, type Choice } from "./flowFields.ts";
-import { qualityMeaning } from "../format/quality.ts";
+import { qualityMeaning, type CustomBox } from "../format/quality.ts";
 import { fileTypeHint } from "../format/fileType.ts";
 import { nameExample } from "../format/nameExample.ts";
 import { LanguageChips } from "./LanguageChips.tsx";
@@ -261,6 +261,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           format={String(valueOf(V, video, "format"))}
           card={valueOf(V, video, "useGpu") !== false}
           size={video.size == null ? null : String(video.size)}
+          box={{ width: typeof video.width === "number" ? video.width : null, height: typeof video.height === "number" ? video.height : null }}
           off={video.rateControl != null ? "Not used: Advanced sets a bitrate instead." : why("video", "quality")}
           onChange={(q) => set("video", { quality: q })}
         />
@@ -580,12 +581,12 @@ function Choose({
 }
 
 // Quality: the 1–5 slider with its name, and the number it resolves to for the picture size.
-function QualityRow({ value, format, card, size, off, onChange }: { value: number; format: string; card: boolean; size: string | null; off?: string; onChange: (q: number) => void }) {
+function QualityRow({ value, format, card, size, box, off, onChange }: { value: number; format: string; card: boolean; size: string | null; box: CustomBox; off?: string; onChange: (q: number) => void }) {
   const ladder = useBitrateLadder();
   const families = useCardFamilies(card);
   return (
     <div className={off ? "wf-dim" : undefined}>
-      <Row label={`Quality · ${value} · ${QUALITY_NAMES[value - 1]}`} hint={off ?? (ladder ? qualityMeaning(ladder, value, format, families, size) : undefined)}>
+      <Row label={`Quality · ${value} · ${QUALITY_NAMES[value - 1]}`} hint={off ?? (ladder ? qualityMeaning(ladder, value, format, families, size, box) : undefined)}>
         <div className="wf-quality">
           <input type="range" min={1} max={5} step={1} value={value} disabled={Boolean(off)} aria-label="Quality" aria-valuetext={`${value} · ${QUALITY_NAMES[value - 1]}`} onChange={(e) => onChange(Number(e.target.value))} />
         </div>

@@ -1,0 +1,11 @@
+{
+  "body": {
+    "message": "Couldn't mount //192.168.1.50/SSD as an SMB share. If it's an NFS share, write it as 192.168.1.50:/\u003cthe export path\u003e, e.g. 192.168.1.50:/mnt/\u003cpool\u003e/SSD.",
+    "ok": false,
+    "reason": "mount_failed"
+  },
+  "method": "POST",
+  "path": "/api/v2/shares/test",
+  "status": 200,
+  "type": "ShareTest"
+}
