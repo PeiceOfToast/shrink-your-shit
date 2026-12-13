@@ -227,6 +227,12 @@ func TestMountFailureNamesAddressAndSuggestsOtherForm(t *testing.T) {
 				"write it as //192.168.1.50/<share name>"},
 		},
 		{
+			name: "SMB host down: could not connect + no route stays unreachable, no suggestion", addr: smb,
+			out: "mount error(113): could not connect to 192.168.1.50: No route to host", reason: share.ReasonUnreachable,
+			want:    []string{"did not answer for //192.168.1.50/SSD as an SMB share"},
+			notWant: []string{"If it's"},
+		},
+		{
 			name: "unreachable names the type, no suggestion", addr: nfs,
 			out: "mount error(113): No route to host", reason: share.ReasonUnreachable,
 			want:    []string{"did not answer for 192.168.1.50:/mnt/pool/SSD as an NFS share"},
