@@ -345,13 +345,16 @@ func (q *Queue) Counts(ctx context.Context, f ListFilter) (map[State]int, error)
 	return out, rows.Err()
 }
 
-// Neighbours returns the ids of the list items just above and below job id in the list shown by shown (newest
-// first, as List orders it). A missing neighbour is 0. It returns ErrNotFound when job id is not in that list.
-func (q *Queue) Neighbours(ctx context.Context, id int64, shown string) (prev, next int64, err error) {
-	conds, args, err := shownCond(shown)
+// Neighbours returns the ids of the list items just above and below job id in the list List shows for f (newest
+// first): f's state and filters, not its paging. A missing neighbour is 0. It returns ErrNotFound when job id is
+// not in that list.
+func (q *Queue) Neighbours(ctx context.Context, id int64, f ListFilter) (prev, next int64, err error) {
+	conds, args, err := shownCond(f.Shown)
 	if err != nil {
 		return 0, 0, err
 	}
+	fc, fa := filterConds(f)
+	conds, args = append(conds, fc...), append(args, fa...)
 	in := append(append([]string{}, conds...), `id = ?`)
 	var found int64
 	if err := q.db.Read().QueryRowContext(ctx, `SELECT id FROM jobs WHERE `+strings.Join(in, " AND "),

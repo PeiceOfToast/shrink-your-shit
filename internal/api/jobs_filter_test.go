@@ -248,3 +248,56 @@ func TestJobsFilterHidesRetryingJob(t *testing.T) {
 	f.wantIDs(t, "/api/v2/jobs?worker=wk-retry")
 	f.wantIDs(t, "/api/v2/jobs", "4", "3", "2", "1")
 }
+
+// The job panel's previous/next walk the filtered list: neighbours takes the list's filters, with its rules.
+func TestJobNeighboursFollowTheListFilters(t *testing.T) {
+	f := newFilterFixture(t)
+	type pair struct {
+		Prev *string `json:"prev"`
+		Next *string `json:"next"`
+	}
+	str := func(p *string) string {
+		if p == nil {
+			return "-"
+		}
+		return *p
+	}
+	for _, tc := range []struct{ path, prev, next string }{
+		// Unfiltered, 3 sits between 4 and 2.
+		{"/api/v2/jobs/3/neighbours", "4", "2"},
+		// This computer's jobs are 3 and 2: the remote 4 is not above 3.
+		{"/api/v2/jobs/3/neighbours?worker=local", "-", "2"},
+		// Queued on 03-11 are 4 and 2: the waiting 1 (03-10) is not below 2.
+		{"/api/v2/jobs/2/neighbours?from=2026-03-11&to=2026-03-11", "4", "-"},
+		{fmt.Sprintf("/api/v2/jobs/2/neighbours?library=%d&workflow=%d", f.lib, f.wf), "3", "1"},
+		// State and a filter together: done on this computer is 3 alone.
+		{"/api/v2/jobs/3/neighbours?state=done&worker=local", "-", "-"},
+	} {
+		rec := f.get(tc.path)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status %d: %s", tc.path, rec.Code, rec.Body.String())
+			continue
+		}
+		var n pair
+		decodeInto(t, rec, &n)
+		if str(n.Prev) != tc.prev || str(n.Next) != tc.next {
+			t.Errorf("%s: prev %s next %s, want %s %s", tc.path, str(n.Prev), str(n.Next), tc.prev, tc.next)
+		}
+	}
+	// A job the filter leaves out is not in that list.
+	rec := f.get("/api/v2/jobs/4/neighbours?worker=local")
+	if code, _, _ := errorBody(t, rec); rec.Code != http.StatusNotFound || code != "job_not_found" {
+		t.Errorf("remote job under worker=local: %d %s; want 404 job_not_found", rec.Code, code)
+	}
+	// A bad filter value is refused as the list refuses it.
+	for _, tc := range []struct{ q, field string }{
+		{"library=abc", "library"}, {"to=nope", "to"}, {"from=2026-03-12&to=2026-03-10", "from"},
+	} {
+		rec := f.get("/api/v2/jobs/3/neighbours?" + tc.q)
+		code, _, raw := errorBody(t, rec)
+		field, _ := raw["field"].(string)
+		if rec.Code != http.StatusBadRequest || code != "invalid_request" || field != tc.field {
+			t.Errorf("neighbours?%s: %d %s field %q; want 400 invalid_request on %s", tc.q, rec.Code, code, field, tc.field)
+		}
+	}
+}
