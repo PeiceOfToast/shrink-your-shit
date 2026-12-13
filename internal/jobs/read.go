@@ -60,15 +60,59 @@ type Attempt struct {
 	Failure    string
 }
 
-// ListFilter narrows List. Shown is one of the five UI states ("waiting", "running", "done", "failed",
-// "skipped"), or "" for all of them. Cancelled jobs are never listed. PathSearch matches a substring of the path,
-// ignoring ASCII case. BeforeID pages: only jobs with a smaller id. Limit 0 means 100, and the cap is 500.
+// ListFilter narrows List and Counts. Shown is one of the five UI states ("waiting", "running", "done", "failed",
+// "skipped"), or "" for all of them; Counts ignores it. Cancelled jobs are never listed. PathSearch matches a
+// substring of the path, ignoring ASCII case. LibraryID and WorkflowID are 0 for any. WorkerID is "" for any; a job
+// matches the worker it ran or runs on, and a waiting or retrying job matches none. QueuedFrom (inclusive) and
+// QueuedBefore (exclusive) bound queued_at; a zero time is no bound. BeforeID pages: only jobs with a smaller id.
+// Limit 0 means 100, and the cap is 500.
 type ListFilter struct {
-	Shown      string
-	LibraryID  int64
-	PathSearch string
-	BeforeID   int64
-	Limit      int
+	Shown        string
+	LibraryID    int64
+	WorkflowID   int64
+	WorkerID     string
+	QueuedFrom   time.Time
+	QueuedBefore time.Time
+	PathSearch   string
+	BeforeID     int64
+	Limit        int
+}
+
+// workerOfSQL is the worker a job ran or runs on: its latest attempt's worker, else the job row's own. It is the
+// same rule the API's workerOf applies.
+const workerOfSQL = `COALESCE(NULLIF((SELECT a.worker_id FROM job_attempts a WHERE a.job_id = jobs.id
+	ORDER BY a.attempt DESC LIMIT 1), ''), NULLIF(jobs.worker_id, ''))`
+
+// filterConds is the WHERE every list and count shares: the library, workflow, worker, queued-date and path
+// filters. The caller adds the state and paging.
+func filterConds(f ListFilter) ([]string, []any) {
+	var conds []string
+	var args []any
+	if f.LibraryID != 0 {
+		conds = append(conds, `library_id = ?`)
+		args = append(args, f.LibraryID)
+	}
+	if f.WorkflowID != 0 {
+		conds = append(conds, `workflow_id = ?`)
+		args = append(args, f.WorkflowID)
+	}
+	if f.WorkerID != "" {
+		conds = append(conds, `state NOT IN ('waiting', 'retry_wait') AND `+workerOfSQL+` = ?`)
+		args = append(args, f.WorkerID)
+	}
+	if !f.QueuedFrom.IsZero() {
+		conds = append(conds, `queued_at >= ?`)
+		args = append(args, ms(f.QueuedFrom))
+	}
+	if !f.QueuedBefore.IsZero() {
+		conds = append(conds, `queued_at < ?`)
+		args = append(args, ms(f.QueuedBefore))
+	}
+	if f.PathSearch != "" {
+		conds = append(conds, `instr(lower(path), lower(?)) > 0`)
+		args = append(args, f.PathSearch)
+	}
+	return conds, args
 }
 
 var jobColumns = `id, file_id, library_id, workflow_id, COALESCE(workflow_rev, 0), path, state, top,
@@ -222,14 +266,9 @@ func (q *Queue) List(ctx context.Context, f ListFilter) ([]Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if f.LibraryID != 0 {
-		conds = append(conds, `library_id = ?`)
-		args = append(args, f.LibraryID)
-	}
-	if f.PathSearch != "" {
-		conds = append(conds, `instr(lower(path), lower(?)) > 0`)
-		args = append(args, f.PathSearch)
-	}
+	fc, fa := filterConds(f)
+	conds = append(conds, fc...)
+	args = append(args, fa...)
 	if f.BeforeID > 0 {
 		conds = append(conds, `id < ?`)
 		args = append(args, f.BeforeID)
@@ -283,9 +322,13 @@ func shownCond(shown string) ([]string, []any, error) {
 	return nil, nil, fmt.Errorf("jobs: unknown list state %q", shown)
 }
 
-// Counts returns how many jobs are in each inside state. Cancelled jobs are not counted.
-func (q *Queue) Counts(ctx context.Context) (map[State]int, error) {
-	rows, err := q.db.Read().QueryContext(ctx, `SELECT state, COUNT(*) FROM jobs WHERE state <> 'cancelled' GROUP BY state`)
+// Counts returns how many jobs are in each inside state, under f's filters but not its state. Cancelled jobs are
+// not counted.
+func (q *Queue) Counts(ctx context.Context, f ListFilter) (map[State]int, error) {
+	conds, args := filterConds(f)
+	where := append([]string{`state <> 'cancelled'`}, conds...)
+	rows, err := q.db.Read().QueryContext(ctx,
+		`SELECT state, COUNT(*) FROM jobs WHERE `+strings.Join(where, " AND ")+` GROUP BY state`, args...)
 	if err != nil {
 		return nil, err
 	}
