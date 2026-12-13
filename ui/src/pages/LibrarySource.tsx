@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, ApiError } from "../api/index.ts";
 import { FolderBrowser } from "./FolderBrowser.tsx";
+import { ShareAddressHelp, ShareAddressRead } from "./ShareAddressHelp.tsx";
 
 // Where the videos are (page 09). On this server: a folder, typed or browsed. Or a network share: its address is
 // tested, and the test saves the share so a library can use it. Add library and first run both show this field.
@@ -112,6 +113,9 @@ export function LibrarySource({
             placeholder="//nas/videos or smb://nas/videos"
             aria-label="Share address"
           />
+          <p className="hint">Example: //10.10.1.50/share or 10.10.1.50:/mnt/pool/share</p>
+          <ShareAddressHelp />
+          <ShareAddressRead raw={value.address} />
           <label className="row" style={{ alignItems: "center", gap: 8 }}>
             <input type="checkbox" checked={value.guest} onChange={(e) => onChange({ guest: e.target.checked, shareId: null, testRes: null })} />
             <span>Guest (no user name or password)</span>

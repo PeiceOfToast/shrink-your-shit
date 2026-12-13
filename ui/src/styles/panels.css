@@ -872,3 +872,21 @@
   .jd-sec-toggle { min-height: 32px; }
   input:not([type="checkbox"]):not([type="radio"]), select { min-height: 32px; }
 }
+
+/* Share address help: the "?" panel under the Share address field. */
+.share-help {
+  margin-top: 6px;
+  padding: 10px 12px;
+  max-width: 62ch;
+  font-size: 13.5px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.share-help p {
+  margin: 0 0 4px;
+}
+.share-help ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
