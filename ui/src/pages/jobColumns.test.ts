@@ -31,11 +31,11 @@ test("the header and each row hide a column together: every optional column is c
 
 test("the Columns button opens a checkbox menu, Escape closes it with focus back on the button, a press outside closes it", () => {
   const jobs = readFileSync(new URL("./Jobs.tsx", import.meta.url), "utf8");
-  assert.match(jobs, /aria-expanded=\{colsOpen\}/);
+  assert.match(jobs, /aria-expanded=\{cols\.open\}/);
   assert.match(jobs, /role="group" aria-label="Columns shown"/);
   assert.match(jobs, /type="checkbox" checked=\{!hidden\.includes\(c\.key\)\}/);
-  assert.match(jobs, /e\.key === "Escape" && colsOpen/);
-  assert.match(jobs, /colsBtn\.current\?\.focus\(\)/);
+  assert.match(jobs, /e.key === "Escape" && cols.open/);
+  assert.match(jobs, /cols\.btn\.current\?\.focus\(\)/);
   assert.match(jobs, /document\.addEventListener\("pointerdown", onDown\)/);
 });
 

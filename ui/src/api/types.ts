@@ -315,6 +315,10 @@ export interface JobsActionDone {
 
 export interface JobsParams {
   state?: JobState | "all";
+  library?: string; // a library id
+  workflow?: string; // a workflow id
+  from?: string; // YYYY-MM-DD, inclusive, on queuedAt (the server's time zone)
+  to?: string; // YYYY-MM-DD, inclusive
   worker?: string; // a worker id; the jobs it ran or is running
   limit?: number;
   cursor?: string;

@@ -9,6 +9,7 @@ import { actionOutcome } from "./actionReply.ts";
 import { getForcedState, noLibrariesYet, respond } from "./mockState.ts";
 import { currentLibraries, reconnectShare } from "./mockLibraries.ts";
 import { startEncoderTest, workerName, workersSwitch } from "./mockWorkers.ts";
+import { WORKFLOW_ROWS } from "./fixtures/workflowRows.ts";
 import { healthFailing } from "./mockSettings.ts";
 import { getSeenAt, getSeenSeq, newErrorCount } from "./mockLog.ts";
 import { LANGUAGES } from "../format/languages.ts";
@@ -93,6 +94,26 @@ export function getAttention(): Promise<Attention[]> {
   return respond(() => (noLibrariesYet() ? [] : ATTENTION));
 }
 
+// GET /api/v2/jobs filters, as the server reads them (parseJobFilter in internal/api/jobs.go). library and workflow are
+// ids from their lists; worker is a worker id ("local" is this computer); from and to are YYYY-MM-DD days on queuedAt,
+// both inclusive. They combine with AND. Counts follow them, but not the state tab. An id nobody has lists no jobs.
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+function dayOf(v: string | undefined, field: "from" | "to"): string {
+  if (!v) return "";
+  if (!DAY.test(v) || Number.isNaN(Date.parse(v + "T00:00:00Z"))) throw new ApiError("invalid_request", `The ${field} date must be a day, as YYYY-MM-DD.`, field);
+  return v;
+}
+function onDay(j: Job, from: string, to: string): boolean {
+  const day = j.queuedAt ? j.queuedAt.slice(0, 10) : "";
+  if (from && (!day || day < from)) return false;
+  if (to && (!day || day > to)) return false;
+  return true;
+}
+function countsOf(items: Job[]): JobsPage["counts"] {
+  const n = (st: string) => items.filter((j) => j.state === st).length;
+  return { all: items.length, waiting: n("waiting"), running: n("running"), failed: n("failed"), done: n("done"), skipped: n("skipped") };
+}
+
 export function getJobs(params: JobsParams = {}): Promise<JobsPage> {
   return respond(() => {
     const counts = {
@@ -114,15 +135,30 @@ export function getJobs(params: JobsParams = {}): Promise<JobsPage> {
     const sw = workersSwitch();
     const over = new Set(sw.paused ? items.filter((j) => j.state === "running").slice(sw.finishing).map((j) => j.id) : []);
     items = items.filter((j) => !over.has(j.id));
+    // The filters that are not the state. A bad day is refused before anything is read.
+    const from = dayOf(params.from, "from");
+    const to = dayOf(params.to, "to");
+    if (from && to && from > to) throw new ApiError("invalid_request", "The from date is after the to date.", "from");
+    const filtered = Boolean(params.library || params.workflow || params.worker || from || to);
+    if (params.library) {
+      const lib = currentLibraries().find((l) => l.id === params.library);
+      items = lib ? items.filter((j) => j.library === lib.name) : [];
+    }
+    if (params.workflow) {
+      const wf = WORKFLOW_ROWS.find((w) => w.id === params.workflow);
+      items = wf ? items.filter((j) => j.workflow === wf.name) : [];
+    }
+    // Jobs carry the worker's name. A waiting or retry-wait job has none, so it is only listed with no worker filter.
+    if (params.worker) {
+      const name = params.worker === "local" ? "This computer" : workerName(params.worker);
+      items = name ? items.filter((j) => j.worker === name) : [];
+    }
+    if (from || to) items = items.filter((j) => onDay(j, from, to));
+    // Counts follow the filters, not the state; with no filter they stay the draft's numbers.
+    const base = filtered ? countsOf(items) : forced === "running" ? { ...counts, all: 2, waiting: 0, failed: 0, done: 0, skipped: 0 } : counts;
     const state = params.state ?? "all";
     if (state !== "all") items = items.filter((j) => j.state === state);
-    // Jobs carry the worker's name, so a worker's page filters by it.
-    if (params.worker) {
-      const name = workerName(params.worker);
-      items = items.filter((j) => j.worker === name);
-    }
-    const base = forced === "running" ? { ...counts, all: 2, waiting: 0, failed: 0, done: 0, skipped: 0 } : counts;
-    return { counts: { ...base, all: base.all - over.size, running: base.running - over.size }, items, next: null };
+    return { counts: { ...base, all: base.all - (filtered ? 0 : over.size), running: base.running - (filtered ? 0 : over.size) }, items, next: null };
   });
 }
 
