@@ -110,7 +110,7 @@ export function LibrarySource({
             className="inp mono"
             value={value.address}
             onChange={(e) => onChange({ address: e.target.value, shareId: null, testRes: null })}
-            placeholder="//nas/videos or smb://nas/videos"
+            placeholder="//nas/videos or nas:/mnt/pool/videos"
             aria-label="Share address"
           />
           <p className="hint">Example: //10.10.1.50/share or 10.10.1.50:/mnt/pool/share</p>

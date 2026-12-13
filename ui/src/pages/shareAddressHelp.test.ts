@@ -70,3 +70,18 @@ test("the read calls the server's shares/address path with raw, and the types ma
   const types = readFileSync(new URL("../api/types.ts", import.meta.url), "utf8");
   assert.match(types, /export interface ShareAddress \{\s*type: ShareType;\s*source: string;\s*sub: string;\s*display: string;/);
 });
+
+// review2-1130-fef103b: a lone "?" read as a stray character and stretched across the field; and the user's
+// //10.10.1.50/SSD (an NFS export) read as SMB with no next step. The button has words and its own width, and the
+// read-as line names the other form, by the type the server returned.
+test("the help button has words and its own width, and the read-as line names the other form", () => {
+  const help = readFileSync(new URL("./ShareAddressHelp.tsx", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../styles/panels.css", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./LibrarySource.tsx", import.meta.url), "utf8");
+  assert.match(help, /className="btn ghost sm share-help-btn"[\s\S]*?>\s*How to write the address\s*<\/button>/);
+  assert.match(css, /\.share-help-btn \{\s*align-self: flex-start;/);
+  assert.match(help, /`Read as \$\{res\.display\}\. \$\{OTHER_FORM\[res\.type\]\}`/);
+  assert.match(help, /smb: "An NFS share\? Write it as server:\/path instead\."/);
+  assert.match(help, /nfs: "An SMB \(Windows\) share\? Write it as \/\/server\/share instead\."/);
+  assert.match(source, /placeholder="\/\/nas\/videos or nas:\/mnt\/pool\/videos"/);
+});
