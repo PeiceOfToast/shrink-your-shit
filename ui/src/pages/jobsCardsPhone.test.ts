@@ -17,8 +17,8 @@ test("the Jobs list's tables carry jobs-list, and at phone width their rows are 
 test("the loading cell is full width, and a long Result wraps inside the card", () => {
   const src = readFileSync(new URL("./Jobs.tsx", import.meta.url), "utf8");
   const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");
-  assert.match(src, /<td className="full" colSpan=\{6\}>\s*<span className="skel" \/>/);
-  assert.doesNotMatch(src, /<td colSpan=\{6\}>/);
+  assert.match(src, /<td className="full" colSpan=\{colCount\}>\s*<span className="skel" \/>/); // spans the shown columns (Columns PR)
+  assert.doesNotMatch(src, /<td colSpan=\{(6|colCount)\}>/);
   assert.match(css, /table\.tbl\.jobs-list td\[data-l="Result"\]\{flex:1 1 100%;min-width:0;overflow-wrap:anywhere\}/);
 });
 

@@ -9,7 +9,7 @@ test("the Jobs head is marked jobs-head, and at phone width its buttons keep the
   const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");
   assert.equal((src.match(/className="pagehead jobs-head"/g) ?? []).length, 1);
   assert.match(src, /<button type="button" className="btn ghost sm">Filter<\/button>/);
-  assert.match(src, /<button type="button" className="btn ghost sm">Columns<\/button>/);
+  assert.match(src, /<button ref=\{colsBtn\} type="button" className="btn ghost sm" aria-expanded=\{colsOpen\} onClick=\{\(\) => setColsOpen\(\(o\) => !o\)\}>\s*Columns\s*<\/button>/); // Columns opens its menu (Columns PR)
   assert.match(css, /@media \(max-width:900px\)\{\.jobs-head \.btn\{flex:none\}\}/);
 });
 
