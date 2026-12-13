@@ -404,3 +404,94 @@ func TestAReRunWithoutWorkKeepsTheWorkFolder(t *testing.T) {
 		t.Errorf("a re-run without --work moved the worker; the unit is:\n%s", unit)
 	}
 }
+
+// A re-run on a machine the server already approved says so: it was updated, not left waiting to be approved.
+func TestInstallSaysTheWorkerIsAlreadyJoined(t *testing.T) {
+	stubService(t, 0)
+	work := t.TempDir()
+	if err := remote.SaveCredential(work, remote.Credential{Server: "http://10.9.9.9:8484", WorkerID: "0ea837d2f8c5e83b", Name: "Worker-001", Token: "t", MachineID: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runServiceInstall([]string{"--join", "10.9.9.9:8484", "--work", work}, &out); err != nil {
+		t.Fatalf("re-run: %v", err)
+	}
+	if !strings.Contains(out.String(), "joined as Worker-001 on 10.9.9.9:8484 and is updated") {
+		t.Errorf("a joined worker's re-run does not say so:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "Waiting for approval") {
+		t.Errorf("a joined worker's re-run still says it is waiting:\n%s", out.String())
+	}
+}
+
+// A worker moved to another server asks that server to join, so the install says to approve it there and does not name
+// the old server's worker.
+func TestInstallToAnotherServerSaysWaiting(t *testing.T) {
+	stubService(t, 0)
+	work := t.TempDir()
+	if err := remote.SaveCredential(work, remote.Credential{Server: "http://10.1.1.1:8484", WorkerID: "0ea837d2f8c5e83b", Name: "Worker-007", Token: "t", MachineID: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runServiceInstall([]string{"--join", "10.9.9.9:8484", "--work", work}, &out); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if strings.Contains(out.String(), "Worker-007") || !strings.Contains(out.String(), "Waiting for approval: open http://10.9.9.9:8484 > Workers > Waiting to join") {
+		t.Errorf("a worker moved to another server is not told to wait for approval:\n%s", out.String())
+	}
+}
+
+// An unreadable credential stops the install before the service is written, with the worker's own message: the worker
+// could not start with it, so telling the person to approve a request would leave them waiting for nothing.
+func TestInstallWithAnUnreadableCredentialStops(t *testing.T) {
+	f := stubService(t, 0)
+	work := t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "worker.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := runServiceInstall([]string{"--join", "10.9.9.9:8484", "--work", work}, &out)
+	if err == nil {
+		t.Fatalf("an unreadable credential installed anyway:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "Waiting for approval") {
+		t.Errorf("an unreadable credential says it is waiting:\n%s", out.String())
+	}
+	if _, statErr := os.Stat(f.unit); statErr == nil {
+		t.Errorf("the service was written though its credential is unreadable")
+	}
+}
+
+// Until the server allows the request, the install keeps saying it is waiting.
+func TestInstallSaysWaitingWhileApprovalIsPending(t *testing.T) {
+	stubService(t, 0)
+	work := t.TempDir()
+	if err := remote.SaveCredential(work, remote.Credential{Server: "10.9.9.9:8484", PendingID: "req1", PendingSecret: "s", MachineID: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := runServiceInstall([]string{"--join", "10.9.9.9:8484", "--work", work}, &out); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if !strings.Contains(out.String(), "Waiting for approval: open http://10.9.9.9:8484 > Workers > Waiting to join") {
+		t.Errorf("a pending worker does not say it is waiting:\n%s", out.String())
+	}
+}
+
+// A first install with no --work and no unit runs from the default folder, pinned to its literal path.
+func TestFirstInstallDefaultsToTheWorkerFolder(t *testing.T) {
+	folder := workFolderFor(false, "", "")
+	if folder != "/var/lib/syp-worker" {
+		t.Fatalf("a first install's folder = %q; want /var/lib/syp-worker", folder)
+	}
+	text := unitText("/usr/local/bin/syp", "10.0.0.5:8484", folder)
+	if !strings.Contains(text, "--work "+unitArg(folder)) || unitWorkFolder(text) != folder {
+		t.Errorf("the unit does not run from %s:\n%s", folder, text)
+	}
+	if got := workFolderFor(true, "/srv/w", "/var/lib/other"); got != "/srv/w" {
+		t.Errorf("--work did not win: %q", got)
+	}
+	if got := workFolderFor(false, "", "/srv/kept"); got != "/srv/kept" {
+		t.Errorf("a re-run did not keep its folder: %q", got)
+	}
+}

@@ -228,7 +228,7 @@ func (c *Client) run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if has && saved.Token != "" && saved.Server == base {
+	if has && saved.Resumes(c.Address) {
 		fmt.Fprintf(out, "join: resuming as %s on %s\n", saved.Name, saved.Server)
 		return resumed(c.start(ctx, base, saved.Token, work), work, base)
 	}
