@@ -530,7 +530,7 @@ export interface JoinRequest {
 }
 
 // GET /workers/join-command: the one line to run on the new machine; it installs syp and asks to join
-// ("wget -qO- …/install.sh | sh -s -- --worker <host:port>").
+// (downloads install.sh with wget or curl, then runs it: … && sh -c "$s" sh --worker <host:port>).
 export interface JoinCommand {
   command: string;
   plainHTTP: boolean; // the server is reached without TLS
