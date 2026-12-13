@@ -114,6 +114,15 @@ export interface LibraryPatch {
 // Shares (page 09, stage 3 item 7). The address decides the type; the form never asks.
 export type ShareType = "smb" | "nfs";
 
+// GET /shares/address?raw=: how the server reads a typed address, for the form's live "Read as …" line (no side effects).
+// display is written for the person: "an SMB share" / "an NFS share". A refused address is a 400 invalid_request, field raw.
+export interface ShareAddress {
+  type: ShareType;
+  source: string;
+  sub: string;
+  display: string;
+}
+
 export interface Share {
   id: string;
   name: string;
