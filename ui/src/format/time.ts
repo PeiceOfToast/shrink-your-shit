@@ -4,7 +4,6 @@ import type { Job } from "../api/types.ts";
 // whole milliseconds; every screen formats them here, in the browser's local time.
 
 const MIN = 60_000;
-const HOUR = 60 * MIN;
 const DAY = 86_400_000;
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -92,7 +91,8 @@ export function freeAbout(busyUntil: string | null, now = Date.now()): string | 
   const ms = Date.parse(busyUntil) - now;
   if (ms <= 0) return null;
   if (ms < MIN) return "free in under a minute";
-  if (ms < HOUR) return `free in about ${Math.ceil(ms / MIN)} min`;
+  const mins = Math.ceil(ms / MIN); // 59 min 1 s rounds up to 60: that's a clock time, not "about 60 min"
+  if (mins < 60) return `free in about ${mins} min`;
   const at = clockOrDay(busyUntil, now);
   return /^\d{1,2}:\d{2}$/.test(at) ? `free at ${at}` : `free ${at}`;
 }

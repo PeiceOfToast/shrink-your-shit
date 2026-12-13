@@ -24,6 +24,13 @@ function WorkerRow({ w, onRemove }: { w: Worker; onRemove: (w: Worker) => void }
   const build = olderBuildLine(w);
   const update = workerUpdateLine(w);
   const nowCol = nowColumn(w.now);
+  // "free in about N min" counts down, but the list only redraws on an event: redraw every 30 s while a time shows.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!w.busyUntil) return;
+    const t = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [w.busyUntil]);
   const free = freeAbout(w.busyUntil);
   return (
     // Enter opens the page only on the row itself: Enter on Remove or a library button inside it is that button's.

@@ -60,6 +60,8 @@ test("freeAbout gives when a busy worker frees a slot", () => {
   assert.equal(freeAbout(local(2026, 10, 26, 16, 5), NOW), "free at 16:05");
   assert.equal(freeAbout(null, NOW), null);
   assert.equal(freeAbout(local(2026, 10, 27, 0, 20), NOW), "free tomorrow 00:20");
+  assert.equal(freeAbout(local(2026, 10, 26, 15, 19, 1), NOW), "free at 15:19"); // 59 min 1 s: a clock, not "about 60 min"
+  assert.equal(freeAbout(local(2026, 10, 26, 15, 19), NOW), "free in about 59 min");
 });
 
 test("freeAbout says nothing once that time has passed", () => {
