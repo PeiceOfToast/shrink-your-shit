@@ -1,0 +1,13 @@
+{
+  "body": {
+    "error": {
+      "code": "invalid_request",
+      "field": "raw",
+      "message": "A share's address looks like //server/share or server:/export."
+    }
+  },
+  "method": "GET",
+  "path": "/api/v2/shares/address?raw=nope",
+  "status": 400,
+  "type": "ErrorReply"
+}
