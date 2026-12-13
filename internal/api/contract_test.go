@@ -180,6 +180,23 @@ func TestContractGoldens(t *testing.T) {
 	})
 	writeGolden(t, "share-test-failed", "ShareTest", http.MethodPost, "/api/v2/shares/test",
 		e.do(http.MethodPost, "/api/v2/shares/test", offlineBody, write(withSession(cookie)), false))
+	// A mount failure whose sentence suggests the other form, built from what was typed (the fake
+	// mounter stands in for the helper, whose sentence the helper's own tests pin).
+	e.mounter.failOn("//10.10.1.50/SSD", &share.MountError{
+		Reason: share.ReasonMountFailed,
+		Message: "Couldn't mount //10.10.1.50/SSD as an SMB share. If it's an NFS share, write it as " +
+			"10.10.1.50:/<the export path>, e.g. 10.10.1.50:/mnt/<pool>/SSD.",
+	})
+	ssdBody := mustJSON(t, map[string]any{
+		"address": "//10.10.1.50/SSD", "username": "viewer", "password": "share-password",
+	})
+	writeGolden(t, "share-test-suggestion", "ShareTest", http.MethodPost, "/api/v2/shares/test",
+		e.do(http.MethodPost, "/api/v2/shares/test", ssdBody, write(withSession(cookie)), false))
+	// The "Read as" line: the server's own rule, a 200 for an address and a 400 for one it refuses.
+	writeGolden(t, "share-address", "ShareAddress", http.MethodGet, "/api/v2/shares/address?raw=//nas/media",
+		e.do(http.MethodGet, "/api/v2/shares/address?raw=//nas/media", "", withSession(cookie), false))
+	writeGolden(t, "share-address-refused", "ErrorReply", http.MethodGet, "/api/v2/shares/address?raw=nope",
+		e.do(http.MethodGet, "/api/v2/shares/address?raw=nope", "", withSession(cookie), false))
 	e.mounter.heal()
 	writeGolden(t, "share-reconnect", "Share", http.MethodPost, "/api/v2/shares/1/reconnect",
 		e.do(http.MethodPost, "/api/v2/shares/1/reconnect", "", write(withSession(cookie)), false), e.mounter.base)

@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/useDialogFocus.ts";
 import { useState } from "react";
 import { api, ApiError, formatBytes, formatCount, type FolderCheck, type Library, type Watch } from "../api/index.ts";
 import { useKeys } from "../ui/useKeys.ts";
@@ -14,6 +15,7 @@ const WATCH: { value: Watch; label: string }[] = [
 ];
 
 export function AddLibrary({ onClose, onAdded }: { onClose: () => void; onAdded: (l: Library) => void }) {
+  const dlg = useDialogFocus<HTMLElement>(true);
   const [src, setSrc] = useState<Source>(NO_SOURCE);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
@@ -93,7 +95,7 @@ export function AddLibrary({ onClose, onAdded }: { onClose: () => void; onAdded:
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="ov panel" role="dialog" aria-modal="true" aria-labelledby="add-lib-title">
+      <aside className="ov panel" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="add-lib-title">
         <div className="ovh">
           <h2 id="add-lib-title">Add library</h2>
           <span className="sp"></span>
