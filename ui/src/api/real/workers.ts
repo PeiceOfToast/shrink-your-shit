@@ -19,7 +19,7 @@ export const resumeWorker: typeof mock.resumeWorker = (id) =>
 export const removeWorker: typeof mock.removeWorker = (id) =>
   request<void>("DELETE", `/workers/${encodeURIComponent(id)}`);
 
-// Add worker: the one-line command for the other machine; its join requests wait on the server until Allow or Deny.
+// Add worker: the one-line command for the new machine; its join requests wait on the server until Allow or Deny.
 // Allow answers the new worker's row, Deny answers 204.
 export const getJoinCommand: typeof mock.getJoinCommand = () =>
   request<Out<typeof mock.getJoinCommand>>("GET", "/workers/join-command");
