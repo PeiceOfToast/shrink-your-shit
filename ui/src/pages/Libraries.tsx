@@ -12,7 +12,7 @@ function LibraryRow({ l }: { l: Library }) {
   const open = () => navigate(`/libraries/${l.id}`);
   const st = libraryStatus(l);
   return (
-    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>
+    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); open(); } }}>
       <td className="full">
         <b>{l.name}</b>
         <br />

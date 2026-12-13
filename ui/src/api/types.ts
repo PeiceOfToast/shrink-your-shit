@@ -114,6 +114,15 @@ export interface LibraryPatch {
 // Shares (page 09, stage 3 item 7). The address decides the type; the form never asks.
 export type ShareType = "smb" | "nfs";
 
+// GET /shares/address?raw=: how the server reads a typed address, for the form's live "Read as …" line (no side effects).
+// display is written for the person: "an SMB share" / "an NFS share". A refused address is a 400 invalid_request, field raw.
+export interface ShareAddress {
+  type: ShareType;
+  source: string;
+  sub: string;
+  display: string;
+}
+
 export interface Share {
   id: string;
   name: string;
@@ -530,7 +539,7 @@ export interface JoinRequest {
 }
 
 // GET /workers/join-command: the one line to run on the new machine; it installs syp and asks to join
-// ("wget -qO- …/install.sh | sh -s -- --worker <host:port>").
+// (downloads install.sh with wget or curl, then runs it: … && sh -c "$s" sh --worker <host:port>).
 export interface JoinCommand {
   command: string;
   plainHTTP: boolean; // the server is reached without TLS

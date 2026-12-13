@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { getBitrateLadder } from "../api/mockFlow.ts";
-import { av1QIndex, cardFamilies, qualityCrf, qualityMeaning } from "./quality.ts";
+import { av1QIndex, boxHeight, cardFamilies, qualityCrf, qualityMeaning } from "./quality.ts";
 
 const ladder = await getBitrateLadder();
 
@@ -65,17 +65,17 @@ test("the Quality line names no AMD number for an AMD card, for HEVC or AV1", ()
 test("the Quality line gives one card number per family found", () => {
   const nvidia = { ...ladder, cardOffsets: { ...ladder.cardOffsets, nvenc: { "3": -3 } } };
   const both = qualityMeaning(nvidia, 3, "hevc", ["qsv", "nvenc"], null);
-  assert.match(both, /Intel \(QSV\) 22, NVIDIA \(NVENC\) 20;/);
-  assert.match(both, /otherwise the processor CRF 23 at 1080p/);
+  assert.match(both, /Intel \(QSV\) 22, NVIDIA \(NVENC\) 20\. /);
+  assert.match(both, /^The encoder gets 23 at 1080p .*, or its own number on a graphics card: /);
   const qsvOnly = qualityMeaning(nvidia, 3, "hevc", ["qsv"], null);
-  assert.match(qsvOnly, /Intel \(QSV\) 22;/);
+  assert.match(qsvOnly, /Intel \(QSV\) 22\. /);
   assert.doesNotMatch(qsvOnly, /NVENC/);
 });
 
 test("the Quality line names no card when none is used or the format is not HEVC", () => {
-  assert.equal(qualityMeaning(ladder, 3, "hevc", [], null),"Uses the processor CRF 23 at 1080p (one lower at 720p and below, one higher at 2160p). Lower means a better picture and a bigger file.");
+  assert.equal(qualityMeaning(ladder, 3, "hevc", [], null),"The encoder gets 23 at 1080p (one lower at 720p and below, one higher at 2160p). For the encoder, a lower number means a better picture and a bigger file.");
   assert.doesNotMatch(qualityMeaning(ladder, 3, "h264", ["qsv"], null), /card/);
-  assert.match(qualityMeaning(ladder, 3, "h264", ["qsv"], null), /^Uses the processor CRF 18 /);
+  assert.match(qualityMeaning(ladder, 3, "h264", ["qsv"], null), /^The encoder gets 18 /);
 });
 
 test("a card family the ladder has no offsets for adds nothing", () => {
@@ -124,7 +124,42 @@ test("av1QIndex follows libaom's table at the ends", () => {
 test("the AV1 Quality line gives each card's own number and names the VA-API scale", () => {
   assert.equal(
     qualityMeaning(ladder, 3, "av1", ["qsv", "nvenc", "vaapi"], null),
-    "Uses the card's number when it can: Intel (QSV) 22, NVIDIA (NVENC) 32, VA-API 128 (of 255); otherwise the processor CRF 32 at 1080p (one lower at 720p and below, one higher at 2160p). Lower means a better picture and a bigger file.",
+    "The encoder gets 32 at 1080p (one lower at 720p and below, one higher at 2160p), or its own number on a graphics card: Intel (QSV) 22, NVIDIA (NVENC) 32, VA-API 128 (of 255). For the encoder, a lower number means a better picture and a bigger file.",
   );
-  assert.match(qualityMeaning(ladder, 3, "av1", [], null), /^Uses the processor CRF 32 at 1080p/);
+  assert.match(qualityMeaning(ladder, 3, "av1", [], null), /^The encoder gets 32 at 1080p/);
+});
+
+test("the Quality line has no jargon (no CRF, no processor) and never calls its number a quality, which the slider is (sweep-6014d0d P2-3, review2-1115)", () => {
+  for (const format of ["hevc", "h264", "av1"]) {
+    for (const families of [[], ["qsv", "nvenc", "vaapi"]] as const) {
+      for (const size of [null, "720", "custom"]) {
+        const line = qualityMeaning(ladder, 3, format, [...families], size);
+        assert.doesNotMatch(line, /CRF|processor|[Qq]uality/, `${format} ${families.join("+")} ${size}`);
+      }
+    }
+  }
+});
+
+// A custom box: the server uses the ladder row nearest the height the picture gets inside it (review2-1115-e04913e:
+// 1280x720 at position 3 is 22, not the 1080p 23).
+test("a custom size uses the row nearest the fitted widescreen height, as the server does", () => {
+  assert.equal(boxHeight({ width: 1280, height: 720 }), 720);
+  assert.equal(boxHeight({ width: 1280, height: null }), 720);
+  assert.equal(boxHeight({ width: null, height: 1600 }), 1600);
+  assert.equal(boxHeight({ width: 3840, height: 1000 }), 1000);
+  assert.equal(boxHeight({ width: null, height: null }), null);
+  const crf = (box: { width: number | null; height: number | null }) => qualityCrf(ladder, 3, "hevc", null, "custom", box);
+  assert.equal(crf({ width: 1280, height: 720 }), qualityCrf(ladder, 3, "hevc", null, "720"));
+  assert.equal(crf({ width: 3840, height: 2160 }), qualityCrf(ladder, 3, "hevc", null, "2160"));
+  assert.equal(crf({ width: 640, height: 360 }), qualityCrf(ladder, 3, "hevc", null, "480"));
+  assert.equal(crf({ width: null, height: null }), qualityCrf(ladder, 3, "hevc", null, null));
+  assert.match(qualityMeaning(ladder, 3, "hevc", [], "custom", { width: 1280, height: 720 }), /^The encoder gets 22 at the custom size, for a 16:9 picture that fills it \(a smaller picture isn't enlarged, so it gets the number for its size\)\./);
+});
+
+// An empty custom box scales nothing: the server uses the source's size, so the line reads as with no size (review2-1115-cef6119).
+test("a custom size with an empty box reads like no size at all", () => {
+  for (const box of [{ width: null, height: null }, { width: 0, height: 0 }]) {
+    assert.equal(qualityMeaning(ladder, 3, "hevc", [], "custom", box), qualityMeaning(ladder, 3, "hevc", [], null));
+  }
+  assert.equal(qualityMeaning(ladder, 3, "hevc", [], "custom"), qualityMeaning(ladder, 3, "hevc", [], null));
 });
