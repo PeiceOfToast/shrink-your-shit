@@ -288,6 +288,9 @@ func TestMissingMountToolIsSaidBeforeMount(t *testing.T) {
 
 // A tool that exists but is not executable is missing too: mount would fail on it the same way.
 func TestHasToolNeedsAnExecutableFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix file modes are not Windows's")
+	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "mount.cifs"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)

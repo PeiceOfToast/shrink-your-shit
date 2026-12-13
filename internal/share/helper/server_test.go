@@ -676,6 +676,9 @@ func TestTestMountIsFresh(t *testing.T) {
 // because nothing would ever be allowed to unmount it. The action runs directly, because a helper
 // whose record file cannot be read refuses to start at all (Serve's load).
 func TestMountIsTakenBackWhenItCannotBeRecorded(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake mount tool needs a unix exec bit")
+	}
 	dir := t.TempDir()
 	root := filepath.Join(dir, "shares")
 	if err := os.Mkdir(root, 0o750); err != nil {
