@@ -75,11 +75,13 @@ export function Jobs() {
   // The panel's ‹ › walk and Close keep this list's filter.
   const filter = state === "all" ? "" : `?state=${state}`;
   // Closing a job's panel returns focus to its row once the list is back with its rows (the list re-mounts after the panel).
+  // Only on the bare list: with a panel open its own focus wins. A list that fails to load uses the id up too, so a stale
+  // id can't pull focus later (review2-1126-109676a).
   useEffect(() => {
-    if (!page.data) return;
+    if (pathname !== "/jobs" || (!page.data && !page.error)) return;
     const id = takeJobToFocus();
-    if (id) document.querySelector<HTMLElement>(`tr[data-job-id="${id}"]`)?.focus();
-  }, [page.data, pathname]);
+    if (id && page.data) document.querySelector<HTMLElement>(`tr[data-job-id="${id}"]`)?.focus();
+  }, [page.data, page.error, pathname]);
 
   return (
     <>
