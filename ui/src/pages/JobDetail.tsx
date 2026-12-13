@@ -11,7 +11,7 @@ import { Link, navigate, useLocation } from "../router.tsx";
 import { PILL } from "./Jobs.tsx";
 import { OnDiskSection } from "./OnDiskSection.tsx";
 import { LEVEL_LABEL, copyText, logFileName, logText, logsFromEvents, saveText } from "./logParts.ts";
-import { rememberJobToFocus } from "./returnFocus.ts";
+import { rememberJobToFocus, takeJobToFocus } from "./returnFocus.ts";
 
 // Media rows: text as is; durations (ms) and sizes (bytes) formatted here.
 const mediaValue = (r: MediaRow, v: string | number) =>
@@ -84,6 +84,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
   const missing = detail.code === "job_not_found";
 
   useEffect(() => {
+    takeJobToFocus(); // opening a panel drops any id a list never used, so it can't pull focus behind this panel later
     titleRef.current?.focus();
   }, [id]);
 
