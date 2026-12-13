@@ -59,8 +59,9 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
               <div className="row">
                 <button type="button" className="btn sm" onClick={copy}>{copied ? "Copied" : "Copy command"}</button>
               </div>
-              {/* The installer stops unless it is root, and its own hint drops --worker (#1111), so say how up front. */}
-              <p className="muted">Not root? Put <code>sudo</code> before <code>sh</code>.</p>
+              {/* The installer stops unless it is root, and its own hint drops --worker (#1111), so say how up front.
+                  Only the installer needs root: sudo goes before the last sh -c, not before the download. */}
+              <p className="muted">Not root? Put <code>sudo</code> before <code>sh -c</code> near the end.</p>
               <p className="muted">
                 Its request will show under <b>Waiting to join</b> on this page. Allow it there to add the worker.
               </p>

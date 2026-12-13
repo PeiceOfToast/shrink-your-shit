@@ -12,7 +12,7 @@ test("Add worker shows the join command and holds no code, expiry or wait", () =
   assert.match(add, /useApi\(\(\) => api\.getJoinCommand\(\), \[\], \[\]\)/);
   assert.doesNotMatch(add, /createPairing|waitForJoinRequest|expiresAt|pairing_expired/);
   assert.match(add, /Run this on the new machine as root\. It installs syp and asks to join this server\./);
-  assert.match(add, /Not root\? Put <code>sudo<\/code> before <code>sh<\/code>\./);
+  assert.match(add, /Not root\? Put <code>sudo<\/code> before <code>sh -c<\/code> near the end\./);
   assert.match(add, /Its request will show under <b>Waiting to join<\/b>/);
   // No line from the server (address not a plain host:port): no command, no copy button, a sentence instead.
   assert.match(add, /\{join\.data && !join\.data\.command && \(/);
@@ -45,7 +45,7 @@ test("the mock's command is the server's golden one-liner, and Remove refuses th
   const golden = JSON.parse(src("../../../internal/api/testdata/contract/worker-join-command.json"));
   assert.equal(golden.type, "JoinCommand");
   assert.deepEqual(await getJoinCommand(), golden.body);
-  assert.match(golden.body.command, /install\.sh \| sh -s -- --worker /);
+  assert.match(golden.body.command, / && sh -c \"\$s\" sh --worker \S+$/);
   const mock = src("../api/mockWorkers.ts");
   assert.match(mock, /if \(w\.local\) throw new ApiError\("local_worker", "This computer can't be removed\."\);/);
 });
