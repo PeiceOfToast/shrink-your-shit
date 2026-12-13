@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/useDialogFocus.ts";
 import { useState } from "react";
 import { api } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
@@ -6,6 +7,7 @@ import { useKeys } from "../ui/useKeys.ts";
 // Add worker (page 10): the one line to run on the new machine. There is no code and no wait here: the machine's request
 // shows under Waiting to join on the Workers page, where it is allowed or denied.
 export function AddWorker({ onClose }: { onClose: () => void }) {
+  const dlg = useDialogFocus<HTMLElement>(true);
   const join = useApi(() => api.getJoinCommand(), [], []);
   const [copied, setCopied] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -26,7 +28,7 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="ov panel" role="dialog" aria-modal="true" aria-labelledby="add-worker-title">
+      <aside className="ov panel" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="add-worker-title">
         <div className="ovh">
           <div style={{ minWidth: 0 }}>
             <h2 id="add-worker-title">Add worker</h2>

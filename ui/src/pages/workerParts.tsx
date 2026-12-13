@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/useDialogFocus.ts";
 import { useState } from "react";
 import { clock } from "../format/time.ts";
 import { api, type Worker, type WorkerState } from "../api/index.ts";
@@ -27,6 +28,7 @@ export function StatePill({ w }: { w: Worker }) {
 
 // Pause asks whether the files it is on finish first (page 10, Actions).
 export function PauseDialog({ w, onDone, onClose }: { w: Worker; onDone: () => void; onClose: () => void }) {
+  const dlg = useDialogFocus<HTMLDivElement>(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useKeys((e) => {
@@ -43,7 +45,7 @@ export function PauseDialog({ w, onDone, onClose }: { w: Worker; onDone: () => v
   return (
     <>
       <div className="scrim" onClick={busy ? undefined : onClose} />
-      <div className="dlg" role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="pause-title">
         <h2 id="pause-title">Finish the files it's on first?</h2>
         {err && <p className="err" role="alert">{err}</p>}
         <div className="row dlg-actions">
@@ -58,6 +60,7 @@ export function PauseDialog({ w, onDone, onClose }: { w: Worker; onDone: () => v
 
 // Remove works on any worker but this computer (page 10, Actions). A busy worker's running job goes back in the queue.
 export function RemoveDialog({ w, onDone, onClose }: { w: Worker; onDone: () => void; onClose: () => void }) {
+  const dlg = useDialogFocus<HTMLDivElement>(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useKeys((e) => {
@@ -74,7 +77,7 @@ export function RemoveDialog({ w, onDone, onClose }: { w: Worker; onDone: () => 
   return (
     <>
       <div className="scrim" onClick={busy ? undefined : onClose} />
-      <div className="dlg" role="dialog" aria-modal="true" aria-labelledby="remove-title">
+      <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="remove-title">
         <h2 id="remove-title">Remove {w.name}? It can join again later.</h2>
         {w.now.length > 0 && <p>{w.now.length > 1 ? "Its running jobs go" : "Its running job goes"} back in the queue.</p>}
         {err && <p className="err" role="alert">{err}</p>}
