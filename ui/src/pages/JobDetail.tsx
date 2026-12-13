@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/useDialogFocus.ts";
 import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, putBackSizesText, sizeBar, sizeText } from "../format/job.ts";
 import { clock, clockPrecise, dayClock, duration, timeLeft } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -52,6 +53,7 @@ function fmtMs(ms: number | null): string {
 }
 
 export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary" | "log" }) {
+  const dlg = useDialogFocus<HTMLElement>(true);
   const { query } = useLocation();
   const listState = query.get("state");
   const filterQs = listState ? `?state=${listState}` : "";
@@ -161,7 +163,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
   return (
     <>
       <div className="scrim" onClick={(e) => e.target === e.currentTarget && close()} />
-      <aside className="ov panel jd" role="dialog" aria-modal="true" aria-labelledby="jd-title">
+      <aside className="ov panel jd" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="jd-title">
         <header className="ovh">
           <div className="jd-title">
             {/* One line; the full path shows on hover and in Summary. */}

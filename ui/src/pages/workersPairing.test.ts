@@ -18,6 +18,8 @@ test("Add worker shows the join command and holds no code, expiry or wait", () =
   assert.match(add, /\{join\.data && !join\.data\.command && \(/);
   assert.match(add, /This server listens on an IPv6 address, which can't go in a worker's command\./);
   assert.match(add, /start\n\s*the server with <code>-listen 0\.0\.0\.0:8484<\/code>/);
+  // .note is a flex row: the whole sentence must be one flex item, or its text and <code> split into columns (qa-6014d0d-editor).
+  assert.match(add, /<p className="note" role="status">\n\s*<span>\n\s*This server listens on an IPv6 address/);
   assert.doesNotMatch(add, /Open this page at the server's IP/);
   assert.match(add, /\{join\.data\?\.command && \(\n\s*<>\n\s*<p>Run this on the new machine as root\./);
 });
@@ -71,7 +73,7 @@ test("Allow and Deny name the machine they answer, and Remove names its worker",
 });
 
 test("Enter on a row opens the worker page only when the row itself has focus", () => {
-  assert.match(src("./Workers.tsx"), /onKeyDown=\{\(e\) => e\.target === e\.currentTarget && e\.key === "Enter" && open\(\)\}/);
+  assert.match(src("./Workers.tsx"), /onKeyDown=\{\(e\) => \{ if \(e\.target === e\.currentTarget && e\.key === "Enter"\) \{ e\.preventDefault\(\); open\(\); \} \}\}/);
 });
 
 test("the Remove dialog says jobs when the worker runs more than one", () => {
