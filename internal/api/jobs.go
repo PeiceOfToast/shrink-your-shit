@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -317,7 +318,55 @@ func (s *Server) countWarnings(ctx context.Context, d *jobDeps, id int64) int {
 	return len(evs)
 }
 
-// listJobs is GET /jobs?state=&worker=&limit=&cursor=, newest first. cursor is the last id of the previous page.
+// parseJobFilter reads the list's library, workflow, worker and date filters. Every one is optional. It returns the
+// filter, or the parameter that is wrong and a plain sentence saying so ("" when all are well formed).
+func parseJobFilter(q url.Values) (jobs.ListFilter, string, string) {
+	var f jobs.ListFilter
+	for _, p := range []struct {
+		name string
+		dst  *int64
+	}{{"library", &f.LibraryID}, {"workflow", &f.WorkflowID}} {
+		v := q.Get(p.name)
+		if v == "" {
+			continue
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 {
+			return f, p.name, "That " + p.name + " isn't one this list gave."
+		}
+		*p.dst = n
+	}
+	f.WorkerID = q.Get("worker")
+	from, ok := parseDay(q.Get("from"))
+	if !ok {
+		return f, "from", "The from date must be a day, as YYYY-MM-DD."
+	}
+	to, ok := parseDay(q.Get("to"))
+	if !ok {
+		return f, "to", "The to date must be a day, as YYYY-MM-DD."
+	}
+	if !from.IsZero() && !to.IsZero() && from.After(to) {
+		return f, "from", "The from date is after the to date."
+	}
+	f.QueuedFrom = from
+	if !to.IsZero() {
+		f.QueuedBefore = to.AddDate(0, 0, 1) // to is inclusive: up to the start of the next day
+	}
+	return f, "", ""
+}
+
+// parseDay reads an optional YYYY-MM-DD day at the server's midnight. "" is zero, and ok is false for a day that
+// isn't one.
+func parseDay(s string) (t time.Time, ok bool) {
+	if s == "" {
+		return time.Time{}, true
+	}
+	t, err := time.ParseInLocation("2006-01-02", s, time.Local)
+	return t, err == nil
+}
+
+// listJobs is GET /jobs?state=&library=&workflow=&worker=&from=&to=&limit=&cursor=, newest first. The filters
+// combine with AND. cursor is the last id of the previous page.
 func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 	d := s.jobs.Load()
 	if d == nil {
@@ -349,17 +398,18 @@ func (s *Server) listJobs(w http.ResponseWriter, r *http.Request) {
 		}
 		before = n
 	}
-	// stage 1 has one worker, "local": another worker's jobs are none.
-	rows := []jobs.Job{}
-	if wk := q.Get("worker"); wk == "" || wk == "local" {
-		var err error
-		rows, err = d.queue.List(ctx, jobs.ListFilter{Shown: shown, BeforeID: before, Limit: limit})
-		if err != nil {
-			internalError(w)
-			return
-		}
+	filter, field, msg := parseJobFilter(q)
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", msg, field, 0)
+		return
 	}
-	counts, err := d.queue.Counts(ctx)
+	filter.Shown, filter.BeforeID, filter.Limit = shown, before, limit
+	rows, err := d.queue.List(ctx, filter)
+	if err != nil {
+		internalError(w)
+		return
+	}
+	counts, err := d.queue.Counts(ctx, filter)
 	if err != nil {
 		internalError(w)
 		return
