@@ -887,3 +887,23 @@
   .jd-sec-toggle { min-height: 32px; }
   input:not([type="checkbox"]):not([type="radio"]), select { min-height: 32px; }
 }
+
+/* Jobs Filter: the popover's fields stack; the chips sit under the page head. */
+.jobs-filter label {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.jobs-filter select,
+.jobs-filter input[type="date"] {
+  font: inherit;
+  font-size: 13.5px;
+  min-width: 200px;
+  padding: 4px 6px;
+}
+.jobs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
