@@ -19,11 +19,11 @@ const (
 
 // Address is a checked share address: the source the helper mounts and the folder inside it a
 // library watches. The person types one of //server/share[/sub], \\server\share[\sub],
-// smb://server/share[/sub], server:/export[/sub] or nfs://server/export[/sub]; the address alone
+// smb://server/share[/sub], server:/export/path or nfs://server/export/path; the address alone
 // decides the type, so the form never asks.
 type Address struct {
 	Type   Type
-	Source string // //server/share for SMB, server:/export for NFS: exactly what mount gets
+	Source string // //server/share for SMB, server:/export/path for NFS: exactly what mount gets
 	Sub    string // folder inside the share, "" for its root
 }
 
@@ -136,8 +136,9 @@ func parseSMB(s string) (Address, error) {
 	}, nil
 }
 
-// parseNFS reads server:/export[/sub] or the nfs://server/export form. The export is the mount
-// source; the rest is the subfolder a library watches.
+// parseNFS reads server:/export/path or the nfs://server/export/path form. An NFS export is one full
+// path on the server (on TrueNAS, /mnt/<pool>/<dataset>), and NFSv3 refuses a mount of a prefix such
+// as /mnt, so the whole path is the mount source and there is no separate subfolder.
 func parseNFS(s string) (Address, error) {
 	var host, path string
 	if i := strings.IndexByte(s, ':'); i >= 0 {
@@ -162,8 +163,7 @@ func parseNFS(s string) (Address, error) {
 	}
 	return Address{
 		Type:   NFS,
-		Source: host + ":/" + parts[0],
-		Sub:    strings.Join(parts[1:], "/"),
+		Source: host + ":/" + strings.Join(parts, "/"),
 	}, nil
 }
 

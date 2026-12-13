@@ -345,6 +345,10 @@ func TestNFSShareNeedsNoPassword(t *testing.T) {
 	if p := e.mounter.mountCalls()[0].Password; p != nil {
 		t.Errorf("the helper got a password for an NFS export: %q", p)
 	}
+	// The helper mounts the whole export path, not its first folder and a subfolder.
+	if a := e.mounter.mountCalls()[0].Address; a.Source != "nas:/export/Films" || a.Sub != "" {
+		t.Errorf("the helper got source %q sub %q, want the whole path", a.Source, a.Sub)
+	}
 }
 
 // TestReconnectAnswersTheShareAndRecordsTheOutcome: the retry that follows a not-connected save.
