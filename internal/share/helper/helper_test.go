@@ -215,6 +215,18 @@ func TestMountFailureNamesAddressAndSuggestsOtherForm(t *testing.T) {
 			notWant: []string{"If it's"},
 		},
 		{
+			name: "SMB refused (NFS-only NAS) suggests NFS form", addr: smb,
+			out: "mount error(111): could not connect to 192.168.1.50Unable to find suitable address.", reason: share.ReasonUnreachable,
+			want: []string{"refused the connection for //192.168.1.50/SSD as an SMB share.",
+				"If it's an NFS share, write it as 192.168.1.50:/<the export path>"},
+		},
+		{
+			name: "NFS refused suggests SMB form", addr: nfs,
+			out: "mount.nfs: Connection refused", reason: share.ReasonUnreachable,
+			want: []string{"refused the connection for 192.168.1.50:/mnt/pool/SSD as an NFS share.",
+				"write it as //192.168.1.50/<share name>"},
+		},
+		{
 			name: "unreachable names the type, no suggestion", addr: nfs,
 			out: "mount error(113): No route to host", reason: share.ReasonUnreachable,
 			want:    []string{"did not answer for 192.168.1.50:/mnt/pool/SSD as an NFS share"},
