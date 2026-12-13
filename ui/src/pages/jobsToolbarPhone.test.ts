@@ -9,7 +9,7 @@ test("the Jobs head is marked jobs-head, and at phone width its buttons keep the
   const css = readFileSync(new URL("../styles/app.css", import.meta.url), "utf8");
   assert.equal((src.match(/className="pagehead jobs-head"/g) ?? []).length, 1);
   assert.match(src, /<button ref=\{filters\.btn\} type="button" className="btn ghost sm" aria-expanded=\{filters\.open\}/); // Filter opens its popover (Filter PR)
-  assert.match(src, /<button ref=\{cols\.btn\} type="button" className="btn ghost sm" aria-expanded=\{cols\.open\} onClick=\{\(\) => cols\.setOpen\(\(o\) => !o\)\}>\s*Columns\s*<\/button>/); // Columns opens its menu (Columns PR)
+  assert.match(src, /<button ref=\{cols\.btn\} type="button" className="btn ghost sm" aria-expanded=\{cols\.open\} onClick=\{\(\) => \{ filters\.setOpen\(false\); cols\.setOpen\(\(o\) => !o\); \}\}>\s*Columns\s*<\/button>/); // Columns opens its menu (Columns PR)
   assert.match(css, /@media \(max-width:900px\)\{\.jobs-head \.btn\{flex:none\}\}/);
 });
 
