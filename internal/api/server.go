@@ -307,6 +307,7 @@ func New(version string) *Server {
 	// Shares (stage 3 item 7): page 09's Add. The literal /test wins over the {id} routes.
 	s.mux.HandleFunc("GET /api/v2/shares", s.getShares)
 	s.mux.HandleFunc("POST /api/v2/shares", s.postShare)
+	s.mux.HandleFunc("GET /api/v2/shares/address", s.getShareAddress)
 	s.mux.HandleFunc("POST /api/v2/shares/test", s.testShare)
 	s.mux.HandleFunc("POST /api/v2/shares/{id}/reconnect", s.reconnectShare)
 	s.mux.HandleFunc("DELETE /api/v2/shares/{id}", s.deleteShare)

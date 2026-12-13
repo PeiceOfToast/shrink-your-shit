@@ -1,0 +1,12 @@
+{
+  "body": {
+    "display": "an SMB share",
+    "source": "//nas/media",
+    "sub": "",
+    "type": "smb"
+  },
+  "method": "GET",
+  "path": "/api/v2/shares/address?raw=//nas/media",
+  "status": 200,
+  "type": "ShareAddress"
+}

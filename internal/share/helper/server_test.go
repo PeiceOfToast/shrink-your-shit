@@ -142,6 +142,22 @@ type harness struct {
 	root, recordDir, runDir, sock string
 }
 
+// fakeToolDir makes the mount helpers (mount.cifs, mount.nfs) as executable files under dir, so a
+// mount test is not a test of whether this machine has cifs-utils installed.
+func fakeToolDir(t *testing.T, dir string) string {
+	t.Helper()
+	toolDir := filepath.Join(dir, "tools")
+	if err := os.MkdirAll(toolDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"mount.cifs", "mount.nfs"} {
+		if err := os.WriteFile(filepath.Join(toolDir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return toolDir
+}
+
 func newHarness(t *testing.T, mutate ...func(*Server)) *harness {
 	t.Helper()
 	if runtime.GOOS != "linux" {
@@ -161,6 +177,7 @@ func newHarness(t *testing.T, mutate ...func(*Server)) *harness {
 	if err := os.WriteFile(mountinfo, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	toolDir := fakeToolDir(t, dir)
 	// Unix socket paths are short on some systems; data stays in t.TempDir.
 	sockDir, err := os.MkdirTemp("", "syp-helper-")
 	if err != nil {
@@ -172,7 +189,7 @@ func newHarness(t *testing.T, mutate ...func(*Server)) *harness {
 	srv := &Server{
 		Root: root, RecordDir: recordDir, RunDir: runDir,
 		MountBin: "/bin/mount", UmountBin: "/bin/umount", MountInfo: mountinfo,
-		UID: 1000, GID: 1000, Run: run.Run,
+		UID: 1000, GID: 1000, Run: run.Run, ToolDirs: []string{toolDir},
 		PeerUID: func(*net.UnixConn) (uint32, error) { return 1000, nil },
 		PeerOK:  func(uid uint32) bool { return uid == 0 || uid == 1000 },
 	}
@@ -676,7 +693,7 @@ func TestMountIsTakenBackWhenItCannotBeRecorded(t *testing.T) {
 	srv := &Server{
 		Root: root, RecordDir: filepath.Join(blocked, "record"), RunDir: filepath.Join(dir, "run"),
 		MountBin: "/bin/mount", UmountBin: "/bin/umount", MountInfo: mountinfo,
-		UID: 1000, GID: 1000, Run: run.Run,
+		UID: 1000, GID: 1000, Run: run.Run, ToolDirs: []string{fakeToolDir(t, dir)},
 	}
 	resp := srv.do(context.Background(), Request{Action: ActionMount, ID: 1, Type: "smb", Source: "//nas/media", Guest: true})
 	if resp.Reason != share.ReasonMountFailed {
