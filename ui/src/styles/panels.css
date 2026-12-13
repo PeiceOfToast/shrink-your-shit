@@ -907,3 +907,13 @@
   gap: 6px;
   margin: 8px 0;
 }
+/* The Filter popover opens to the right of its button on a wide page, and to the left of it on a phone, where the head starts at the left. */
+.jobs-filter {
+  max-width: calc(100vw - 32px);
+}
+@media (max-width: 600px) {
+  .jobs-filter {
+    left: 0;
+    right: auto;
+  }
+}
