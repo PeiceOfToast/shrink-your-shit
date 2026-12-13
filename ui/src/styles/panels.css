@@ -873,7 +873,10 @@
   input:not([type="checkbox"]):not([type="radio"]), select { min-height: 32px; }
 }
 
-/* Share address help: the "?" panel under the Share address field. */
+/* Share address help: the panel under the Share address field. Its button keeps its own width in the .field column. */
+.share-help-btn {
+  align-self: flex-start;
+}
 .share-help {
   margin-top: 6px;
   padding: 10px 12px;
