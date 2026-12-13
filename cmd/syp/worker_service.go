@@ -69,7 +69,7 @@ func runServiceInstall(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("syp worker install", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	join := flags.String("join", "", "the server's address, e.g. 10.10.2.201:8484")
-	work := flags.String("work", defaultWorkDir, "where a job from a library this machine does not see waits while it runs")
+	work := flags.String("work", "", "where a job from a library this machine does not see waits while it runs")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New("usage: sudo syp worker install --join <host:port> [--work <dir>]")
 	}
@@ -82,10 +82,13 @@ func runServiceInstall(args []string, out io.Writer) error {
 	if err := checkUnitText("the server's address", *join); err != nil {
 		return err
 	}
-	if !filepath.IsAbs(*work) {
-		return fmt.Errorf("--work must be an absolute folder, such as %s; got %q", defaultWorkDir, *work)
+	// A re-run without --work keeps the folder the worker already uses: its saved credential is in that folder, so a
+	// default here would make the worker ask to join again as a new Worker-NNN. A first install gets the default.
+	workFolder := workFolderFor(flagGiven(flags, "work"), *work, recordedWorkFolder())
+	if !filepath.IsAbs(workFolder) {
+		return fmt.Errorf("--work must be an absolute folder, such as %s; got %q", defaultWorkDir, workFolder)
 	}
-	workDir := filepath.Clean(*work)
+	workDir := filepath.Clean(workFolder)
 	if workDir == string(filepath.Separator) {
 		return errors.New("--work cannot be the root folder /: the worker keeps its files in its work folder")
 	}
@@ -108,6 +111,15 @@ func runServiceInstall(args []string, out io.Writer) error {
 	if err := os.MkdirAll(workDir, 0o700); err != nil {
 		return fmt.Errorf("the work folder %s could not be made: %w", workDir, err)
 	}
+	// The last line follows the worker's own rule: a saved credential for this same server resumes as that worker; any
+	// other (none, still pending, another server's) asks to join, so the person is told to approve it. An unreadable one
+	// stops the install here, before the service is written: the worker could not start with it either. It is read
+	// before the service (re)starts, because the restarted worker may rewrite or delete it.
+	cred, _, err := remote.LoadCredential(workDir)
+	if err != nil {
+		return err
+	}
+	resumes := cred.Resumes(*join)
 	_, statErr := os.Stat(serviceUnitPath)
 	existed := statErr == nil
 	if err := os.WriteFile(serviceUnitPath, []byte(unitText(bin, *join, workDir)), 0o644); err != nil {
@@ -126,8 +138,46 @@ func runServiceInstall(args []string, out io.Writer) error {
 		}
 		fmt.Fprintf(out, "Replacing the existing %s service: it now runs with server %s and work folder %s.\n", serviceName, *join, workDir)
 	}
+	if resumes {
+		fmt.Fprintf(out, "Installed. This machine was joined as %s on %s and is updated; check it is running with: journalctl -u %s -f. Remove with: sudo syp worker uninstall\n", cred.Name, *join, serviceName)
+		return nil
+	}
 	fmt.Fprintf(out, "Installed. Approve this machine on the server's Workers page. Logs: journalctl -u %s -f. Remove with: sudo syp worker uninstall\n", serviceName)
+	fmt.Fprintf(out, "Waiting for approval: open http://%s > Workers > Waiting to join\n", *join)
 	return nil
+}
+
+// workFolderFor is the work folder an install uses: the one --work names; else the folder the installed unit already
+// records (a re-run keeps the saved credential there); else the default for a first install.
+func workFolderFor(given bool, flagValue, recorded string) string {
+	if given {
+		return flagValue
+	}
+	if recorded != "" {
+		return recorded
+	}
+	return defaultWorkDir
+}
+
+// flagGiven reports whether the flag was written on the command line, as opposed to left at its default.
+func flagGiven(fs *flag.FlagSet, name string) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			given = true
+		}
+	})
+	return given
+}
+
+// recordedWorkFolder is the work folder the installed worker unit already uses, or "" when there is no unit or it
+// records none.
+func recordedWorkFolder() string {
+	text, err := os.ReadFile(serviceUnitPath)
+	if err != nil {
+		return ""
+	}
+	return unitWorkFolder(string(text))
 }
 
 // runServiceUninstall stops and removes the unit. The work folder stays (it holds the worker's credential) unless
