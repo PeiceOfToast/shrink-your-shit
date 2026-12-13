@@ -114,6 +114,31 @@ function countsOf(items: Job[]): JobsPage["counts"] {
   return { all: items.length, waiting: n("waiting"), running: n("running"), failed: n("failed"), done: n("done"), skipped: n("skipped") };
 }
 
+// The filters that are not the state, as the server applies them to the list and to the panel's neighbours.
+type JobFilters = Pick<JobsParams, "library" | "workflow" | "worker" | "from" | "to">;
+function filterBy(items: Job[], params: JobFilters): { items: Job[]; filtered: boolean } {
+  // The filters that are not the state. A bad day is refused before anything is read.
+  const from = dayOf(params.from, "from");
+  const to = dayOf(params.to, "to");
+  if (from && to && from > to) throw new ApiError("invalid_request", "The from date is after the to date.", "from");
+  const filtered = Boolean(params.library || params.workflow || params.worker || from || to);
+  if (params.library) {
+    const lib = currentLibraries().find((l) => l.id === params.library);
+    items = lib ? items.filter((j) => j.library === lib.name) : [];
+  }
+  if (params.workflow) {
+    const wf = WORKFLOW_ROWS.find((w) => w.id === params.workflow);
+    items = wf ? items.filter((j) => j.workflow === wf.name) : [];
+  }
+  // Jobs carry the worker's name. A waiting or retry-wait job has none, so it is only listed with no worker filter.
+  if (params.worker) {
+    const name = params.worker === "local" ? "This computer" : workerName(params.worker);
+    items = name ? items.filter((j) => j.worker === name) : [];
+  }
+  if (from || to) items = items.filter((j) => onDay(j, from, to));
+  return { items, filtered };
+}
+
 export function getJobs(params: JobsParams = {}): Promise<JobsPage> {
   return respond(() => {
     const counts = {
@@ -135,25 +160,9 @@ export function getJobs(params: JobsParams = {}): Promise<JobsPage> {
     const sw = workersSwitch();
     const over = new Set(sw.paused ? items.filter((j) => j.state === "running").slice(sw.finishing).map((j) => j.id) : []);
     items = items.filter((j) => !over.has(j.id));
-    // The filters that are not the state. A bad day is refused before anything is read.
-    const from = dayOf(params.from, "from");
-    const to = dayOf(params.to, "to");
-    if (from && to && from > to) throw new ApiError("invalid_request", "The from date is after the to date.", "from");
-    const filtered = Boolean(params.library || params.workflow || params.worker || from || to);
-    if (params.library) {
-      const lib = currentLibraries().find((l) => l.id === params.library);
-      items = lib ? items.filter((j) => j.library === lib.name) : [];
-    }
-    if (params.workflow) {
-      const wf = WORKFLOW_ROWS.find((w) => w.id === params.workflow);
-      items = wf ? items.filter((j) => j.workflow === wf.name) : [];
-    }
-    // Jobs carry the worker's name. A waiting or retry-wait job has none, so it is only listed with no worker filter.
-    if (params.worker) {
-      const name = params.worker === "local" ? "This computer" : workerName(params.worker);
-      items = name ? items.filter((j) => j.worker === name) : [];
-    }
-    if (from || to) items = items.filter((j) => onDay(j, from, to));
+    const r = filterBy(items, params);
+    items = r.items;
+    const filtered = r.filtered;
     // Counts follow the filters, not the state; with no filter they stay the draft's numbers.
     const base = filtered ? countsOf(items) : forced === "running" ? { ...counts, all: 2, waiting: 0, failed: 0, done: 0, skipped: 0 } : counts;
     const state = params.state ?? "all";
@@ -293,10 +302,11 @@ export function getJobHistory(id: string): Promise<HistoryLine[]> {
   });
 }
 
-// GET /api/v2/jobs/{id}/neighbours?state=: the ids before and after this one in the list behind the panel.
-export function getJobNeighbours(id: string, state?: string): Promise<JobNeighbours> {
+// GET /api/v2/jobs/{id}/neighbours?state=&library=…: the ids before and after this one in the list behind the panel,
+// with the list's filters (the same rules as the list).
+export function getJobNeighbours(id: string, state?: string, f: JobFilters = {}): Promise<JobNeighbours> {
   return respond(() => {
-    const shown = JOBS.filter((j) => j.state !== "cancelled");
+    const shown = filterBy(JOBS.filter((j) => j.state !== "cancelled"), f).items;
     const list = state && state !== "all" ? shown.filter((j) => j.state === state) : shown;
     const i = list.findIndex((j) => j.id === id);
     return { prev: i > 0 ? list[i - 1].id : null, next: i >= 0 && i < list.length - 1 ? list[i + 1].id : null };

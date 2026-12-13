@@ -14,5 +14,5 @@ export const runJobsAction: typeof mock.runJobsAction = (action, ids) =>
 // POST /jobs/{id}/convert-again answers the same job's detail, now waiting for its new attempt.
 export const convertAgain: typeof mock.convertAgain = (id) =>
   request<Out<typeof mock.convertAgain>>("POST", `/jobs/${encodeURIComponent(id)}/convert-again`);
-export const getJobNeighbours: typeof mock.getJobNeighbours = (id, state) =>
-  request<Out<typeof mock.getJobNeighbours>>("GET", `/jobs/${encodeURIComponent(id)}/neighbours` + query({ state }));
+export const getJobNeighbours: typeof mock.getJobNeighbours = (id, state, f = {}) =>
+  request<Out<typeof mock.getJobNeighbours>>("GET", `/jobs/${encodeURIComponent(id)}/neighbours` + query({ state, ...f }));

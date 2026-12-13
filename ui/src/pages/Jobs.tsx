@@ -143,6 +143,11 @@ export function Jobs() {
   // The panel's ‹ › walk and Close keep this list's query, filters included.
   const filter = listQuery(state, f);
   const go = (next: Partial<Filters>, nextState: JobState | "all" = state) => navigate(`/jobs${listQuery(nextState, { ...f, ...next })}`);
+  // Typing a date changes it once per keystroke: replace the URL so Back doesn't step through half-typed years.
+  const setDay = (next: Partial<Filters>) => {
+    history.replaceState(null, "", `/jobs${listQuery(state, { ...f, ...next })}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  };
 
   // Names for the chips and the choices: the lists the filters point at.
   const libs = useApi(() => api.getLibraries(), [], ["libraries"]);
@@ -174,14 +179,14 @@ export function Jobs() {
         <span className="muted sm">Every file the workers picked up, and what happened to it.</span>
         <span className="sp"></span>
         <span className="jd-menu-wrap" ref={filters.wrap} onKeyDown={filters.onKeyDown}>
-          <button ref={filters.btn} type="button" className="btn ghost sm" aria-expanded={filters.open} onClick={() => filters.setOpen((o) => !o)}>
+          <button ref={filters.btn} type="button" className="btn ghost sm" aria-expanded={filters.open} onClick={() => { cols.setOpen(false); filters.setOpen((o) => !o); }}>
             Filter
           </button>
           {filters.open && (
             <div className="jd-menu jobs-filter" role="group" aria-label="Filter jobs">
               <label>
                 Library
-                <select value={f.library} onChange={(e) => go({ library: e.target.value })}>
+                <select className="sel" value={f.library} onChange={(e) => go({ library: e.target.value })}>
                   <option value="">All libraries</option>
                   {libs.data?.map((l) => (
                     <option key={l.id} value={l.id}>{l.name}</option>
@@ -190,7 +195,7 @@ export function Jobs() {
               </label>
               <label>
                 Workflow
-                <select value={f.workflow} onChange={(e) => go({ workflow: e.target.value })}>
+                <select className="sel" value={f.workflow} onChange={(e) => go({ workflow: e.target.value })}>
                   <option value="">All workflows</option>
                   {flows.data?.map((w) => (
                     <option key={w.id} value={w.id}>{w.name}</option>
@@ -199,7 +204,7 @@ export function Jobs() {
               </label>
               <label>
                 Worker
-                <select value={f.worker} onChange={(e) => go({ worker: e.target.value })}>
+                <select className="sel" value={f.worker} onChange={(e) => go({ worker: e.target.value })}>
                   <option value="">All workers</option>
                   {workers.data?.map((w) => (
                     <option key={w.id} value={w.id}>{w.name}</option>
@@ -208,11 +213,11 @@ export function Jobs() {
               </label>
               <label>
                 From
-                <input type="date" value={f.from} onChange={(e) => go({ from: e.target.value })} />
+                <input className="inp" type="date" value={f.from} onChange={(e) => setDay({ from: e.target.value })} />
               </label>
               <label>
                 To
-                <input type="date" value={f.to} onChange={(e) => go({ to: e.target.value })} />
+                <input className="inp" type="date" value={f.to} onChange={(e) => setDay({ to: e.target.value })} />
               </label>
             </div>
           )}
@@ -228,7 +233,7 @@ export function Jobs() {
             }
           }}
         >
-          <button ref={cols.btn} type="button" className="btn ghost sm" aria-expanded={cols.open} onClick={() => cols.setOpen((o) => !o)}>
+          <button ref={cols.btn} type="button" className="btn ghost sm" aria-expanded={cols.open} onClick={() => { filters.setOpen(false); cols.setOpen((o) => !o); }}>
             Columns
           </button>
           {cols.open && (
