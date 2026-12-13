@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -93,6 +94,9 @@ type Server struct {
 	RunDir    string // the socket's folder; credentials files live here and nowhere else
 	MountBin  string
 	UmountBin string
+	// ToolDirs is where the mount helpers (mount.cifs, mount.nfs) are looked for before a mount
+	// runs; nil means the usual system folders. A test points it at its own folder.
+	ToolDirs  []string
 	MountInfo string // /proc/self/mountinfo, or a text file in a test
 	UID, GID  int    // the syp user: the credentials' owner asks to be these
 
@@ -279,6 +283,11 @@ func (s *Server) mount(ctx context.Context, req Request) Response {
 	if live {
 		return refused("Something this app did not mount is at the share's point, so it was left alone.")
 	}
+	// mount itself says "wrong fs type" when its helper is missing, which reads like a bad share.
+	// Checking first says what is missing and how to install it.
+	if !s.hasTool("mount." + fstypeFor(addr.Type)) {
+		return Response{Reason: share.ReasonMountFailed, Message: missingToolMessage(addr.Type)}
+	}
 	credPath, cleanup, err := s.writeCredentials(addr.Type, req)
 	if err != nil {
 		return mountFailed("The share's sign-in could not be prepared.")
@@ -290,7 +299,7 @@ func (s *Server) mount(ctx context.Context, req Request) Response {
 	defer cancel()
 	out, err := s.run(mctx, s.MountBin, args...)
 	if err != nil {
-		return mountFailure(addr.Type, out)
+		return mountFailure(addr, out)
 	}
 	line, live, err = s.liveMount(point)
 	if err != nil || !live || line.Source != addr.Source || !fstypeAllowed(addr.Type, line.FSType) {
@@ -582,7 +591,10 @@ func (s *Server) writeCredentials(t share.Type, req Request) (path string, clean
 
 // mountFailure turns mount's own words into the page's reason. The message stays generic: the
 // command's output may name paths a person does not need to read, and the reason is the contract.
-func mountFailure(_ share.Type, out []byte) Response {
+// The messages name the address and the type it was read as, so a person who typed the other form
+// can see why. The other-form suggestion goes only where the other type is plausible: a plain
+// failure or no share at the address, not a bad sign-in or an unreachable server.
+func mountFailure(addr share.Address, out []byte) Response {
 	text := strings.ToLower(string(out))
 	has := func(parts ...string) bool {
 		for _, p := range parts {
@@ -592,18 +604,66 @@ func mountFailure(_ share.Type, out []byte) Response {
 		}
 		return false
 	}
+	read := addr.Source + " as " + typeLabel(addr.Type)
 	switch {
 	case has("permission denied", "access denied", "mount error(13)", "logon failure",
 		"status_logon_failure", "authentication"):
 		return Response{Reason: share.ReasonBadCredentials,
-			Message: "The server did not accept that username and password."}
+			Message: "The server did not accept the username and password for " + read + "."}
 	case has("mount error(2)", "no such file", "no such share", "not found"):
-		return Response{Reason: share.ReasonNoSuchShare, Message: "The server has no share at that address."}
+		return Response{Reason: share.ReasonNoSuchShare,
+			Message: "The server has no share at " + read + "." + otherForm(addr)}
 	case has("no route to host", "host is down", "connection refused", "timed out", "unreachable",
 		"could not resolve", "name or service not known", "no such host"):
-		return Response{Reason: share.ReasonUnreachable, Message: "The share did not answer."}
+		return Response{Reason: share.ReasonUnreachable, Message: "The server did not answer for " + read + "."}
 	}
-	return Response{Reason: share.ReasonMountFailed, Message: "The share could not be mounted."}
+	return Response{Reason: share.ReasonMountFailed, Message: "Couldn't mount " + read + "." + otherForm(addr)}
+}
+
+// typeLabel is how the page names a type in a sentence: "an SMB share", "an NFS share".
+func typeLabel(t share.Type) string {
+	if t == share.SMB {
+		return "an SMB share"
+	}
+	return "an NFS share"
+}
+
+// otherForm suggests the other way to write the address, built from the host and folder the
+// person typed. SMB is //host/share; NFS is host:/export.
+func otherForm(addr share.Address) string {
+	if addr.Type == share.SMB {
+		host, name, _ := strings.Cut(strings.TrimPrefix(addr.Source, "//"), "/")
+		return fmt.Sprintf(" If it's an NFS share, write it as %s:/<the export path>, e.g. %s:/mnt/<pool>/%s.",
+			host, host, name)
+	}
+	host, _, _ := strings.Cut(addr.Source, ":")
+	return fmt.Sprintf(" If it's an SMB (Windows) share, write it as //%s/<share name>.", host)
+}
+
+// missingToolMessage says which mount helper is absent and the package that installs it.
+func missingToolMessage(t share.Type) string {
+	if t == share.SMB {
+		return "This server can't mount SMB shares yet: mount.cifs is missing. Install it with: sudo apt install cifs-utils"
+	}
+	return "This server can't mount NFS shares yet: mount.nfs is missing. Install it with: sudo apt install nfs-common"
+}
+
+var defaultToolDirs = []string{"/sbin", "/usr/sbin", "/bin", "/usr/bin"}
+
+// hasTool reports whether a mount helper is an executable file in one of ToolDirs. It does not run
+// it: mount finds its helpers the same way, by path, not by a shell's PATH.
+func (s *Server) hasTool(name string) bool {
+	dirs := s.ToolDirs
+	if dirs == nil {
+		dirs = defaultToolDirs
+	}
+	for _, d := range dirs {
+		fi, err := os.Stat(filepath.Join(d, name))
+		if err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // statBounded is os.Stat with a deadline. A dead network mount can leave a stat blocked in the

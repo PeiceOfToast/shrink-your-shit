@@ -110,6 +110,34 @@ func (s *Server) getShares(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// shareAddressRow is how the server reads an address as the person types it: the "Read as" line.
+type shareAddressRow struct {
+	Type    string `json:"type"`
+	Source  string `json:"source"`
+	Sub     string `json:"sub"`
+	Display string `json:"display"`
+}
+
+// getShareAddress answers the form's "Read as" line with the server's own rule, so the page never
+// keeps a second copy of it. It parses only: no side effects, cheap enough to call as they type.
+func (s *Server) getShareAddress(w http.ResponseWriter, r *http.Request) {
+	addr, err := share.ParseAddress(r.URL.Query().Get("raw"), "")
+	if err != nil {
+		var invalid *share.InvalidError
+		if errors.As(err, &invalid) {
+			writeError(w, http.StatusBadRequest, "invalid_request", invalid.Message, "raw", 0)
+			return
+		}
+		internalError(w)
+		return
+	}
+	display := "an NFS share"
+	if addr.Type == share.SMB {
+		display = "an SMB share"
+	}
+	writeJSON(w, http.StatusOK, shareAddressRow{Type: string(addr.Type), Source: addr.Source, Sub: addr.Sub, Display: display})
+}
+
 func (s *Server) postShare(w http.ResponseWriter, r *http.Request) {
 	svc := s.shares(w)
 	if svc == nil {

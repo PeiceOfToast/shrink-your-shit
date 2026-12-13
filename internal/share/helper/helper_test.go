@@ -86,7 +86,7 @@ func TestMountFailureReasons(t *testing.T) {
 		{"mount error(112): Host is down", share.ReasonUnreachable},
 		{"mount: /var/lib/syp/shares/1: special device does not exist.", share.ReasonMountFailed},
 	} {
-		got := mountFailure(share.SMB, []byte(tc.out))
+		got := mountFailure(share.Address{Type: share.SMB, Source: "//nas/media"}, []byte(tc.out))
 		if got.Reason != tc.want || got.Message == "" {
 			t.Errorf("%q = %+v, want %s", tc.out, got, tc.want)
 		}
@@ -175,5 +175,107 @@ func TestResponseShape(t *testing.T) {
 	b, _ = json.Marshal(Response{Reason: ReasonRefused, Message: "no"})
 	if !strings.Contains(string(b), `"ok":false`) || !strings.Contains(string(b), `"reason":"refused"`) {
 		t.Errorf("a refusal = %s", b)
+	}
+}
+
+// A failed mount names the address and the type it was read as; the other form is suggested only
+// where the other type is plausible.
+func TestMountFailureNamesAddressAndSuggestsOtherForm(t *testing.T) {
+	smb := share.Address{Type: share.SMB, Source: "//192.168.1.50/SSD"}
+	nfs := share.Address{Type: share.NFS, Source: "192.168.1.50:/mnt/pool/SSD"}
+	for _, tc := range []struct {
+		name    string
+		addr    share.Address
+		out     string
+		reason  string
+		want    []string
+		notWant []string
+	}{
+		{
+			name: "SMB read, plain failure suggests NFS form", addr: smb,
+			out: "mount: special device does not exist", reason: share.ReasonMountFailed,
+			want: []string{"Couldn't mount //192.168.1.50/SSD as an SMB share.",
+				"If it's an NFS share, write it as 192.168.1.50:/<the export path>, e.g. 192.168.1.50:/mnt/<pool>/SSD."},
+		},
+		{
+			name: "SMB read, no such share suggests NFS form", addr: smb,
+			out: "mount error(2): No such file or directory", reason: share.ReasonNoSuchShare,
+			want: []string{"//192.168.1.50/SSD as an SMB share", "write it as 192.168.1.50:/<the export path>"},
+		},
+		{
+			name: "NFS read, plain failure suggests SMB form", addr: nfs,
+			out: "mount: wrong fs type", reason: share.ReasonMountFailed,
+			want: []string{"192.168.1.50:/mnt/pool/SSD as an NFS share.",
+				"If it's an SMB (Windows) share, write it as //192.168.1.50/<share name>."},
+		},
+		{
+			name: "bad sign-in names the type, no suggestion", addr: smb,
+			out: "mount error(13): Permission denied", reason: share.ReasonBadCredentials,
+			want:    []string{"username and password for //192.168.1.50/SSD as an SMB share"},
+			notWant: []string{"If it's"},
+		},
+		{
+			name: "unreachable names the type, no suggestion", addr: nfs,
+			out: "mount error(113): No route to host", reason: share.ReasonUnreachable,
+			want:    []string{"did not answer for 192.168.1.50:/mnt/pool/SSD as an NFS share"},
+			notWant: []string{"If it's"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := mountFailure(tc.addr, []byte(tc.out))
+			if got.Reason != tc.reason {
+				t.Fatalf("reason = %q, want %q (%+v)", got.Reason, tc.reason, got)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(got.Message, w) {
+					t.Errorf("message %q lacks %q", got.Message, w)
+				}
+			}
+			for _, w := range tc.notWant {
+				if strings.Contains(got.Message, w) {
+					t.Errorf("message %q has %q", got.Message, w)
+				}
+			}
+		})
+	}
+}
+
+// A machine without mount.cifs or mount.nfs says so before mount runs, and names the package.
+func TestMissingMountToolIsSaidBeforeMount(t *testing.T) {
+	for _, tc := range []struct {
+		typ, source, want string
+	}{
+		{"smb", "//nas/media", "This server can't mount SMB shares yet: mount.cifs is missing. Install it with: sudo apt install cifs-utils"},
+		{"nfs", "nas:/export", "This server can't mount NFS shares yet: mount.nfs is missing. Install it with: sudo apt install nfs-common"},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			h := newHarness(t, func(s *Server) { s.ToolDirs = []string{t.TempDir()} })
+			// SMB needs a sign-in, which the request check wants before the tool check; guest asks for none.
+			resp := h.askRequest(Request{Action: ActionMount, ID: 1, Type: tc.typ, Source: tc.source, Guest: tc.typ == "smb"})
+			if resp.OK || resp.Reason != share.ReasonMountFailed || resp.Message != tc.want {
+				t.Fatalf("mount = %+v, want mount_failed with %q", resp, tc.want)
+			}
+			if calls := h.run.recorded(); len(calls) != 0 {
+				t.Errorf("mount ran although its helper is missing: %v", calls)
+			}
+		})
+	}
+}
+
+// A tool that exists but is not executable is missing too: mount would fail on it the same way.
+func TestHasToolNeedsAnExecutableFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "mount.cifs"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{ToolDirs: []string{dir}}
+	if s.hasTool("mount.cifs") {
+		t.Error("a non-executable file counts as the mount helper")
+	}
+	if err := os.Chmod(filepath.Join(dir, "mount.cifs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !s.hasTool("mount.cifs") {
+		t.Error("an executable mount helper is not found")
 	}
 }
