@@ -476,7 +476,6 @@ if [ "$WORKER_MODE" = yes ]; then
   else
     "$BIN" worker install --join "$WORKER_JOIN"
   fi
-  say "Waiting for approval: open http://$WORKER_JOIN > Workers > Waiting to join"
   exit 0
 fi
 
