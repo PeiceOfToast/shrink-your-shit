@@ -15,15 +15,17 @@ the main section, so the install needs no apt changes; Debian 12 has it in main 
 
 ## Run a worker on another machine
 
-The Workers page shows the line to copy: `sudo syp worker install --join <host:port>`. Run it on the other machine:
+The Workers page shows the line to copy. Run it on the other machine (as root, or with `sudo` as shown on the page):
 
 ```sh
-sudo syp worker install --join 10.10.2.201:8484
+wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh -s -- --worker 10.10.2.201:8484
 ```
 
-This writes a systemd service (`syp-worker`) that starts on boot and restarts after a failure. The first start asks the
-server to join; approve the machine on the server's Workers page, and after that the saved credential makes each start a
-plain resume. Run the install again with a new server address to move the worker; the service restarts with it.
+This installs syp and ffmpeg on that machine, and makes it a worker of the server at `10.10.2.201:8484`. It sets up no
+server there. The worker runs as the `syp-worker` systemd service, which starts on boot and restarts after a failure.
+The first start asks the server to join; approve the machine on the server's Workers page, and after that the saved
+credential makes each start a plain resume. Run the same line again to update the worker; it keeps its name. To move
+it to another server, run the line with the new address.
 
 - Logs: `journalctl -u syp-worker -f`
 - Remove it: `sudo syp worker uninstall`. The work folder (`/var/lib/syp-worker` by default) stays, since it holds the
