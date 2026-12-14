@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/useDialogFocus.ts";
 import { clock } from "../format/time.ts";
 import { previewSkipLines } from "../format/previewSkips.ts";
 import { useEffect, useRef, useState } from "react";
@@ -25,6 +26,7 @@ function toForm(l: LibraryDetail): Form {
 }
 
 export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => void }) {
+  const dlg = useDialogFocus<HTMLElement>(true);
   const lib = useApi(() => api.getLibrary(id), [id], ["libraries"]);
   const wfs = useApi(() => api.listWorkflows(), [], ["workflows"]);
   const [form, setForm] = useState<Form | null>(null);
@@ -143,7 +145,7 @@ export function LibraryPanel({ id, onChange }: { id: string; onChange?: () => vo
   return (
     <>
       <div className="scrim" onClick={close} />
-      <aside className="ov panel" role="dialog" aria-modal="true" aria-labelledby="lib-title">
+      <aside className="ov panel" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="lib-title">
         <div className="ovh">
           <div style={{ minWidth: 0 }}>
             <h2 id="lib-title">{form?.name ?? L?.name ?? "Library"}</h2>

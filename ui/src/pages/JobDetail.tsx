@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../ui/useDialogFocus.ts";
 import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, putBackSizesText, sizeBar, sizeText } from "../format/job.ts";
 import { clock, clockPrecise, dayClock, duration, timeLeft } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -10,6 +11,7 @@ import { Link, navigate, useLocation } from "../router.tsx";
 import { PILL } from "./Jobs.tsx";
 import { OnDiskSection } from "./OnDiskSection.tsx";
 import { LEVEL_LABEL, copyText, logFileName, logText, logsFromEvents, saveText } from "./logParts.ts";
+import { rememberJobToFocus, takeJobToFocus } from "./returnFocus.ts";
 
 // Media rows: text as is; durations (ms) and sizes (bytes) formatted here.
 const mediaValue = (r: MediaRow, v: string | number) =>
@@ -52,6 +54,7 @@ function fmtMs(ms: number | null): string {
 }
 
 export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary" | "log" }) {
+  const dlg = useDialogFocus<HTMLElement>(true);
   const { query } = useLocation();
   const listState = query.get("state");
   const filterQs = listState ? `?state=${listState}` : "";
@@ -81,10 +84,14 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
   const missing = detail.code === "job_not_found";
 
   useEffect(() => {
+    takeJobToFocus(); // opening a panel drops any id a list never used, so it can't pull focus behind this panel later
     titleRef.current?.focus();
   }, [id]);
 
-  const close = () => navigate(`/jobs${filterQs}`);
+  const close = () => {
+    rememberJobToFocus(id);
+    navigate(`/jobs${filterQs}`);
+  };
   // Escape closes an open menu first (focus back on ⋯); a second Escape closes the panel.
   useKeys((e) => {
     if (e.key !== "Escape") return;
@@ -161,7 +168,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
   return (
     <>
       <div className="scrim" onClick={(e) => e.target === e.currentTarget && close()} />
-      <aside className="ov panel jd" role="dialog" aria-modal="true" aria-labelledby="jd-title">
+      <aside className="ov panel jd" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="jd-title">
         <header className="ovh">
           <div className="jd-title">
             {/* One line; the full path shows on hover and in Summary. */}
@@ -265,7 +272,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
           {detail.error && !d && detail.code === "job_not_found" && (
             <p className="bad">
               That job doesn't exist.{" "}
-              <button type="button" className="btn ghost sm" onClick={() => navigate(`/jobs${filterQs}`)}>Back to jobs</button>
+              <button type="button" className="btn ghost sm" onClick={() => { rememberJobToFocus(id); navigate(`/jobs${filterQs}`); }}>Back to jobs</button>
             </p>
           )}
           {detail.error && !d && detail.code !== "job_not_found" && (
