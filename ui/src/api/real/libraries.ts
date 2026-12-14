@@ -23,6 +23,9 @@ export const getPreview: typeof mock.getPreview = (libraryId, workflowId) =>
 export const testShare: typeof mock.testShare = (input) => request<Out<typeof mock.testShare>>("POST", "/shares/test", input);
 export const createShare: typeof mock.createShare = (input) => request<Out<typeof mock.createShare>>("POST", "/shares", input);
 export const getShares: typeof mock.getShares = () => request<Out<typeof mock.getShares>>("GET", "/shares");
+// How an address reads, before it is saved. A refused address is a 400 invalid_request on raw.
+export const readShareAddress: typeof mock.readShareAddress = (raw) =>
+  request<Out<typeof mock.readShareAddress>>("GET", "/shares/address" + query({ raw }));
 export const deleteShare: typeof mock.deleteShare = (id) => request<void>("DELETE", `/shares/${encodeURIComponent(id)}`);
 export const reconnectShare: typeof mock.reconnectShare = (id) =>
   request<Out<typeof mock.reconnectShare>>("POST", `/shares/${encodeURIComponent(id)}/reconnect`);
