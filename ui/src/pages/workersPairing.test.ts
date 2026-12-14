@@ -12,12 +12,14 @@ test("Add worker shows the join command and holds no code, expiry or wait", () =
   assert.match(add, /useApi\(\(\) => api\.getJoinCommand\(\), \[\], \[\]\)/);
   assert.doesNotMatch(add, /createPairing|waitForJoinRequest|expiresAt|pairing_expired/);
   assert.match(add, /Run this on the new machine as root\. It installs syp and asks to join this server\./);
-  assert.match(add, /Not root\? Put <code>sudo<\/code> before <code>sh<\/code>\./);
+  assert.match(add, /Not root\? Put <code>sudo<\/code> before <code>sh -c<\/code> near the end\./);
   assert.match(add, /Its request will show under <b>Waiting to join<\/b>/);
   // No line from the server (address not a plain host:port): no command, no copy button, a sentence instead.
   assert.match(add, /\{join\.data && !join\.data\.command && \(/);
   assert.match(add, /This server listens on an IPv6 address, which can't go in a worker's command\./);
   assert.match(add, /start\n\s*the server with <code>-listen 0\.0\.0\.0:8484<\/code>/);
+  // .note is a flex row: the whole sentence must be one flex item, or its text and <code> split into columns (qa-6014d0d-editor).
+  assert.match(add, /<p className="note" role="status">\n\s*<span>\n\s*This server listens on an IPv6 address/);
   assert.doesNotMatch(add, /Open this page at the server's IP/);
   assert.match(add, /\{join\.data\?\.command && \(\n\s*<>\n\s*<p>Run this on the new machine as root\./);
 });
@@ -45,7 +47,7 @@ test("the mock's command is the server's golden one-liner, and Remove refuses th
   const golden = JSON.parse(src("../../../internal/api/testdata/contract/worker-join-command.json"));
   assert.equal(golden.type, "JoinCommand");
   assert.deepEqual(await getJoinCommand(), golden.body);
-  assert.match(golden.body.command, /install\.sh \| sh -s -- --worker /);
+  assert.match(golden.body.command, / && sh -c \"\$s\" sh --worker \S+$/);
   const mock = src("../api/mockWorkers.ts");
   assert.match(mock, /if \(w\.local\) throw new ApiError\("local_worker", "This computer can't be removed\."\);/);
 });
@@ -71,7 +73,7 @@ test("Allow and Deny name the machine they answer, and Remove names its worker",
 });
 
 test("Enter on a row opens the worker page only when the row itself has focus", () => {
-  assert.match(src("./Workers.tsx"), /onKeyDown=\{\(e\) => e\.target === e\.currentTarget && e\.key === "Enter" && open\(\)\}/);
+  assert.match(src("./Workers.tsx"), /onKeyDown=\{\(e\) => \{ if \(e\.target === e\.currentTarget && e\.key === "Enter"\) \{ e\.preventDefault\(\); open\(\); \} \}\}/);
 });
 
 test("the Remove dialog says jobs when the worker runs more than one", () => {

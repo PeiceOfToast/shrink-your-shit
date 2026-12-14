@@ -454,7 +454,8 @@ func (s *Server) getJob(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, detail)
 }
 
-// neighbours is GET /jobs/{id}/neighbours?state=: the ids just above and below a job in the list shown by state.
+// neighbours is GET /jobs/{id}/neighbours?state=&library=&workflow=&worker=&from=&to=: the ids just above and
+// below a job in the list GET /jobs shows for the same state and filters.
 func (s *Server) neighbours(w http.ResponseWriter, r *http.Request) {
 	d := s.jobs.Load()
 	if d == nil {
@@ -475,7 +476,13 @@ func (s *Server) neighbours(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "That isn't a job state the list shows.", "state", 0)
 		return
 	}
-	prev, next, err := d.queue.Neighbours(r.Context(), id, shown)
+	filter, field, msg := parseJobFilter(r.URL.Query())
+	if msg != "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", msg, field, 0)
+		return
+	}
+	filter.Shown = shown
+	prev, next, err := d.queue.Neighbours(r.Context(), id, filter)
 	if errors.Is(err, jobs.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "job_not_found", "That job isn't in this list.", "", 0)
 		return
