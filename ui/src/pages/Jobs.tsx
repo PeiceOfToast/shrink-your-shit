@@ -109,7 +109,7 @@ export function Jobs() {
           </p>
         )}
         {page.loading && !page.data && (
-          <table className="tbl" aria-busy="true">
+          <table className="tbl jobs-list" aria-busy="true">
             <thead>
               <tr>
                 <th>Status</th>
@@ -123,7 +123,7 @@ export function Jobs() {
             <tbody>
               {[0, 1, 2, 3, 4].map((i) => (
                 <tr key={i}>
-                  <td colSpan={6}>
+                  <td className="full" colSpan={6}>
                     <span className="skel" />
                   </td>
                 </tr>
@@ -143,7 +143,7 @@ export function Jobs() {
           </p>
         )}
         {page.data && page.data.items.length > 0 && (
-          <table className="tbl">
+          <table className="tbl jobs-list">
             <thead>
               <tr>
                 <th>Status</th>
