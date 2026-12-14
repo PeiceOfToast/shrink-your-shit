@@ -257,4 +257,8 @@ type Progress struct {
 	Encoder string  `json:"encoder,omitempty"`
 	// Steps is the workflow's step count for the step this progress belongs to.
 	Steps int `json:"steps,omitempty"`
+	// Pass and Passes say which pass of a two-pass encode is running ("Pass 1 of 2"); both are
+	// zero for a one-pass encode. Pct and ETAms already cover every pass, so the bar never moves back.
+	Pass   int `json:"pass,omitempty"`
+	Passes int `json:"passes,omitempty"`
 }

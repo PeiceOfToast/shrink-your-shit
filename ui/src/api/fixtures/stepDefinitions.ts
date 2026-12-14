@@ -474,7 +474,7 @@ export const STEP_DEFINITIONS: StepDefinition[] = [
           },
           "twoPass": {
             "default": false,
-            "description": "Slower, but the size stays closer to the average.",
+            "description": "Slower, but the size stays closer to the average. An Intel or AMD card makes one pass.",
             "title": "Two passes",
             "type": "boolean",
             "x-ui": {
