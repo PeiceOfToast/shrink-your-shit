@@ -38,10 +38,10 @@ type stepEvent struct {
 func (s *Server) getStepDefinitions(w http.ResponseWriter, r *http.Request) {
 	defs := flow.Definitions()
 	out := make([]stepDefinition, 0, len(defs))
+	// The form is built with the same env the checks read, so a card the workers lack is greyed here too.
+	env := s.checkEnv()
 	for _, def := range defs {
-		// Stage 3 fills the env from the workers; until then it is empty, so every choice is
-		// offered. A card the workers lack is greyed by the check route, not by the form.
-		form, err := flow.BuildForm(def, flow.Env{})
+		form, err := flow.BuildForm(def, env)
 		if err != nil {
 			// A tag the builder cannot read is a programming mistake, not a request problem.
 			writeError(w, http.StatusInternalServerError, "internal", "A step's form could not be built.", "", 0)

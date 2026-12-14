@@ -24,7 +24,6 @@ func (s *Server) validateWorkflow(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &body) {
 		return
 	}
-	// Stage 3 fills the env from the workers; until then it is empty, so no choice is greyed for a
-	// missing encoder and no card is known (stage 3 item 3 changes only the env).
+	// The env is the workers' cards and encoders (cardEnv), the same one the form and publish read.
 	writeJSON(w, http.StatusOK, flow.Validate(body.Flow, flow.ValidateContext{Env: s.checkEnv()}))
 }
