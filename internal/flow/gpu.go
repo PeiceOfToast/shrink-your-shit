@@ -221,14 +221,28 @@ func (e *engine) convert(ctx context.Context, plan encode.Plan, info media.Info,
 		}
 		argv := append([]string{"ffmpeg"}, built.Argv...)
 		argv[len(argv)-1] = staged.Path
-		e.command(argv)
-
+		// A two-pass encode runs its measuring pass to the end first; the writing pass is the
+		// command above. A pass that fails ends the rung like a one-pass encode that fails.
+		passes := [][]string{argv}
+		if len(built.FirstPass) > 0 {
+			passes = [][]string{append([]string{"ffmpeg"}, built.FirstPass...), argv}
+		}
 		e.encoder = encoderLabel(argv, rung.Vendor)
 		e.videoEncoder = rung.Encoder
-		progress, finishProgress := e.progress(info.Format.Duration)
-		run, err = e.env.Media.Run(ctx, argv, progress)
-		finishProgress()
-		e.writeRaw(run)
+		for k, pass := range passes {
+			e.command(pass)
+			if len(passes) > 1 {
+				e.pass, e.passes = k+1, len(passes)
+			}
+			progress, finishProgress := e.progress(info.Format.Duration)
+			run, err = e.env.Media.Run(ctx, pass, progress)
+			finishProgress()
+			e.writeRaw(run)
+			if err != nil || ctx.Err() != nil {
+				break
+			}
+		}
+		e.pass, e.passes = 0, 0
 		if res := ctxStop(ctx); res.Outcome != "" {
 			return res
 		}

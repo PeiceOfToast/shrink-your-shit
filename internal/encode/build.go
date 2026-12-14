@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -39,9 +40,6 @@ func Build(plan Plan, info media.Info, rung Rung) (Result, error) {
 	case ContainerMKV, ContainerMP4, ContainerWebM:
 	default:
 		return res, fmt.Errorf("%w: container %q is not mkv, mp4 or webm", ErrInvalidPlan, plan.Container)
-	}
-	if plan.RateControl != nil && plan.RateControl.TwoPass {
-		return res, fmt.Errorf("%w: two passes", ErrNotBuiltYet)
 	}
 	main, ok := mainVideo(info)
 	if !ok {
@@ -147,6 +145,8 @@ func Build(plan Plan, info media.Info, rung Rung) (Result, error) {
 		argv = append(argv, decode...)
 	}
 	argv = append(argv, "-i", info.Path)
+	// A two-pass encode's measuring pass shares everything up to here: the card's setup and the input.
+	input := slices.Clone(argv)
 	// An extracted subtitle is an output of its own, written before the new file so a name it
 	// cannot take stops the job before anything is placed. The new file's own options follow the
 	// extracts, so ffmpeg still binds them to the new file.
@@ -165,6 +165,19 @@ func Build(plan Plan, info media.Info, rung Rung) (Result, error) {
 		options, err := videoOptions(plan, main, rung, encoder, &res)
 		if err != nil {
 			return res, err
+		}
+		if plan.RateControl != nil && plan.RateControl.TwoPass {
+			first, second, err := twoPasses(plan, rung, encoder, options, &res)
+			if err != nil {
+				return res, err
+			}
+			if first != nil {
+				// The measuring pass reads the same input with the same video options, maps the video
+				// only and writes nothing: the null muxer opens no file.
+				res.FirstPass = append(append(append(input, "-map", "0:"+strconv.Itoa(main.Index)), first...),
+					"-f", "null", "-")
+			}
+			options = second
 		}
 		argv = append(argv, options...)
 	} else {
@@ -1089,4 +1102,61 @@ func av1QIndex(n int) int {
 		return 1
 	}
 	return 4 * n
+}
+
+// twoPasses turns one encode's video options into a two-pass encode's (RateControl.TwoPass). The
+// processor's encoders measure the whole video first, into the plan's pass log, and the second pass
+// spends the bitrate where the first found it was needed: first is the measuring pass's options and
+// second the writing pass's. NVENC makes its passes inside one run, so first is nil. The QSV and
+// VA-API encoders have no second pass: the video is encoded once, and a note says so.
+func twoPasses(plan Plan, rung Rung, encoder string, options []string, res *Result) (first, second []string, err error) {
+	switch rung.Family {
+	case FamilyCPU:
+	case FamilyNVENC:
+		return nil, append(slices.Clone(options), "-multipass:v:0", "fullres"), nil
+	default:
+		res.Notes = append(res.Notes, "The card's "+strings.ToUpper(string(rung.Family))+
+			" encoder has no second pass, so this file was encoded in one pass")
+		return nil, options, nil
+	}
+	if plan.PassLog == "" {
+		return nil, nil, fmt.Errorf("%w: two passes need a pass log", ErrInvalidPlan)
+	}
+	pass := func(n string) ([]string, error) {
+		out := slices.Clone(options)
+		switch encoder {
+		case "libx264":
+			return append(out, "-pass:v:0", n, "-passlogfile:v:0", plan.PassLog), nil
+		case "libx265":
+			// libx265 ignores -pass: its passes go through its own parameters, in the one
+			// -x265-params flag the other x265 options already use.
+			param := "pass=" + n + ":stats=" + x265Escape(plan.PassLog+".stats")
+			for i := 0; i+1 < len(out); i++ {
+				if out[i] == "-x265-params:v:0" {
+					out[i+1] += ":" + param
+					return out, nil
+				}
+			}
+			return append(out, "-x265-params:v:0", param), nil
+		}
+		return nil, fmt.Errorf("%w: two passes with %s", ErrInvalidPlan, encoder)
+	}
+	if first, err = pass("1"); err != nil {
+		return nil, nil, err
+	}
+	second, err = pass("2")
+	return first, second, err
+}
+
+// x265Escape makes a path safe inside -x265-params, whose list is split on ':' (a Windows drive
+// letter has one) and which reads quotes and backslashes as escapes.
+func x265Escape(path string) string {
+	var b strings.Builder
+	for _, r := range path {
+		if r == '\\' || r == ':' || r == '\'' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
