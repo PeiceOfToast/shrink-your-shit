@@ -45,6 +45,11 @@ func TestBuildTwoPassesX264(t *testing.T) {
 		if got := flagOf(argv, "-passlogfile:v:0"); got != "/stage/twopass" {
 			t.Errorf("%s pass log = %q", name, got)
 		}
+		// The log is named outright: ffmpeg would number it by the output's place, which an
+		// extracted subtitle moves in the second pass only.
+		if got := flagOf(argv, "-x264-params:v:0"); got != "stats=/stage/twopass.log" {
+			t.Errorf("%s pass x264 params = %q", name, got)
+		}
 		if got := flagOf(argv, "-b:v:0"); got != "5000k" {
 			t.Errorf("%s pass bitrate = %q, want 5000k", name, got)
 		}
@@ -90,12 +95,13 @@ func TestBuildTwoPassesOnCards(t *testing.T) {
 	if nv.FirstPass != nil {
 		t.Errorf("NVENC makes its passes in one run, got a first pass: %v", nv.FirstPass)
 	}
-	if got := flagOf(nv.Argv, "-multipass:v:0"); got != "fullres" {
-		t.Errorf("NVENC -multipass = %q, want fullres", got)
+	// -2pass: the fast and medium presets would override -multipass with one pass.
+	if got := flagOf(nv.Argv, "-2pass:v:0"); got != "1" {
+		t.Errorf("NVENC -2pass = %q, want 1", got)
 	}
 	for _, family := range []Family{FamilyQSV, FamilyVAAPI} {
 		res := buildOK(t, twoPassPlan(CodecHEVC, ""), baseInfo(), cardRung(family, CodecHEVC, "/dev/dri/renderD128"))
-		if res.FirstPass != nil || slices.Contains(res.Argv, "-multipass:v:0") || slices.Contains(res.Argv, "-pass:v:0") {
+		if res.FirstPass != nil || slices.Contains(res.Argv, "-2pass:v:0") || slices.Contains(res.Argv, "-pass:v:0") {
 			t.Errorf("%s: a card with no second pass still got one: %v", family, res.Argv)
 		}
 		if !slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, "one pass") }) {
@@ -117,7 +123,8 @@ func TestBuildTwoPassesNeedALog(t *testing.T) {
 }
 
 // TestRealTwoPasses runs both passes for real, on each processor encoder, with a pass log in a folder whose name has
-// the characters -x265-params splits and escapes on. Both write the file at a bitrate near the average.
+// the characters -x265-params splits and escapes on, and a subtitle extracted beside the file (an output before
+// the new file in the second pass only). Both write the file at a bitrate near the average.
 func TestRealTwoPasses(t *testing.T) {
 	requireRealTools(t)
 	encoders := listedEncoders(t)
@@ -131,8 +138,13 @@ func TestRealTwoPasses(t *testing.T) {
 				t.Skipf("this ffmpeg build has no %s", name)
 			}
 			dir := t.TempDir()
+			srt := filepath.Join(dir, "in.srt")
+			if err := os.WriteFile(srt, []byte("1\n00:00:00,500 --> 00:00:02,000\nHello\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 			src := makeVideoSource(t, dir, "src.mkv",
-				"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=4",
+				"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=4", "-i", srt,
+				"-map", "0", "-map", "1", "-c:s", "srt",
 				"-c:v", "libx264", "-preset", "ultrafast", "-crf", "10", "-pix_fmt", "yuv420p")
 			info, err := media.Probe(context.Background(), src)
 			if err != nil {
@@ -148,6 +160,8 @@ func TestRealTwoPasses(t *testing.T) {
 				Container:   ContainerMKV,
 				Output:      filepath.Join(dir, "out.mkv"),
 				PassLog:     filepath.Join(stage, "twopass"),
+				SidecarDir:  stage,
+				Subtitles:   []StreamPlan{{Index: 1, Action: StreamExtract, Part: "eng"}},
 			}
 			res, err := Build(plan, info, cpuRung(codec))
 			if err != nil {
@@ -168,6 +182,9 @@ func TestRealTwoPasses(t *testing.T) {
 						t.Fatal("the first pass wrote the output")
 					}
 				}
+			}
+			if _, err := os.Stat(StagedSidecar(stage, 0)); err != nil {
+				t.Errorf("the extracted subtitle: %v", err)
 			}
 			st, err := os.Stat(plan.Output)
 			if err != nil {
