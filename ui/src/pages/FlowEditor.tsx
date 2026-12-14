@@ -65,6 +65,12 @@ const GPU_CHOICES: Choice[] = [
   { value: "true", label: "Automatic" },
   { value: "false", label: "Off" },
 ];
+// With no card anywhere, Automatic still stays a real choice (it uses a card once a worker has one), so it isn't greyed:
+// its label says what it does today, and the hint gives the server's reason.
+const GPU_CHOICES_NO_CARD: Choice[] = [
+  { value: "true", label: "Automatic (the processor for now)" },
+  { value: "false", label: "Off" },
+];
 
 export function FlowEditor({ id }: { id: string }) {
   const starter = useLocation().query.get("starter");
@@ -269,8 +275,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           widget="select"
           label="Graphics card"
           hint={gpuWhy ?? "Made on the graphics card when a worker has one."}
-          off={gpuWhy ? { true: gpuWhy } : undefined}
-          choices={GPU_CHOICES}
+          choices={gpuWhy ? GPU_CHOICES_NO_CARD : GPU_CHOICES}
           value={String(video.useGpu !== false)}
           onChange={(v) => set("video", { useGpu: v === "true" })}
         />
