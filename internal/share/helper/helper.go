@@ -613,12 +613,12 @@ func mountFailure(addr share.Address, out []byte) Response {
 	case has("mount error(2)", "no such file", "no such share", "not found"):
 		return Response{Reason: share.ReasonNoSuchShare,
 			Message: "The server has no share at " + read + "." + otherForm(addr)}
-	case has("no route to host", "host is down", "timed out", "unreachable",
+	case has("no route to host", "host is down", "timed out", "unreachable", "mount error(113)", "mount error(115)",
 		"could not resolve", "name or service not known", "no such host"):
 		return Response{Reason: share.ReasonUnreachable, Message: "The server did not answer for " + read + "."}
-	case has("connection refused", "mount error(111)", "could not connect"):
-		// Checked after the unreachable case, since mount.cifs says "could not connect" for every
-		// connect error. The host is up but nothing serves this type on it: the likeliest cause is the other type
+	case has("connection refused", "mount error(111)"):
+		// mount.cifs prints the same "could not connect to <host>" for 111, 113 and 115, so only the
+		// error number tells refused apart. The host is up but nothing serves this type on it: the likeliest cause is the other type
 		// (an NFS-only NAS answering an SMB mount), so this one carries the suggestion.
 		return Response{Reason: share.ReasonUnreachable,
 			Message: "The server refused the connection for " + read + "." + otherForm(addr)}

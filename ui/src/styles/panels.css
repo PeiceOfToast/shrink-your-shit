@@ -437,6 +437,21 @@
 .jd-menu button:focus-visible {
   background: var(--surface);
 }
+/* The Jobs Columns menu lists checkboxes in the same popover. */
+.jd-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  padding: 6px 10px;
+  border-radius: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.jd-menu label:hover,
+.jd-menu label:focus-within {
+  background: var(--surface);
+}
 .jd .tabs button {
   font-family: var(--mono);
   font-variant-caps: all-small-caps;
@@ -611,7 +626,7 @@
   }
 }
 
-/* Phone: head is two rows (name, state and X; then ‹ › Retry and ⋯), tabs scroll sideways on one row. */
+/* Phone: head is two rows (name, state and X; then ‹ › Retry and ⋯), tabs wrap onto as many rows as they need (as the Jobs tabs do). */
 @media (max-width: 900px) {
   .jd .ovh {
     display: grid;
@@ -676,12 +691,16 @@
     background: none;
   }
   .jd .tabs {
-    flex-wrap: nowrap;
-    overflow-x: auto;
+    flex-wrap: wrap;
   }
   .jd .tabs button {
     flex: none;
     white-space: nowrap;
+  }
+  /* The Summary steps card's rows have no side padding of their own, so a time sat flush with the card's edge. Only that card: the Steps and Before-and-after tables sit outside a card. */
+  .jd .card > table.tbl tr {
+    padding-left: 14px;
+    padding-right: 14px;
   }
   /* The dev state chip never sits over an open panel. */
   body:has(.ov.panel) .dev-chip,

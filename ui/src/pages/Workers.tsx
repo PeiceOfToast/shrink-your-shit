@@ -24,10 +24,17 @@ function WorkerRow({ w, onRemove }: { w: Worker; onRemove: (w: Worker) => void }
   const build = olderBuildLine(w);
   const update = workerUpdateLine(w);
   const nowCol = nowColumn(w.now);
+  // "free in about N min" counts down, but the list only redraws on an event: redraw every 30 s while a time shows.
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!w.busyUntil) return;
+    const t = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => clearInterval(t);
+  }, [w.busyUntil]);
   const free = freeAbout(w.busyUntil);
   return (
     // Enter opens the page only on the row itself: Enter on Remove or a library button inside it is that button's.
-    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.target === e.currentTarget && e.key === "Enter" && open()}>
+    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === "Enter") { e.preventDefault(); open(); } }}>
       <td className="wk-name">
         <b>{w.name}</b>
         <div className="muted sm wk-addr">{where}</div>
@@ -128,8 +135,7 @@ export function Workers() {
         <div className="note">
           <span>
             Add a worker to convert files on another computer or a NAS as well. Each worker converts its own files, so more
-            workers get more done at once.{" "}
-            <button type="button" className="btn sm" onClick={addWorker}>Add worker</button>
+            workers get more done at once.
           </span>
         </div>
       )}
