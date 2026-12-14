@@ -2,11 +2,6 @@
   "body": {
     "disabled": [
       {
-        "field": "useGpu",
-        "stepId": "video",
-        "why": "No worker has a graphics card."
-      },
-      {
         "field": "where",
         "stepId": "save",
         "value": "folder",
