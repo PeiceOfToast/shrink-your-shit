@@ -1113,7 +1113,9 @@ func twoPasses(plan Plan, rung Rung, encoder string, options []string, res *Resu
 	switch rung.Family {
 	case FamilyCPU:
 	case FamilyNVENC:
-		return nil, append(slices.Clone(options), "-multipass:v:0", "fullres"), nil
+		// -2pass, not -multipass: the fast and medium presets force one pass over -multipass,
+		// while -2pass is applied after the preset's choice (libavcodec/nvenc.c).
+		return nil, append(slices.Clone(options), "-2pass:v:0", "1"), nil
 	default:
 		res.Notes = append(res.Notes, "The card's "+strings.ToUpper(string(rung.Family))+
 			" encoder has no second pass, so this file was encoded in one pass")
@@ -1126,11 +1128,15 @@ func twoPasses(plan Plan, rung Rung, encoder string, options []string, res *Resu
 		out := slices.Clone(options)
 		switch encoder {
 		case "libx264":
-			return append(out, "-pass:v:0", n, "-passlogfile:v:0", plan.PassLog), nil
+			// ffmpeg numbers x264's log by the output file's place, and an extracted subtitle
+			// is an output before the new file in the second pass only, so the log is named
+			// here. -passlogfile stays so nothing falls back to ffmpeg2pass in the working folder.
+			return append(out, "-pass:v:0", n, "-passlogfile:v:0", plan.PassLog,
+				"-x264-params:v:0", "stats="+paramsEscape(plan.PassLog+".log")), nil
 		case "libx265":
 			// libx265 ignores -pass: its passes go through its own parameters, in the one
 			// -x265-params flag the other x265 options already use.
-			param := "pass=" + n + ":stats=" + x265Escape(plan.PassLog+".stats")
+			param := "pass=" + n + ":stats=" + paramsEscape(plan.PassLog+".stats")
 			for i := 0; i+1 < len(out); i++ {
 				if out[i] == "-x265-params:v:0" {
 					out[i+1] += ":" + param
@@ -1148,9 +1154,9 @@ func twoPasses(plan Plan, rung Rung, encoder string, options []string, res *Resu
 	return first, second, err
 }
 
-// x265Escape makes a path safe inside -x265-params, whose list is split on ':' (a Windows drive
-// letter has one) and which reads quotes and backslashes as escapes.
-func x265Escape(path string) string {
+// paramsEscape makes a path safe inside -x264-params or -x265-params, whose list is split on ':'
+// (a Windows drive letter has one) and which reads quotes and backslashes as escapes.
+func paramsEscape(path string) string {
 	var b strings.Builder
 	for _, r := range path {
 		if r == '\\' || r == ':' || r == '\'' {
