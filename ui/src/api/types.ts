@@ -265,6 +265,9 @@ export interface JobProgress {
   etaMs: number | null;
   // Frames per second of the encode; null while unknown. Optional until the server sends it.
   fps?: number | null;
+  // Only during a two-pass encode: which pass (1 or 2) of how many. pct and etaMs already cover both passes.
+  pass?: number;
+  passes?: number;
 }
 
 // The live progress frame (kind "progress", on the global stream): the running job's latest progress.
@@ -276,6 +279,9 @@ export interface ProgressFrame {
   etaMs: number | null;
   fps?: number | null;
   encoder?: string | null;
+  // Only during a two-pass encode, as on JobProgress.
+  pass?: number;
+  passes?: number;
 }
 
 export interface JobResult {
