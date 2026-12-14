@@ -26,6 +26,15 @@ func seedPairedNVENC(t *testing.T, e *env) {
 		VALUES('studio', 'Studio', '10.0.0.5', 0, 1, 0, ?)`, nvencReport())
 }
 
+// noLocalCard is this computer's finished first pass that found no card, so a card the editor offers must come from
+// a paired machine. Without a finished pass the card stays offered anyway (the "unknown" placeholder), which would
+// hide a paired machine being ignored.
+func noLocalCard() *fakeCards {
+	return &fakeCards{ok: true, ans: hw.Answer{Inventory: hw.Inventory{Verdicts: []hw.Verdict{
+		{Candidate: hw.Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Available: false, Reason: "no card"},
+	}}}}
+}
+
 // editorUseGPU runs the editor's check on a shrink-videos flow with the card on, and says whether the check greys
 // useGpu and with what sentence.
 func editorUseGPU(t *testing.T, e *env, cookie *http.Cookie) (bool, string) {
@@ -57,9 +66,7 @@ func editorUseGPU(t *testing.T, e *env, cookie *http.Cookie) (bool, string) {
 // No worker has a card at all: the card switch is greyed with the sentence the page has always shown.
 func TestEditorGreysGPUWithNoCardAnywhere(t *testing.T) {
 	e := newEnv(t, false)
-	e.cards = &fakeCards{ok: true, ans: hw.Answer{Inventory: hw.Inventory{Verdicts: []hw.Verdict{
-		{Candidate: hw.Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Available: false, Reason: "no card"},
-	}}}}
+	e.cards = noLocalCard()
 	e.ready()
 	cookie := e.setup()
 	greyed, why := editorUseGPU(t, e, cookie)
@@ -83,6 +90,7 @@ func TestEditorOffersALocalCard(t *testing.T) {
 // a worker's nap and a run falls back by ifGpuFails.
 func TestEditorOffersAPairedWorkersCardWhenItIsOffline(t *testing.T) {
 	e := newEnv(t, false)
+	e.cards = noLocalCard()
 	e.ready()
 	cookie := e.setup()
 	seedPairedNVENC(t, e)
@@ -95,9 +103,7 @@ func TestEditorOffersAPairedWorkersCardWhenItIsOffline(t *testing.T) {
 func TestEditorIgnoresARemovedWorkersCard(t *testing.T) {
 	e := newEnv(t, false)
 	// This computer's first pass is done and found no card, so the only card anywhere is the paired one.
-	e.cards = &fakeCards{ok: true, ans: hw.Answer{Inventory: hw.Inventory{Verdicts: []hw.Verdict{
-		{Candidate: hw.Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Available: false, Reason: "no card"},
-	}}}}
+	e.cards = noLocalCard()
 	e.ready()
 	cookie := e.setup()
 	seedPairedNVENC(t, e)
@@ -131,9 +137,7 @@ func TestPublishWithAGPUCardWorks(t *testing.T) {
 // The guided page offers the card when only a paired machine has one, the same as the editor does.
 func TestGuideOffersAPairedWorkersCard(t *testing.T) {
 	e := newEnv(t, false)
-	e.cards = &fakeCards{ok: true, ans: hw.Answer{Inventory: hw.Inventory{Verdicts: []hw.Verdict{
-		{Candidate: hw.Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Available: false, Reason: "no card"},
-	}}}}
+	e.cards = noLocalCard()
 	e.ready()
 	cookie := e.setup()
 	seedPairedNVENC(t, e)
