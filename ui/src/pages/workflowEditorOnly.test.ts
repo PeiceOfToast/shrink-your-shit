@@ -47,8 +47,10 @@ test("with no card, the Graphics card choice keeps Automatic choosable, says it 
   assert.match(editor, /hint=\{gpuWhy \?\? "Made on the graphics card when a worker has one\."\}/);
   // QA on rebuild-8b539a3: a greyed Automatic was still the shown value, one the person couldn't pick.
   assert.doesNotMatch(editor, /off=\{gpuWhy/);
-  assert.match(editor, /\{ value: "true", label: "Automatic \(the processor for now\)" \}/);
-  assert.match(editor, /choices=\{gpuWhy \? GPU_CHOICES_NO_CARD : GPU_CHOICES\}/);
+  // The label follows "If the graphics card can't do it": with Stop and tell me, no card means every file stops (review2-1137-5ef28a3).
+  assert.match(editor, /label: ifGpuFails === "stop" \? "Automatic \(files stop until a worker has a card\)" : "Automatic \(the processor for now\)"/);
+  assert.match(editor, /choices=\{gpuWhy \? gpuChoicesNoCard\(valueOf\(V, video, "ifGpuFails"\)\) : GPU_CHOICES\}/);
+  assert.doesNotMatch(editor, /off=\{[^}]*gpuWhy/);
 });
 
 test("old guided addresses move to the editor, keeping the starter; a saved workflow's guided address moves to its page", () => {
