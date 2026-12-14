@@ -1,5 +1,5 @@
 // Libraries, workflows and folders for the mock. Writes change an in-memory copy, so a session behaves like the app.
-import type { FolderCheck, FolderListing, Library, LibraryDetail, LibraryInput, LibraryPatch, Preview, Share, ShareTest, Shares, Watch } from "./types.ts";
+import type { FolderCheck, FolderListing, Library, LibraryDetail, LibraryInput, LibraryPatch, Preview, Share, ShareAddress, ShareTest, Shares, Watch } from "./types.ts";
 import { ApiError } from "./errors.ts";
 import { getForcedState, noLibrariesYet, respond, setFreshInstall } from "./mockState.ts";
 import { FOLDERS, HOME_VIDEOS_SHARE, LIBRARIES, PREVIEW } from "./fixtures/libraries.ts";
@@ -367,6 +367,19 @@ export function testShare(input: { address: string; username?: string; password?
     checkSignIn(input.address, input);
     if (input.address.includes("offline")) return { ok: false as const, reason: "unreachable", message: "The share did not answer." };
     return { ok: true as const };
+  });
+}
+
+// GET /api/v2/shares/address?raw=: how the address reads, before anything is saved. A refused address is invalid_request on raw.
+export function readShareAddress(raw: string): Promise<ShareAddress> {
+  return respond(() => {
+    let a: ParsedAddress;
+    try {
+      a = parseAddress(raw);
+    } catch (e) {
+      throw new ApiError("invalid_request", e instanceof Error ? e.message : String(e), "raw");
+    }
+    return { type: a.type, source: a.source, sub: a.sub, display: a.type === "smb" ? "an SMB share" : "an NFS share" };
   });
 }
 
