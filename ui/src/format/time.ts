@@ -84,11 +84,17 @@ export function doneAbout(etaMs: number | null, now = Date.now()): string | null
   return `done about ${clockOrDay(new Date(now + etaMs).toISOString(), now)}`;
 }
 
-// "free about 14:41": when a busy worker next frees a slot. Null when there is no such time, or it has already passed
-// (a stale value would name a time that is gone).
+// When a busy worker next frees a slot, in words: "free in about 21 min" within the hour, else "free at 16:05" or
+// "free tomorrow 00:20". Null when there is no such time, or it has already passed (a stale value would name a time that is gone).
 export function freeAbout(busyUntil: string | null, now = Date.now()): string | null {
-  if (busyUntil == null || Date.parse(busyUntil) <= now) return null;
-  return `free about ${clockOrDay(busyUntil, now)}`;
+  if (busyUntil == null) return null;
+  const ms = Date.parse(busyUntil) - now;
+  if (ms <= 0) return null;
+  if (ms < MIN) return "free in under a minute";
+  const mins = Math.ceil(ms / MIN); // 59 min 1 s rounds up to 60: that's a clock time, not "about 60 min"
+  if (mins < 60) return `free in about ${mins} min`;
+  const at = clockOrDay(busyUntil, now);
+  return /^\d{1,2}:\d{2}$/.test(at) ? `free at ${at}` : `free ${at}`;
 }
 
 // The When column: "from 14:02 · done about 14:41" while running, "queued 13:20", "today 13:10" when skipped,
