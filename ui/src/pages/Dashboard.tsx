@@ -1,4 +1,4 @@
-import { paceLabel, paceWords } from "../format/pace.ts";
+import { paceWords } from "../format/pace.ts";
 import { jobHint, progressLine, progressPill, sizeText } from "../format/job.ts";
 import { clock, dayClock, dayName, dayOf } from "../format/time.ts";
 import { Fragment, useState, type MouseEvent } from "react";
@@ -244,7 +244,7 @@ export function Dashboard() {
               ) : (
                 <>
                   <span className="v ">{formatPct(o.avgShrink.pct)}</span>
-                  <span className="d">{paceLabel(o.avgShrink.secPerGB)} per GB to convert</span>
+                  <span className="d">{paceWords(o.avgShrink.secPerGB)} per GB to convert</span>
                 </>
               )}
             </div>

@@ -11,7 +11,7 @@ test("the pace sentence takes its number from the overview, in words, and is lef
   assert.match(src, /\{o\.avgShrink\.secPerGB > 0 && \(/);
   assert.match(src, /About <b>\{paceWords\(o\.avgShrink\.secPerGB\)\}<\/b> of converting per GB on this computer/);
   assert.doesNotMatch(src, /2 min 10 s/, "the literal sample pace is gone");
-  assert.match(src, /import \{ paceLabel, paceWords \} from "\.\.\/format\/pace\.ts";/);
+  assert.match(src, /import \{ paceWords \} from "\.\.\/format\/pace\.ts";/);
 });
 
 test("before any conversion the Avg shrink tile shows a dash and 'No conversions this week', not zeros", () => {
@@ -28,8 +28,9 @@ test("Freed keeps its real zero", () => {
   assert.match(page(), /formatSignedGB\(o\.freed\.totalBytes\)/);
 });
 
-// The time under the % is labelled as the time to convert, so it is not read as part of the shrink figure (qa-final item 7).
-test("the Avg shrink tile says what its time is: per GB to convert", () => {
-  assert.match(page(), /<span className="d">\{paceLabel\(o\.avgShrink\.secPerGB\)\} per GB to convert<\/span>/);
-  assert.doesNotMatch(page(), /paceLabel\(o\.avgShrink\.secPerGB\)\} \/ GB/);
+// The time under the % is labelled as the time to convert, so it is not read as part of the shrink figure (qa-final item 7),
+// and it is in words, not a clock form like "798:01" (sweep-6014d0d P2-2).
+test("the Avg shrink tile says what its time is: per GB to convert, in words", () => {
+  assert.match(page(), /<span className="d">\{paceWords\(o\.avgShrink\.secPerGB\)\} per GB to convert<\/span>/);
+  assert.doesNotMatch(page(), /paceLabel/);
 });
