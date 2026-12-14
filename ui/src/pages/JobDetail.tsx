@@ -11,6 +11,7 @@ import { Link, navigate, useLocation } from "../router.tsx";
 import { PILL } from "./Jobs.tsx";
 import { OnDiskSection } from "./OnDiskSection.tsx";
 import { LEVEL_LABEL, copyText, logFileName, logText, logsFromEvents, saveText } from "./logParts.ts";
+import { rememberJobToFocus, takeJobToFocus } from "./returnFocus.ts";
 
 // Media rows: text as is; durations (ms) and sizes (bytes) formatted here.
 const mediaValue = (r: MediaRow, v: string | number) =>
@@ -83,10 +84,14 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
   const missing = detail.code === "job_not_found";
 
   useEffect(() => {
+    takeJobToFocus(); // opening a panel drops any id a list never used, so it can't pull focus behind this panel later
     titleRef.current?.focus();
   }, [id]);
 
-  const close = () => navigate(`/jobs${filterQs}`);
+  const close = () => {
+    rememberJobToFocus(id);
+    navigate(`/jobs${filterQs}`);
+  };
   // Escape closes an open menu first (focus back on ⋯); a second Escape closes the panel.
   useKeys((e) => {
     if (e.key !== "Escape") return;
@@ -267,7 +272,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
           {detail.error && !d && detail.code === "job_not_found" && (
             <p className="bad">
               That job doesn't exist.{" "}
-              <button type="button" className="btn ghost sm" onClick={() => navigate(`/jobs${filterQs}`)}>Back to jobs</button>
+              <button type="button" className="btn ghost sm" onClick={() => { rememberJobToFocus(id); navigate(`/jobs${filterQs}`); }}>Back to jobs</button>
             </p>
           )}
           {detail.error && !d && detail.code !== "job_not_found" && (
