@@ -6,6 +6,13 @@ const latest = new Map<string, ProgressFrame>();
 const subs = new Set<() => void>();
 
 const finiteOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const wholeOrUndefined = (v: unknown): number | undefined => (typeof v === "number" && Number.isInteger(v) && v > 0 ? v : undefined);
+// Both keys or neither: a two-pass frame has a whole pass and passes, a one-pass frame has none.
+const twoPass = (pass: unknown, passes: unknown): { pass?: number; passes?: number } => {
+  const a = wholeOrUndefined(pass);
+  const b = wholeOrUndefined(passes);
+  return a && b ? { pass: a, passes: b } : {};
+};
 const stringOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const stepOrNull = (v: unknown): JobStepRef | null => {
   if (!v || typeof v !== "object") return null;
@@ -15,7 +22,8 @@ const stepOrNull = (v: unknown): JobStepRef | null => {
 };
 
 // The frame's data, checked: a job id and a finite pct are required (else the frame is dropped). Any other field that is
-// not the right kind becomes null for that field alone, so a bad speed never reaches the screen's arithmetic.
+// not the right kind becomes null for that field alone, so a bad speed never reaches the screen's arithmetic. pass and
+// passes come only during a two-pass encode; a missing or bad one is left out.
 export function parseProgressFrame(data: unknown): ProgressFrame | null {
   if (!data || typeof data !== "object") return null;
   const d = data as Record<string, unknown>;
@@ -29,6 +37,7 @@ export function parseProgressFrame(data: unknown): ProgressFrame | null {
     etaMs: finiteOrNull(d.etaMs),
     fps: finiteOrNull(d.fps),
     encoder: stringOrNull(d.encoder),
+    ...twoPass(d.pass, d.passes),
   };
 }
 
