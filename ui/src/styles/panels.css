@@ -437,6 +437,21 @@
 .jd-menu button:focus-visible {
   background: var(--surface);
 }
+/* The Jobs Columns menu lists checkboxes in the same popover. */
+.jd-menu label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  padding: 6px 10px;
+  border-radius: 3px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.jd-menu label:hover,
+.jd-menu label:focus-within {
+  background: var(--surface);
+}
 .jd .tabs button {
   font-family: var(--mono);
   font-variant-caps: all-small-caps;
@@ -875,4 +890,25 @@
   .btn, .btn.sm { min-width: 32px; }
   .jd-sec-toggle { min-height: 32px; }
   input:not([type="checkbox"]):not([type="radio"]), select { min-height: 32px; }
+}
+
+/* Share address help: the panel under the Share address field. Its button keeps its own width in the .field column. */
+.share-help-btn {
+  align-self: flex-start;
+}
+.share-help {
+  margin-top: 6px;
+  padding: 10px 12px;
+  max-width: 62ch;
+  font-size: 13.5px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+.share-help p {
+  margin: 0 0 4px;
+}
+.share-help ul {
+  margin: 0 0 8px;
+  padding-left: 18px;
 }
