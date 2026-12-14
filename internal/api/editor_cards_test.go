@@ -94,6 +94,10 @@ func TestEditorOffersAPairedWorkersCardWhenItIsOffline(t *testing.T) {
 // A paired machine that was removed is no longer a worker, so its card is not offered.
 func TestEditorIgnoresARemovedWorkersCard(t *testing.T) {
 	e := newEnv(t, false)
+	// This computer's first pass is done and found no card, so the only card anywhere is the paired one.
+	e.cards = &fakeCards{ok: true, ans: hw.Answer{Inventory: hw.Inventory{Verdicts: []hw.Verdict{
+		{Candidate: hw.Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Available: false, Reason: "no card"},
+	}}}}
 	e.ready()
 	cookie := e.setup()
 	seedPairedNVENC(t, e)
@@ -121,5 +125,30 @@ func TestPublishWithAGPUCardWorks(t *testing.T) {
 		mustJSON(t, map[string]any{"flow": f}), write(withSession(cookie)), false)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("publish with a card = %d %s; want 200", rec.Code, rec.Body)
+	}
+}
+
+// The guided page offers the card when only a paired machine has one, the same as the editor does.
+func TestGuideOffersAPairedWorkersCard(t *testing.T) {
+	e := newEnv(t, false)
+	e.cards = &fakeCards{ok: true, ans: hw.Answer{Inventory: hw.Inventory{Verdicts: []hw.Verdict{
+		{Candidate: hw.Candidate{Encoder: "hevc_qsv", Family: encode.FamilyQSV, Codec: "hevc"}, Available: false, Reason: "no card"},
+	}}}}
+	e.ready()
+	cookie := e.setup()
+	seedPairedNVENC(t, e)
+	if c := guideUseGPU(t, e, cookie); !c.Available || c.Why != "" {
+		t.Errorf("use_gpu = available %v, why %q; want available with a paired NVENC card", c.Available, c.Why)
+	}
+}
+
+// Before this computer's first pass the editor keeps the card offered, the same as the guide does.
+func TestEditorKeepsGPUBeforeTheFirstPass(t *testing.T) {
+	e := newEnv(t, false)
+	e.cards = &fakeCards{ok: false}
+	e.ready()
+	cookie := e.setup()
+	if greyed, why := editorUseGPU(t, e, cookie); greyed {
+		t.Errorf("useGpu greyed before the first pass (%q); want offered, as the guide does", why)
 	}
 }

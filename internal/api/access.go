@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -222,18 +223,9 @@ func (s *Server) writeFolderCheck(w http.ResponseWriter, r *http.Request, path, 
 
 // anyGPUConverts says whether the detector's last pass found a card encoder that works. Before the first pass there is
 // no answer, so the chip stays available rather than being greyed on a guess.
+// anyGPUConverts is the guided page's card switch: the same card the editor and its checks read (cardsEnv). A card
+// counts when its family's HEVC test passed (the status a workers' page shows as ok), which is stricter than one
+// codec's test passing on its own.
 func (s *Server) anyGPUConverts(rs *Deps) bool {
-	if rs == nil || rs.Cards == nil {
-		return true
-	}
-	ans, ok := rs.Cards.Current()
-	if !ok {
-		return true
-	}
-	for _, v := range ans.Inventory.Verdicts {
-		if v.Available {
-			return true
-		}
-	}
-	return false
+	return s.cardsEnv(context.Background(), rs).CardFamily != ""
 }
