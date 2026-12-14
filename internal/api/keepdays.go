@@ -33,7 +33,7 @@ func (s *Server) keepDaysRead(rs *Deps) (int, bool) {
 // validateEnv is the env a flow is checked with: its words read the setting when they are written, and its cards are
 // the workers' now (cardEnv).
 func (s *Server) validateEnv(rs *Deps) flow.Env {
-	env := s.cardEnv(context.Background(), rs)
+	env := s.cardsEnv(context.Background(), rs)
 	env.KeepDays = func() int { return s.keepDaysNow(rs) }
 	return env
 }
