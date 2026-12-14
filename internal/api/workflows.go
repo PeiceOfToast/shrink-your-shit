@@ -121,19 +121,20 @@ func (s *Server) listWorkflows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := []workflowRowJSON{}
+	env := s.checkEnv()
 	for _, it := range items {
-		out = append(out, workflowRowOf(it, uses[it.ID]))
+		out = append(out, workflowRowOf(it, uses[it.ID], env))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
 // workflowRowOf adds the check and the libraries to one workflow. The check is the editor's:
 // problemCount and the "problems" state come from it, so the list never disagrees with the page.
-func workflowRowOf(it flow.ListItem, uses []workflowUseJSON) workflowRowJSON {
+func workflowRowOf(it flow.ListItem, uses []workflowUseJSON, env flow.Env) workflowRowJSON {
 	if uses == nil {
 		uses = []workflowUseJSON{}
 	}
-	rep := flow.Validate(it.Flow, flow.ValidateContext{Env: flow.Env{}})
+	rep := flow.Validate(it.Flow, flow.ValidateContext{Env: env})
 	state := "published"
 	if len(rep.Problems) > 0 {
 		state = "problems"
@@ -708,7 +709,7 @@ func (s *Server) duplicateWorkflow(w http.ResponseWriter, r *http.Request) {
 	s.workflowChanged(rs, copied.ID)
 	writeJSON(w, http.StatusOK, workflowRowOf(flow.ListItem{
 		Workflow: copied, DraftAhead: true, Flow: info.Flow, Answers: info.Answers,
-	}, uses[copied.ID]))
+	}, uses[copied.ID], s.checkEnv()))
 }
 
 // deleteWorkflowJSON is the mock's answer (ui/src/api/mockWorkflows.ts): {ok:true}, or
