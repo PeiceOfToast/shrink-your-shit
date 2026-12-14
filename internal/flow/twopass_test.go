@@ -33,18 +33,26 @@ func twoPassFlow(t *testing.T) flow.Flow {
 	return f
 }
 
-// passLogOf is the statistics file an x265 pass names in its -x265-params.
+// passLogOf is the statistics file an x265 pass names in its -x265-params, with x265's escapes undone (a Windows
+// path is written C\:\\...).
 func passLogOf(t *testing.T, argv []string) string {
 	t.Helper()
 	i := slices.Index(argv, "-x265-params:v:0")
 	if i < 0 || i+1 >= len(argv) {
 		t.Fatalf("no x265 params: %v", argv)
 	}
-	_, stats, ok := strings.Cut(argv[i+1], "stats=")
+	_, escaped, ok := strings.Cut(argv[i+1], "stats=")
 	if !ok {
 		t.Fatalf("no stats file in %q", argv[i+1])
 	}
-	return stats
+	var b strings.Builder
+	for k := 0; k < len(escaped); k++ {
+		if escaped[k] == '\\' && k+1 < len(escaped) {
+			k++
+		}
+		b.WriteByte(escaped[k])
+	}
+	return b.String()
 }
 
 // A two-pass run measures first and writes second; the bar runs once across both passes, each pass is named, and the
