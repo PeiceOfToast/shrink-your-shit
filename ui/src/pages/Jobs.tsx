@@ -8,6 +8,7 @@ import { useLiveProgress } from "../ui/useLiveProgress.ts";
 import { liveWhileRunning } from "../api/progressLive.ts";
 import { OPTIONAL_COLUMNS, readHiddenColumns, saveHiddenColumns, type JobColumnKey } from "./jobColumns.ts";
 import { listQuery, type Filters } from "./jobsFilterQuery.ts";
+import { takeJobToFocus } from "./returnFocus.ts";
 
 // Built exactly as draft-b/jobs.html. The only addition is the row click (opens /jobs/:id, with the list's filter kept).
 
@@ -81,7 +82,7 @@ export function JobRow({ j, filter, hidden = [] }: { j: Job; filter: string; hid
   // A running job's step follows its live frame, like the card; the overview's step is the fallback.
   const live = liveWhileRunning(j.state, useLiveProgress(j.id));
   return (
-    <tr className="row-link" tabIndex={0} onClick={open} onKeyDown={(e) => e.key === "Enter" && open()}>
+    <tr className="row-link" data-job-id={j.id} tabIndex={0} onClick={open} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); open(); } }}>
       {!hidden.includes("status") && (
         <td className="full">
           <span className={`pill ${PILL[j.state].cls}`}>{PILL[j.state].label}</span>
@@ -115,7 +116,7 @@ export function JobRow({ j, filter, hidden = [] }: { j: Job; filter: string; hid
 }
 
 export function Jobs() {
-  const { query } = useLocation();
+  const { query, pathname } = useLocation();
   const raw = query.get("state");
   const state = (TABS.find((t) => t.key === raw)?.key ?? "all") as JobState | "all";
   const f: Filters = {
@@ -160,6 +161,15 @@ export function Jobs() {
   if (f.worker) chips.push({ key: "worker", label: `Worker: ${nameOf(workers.data, f.worker)}` });
   if (f.from) chips.push({ key: "from", label: `From ${f.from}` });
   if (f.to) chips.push({ key: "to", label: `To ${f.to}` });
+
+  // Closing a job's panel returns focus to its row once the list is back with its rows (the list re-mounts after the panel).
+  // Only on the bare list: with a panel open its own focus wins. A list that fails to load uses the id up too, so a stale
+  // id can't pull focus later (review2-1126-109676a).
+  useEffect(() => {
+    if (pathname !== "/jobs" || (!page.data && !page.error)) return;
+    const id = takeJobToFocus();
+    if (id && page.data) document.querySelector<HTMLElement>(`tr[data-job-id="${id}"]`)?.focus();
+  }, [page.data, page.error, pathname]);
 
   const [hidden, setHidden] = useState<JobColumnKey[]>(readHiddenColumns);
   const cols = usePopover();

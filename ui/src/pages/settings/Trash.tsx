@@ -1,3 +1,5 @@
+import { useDialogFocus } from "../../ui/useDialogFocus.ts";
+import { useKeys } from "../../ui/useKeys.ts";
 import { useState } from "react";
 import { api, type TrashItem } from "../../api/index.ts";
 import { useApi } from "../../api/useApi.ts";
@@ -11,7 +13,10 @@ const dayMonth = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { da
 export function Trash() {
   const list = useApi(() => api.getTrash(), [], ["settings:trash"]);
   const [asking, setAsking] = useState<TrashItem | null>(null);
+  const dlg = useDialogFocus<HTMLDivElement>(asking !== null);
   const [busy, setBusy] = useState(false);
+  // Escape cancels the put-back question, on the page like the other dialogs (review-1117-506a32b).
+  useKeys((e) => { if (e.key === "Escape" && asking && !busy) setAsking(null); });
   const [refused, setRefused] = useState<Record<string, { code: string; message: string }>>({});
   const [done, setDone] = useState<string | null>(null);
   if (!list.data) return <LoadState s={list} />;
@@ -64,14 +69,15 @@ export function Trash() {
         ))}
       </ul>
       {asking && (
-        <div className="dlg" role="dialog" aria-modal="true" aria-labelledby="trash-q">
+        <div className="dlg" ref={dlg} role="dialog" aria-modal="true" aria-labelledby="trash-q">
           <h2 id="trash-q">{putBackConfirmText(asking)}</h2>
+          {/* Cancel first: the dialog focuses its first control, and Put back deletes the converted file (review2-1117). */}
           <div className="row dlg-actions">
-            <button type="button" className="btn primary" disabled={busy} onClick={() => restore(asking)}>
-              Put back
-            </button>
             <button type="button" className="btn" disabled={busy} onClick={() => setAsking(null)}>
               Cancel
+            </button>
+            <button type="button" className="btn primary" disabled={busy} onClick={() => restore(asking)}>
+              Put back
             </button>
           </div>
         </div>
