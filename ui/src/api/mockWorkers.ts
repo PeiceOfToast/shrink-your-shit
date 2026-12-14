@@ -258,7 +258,7 @@ export function resumeWorker(id: string): Promise<Worker> {
 // admin allows or denies it. The same line as the server's contract golden (worker-join-command.json).
 export function getJoinCommand(): Promise<JoinCommand> {
   return respond(() => ({
-    command: "wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh -s -- --worker 192.168.1.10:8484",
+    command: "if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- \"$1\"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL \"$1\"; }; else echo \"install: needs wget or curl; install one with: apt install wget\" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n \"$s\" ] || { echo \"install: the download was empty; try again\" >&2; false; }; } && sh -c \"$s\" sh --worker 192.168.1.10:8484",
     plainHTTP: true,
   }));
 }

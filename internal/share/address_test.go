@@ -27,9 +27,13 @@ func TestParseAddressReadsEveryForm(t *testing.T) {
 		{raw: "smb://nas/media/Films", typ: SMB, source: "//nas/media", sub: "Films", shown: "//nas/media/Films", name: "Films"},
 		{raw: "//192.168.1.10/media", typ: SMB, source: "//192.168.1.10/media", shown: "//192.168.1.10/media", name: "media"},
 		{raw: "nas:/export", typ: NFS, source: "nas:/export", shown: "nas:/export", name: "export"},
-		{raw: "nas:/export/Films", typ: NFS, source: "nas:/export", sub: "Films", shown: "nas:/export/Films", name: "Films"},
-		{raw: "nfs://nas:/export/Films", typ: NFS, source: "nas:/export", sub: "Films", shown: "nas:/export/Films", name: "Films"},
-		{raw: "nfs://nas/export/Films", typ: NFS, source: "nas:/export", sub: "Films", shown: "nas:/export/Films", name: "Films"},
+		// An NFS export is one full path on the server, and the mount needs all of it: the whole
+		// path is the source and there is no separate subfolder.
+		{raw: "nas:/export/Films", typ: NFS, source: "nas:/export/Films", shown: "nas:/export/Films", name: "Films"},
+		{raw: "nfs://nas:/export/Films", typ: NFS, source: "nas:/export/Films", shown: "nas:/export/Films", name: "Films"},
+		{raw: "nfs://nas/export/Films", typ: NFS, source: "nas:/export/Films", shown: "nas:/export/Films", name: "Films"},
+		{raw: "192.168.1.50:/mnt/pool/SSD", typ: NFS, source: "192.168.1.50:/mnt/pool/SSD", shown: "192.168.1.50:/mnt/pool/SSD", name: "SSD"},
+		{raw: "nfs://192.168.1.50/mnt/pool/SSD/", typ: NFS, source: "192.168.1.50:/mnt/pool/SSD", shown: "192.168.1.50:/mnt/pool/SSD", name: "SSD"},
 		{raw: "  //nas/media/Films/  ", typ: SMB, source: "//nas/media", sub: "Films", shown: "//nas/media/Films", name: "Films"},
 		// A hint that agrees is fine; the address still decides.
 		{raw: "//nas/media", hint: "smb", typ: SMB, source: "//nas/media", shown: "//nas/media", name: "media"},
