@@ -54,14 +54,14 @@ test("the help toggle is a button with aria-expanded, and nothing is a hover too
 
 test("the help panel lists every form the server accepts, and the share address field shows the example and the read", () => {
   const help = readFileSync(new URL("./ShareAddressHelp.tsx", import.meta.url), "utf8");
-  assert.match(help, /10\.10\.1\.50:\/mnt\/pool\/share/);
-  assert.match(help, /nfs:\/\/10\.10\.1\.50\/mnt\/pool\/share/);
-  assert.match(help, /\/\/10\.10\.1\.50\/share/);
-  assert.match(help, /smb:\/\/10\.10\.1\.50\/share/);
+  assert.match(help, /192\.168\.1\.50:\/mnt\/pool\/share/);
+  assert.match(help, /nfs:\/\/192\.168\.1\.50\/mnt\/pool\/share/);
+  assert.match(help, /\/\/192\.168\.1\.50\/share/);
+  assert.match(help, /smb:\/\/192\.168\.1\.50\/share/);
   const source = readFileSync(new URL("./LibrarySource.tsx", import.meta.url), "utf8");
   assert.match(source, /<ShareAddressRead raw=\{value\.address\} \/>/);
   assert.match(source, /<ShareAddressHelp \/>/);
-  assert.match(source, /Example: \/\/10\.10\.1\.50\/share or 10\.10\.1\.50:\/mnt\/pool\/share/);
+  assert.match(source, /Example: \/\/192\.168\.1\.50\/share or 192\.168\.1\.50:\/mnt\/pool\/share/);
 });
 
 test("the read calls the server's shares/address path with raw, and the types match the server's answer", () => {

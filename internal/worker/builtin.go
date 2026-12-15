@@ -24,7 +24,7 @@ type Builtin struct {
 	Flows *flow.Store
 	// Space is the low-space gate: a short disk takes no job (nil means no gate).
 	Space *Space
-	// Leave is the speed rule (field-test finding 1): a job a faster peer would finish much sooner is left for it. nil
+	// Leave is the speed rule (field test finding 1): a job a faster peer would finish much sooner is left for it. nil
 	// takes the next job.
 	Leave jobs.LeaveFunc
 }
