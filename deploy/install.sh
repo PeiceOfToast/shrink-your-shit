@@ -147,12 +147,6 @@ esac
 if [ -f /etc/systemd/system/shrink-your-shit.service ] || [ -e /usr/local/bin/shrink-your-shit ]; then
   die "this machine has Shrink Your Shit v0.1 (shrink-your-shit.service). This is a new program that does not upgrade it, and both use port 8484. Remove v0.1 first: https://github.com/PeiceOfToast/shrink-your-shit/blob/main/docs/install.md#coming-from-v01. Nothing was changed."
 fi
-# Nothing may be mounted below the data folder: the install changes owners in it and an update copies it, and
-# neither may reach into a network share. (The folder itself may be its own disk.)
-if [ -r /proc/self/mounts ] && awk -v d="$DATA_DIR/" 'index($2, d) == 1 { found = 1 } END { exit !found }' /proc/self/mounts; then
-  die "something is mounted inside $DATA_DIR (see: grep ' $DATA_DIR/' /proc/self/mounts). Unmount it first; the install would change owners in it. Nothing was changed."
-fi
-
 # A machine that is a server stays one: --worker must not turn it into a worker. Checked before anything changes.
 if [ "$WORKER_MODE" = yes ] && [ -f "$UNIT" ]; then
   die "this machine is already a syp server, so it cannot also be a worker; nothing was changed."
@@ -167,6 +161,13 @@ fi
 UPDATE=no
 if [ -x "$BIN" ] || [ -f "$UNIT" ]; then
   UPDATE=yes
+fi
+# A first install finds nothing of ours in the data folder, so a mount inside it is someone else's (v0.1 mounted
+# shares in /var/lib/syp/shares). Refuse rather than take it over. An update goes on: this program mounts its shares
+# in $SHARES_DIR, and the owner change and the backup below never cross into another file system.
+if [ "$UPDATE" = no ] && [ "$WORKER_MODE" = no ] && [ -r /proc/self/mounts ] &&
+  awk -v d="$DATA_DIR/" 'index($2, d) == 1 { found = 1 } END { exit !found }' /proc/self/mounts; then
+  die "something is mounted inside $DATA_DIR (see: grep ' $DATA_DIR/' /proc/self/mounts). Unmount it first: the install would take that folder over. Nothing was changed."
 fi
 
 say "shrink-your-shit installer: $PRETTY_NAME, $ARCH"
@@ -443,13 +444,15 @@ if [ "$WORKER_MODE" = no ]; then
     if [ -d "$DATA_DIR" ]; then
       stamp="$(date -u +%Y%m%dT%H%M%SZ)"
       say "Backing up $DATA_DIR to $DATA_DIR.bak-$stamp"
-      # The shares' mount points are not under here, so a copy never descends into a network folder.
-      cp -a "$DATA_DIR" "$DATA_DIR.bak-$stamp"
+      # The shares' mount points are not under here; --one-file-system also keeps the copy out of anything mounted
+      # inside it, so a backup never copies a network folder.
+      cp -a --one-file-system "$DATA_DIR" "$DATA_DIR.bak-$stamp"
     fi
   fi
 
   install -d -m 0750 -o syp -g syp "$DATA_DIR"
-  chown -R syp:syp "$DATA_DIR"
+  # -xdev: the owner change stays on the data folder's own file system and never reaches into a mount inside it.
+  find "$DATA_DIR" -xdev -exec chown syp:syp {} +
   # The mount helper's folders. The shares' points are root's to write and the syp user's to read: kept
   # outside $DATA_DIR, whose owner can swap anything inside it, so the helper can trust the folder.
   install -d -m 0750 -o root -g syp "$SHARES_DIR"
