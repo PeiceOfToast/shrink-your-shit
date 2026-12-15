@@ -26,8 +26,11 @@ func InLAN(host string) bool {
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
-// InstallerURL is the published installer. The server one-liner and the worker one-liner both run it.
-const InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh"
+// InstallerURL is the published installer. The server one-liner and the worker one-liner both run it. A build from
+// the rebuild branch points at the rolling rebuild pre-release; a release build (the release workflow, on a vX.Y.Z
+// tag) sets it with -ldflags "-X .../internal/remote.InstallerURL=..." to its own release, so a server hands out the
+// installer of the version it runs.
+var InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh"
 
 // JoinCommand is the line the Workers page shows for the other machine: the published installer, run as a worker that
 // asks to join address. It is empty when address is not a plain host:port. It runs as root, as the server one-liner does (README); a user who is not root adds sudo.
@@ -35,13 +38,15 @@ func JoinCommand(address string) string {
 	if !plainJoinAddress(address) {
 		return ""
 	}
-	return installCommand + " sh --worker " + address
+	return installCommand() + " sh --worker " + address
 }
 
 // installCommand is the one-liner that runs the installer with wget or curl, whichever the machine has. It keeps the
 // script in a variable first, so a failed download stops the line before sh runs. The server one-liner in README.md
 // is this text alone; the worker one-liner adds --worker. Keep them in step with deploy/install.sh's header.
-const installCommand = `if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp ` + InstallerURL + `) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"`
+func installCommand() string {
+	return `if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp ` + InstallerURL + `) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"`
+}
 
 // plainJoinAddress is the one rule for an address in that line: a host that starts with a letter or digit, then letters,
 // digits, dot, dash and underscore; a colon; and a port of digits only. install.sh applies the same rule to --worker, so
