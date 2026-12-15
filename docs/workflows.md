@@ -62,7 +62,7 @@ At the top of the editor:
 
 **Flow settings** holds the workflow's **Name** and **Description**.
 
-Below are the three steps. Click a step to open it. A closed step shows a one-line summary, for example
+Below are the three steps. **Video** is open when the editor opens; click another step to open it. A closed step shows a one-line summary, for example
 "HEVC · quality 3 · graphics card automatic". Inside a step, **Next: Audio** and **Next: Save the result** move on,
 **Back** (from the second step on) goes back, and the last step has **Done**.
 

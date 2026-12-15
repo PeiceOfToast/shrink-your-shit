@@ -33,7 +33,8 @@ under **Workflow**, then press **Save**. Until the first scan ends, a few second
 0 videos and **Last scan** reads **Never**.
 
 If a folder you typed differs from a real one only in capital letters, for example `/srv/Media` for
-`/srv/media`, syp offers **Did you mean** *path*? Press it to use that folder. Other typos get no suggestion.
+`/srv/media`, **Add library** offers **Did you mean** *path*? Press it to use that folder. Other typos get no suggestion, and
+**Check** only says the folder isn't there.
 
 ### What a library's panel shows
 

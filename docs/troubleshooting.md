@@ -206,8 +206,8 @@ test file).
 
 - Give the worker the same storage: mount the same NAS share on the worker, then type that mount's path in
   **Path on this worker**, press **Save**, then **Test**.
-- No shared storage: clear **Path on this worker** and press **Save**. The worker then gets each file sent to it:
-  "This computer sends each file to the worker and gets the result back; the worker doesn't need your shares."
+- No shared storage: clear **Path on this worker** and press **Save**. The worker then gets each file sent to it,
+  and its page says "No folder is set for this worker, so there is nothing to test: its files go by transfer."
 
 ## The graphics card is not used
 
