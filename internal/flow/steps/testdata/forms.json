@@ -959,7 +959,7 @@
         "twoPass": {
           "type": "boolean",
           "title": "Two passes",
-          "description": "Slower, but the size stays closer to the average.",
+          "description": "Slower, but the size stays closer to the average. An Intel or AMD card makes one pass.",
           "default": false,
           "x-ui": {
             "widget": "checkbox",
