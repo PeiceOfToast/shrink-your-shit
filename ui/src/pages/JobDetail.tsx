@@ -1,14 +1,15 @@
 import { useDialogFocus } from "../ui/useDialogFocus.ts";
-import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, putBackSizesText, sizeBar, sizeText } from "../format/job.ts";
+import { jobActionText, jobResultText, jobResultTone, originalText, passText, pctShown, progressPill, putBackSizesText, sizeBar, sizeText } from "../format/job.ts";
 import { clock, clockPrecise, dayClock, duration, timeLeft } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatPct } from "../api/format.ts";
-import { api, isReal, startJobWire, type Job, type JobDetail as Detail, type LogLine, type LogStep, type MediaRow, type StepOutcome } from "../api/index.ts";
+import { api, isReal, startJobWire, type Job, type JobState, type JobDetail as Detail, type LogLine, type LogStep, type MediaRow, type StepOutcome } from "../api/index.ts";
 import { useApi } from "../api/useApi.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { useKeys } from "../ui/useKeys.ts";
 import { Link, navigate, useLocation } from "../router.tsx";
 import { PILL } from "./Jobs.tsx";
+import { listQuery, type Filters } from "./jobsFilterQuery.ts";
 import { OnDiskSection } from "./OnDiskSection.tsx";
 import { LEVEL_LABEL, copyText, logFileName, logText, logsFromEvents, saveText } from "./logParts.ts";
 import { rememberJobToFocus, takeJobToFocus } from "./returnFocus.ts";
@@ -57,7 +58,16 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
   const dlg = useDialogFocus<HTMLElement>(true);
   const { query } = useLocation();
   const listState = query.get("state");
-  const filterQs = listState ? `?state=${listState}` : "";
+  // Close, Back to jobs and ‹ › keep the list's whole query: its tab and its filters (both #1132 reviews).
+  const listFilters: Filters = {
+    library: query.get("library") ?? "",
+    workflow: query.get("workflow") ?? "",
+    worker: query.get("worker") ?? "",
+    from: query.get("from") ?? "",
+    to: query.get("to") ?? "",
+  };
+  const filterQs = listQuery((listState ?? "all") as JobState | "all", listFilters);
+  const nbFilters = Object.fromEntries(Object.entries(listFilters).filter(([, v]) => v));
   // With the events group real, the log lines come from GET /jobs/{id}/events and the step blocks are built here.
   // One loader, so a reload (and the live wire) fetches both.
   const detail = useApi(async () => {
@@ -65,7 +75,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
     if (!isReal("events")) return job;
     return { ...job, logs: logsFromEvents(job.steps, await api.getJobEvents(id, job.attempt)) };
   }, [id], ["jobs"]);
-  const nb = useApi(() => api.getJobNeighbours(id, listState ?? "all"), [id, listState], ["jobs"]);
+  const nb = useApi(() => api.getJobNeighbours(id, listState ?? "all", nbFilters), [id, filterQs], ["jobs"]);
   // The tab the reader picked stays put while ‹ › walks the list. Until they pick one, failed and running jobs open on Log.
   const [picked, setPicked] = useState<Tab | null>(null);
   // A "log" link on Steps opens the Log tab scrolled to that step.
@@ -182,7 +192,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
               <span className={`sm ${jobResultTone(job)}`}>{jobResultText(job)}</span>
               {job.state === "running" && d && (
                 <span className="muted sm tnum">
-                  {shownPct > 0 ? `${formatPct(shownPct)} · ${timeLeft(d.timeLeftMs) ?? "—"}` : progressPill(job)}
+                  {shownPct > 0 ? [formatPct(shownPct), passText(job.progress), timeLeft(d.timeLeftMs) ?? "—"].filter(Boolean).join(" · ") : progressPill(job)}
                 </span>
               )}
             </span>

@@ -558,10 +558,9 @@ func TestVideoGreysVBRForAFormatWithoutIt(t *testing.T) {
 	}
 }
 
-// TestVideoNotYet pins which advanced settings are accepted now and reported "not yet": one
-// problem per field, on the field that asked for it, until item 8 builds them. The bitrate and its
-// level are built (item 6); two passes are not.
-func TestVideoNotYet(t *testing.T) {
+// TestVideoAdvancedIsBuilt pins that every advanced setting is acted on now: none of them is a
+// problem, two passes included (they were "not yet" until the encoder made both passes).
+func TestVideoAdvancedIsBuilt(t *testing.T) {
 	set := videoSettings("hevc", 3)
 	set.Size = ptr("1080")
 	set.Preset = ptr("slower")
@@ -574,23 +573,8 @@ func TestVideoNotYet(t *testing.T) {
 	set.AvgMbps = ptr(3.6)
 	set.TwoPass = true
 	check := VideoStep{}.Validate(set, flow.ValidateContext{})
-	got := map[string]bool{}
-	for _, p := range check.Problems {
-		if p.Code != "video.not_yet" {
-			t.Errorf("problem = %+v, want video.not_yet", p)
-		}
-		got[p.Field] = true
-	}
-	for _, field := range []string{"twoPass"} {
-		if !got[field] {
-			t.Errorf("problems = %v, want one on %s", got, field)
-		}
-	}
-	// A bitrate and its level are acted on now; they are not reported.
-	for _, field := range []string{"rateControl", "bitrateLevel", "avgMbps", "maxMbps"} {
-		if got[field] {
-			t.Errorf("problems = %v, want no problem on %s", got, field)
-		}
+	if len(check.Problems) != 0 {
+		t.Errorf("problems = %+v, want none: every advanced setting is built", check.Problems)
 	}
 	// A bitrate greys the slider, and the summary says which bitrate instead of the quality.
 	disabled := false
@@ -712,5 +696,26 @@ func TestVideoLabelNamesTheSourceCodecNotTheCard(t *testing.T) {
 		if strings.Contains(strings.ToLower(d.Label), strings.ToLower(enc)) {
 			t.Errorf("label = %q; the encoder is not decided yet, so it must not be named", d.Label)
 		}
+	}
+}
+
+// TestVideoTwoPassesReachThePlan: the box is a variable-bitrate choice. Under VBR it reaches the plan the encoder
+// builds; a stored one under constant bitrate is the hidden box it is, and the file encodes in one pass.
+func TestVideoTwoPassesReachThePlan(t *testing.T) {
+	set := videoSettings("hevc", 3)
+	set.UseGpu = false
+	set.RateControl = ptr("vbr")
+	set.TwoPass = true
+	if rate := ladderPlan(t, set, probeInfo("h264", 1920, 1080), encode.Scale{}); !rate.TwoPass {
+		t.Errorf("VBR with two passes: plan = %+v, want TwoPass", rate)
+	}
+	set.RateControl = ptr("cbr")
+	if rate := ladderPlan(t, set, probeInfo("h264", 1920, 1080), encode.Scale{}); rate.TwoPass {
+		t.Errorf("CBR: plan = %+v, want one pass", rate)
+	}
+	set.RateControl = ptr("vbr")
+	set.TwoPass = false
+	if rate := ladderPlan(t, set, probeInfo("h264", 1920, 1080), encode.Scale{}); rate.TwoPass {
+		t.Errorf("box off: plan = %+v, want one pass", rate)
 	}
 }

@@ -161,6 +161,9 @@ type engine struct {
 	trashed []trashedSub
 	// encoder is the video encoder the run chose for its encode, for the live progress.
 	encoder string
+	// pass and passes are the pass a two-pass encode is running and how many it makes, for the live
+	// progress and its log lines; both are zero outside a two-pass encode.
+	pass, passes int
 	// videoEncoder is the ffmpeg name of the encoder that wrote the file (hevc_qsv, libx265 ...). The result check
 	// picks its picture floor from it (K4); "" when this run did not encode the file.
 	videoEncoder string
@@ -360,12 +363,22 @@ func (e *engine) run(ctx context.Context) (res Result) {
 	if len(extracts) > 0 {
 		plan.SidecarDir = staged.Folder
 	}
+	if plan.RateControl != nil && plan.RateControl.TwoPass {
+		// The passes share their statistics through files in the job's own staging folder; they are
+		// removed when the encode ends, so a folder that is kept or handed on carries only the file.
+		plan.PassLog = filepath.Join(staged.Folder, passLogName)
+	}
 
 	// 5. Convert. Inside one attempt the file goes down the ladder — the full pipeline, then the
 	// hybrid, then the processor — and never back up (L-HW-5). The command, the encoder chosen, the
 	// progress and every fallback belong to the step that encodes the file.
 	e.enterStep(e.encodeOwner(decisions))
 	converted := e.convert(ctx, plan, info, decisions, staged)
+	if plan.PassLog != "" {
+		if err := removePassLog(plan.PassLog); err != nil {
+			e.warn("The two-pass statistics could not be removed: " + err.Error())
+		}
+	}
 	// The encode is complete when convert returns no outcome: the file was written by its last rung.
 	e.encoded = converted.Outcome == ""
 	// The staging folder sits beside its destination, so for a share library it is on the share. A
@@ -903,6 +916,9 @@ func (e *engine) progress(total time.Duration) (func(media.Progress), func()) {
 	store := func(p media.Progress) {
 		lastKey, haveKey = progressKey(p, total), true
 		line := progressLine(p, total)
+		if e.passes > 1 {
+			line = fmt.Sprintf("Pass %d of %d: %s", e.pass, e.passes, line)
+		}
 		e.emit(events.Event{Kind: events.KindNote, Level: events.LevelInfo, Message: line})
 		e.rawLine(line)
 	}
@@ -915,7 +931,7 @@ func (e *engine) progress(total time.Duration) (func(media.Progress), func()) {
 		if total > 0 && (nextLive.IsZero() || !now.Before(nextLive)) {
 			nextLive = now.Add(liveProgressEvery)
 			e.emit(events.Event{Kind: events.KindProgress, Level: events.LevelInfo,
-				Progress: liveProgressOf(p, total, e.encoder, len(e.decisions.Steps))})
+				Progress: liveProgressOf(p, total, e.encoder, len(e.decisions.Steps), e.pass, e.passes)})
 		}
 		last, haveProgress = p, true
 		// Size, fps and speed jitter every tick; only a moved percent (or clock) is worth a line.
@@ -1476,11 +1492,25 @@ const liveProgressEvery = time.Second
 
 // liveProgressOf is one progress block as the job's live numbers: the percent of the source's length, the speed,
 // the time left at that speed, the frame rate and the encoder. A speed that is not known leaves the time left at zero.
-func liveProgressOf(p media.Progress, total time.Duration, encoder string, steps int) *events.Progress {
+//
+// In a two-pass encode (pass of passes, passes > 1) each pass reads the whole source again: the percent is the share
+// of every pass together, so pass 2 starts at 50 % rather than at 0, and the time left counts the passes still to
+// come at this pass's speed.
+func liveProgressOf(p media.Progress, total time.Duration, encoder string, steps, pass, passes int) *events.Progress {
 	pct := float64(p.OutTime) / float64(total) * 100
 	pct = math.Max(0, math.Min(100, pct))
-	lp := &events.Progress{Pct: pct, Speed: p.Speed, FPS: p.FPS, Encoder: encoder, Steps: steps}
-	if remaining := total - p.OutTime; remaining > 0 && p.Speed > 0 {
+	remaining := total - p.OutTime
+	if remaining < 0 {
+		remaining = 0
+	}
+	if passes > 1 && pass >= 1 && pass <= passes {
+		pct = (float64(pass-1)*100 + pct) / float64(passes)
+		remaining += time.Duration(passes-pass) * total
+	} else {
+		pass, passes = 0, 0
+	}
+	lp := &events.Progress{Pct: pct, Speed: p.Speed, FPS: p.FPS, Encoder: encoder, Steps: steps, Pass: pass, Passes: passes}
+	if remaining > 0 && p.Speed > 0 {
 		lp.ETAms = int64(float64(remaining) / p.Speed / float64(time.Millisecond))
 	}
 	return lp
@@ -1495,4 +1525,31 @@ func encoderLabel(argv []string, vendor string) string {
 		}
 	}
 	return ""
+}
+
+// passLogName is the two-pass statistics' name in the staging folder; each encoder adds its own endings to it.
+const passLogName = "twopass"
+
+// removePassLog removes every file a two-pass encode wrote beside prefix: the encoders name their statistics by
+// adding to it (x264's "-0.log" and "-0.log.mbtree", x265's ".stats" and ".stats.cutree"). The folder is the job's
+// own, so nothing else in it starts with the name.
+func removePassLog(prefix string) error {
+	dir, base := filepath.Split(prefix)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	var first error
+	for _, ent := range entries {
+		if !strings.HasPrefix(ent.Name(), base) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, ent.Name())); err != nil && !os.IsNotExist(err) && first == nil {
+			first = err
+		}
+	}
+	return first
 }
