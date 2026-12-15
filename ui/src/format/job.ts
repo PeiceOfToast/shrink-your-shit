@@ -14,14 +14,21 @@ export function progressPill(j: { state: string; step: JobStepRef | null; progre
   return j.state === "waiting" ? "Waiting for a worker" : "Checking the file";
 }
 
-// "4 min left (done about 14:24) · Intel Quick Sync": the time left, then the encoder. Frames per second and the speed
+// "Pass 1 of 2" during a two-pass encode; null for one pass (the server sends pass and passes only for two).
+export function passText(p: { pass?: number; passes?: number } | null | undefined): string | null {
+  return p?.pass && p.passes && p.passes > 1 ? `Pass ${p.pass} of ${p.passes}` : null;
+}
+
+// "Pass 1 of 2 · 4 min left (done about 14:24) · Intel Quick Sync": the pass of a two-pass encode, the time left, then the encoder. Frames per second and the speed
 // multiple are encoder numbers, so the dashboard leaves them out. Each part is left out while it is unknown; null when none is known.
 export function progressLine(
-  p: { etaMs?: number | null } | null,
+  p: { etaMs?: number | null; pass?: number; passes?: number } | null,
   encoder: string | null | undefined,
   now = Date.now(),
 ): string | null {
   const parts: string[] = [];
+  const pass = passText(p);
+  if (pass) parts.push(pass);
   const left = timeLeft(p?.etaMs ?? null);
   const done = doneAbout(p?.etaMs ?? null, now);
   if (left) parts.push(done ? `${left} (${done})` : left);

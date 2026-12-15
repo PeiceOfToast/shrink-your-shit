@@ -166,6 +166,9 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
     const def = initial.defs.find((d) => d.type === TYPE[stepId]);
     return { ...(def ? greyedChoices(def, field) : {}), ...valueGreys(check?.disabled ?? [], stepId, field) };
   };
+  // A field's help line from the server's step definitions (the Two passes hint), so the words stay the server's.
+  const helpOf = (stepId: StepId, field: string): string | undefined =>
+    initial.defs.find((d) => d.type === TYPE[stepId])?.form.schema.properties[field]?.description || undefined;
   const problemsFor = (stepId: StepId) => (check?.problems ?? []).filter((p) => p.stepId === stepId);
   const problemCount = check?.problems.length ?? 0;
 
@@ -295,6 +298,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
             set={(patch) => set("video", patch)}
             disabledRate={why("video", "rateControl")}
             greyed={(field) => greyed("video", field)}
+            twoPassHint={helpOf("video", "twoPass")}
           />
         </Advanced>
       </>
@@ -618,12 +622,14 @@ function VideoAdvanced({
   set,
   disabledRate,
   greyed,
+  twoPassHint,
 }: {
   s: Record<string, unknown>;
   format: string;
   set: (patch: Record<string, unknown>) => void;
   disabledRate?: string;
   greyed: (field: string) => Off;
+  twoPassHint?: string;
 }) {
   const rate = (s.rateControl as string | null) ?? null;
   const level = String(valueOf(V, s, "bitrateLevel"));
@@ -717,7 +723,7 @@ function VideoAdvanced({
               <Row label="At most Mb/s">
                 <input className="inp narrow" aria-label="At most Mb/s" type="number" step="0.1" value={String(s.maxMbps ?? "")} onChange={(e) => set({ maxMbps: e.target.value ? Number(e.target.value) : null })} />
               </Row>
-              <Row label="Variable bitrate">
+              <Row label="Variable bitrate" hint={twoPassHint}>
                 <label style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
                   <input type="checkbox" checked={Boolean(valueOf(V, s, "twoPass"))} onChange={(e) => set({ twoPass: e.target.checked })} />
                   Two passes
