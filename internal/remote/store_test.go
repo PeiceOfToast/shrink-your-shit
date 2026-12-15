@@ -519,7 +519,7 @@ func TestJoinCommandRefusesAnythingButHostPort(t *testing.T) {
 func TestJoinCommandFollowsTheReleaseInstaller(t *testing.T) {
 	saved := InstallerURL
 	t.Cleanup(func() { InstallerURL = saved })
-	InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/v0.1.0/install.sh"
+	InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/v0.2.0/install.sh"
 	command := JoinCommand("192.168.1.10:8484")
 	if !strings.Contains(command, "s=$(get_syp "+InstallerURL+")") || strings.Contains(command, "/download/rebuild/") {
 		t.Fatalf("command = %q, want it to fetch %s", command, InstallerURL)
