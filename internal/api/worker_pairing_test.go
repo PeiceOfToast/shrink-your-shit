@@ -793,7 +793,7 @@ func TestPairingRoutesAreGone(t *testing.T) {
 }
 
 // Two machines waiting: allowing one leaves the other listed on the page, and allowing that one works. The request
-// does not depend on a code or pairing row (the CT117 bug: a waiting request that was invisible).
+// does not depend on a code or pairing row (a field-test bug: a waiting request that was invisible).
 func TestAnAllowedRequestLeavesTheOtherListed(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
