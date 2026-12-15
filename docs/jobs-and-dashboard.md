@@ -23,13 +23,18 @@ automatic tries are used up. Press Retry to try the file again."
 
 ![The Jobs list](images/jobs.png)
 
-Open **Jobs** in the menu. Jobs are listed newest first. The list shows the newest 100 jobs that match the tab and
-the filters.
+Open **Jobs** in the menu. Jobs are listed in the order they were first made, newest first. A job that runs again
+(**Retry** or **Run again**) keeps its place; it does not move to the top. The list shows the newest 100 jobs that
+match the tab and the filters.
 
 ### Tabs
 
-**All**, **Waiting**, **Running**, **Failed**, **Done** and **Skipped**, each with its count. Stopped jobs show
-under **All**.
+**All**, **Waiting**, **Running**, **Failed**, **Done** and **Skipped**, each with its count.
+
+Stopped jobs don't appear in the Jobs list today: not under any tab, not even **All**, and not in the counts. The
+dashboard and the notifications leave them out too. The only way back to a stopped job is its address,
+`/jobs/<number>`. The job's page stays open after you stop it, so press **Retry** there, or note the address first,
+if you want to run it again.
 
 ### Columns
 
@@ -127,18 +132,19 @@ Every event in the job's life, with its time: queued, picked up, tries, the resu
 
 ## Progress
 
-While a job runs, the dashboard, the job's page and the Jobs list show its progress:
+While a job runs, three pages show its progress, each with different details:
 
-- The percent of the file done. Before the first real number, the job says where it is instead, for example
-  "Waiting for a worker" or "Checking the file".
-- The time left and the clock time it should be done, for example "4 min left (done about 14:24)".
-- The encoder it uses, for example a graphics card's name.
+| Page | What it shows |
+|---|---|
+| **Jobs** list | The step, the percent, the start time and the clock time it should be done, for example "Video · step 1 of 3 · 16 % · from 00:52 · done about 00:54". |
+| The job's page | In the header: the percent and, for a two-pass encode, **Pass 1 of 2**. Before the first real number it says where the job is instead, for example "Waiting for a worker" or "Checking the file". |
+| **Dashboard**, **Converting now** | Everything: the step, the pass, the time left with the clock time it should be done, and the encoder, for example "Pass 1 of 2 · 3 min left (done about 00:54) · CPU (x265)". |
 
 ### Two passes
 
 A workflow with **Two passes** converts some files twice: once to measure, once to write (see
-[Workflows](workflows.md#advanced)). While that happens the progress says **Pass 1 of 2**, then **Pass 2 of 2**, for
-example "Pass 1 of 2 · 4 min left (done about 14:24)".
+[Workflows](workflows.md#advanced)). While that happens, the job's page and the dashboard's **Converting now** say
+**Pass 1 of 2**, then **Pass 2 of 2**. The Jobs list shows no pass count.
 
 ![A running job showing Pass 1 of 2](images/job-two-passes.png)
 
