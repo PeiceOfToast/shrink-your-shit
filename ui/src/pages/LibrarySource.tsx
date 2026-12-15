@@ -113,7 +113,7 @@ export function LibrarySource({
             placeholder="//nas/videos or nas:/mnt/pool/videos"
             aria-label="Share address"
           />
-          <p className="hint">Example: //10.10.1.50/share or 10.10.1.50:/mnt/pool/share</p>
+          <p className="hint">Example: //192.168.1.50/share or 192.168.1.50:/mnt/pool/share</p>
           <ShareAddressHelp />
           <ShareAddressRead raw={value.address} />
           <label className="row" style={{ alignItems: "center", gap: 8 }}>

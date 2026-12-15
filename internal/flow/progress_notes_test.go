@@ -74,7 +74,7 @@ func TestProgressNoteWaitsForTheIntervalThenStoresTheNewPercent(t *testing.T) {
 
 // An encode whose length is unknown cannot say a percent, so its key is the media clock: the first
 // tick is a note, and the first clock that moves after the interval is another. Keying it by a
-// percent would clamp every tick to 0 and store one line for the whole run (CT117 #2 review F1).
+// percent would clamp every tick to 0 and store one line for the whole run (field test #2 review F1).
 func TestUnknownLengthIsKeyedByTheClock(t *testing.T) {
 	rec := &progressRecorder{}
 	start := time.Unix(8000, 0)
@@ -99,7 +99,7 @@ func TestUnknownLengthIsKeyedByTheClock(t *testing.T) {
 
 // With the length known the key is the percent, not the clock: five seconds of media inside one
 // percent is one note however long the run takes. A clock key would store one per move past the
-// interval (CT117 #2 review F1).
+// interval (field test #2 review F1).
 func TestKnownLengthIsKeyedByThePercent(t *testing.T) {
 	rec := &progressRecorder{}
 	start := time.Unix(8100, 0)

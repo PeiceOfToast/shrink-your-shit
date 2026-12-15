@@ -4,9 +4,10 @@
 #
 #   deploy/test/gpu-job-proof.sh <vmid> <debian13|ubuntu24> <intel|nvidia|amd> <hevc_qsv|hevc_nvenc|hevc_vaapi>
 #
-# vmid 500-519 is Host05 (intel or nvidia passed through) and 202-219 is Host04 (amd); 200 and 201 are
-# kept by the team and refused. The installer under test is served from SYP_ARTIFACTS (syp-linux-amd64,
-# install.sh and checksums.txt), so the local build is what is proven, not a published release.
+# The vmid picks the lab node: SYP_LAB_VMID_FIRST-LAST is the Intel/NVIDIA node and SYP_LAB_AMD_VMID_FIRST-LAST the
+# AMD one; anything else is refused. Both come from deploy/test/lab.env (git-ignored; copy lab.env.example).
+# The installer under test is served from SYP_ARTIFACTS (syp-linux-amd64, install.sh and checksums.txt), so the
+# local build is what is proven, not a published release.
 #
 # FALLBACK=1 also breaks the card rung for a second job: an ffmpeg wrapper fails an encode of a real file
 # on the card's encoder while the detector's synthetic (lavfi) probes still pass, so the picker offers the
@@ -18,8 +19,8 @@
 # the original unchanged. The container is deleted at the end unless KEEP=1; the log goes to
 # slices/15-rebuild/gpu-job-<gpu>-<encoder>-<vmid>-<UTC stamp>.log (SYP_SLICES overrides).
 #
-# Needs: ssh, curl, tar, python3, the local pve-api5/pve-api wrappers, and the restricted
-# host05-gpu/host04-gpu keys.
+# Needs: ssh, curl, tar, python3, the lab's Proxmox API wrappers and its restricted GPU ssh hosts (all named in
+# lab.env).
 set -eu
 
 VMID="${1:-}"
@@ -29,8 +30,6 @@ ENCODER="${4:-}"
 ART="${SYP_ARTIFACTS:-}"
 KEEP="${KEEP:-0}"
 FALLBACK="${FALLBACK:-0}"
-KEY="${SYP_SSH_KEY:-$HOME/.ssh/openrig_proxmox_test}"
-SLICES="${SYP_SLICES:-/home/mb/.openrig/workspace/missions/shrink-your-shit/slices/15-rebuild}"
 # The commit the artifacts were built from, written into the log so a proof can be checked against a
 # build of that commit. SYP_PROOF_COMMIT overrides the checkout's HEAD for a run outside the repository.
 PROOF_COMMIT="${SYP_PROOF_COMMIT:-$(git -C "$(dirname "$0")/../.." rev-parse HEAD 2>/dev/null || echo unknown)}"
@@ -51,32 +50,49 @@ if [ -z "$VMID" ] || [ -z "$TEMPLATE" ] || [ -z "$GPU" ] || [ -z "$ENCODER" ]; t
 fi
 case "$VMID" in *[!0-9]*) echo "gpu-job: vmid must be a number, got '$VMID'" >&2; exit 2 ;; esac
 
-# Which host, template and address the proofs use. Anything else is a mistake worth stopping for.
-case "$VMID" in
-  50[0-9]|51[0-9]) NODE=Host05
-    case "$TEMPLATE" in
-      debian13) VOLID=local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst ;;
-      ubuntu24) VOLID=local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst ;;
-      *) echo "gpu-job: unknown template '$TEMPLATE' for Host05; use debian13 or ubuntu24" >&2; exit 2 ;;
-    esac
-    STORAGE=local-lvm
-    IP="10.10.1.$((200 + VMID - 500))" ;;
-  20[2-9]|21[0-9]) NODE=Host04
-    case "$TEMPLATE" in
-      debian13) VOLID=nvme512gb:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst ;;
-      *) echo "gpu-job: unknown template '$TEMPLATE' for Host04; only debian13 is there" >&2; exit 2 ;;
-    esac
-    STORAGE=local-lvm
-    IP="10.10.1.$((230 + VMID - 200))" ;;
-  200|201) echo "gpu-job: refusing vmid $VMID; 200 and 201 are kept containers" >&2; exit 2 ;;
-  *) echo "gpu-job: refusing vmid $VMID; workshop's range is 500-519 on Host05 and 202-219 on Host04" >&2; exit 2 ;;
-esac
-case "$NODE" in
-  Host05) API=pve-api5 ;;
-  Host04) API=pve-api ;;
-esac
-case "$NODE:$GPU:$ENCODER" in
-  Host05:intel:hevc_qsv|Host05:nvidia:hevc_nvenc|Host04:amd:hevc_vaapi) ;;
+# The lab's own names, addresses and paths (lab.env.example's lines keep a value already set in the environment).
+LAB_ENV="$(dirname "$0")/lab.env"
+if [ -f "$LAB_ENV" ]; then
+  # shellcheck disable=SC1090
+  . "$LAB_ENV"
+fi
+for v in SYP_LAB_NODE SYP_LAB_API SYP_LAB_GPU_SSH SYP_LAB_VMID_FIRST SYP_LAB_VMID_LAST SYP_LAB_IP_FIRST \
+  SYP_LAB_AMD_NODE SYP_LAB_AMD_API SYP_LAB_AMD_GPU_SSH SYP_LAB_AMD_VMID_FIRST SYP_LAB_AMD_VMID_LAST \
+  SYP_LAB_AMD_IP_FIRST SYP_LAB_AMD_TEMPLATE_STORAGE SYP_LAB_PREFIX SYP_LAB_GATEWAY SYP_SSH_KEY SYP_SLICES; do
+  eval "val=\${$v:-}"
+  [ -n "$val" ] || { echo "gpu-job: $v is not set; put it in $LAB_ENV (see deploy/test/lab.env.example)" >&2; exit 2; }
+done
+KEY=$SYP_SSH_KEY
+SLICES=$SYP_SLICES
+
+# Which host, template and address the proofs use. Anything else is a mistake worth stopping for. ROLE is "gpu"
+# for the Intel/NVIDIA node and "amd" for the AMD one.
+if [ "$VMID" -ge "$SYP_LAB_VMID_FIRST" ] && [ "$VMID" -le "$SYP_LAB_VMID_LAST" ]; then
+  ROLE=gpu NODE=$SYP_LAB_NODE API=$SYP_LAB_API GPU_SSH=$SYP_LAB_GPU_SSH
+  case "$TEMPLATE" in
+    debian13) VOLID=local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst ;;
+    ubuntu24) VOLID=local:vztmpl/ubuntu-24.04-standard_24.04-2_amd64.tar.zst ;;
+    *) echo "gpu-job: unknown template '$TEMPLATE' for $NODE; use debian13 or ubuntu24" >&2; exit 2 ;;
+  esac
+  STORAGE=local-lvm
+  IP="${SYP_LAB_IP_FIRST%.*}.$((${SYP_LAB_IP_FIRST##*.} + VMID - SYP_LAB_VMID_FIRST))"
+elif [ "$VMID" -ge "$SYP_LAB_AMD_VMID_FIRST" ] && [ "$VMID" -le "$SYP_LAB_AMD_VMID_LAST" ]; then
+  ROLE=amd NODE=$SYP_LAB_AMD_NODE API=$SYP_LAB_AMD_API GPU_SSH=$SYP_LAB_AMD_GPU_SSH
+  case "$TEMPLATE" in
+    debian13) VOLID=$SYP_LAB_AMD_TEMPLATE_STORAGE:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst ;;
+    *) echo "gpu-job: unknown template '$TEMPLATE' for $NODE; only debian13 is there" >&2; exit 2 ;;
+  esac
+  STORAGE=local-lvm
+  # The AMD node's own containers take DHCP on the same bridge; its block must be free of that pool and of the
+  # other node's container block.
+  IP="${SYP_LAB_AMD_IP_FIRST%.*}.$((${SYP_LAB_AMD_IP_FIRST##*.} + VMID - SYP_LAB_AMD_VMID_FIRST))"
+else
+  echo "gpu-job: refusing vmid $VMID; the test ranges are $SYP_LAB_VMID_FIRST-$SYP_LAB_VMID_LAST on $SYP_LAB_NODE" \
+    "and $SYP_LAB_AMD_VMID_FIRST-$SYP_LAB_AMD_VMID_LAST on $SYP_LAB_AMD_NODE" >&2
+  exit 2
+fi
+case "$ROLE:$GPU:$ENCODER" in
+  gpu:intel:hevc_qsv|gpu:nvidia:hevc_nvenc|amd:amd:hevc_vaapi) ;;
   *) echo "gpu-job: $NODE with '$GPU' and '$ENCODER' is not a proof this slice makes" >&2; exit 2 ;;
 esac
 case "$GPU" in
@@ -264,7 +280,7 @@ esac
 if ! "$API" POST "/nodes/$NODE/lxc" \
   -d vmid="$VMID" -d ostemplate="$VOLID" -d hostname="$CT_HOSTNAME" \
   -d memory=3072 -d cores=2 -d swap=512 -d rootfs="$STORAGE":8 \
-  --data-urlencode "net0=name=eth0,bridge=vmbr0,ip=$IP/20,gw=10.10.0.1" \
+  --data-urlencode "net0=name=eth0,bridge=vmbr0,ip=$IP/$SYP_LAB_PREFIX,gw=$SYP_LAB_GATEWAY" \
   -d unprivileged=1 -d start=0 -d tags=syp-test -d pool=syp-test \
   --data-urlencode "description=S3-3 GPU job proof ($GPU/$ENCODER); deleted by deploy/test/gpu-job-proof.sh" \
   --data-urlencode "ssh-public-keys=$(cat "$KEY.pub")" >>"$LOG_TMP" 2>&1; then
@@ -282,10 +298,10 @@ while [ "$i" -lt 30 ]; do
 done
 
 step "Passing $GPU in"
-if [ "$NODE" = Host05 ]; then
-  out=$(ssh -o BatchMode=yes host05-gpu gpu "$VMID" "$GPU" 2>&1) || { fail "the Host05 GPU wrapper refused: $out"; exit 1; }
+if [ "$ROLE" = gpu ]; then
+  out=$(ssh -o BatchMode=yes "$GPU_SSH" gpu "$VMID" "$GPU" 2>&1) || { fail "the $NODE GPU wrapper refused: $out"; exit 1; }
 else
-  out=$(ssh -o BatchMode=yes host04-gpu gpu "$VMID" 2>&1) || { fail "the Host04 GPU wrapper refused: $out"; exit 1; }
+  out=$(ssh -o BatchMode=yes "$GPU_SSH" gpu "$VMID" 2>&1) || { fail "the $NODE GPU wrapper refused: $out"; exit 1; }
 fi
 say "$out" | tail -3
 pass "$GPU is attached to $VMID"

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { joinRequestFacts } from "./joinRequest.ts";
 import { clock } from "./time.ts";
 
-const base = { id: "j1", name: "Worker-004", address: "10.10.2.52", hostname: "den-pc", os: "linux", arch: "amd64", version: "rebuild-851cc623", requestedAt: "2026-12-06T14:02:00Z" };
+const base = { id: "j1", name: "Worker-004", address: "192.168.1.20", hostname: "den-pc", os: "linux", arch: "amd64", version: "rebuild-851cc623", requestedAt: "2026-12-06T14:02:00Z" };
 
 // Local time, so the day names match whatever zone the test runs in.
 const now = new Date(2026, 11, 6, 16, 0).getTime();

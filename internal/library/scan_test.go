@@ -1018,7 +1018,7 @@ func TestQueueFilesLeavesAStillChangingFileForTheNextScan(t *testing.T) {
 
 // TestQueueFilesQueuesFilesTheScanSawMidCopyOnceTheySettle: a fresh library is filled by a copy, so
 // its first scan leaves every file still_changing; giving the library its workflow later queues them
-// once they have settled, with no rescan (CT117 finding 4). A row the scan looked at less than a
+// once they have settled, with no rescan (field test finding 4). A row the scan looked at less than a
 // settle window ago is still settling and is left for the next scan.
 func TestQueueFilesQueuesFilesTheScanSawMidCopyOnceTheySettle(t *testing.T) {
 	ctx := context.Background()

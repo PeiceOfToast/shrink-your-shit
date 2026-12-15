@@ -31,7 +31,7 @@ const usedUpTries = "The automatic tries are used up. Press Retry to try the fil
 
 // cancelledReason is what a cancelled job's row says. A job cancelled while it waited for another try would
 // otherwise keep that try's failure and its "will be tried again" promise; the failed attempt stays in its
-// row and the job's history, not as the current reason (CT117 finding 5).
+// row and the job's history, not as the current reason (field test finding 5).
 const cancelledReason = "Stopped before it finished."
 
 // claimRaces bounds how often Claim re-picks after losing a race before it gives up for this call.
@@ -151,7 +151,7 @@ type ClaimOptions struct {
 	// Rung is the encoder family the claim was given: a paired machine's leases are handed out per family slot
 	// (the encoders API doc), and the attempt records it so the next claim counts that family's running jobs.
 	Rung string
-	// Leave, when set, is asked about each candidate in queue order: true leaves the job for others (CT117 finding 1,
+	// Leave, when set, is asked about each candidate in queue order: true leaves the job for others (field test finding 1,
 	// speed.go's rule). A claim asks about at most LookAhead candidates, then takes nothing this poll.
 	Leave LeaveFunc
 	// Registered says the claim is for a worker the workers table must still hold. The check is in the claim's own
