@@ -60,7 +60,8 @@ syp runs as the user `syp`, so that user must be able to read your video folders
 ## Found a bug?
 
 See [Reporting bugs](docs/reporting-bugs.md), then [open an issue](https://github.com/PeiceOfToast/shrink-your-shit/issues/new/choose).
-Security problems go to [SECURITY.md](SECURITY.md), never to a public issue.
+Security problems never go in a public issue: [report them privately](https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new) on the **Security** tab. See
+[SECURITY.md](SECURITY.md).
 
 ## Requirements
 

@@ -2,17 +2,15 @@
 
 ## Reporting a vulnerability
 
-Report security problems privately. Never put the details in a GitHub issue, a pull request or a discussion.
+Report security problems privately, through GitHub's private vulnerability reporting. Never put them in a GitHub
+issue, a pull request or a discussion.
 
-If the repository's **Security** tab shows a **Report a vulnerability** button, use it: that report is private.
+1. Go to the repository's **Security** tab and click **Report a vulnerability**, or open
+   [https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new](https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new) directly.
+2. Say what you found, which build (`syp version` prints it, for example `syp rebuild-1a2b3c4`), and how to
+   reproduce it.
 
-That button is not turned on yet. Until it is:
-
-1. Open a new issue whose only text is "security report, please contact me". Put no details in it: no description,
-   no logs, no steps.
-2. The maintainer answers in that issue and sets up a private channel with you.
-3. Send the details there: what you found, which build (`syp version` prints it, for example
-   `syp rebuild-1a2b3c4`), and how to reproduce it.
+Only you and the maintainers can see the report, and we answer you there.
 
 Please give us time to fix the problem before you talk about it in public.
 

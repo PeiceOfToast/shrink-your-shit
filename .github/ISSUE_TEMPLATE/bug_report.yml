@@ -7,7 +7,7 @@ body:
       value: |
         Thanks for reporting. The guide is [docs/reporting-bugs.md](https://github.com/PeiceOfToast/shrink-your-shit/blob/rebuild/docs/reporting-bugs.md).
 
-        **Security problems never go here.** Follow [SECURITY.md](https://github.com/PeiceOfToast/shrink-your-shit/blob/rebuild/SECURITY.md).
+        **Security problems never go here.** [Report them privately](https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new) instead.
   - type: checkboxes
     id: searched
     attributes:
