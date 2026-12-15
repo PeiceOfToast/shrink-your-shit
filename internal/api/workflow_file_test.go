@@ -307,9 +307,9 @@ func TestWorkflowImportRefusesAFlowWithTheWrongFormat(t *testing.T) {
 func TestWorkflowImportAnswersTheCheck(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()
-	bad := apiFlow(t, "Two passes", 4)
+	bad := apiFlow(t, "Ten-bit H.264", 4)
 	settings, err := json.Marshal(map[string]any{
-		"format": "hevc", "quality": 4, "useGpu": false, "ifGpuFails": "cpu", "twoPass": true,
+		"format": "h264", "quality": 4, "useGpu": false, "ifGpuFails": "cpu", "bitDepth": 10,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -328,12 +328,12 @@ func TestWorkflowImportAnswersTheCheck(t *testing.T) {
 	}
 	found := false
 	for _, p := range imported.Problems {
-		if strings.Contains(p.Message, "Two passes") {
+		if strings.Contains(p.Message, "10-bit H.264") {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("import problems = %+v, want the two-passes problem", imported.Problems)
+		t.Errorf("import problems = %+v, want the 10-bit H.264 problem", imported.Problems)
 	}
 	row := rowNamed(t, listWorkflowRows(t, e, cookie), imported.ID)
 	if row.ProblemCount != len(imported.Problems) || row.State != "problems" {

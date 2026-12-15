@@ -44,8 +44,6 @@ func TestEverySentenceIsPinned(t *testing.T) {
 		{name: "video custom with no average",
 			video:    video(`,"rateControl":"cbr","bitrateLevel":"custom"`),
 			problems: []string{`avgMbps|video.no_bitrate|Type an average bitrate for Custom, or pick Low, Medium or High.`}},
-		{name: "video two passes", video: video(`,"twoPass":true`),
-			problems: []string{`twoPass|video.not_yet|Two passes are not built yet; the encode makes one pass.`}},
 		{name: "video Dolby Vision needs HEVC",
 			video:    video(`,"format":"h264","keepDolbyVision":true`),
 			disabled: []string{`video|keepDolbyVision||Only with HEVC.`}},
@@ -120,7 +118,7 @@ func TestEverySentenceIsPinned(t *testing.T) {
 
 	// Every problem code and every greyed sentence the check can carry, so a new one cannot arrive
 	// without its row here.
-	wantCodes := []string{"video.not_yet", "video.no_bitrate", "video.bitdepth_h264", "audio.not_yet", "audio.copy_conflict",
+	wantCodes := []string{"video.no_bitrate", "video.bitdepth_h264", "audio.not_yet", "audio.copy_conflict",
 		"save.not_yet", "save.folder_missing", "save.empty_suffix", "container_unsupported", "setting.invalid"}
 	wantWhys := []string{
 		"Not used: Advanced sets a bitrate instead.",
