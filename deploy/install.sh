@@ -94,7 +94,8 @@ if [ "$WORK_MODE" = yes ]; then
   esac
 fi
 
-# The rolling pre-release the rebuild branch publishes to. SYP_BASE_URL overrides it (a test folder, a mirror).
+# Where the binaries come from: the rolling rebuild pre-release, or in a release's own install.sh that release
+# (release.yml rewrites the line below). SYP_BASE_URL overrides it (a test folder, a mirror).
 BASE="${SYP_BASE_URL:-https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild}"
 BASE="${BASE%/}"
 
