@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// buildFieldsJSON is what a worker row says about the build it runs (CT117 findings 3 and 7): the build its hello
+// buildFieldsJSON is what a worker row says about the build it runs (field test findings 3 and 7): the build its hello
 // reported, this server's build, whether they differ, and when the server last heard from it.
 type buildFieldsJSON struct {
 	ID            string  `json:"id"`

@@ -669,7 +669,7 @@ func familySlots(store *workers.Store, cards *hw.Detector) func(encode.Family) i
 }
 
 // familySlotsFrom is familySlots over the families a read gives. Three rules keep a card job from running with no
-// limit, which would let two jobs on one card both run (CT117 check b):
+// limit, which would let two jobs on one card both run (field test check b):
 //   - a family the read does not list gets one place, never no limit;
 //   - a read that fails keeps the family's last slots, and a family never read gets one place (cold start);
 //   - a family the person set to 0 gets 0 when the read works, and the picker skips it, so no job waits on it.

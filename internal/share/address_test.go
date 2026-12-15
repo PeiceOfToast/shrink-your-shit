@@ -32,8 +32,8 @@ func TestParseAddressReadsEveryForm(t *testing.T) {
 		{raw: "nas:/export/Films", typ: NFS, source: "nas:/export/Films", shown: "nas:/export/Films", name: "Films"},
 		{raw: "nfs://nas:/export/Films", typ: NFS, source: "nas:/export/Films", shown: "nas:/export/Films", name: "Films"},
 		{raw: "nfs://nas/export/Films", typ: NFS, source: "nas:/export/Films", shown: "nas:/export/Films", name: "Films"},
-		{raw: "10.10.1.50:/mnt/pool/SSD", typ: NFS, source: "10.10.1.50:/mnt/pool/SSD", shown: "10.10.1.50:/mnt/pool/SSD", name: "SSD"},
-		{raw: "nfs://10.10.1.50/mnt/pool/SSD/", typ: NFS, source: "10.10.1.50:/mnt/pool/SSD", shown: "10.10.1.50:/mnt/pool/SSD", name: "SSD"},
+		{raw: "192.168.1.50:/mnt/pool/SSD", typ: NFS, source: "192.168.1.50:/mnt/pool/SSD", shown: "192.168.1.50:/mnt/pool/SSD", name: "SSD"},
+		{raw: "nfs://192.168.1.50/mnt/pool/SSD/", typ: NFS, source: "192.168.1.50:/mnt/pool/SSD", shown: "192.168.1.50:/mnt/pool/SSD", name: "SSD"},
 		{raw: "  //nas/media/Films/  ", typ: SMB, source: "//nas/media", sub: "Films", shown: "//nas/media/Films", name: "Films"},
 		// A hint that agrees is fine; the address still decides.
 		{raw: "//nas/media", hint: "smb", typ: SMB, source: "//nas/media", shown: "//nas/media", name: "media"},

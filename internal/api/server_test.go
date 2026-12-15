@@ -303,7 +303,7 @@ func (e *env) deps() Deps {
 		Notify:       e.notifyStore,
 		NotifySender: e.notifySender,
 		Remote:       e.remoteStore,
-		JoinBase:     "10.10.2.201:8484",
+		JoinBase:     "192.168.1.10:8484",
 	}
 }
 

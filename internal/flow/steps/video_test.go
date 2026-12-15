@@ -108,7 +108,7 @@ func TestVideoHEVCOverTheSizeTargetConverts(t *testing.T) {
 }
 
 // TestVideoCodecChangeAndDownscaleAreBothNamed: a 1080p H.264 file under a 720p HEVC workflow converts for
-// two reasons, so the label names both. Before, a codec change hid the downscale (CT117 finding 6).
+// two reasons, so the label names both. Before, a codec change hid the downscale (field test finding 6).
 func TestVideoCodecChangeAndDownscaleAreBothNamed(t *testing.T) {
 	set := videoSettings("hevc", 3)
 	set.Size = ptr("720")

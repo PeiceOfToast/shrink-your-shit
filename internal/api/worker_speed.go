@@ -12,7 +12,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/workers"
 )
 
-// The speed-aware claim (CT117 finding 1): before a worker takes a job, it leaves the job for a peer that would finish
+// The speed-aware claim (field test finding 1): before a worker takes a job, it leaves the job for a peer that would finish
 // it much sooner. leaveRule is the one rule every claim path calls: this computer's claim (LocalLeave) and a paired
 // machine's claim (the claim handler). A peer counts only when its own claim could take the job now, so the gates
 // below are the ones the claim paths apply, not a second list.

@@ -6,7 +6,7 @@
 #
 # A worker, not a server: add --worker <host:port> (and optionally --work <folder>). The machine gets the program and
 # ffmpeg, then joins that server as a worker; no server is set up here. The line is the same, with
-#   sh -c "$s" sh --worker 10.10.2.201:8484   at the end.
+#   sh -c "$s" sh --worker 192.168.1.10:8484   at the end.
 # The one-liner downloads this script into a variable first: a failed download stops the line before sh runs.
 #
 # SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt, syp-linux-amd64 and syp-linux-arm64. Each download is checked against
@@ -68,7 +68,7 @@ WORKER_FOLDER=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --worker)
-      [ "$#" -ge 2 ] || die "--worker needs the server's address, for example --worker 10.10.2.201:8484"
+      [ "$#" -ge 2 ] || die "--worker needs the server's address, for example --worker 192.168.1.10:8484"
       [ "$WORKER_MODE" = no ] || die "--worker was given twice; give the server's address once"
       WORKER_MODE=yes; WORKER_JOIN="$2"; shift 2 ;;
     --work)
@@ -84,7 +84,7 @@ if [ "$WORKER_MODE" = yes ]; then
   join_host="${WORKER_JOIN%%:*}"; join_port="${WORKER_JOIN#*:}"
   case "$WORKER_JOIN" in *:*) ;; *) join_port="" ;; esac
   case "$join_host" in ""|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) join_port="" ;; esac
-  case "$join_port" in ""|*[!0-9]*) die "--worker wants host:port, for example 10.10.2.201:8484; got '$WORKER_JOIN'" ;; esac
+  case "$join_port" in ""|*[!0-9]*) die "--worker wants host:port, for example 192.168.1.10:8484; got '$WORKER_JOIN'" ;; esac
 fi
 if [ "$WORK_MODE" = yes ]; then
   [ "$WORKER_MODE" = yes ] || die "--work goes with --worker"

@@ -745,7 +745,7 @@ func TestRunWritesTheLogWhileAStepRuns(t *testing.T) {
 			}
 			afterProgress = raw.String()
 			// A last block inside the note interval: the callback alone will not store it, so only
-			// gpu.go's finishProgress keeps the run's final line in the history (CT117 #2 review F2).
+			// gpu.go's finishProgress keeps the run's final line in the history (field test #2 review F2).
 			if p != nil {
 				p(media.Progress{OutTime: 40 * time.Second, TotalSize: 128000000, Speed: 4.2})
 			}

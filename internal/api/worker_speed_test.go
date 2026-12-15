@@ -41,7 +41,7 @@ func setLength(t *testing.T, e *env, name string, lengthMin int64) {
 		fmt.Sprintf(`{"durationMs":%d}`, time.Duration(lengthMin)*time.Minute/time.Millisecond), name)
 }
 
-// The CT117 case (finding 1): a slow CPU remote (0.3x) with two big files and a small one, and this computer, a fast
+// The field-test case (finding 1): a slow CPU remote (0.3x) with two big files and a small one, and this computer, a fast
 // worker (6x) with a free place. The remote leaves the big file for this computer and takes the small one.
 func TestSlowRemoteLeavesTheBigFileForTheFastWorker(t *testing.T) {
 	e := newEnv(t, true)
