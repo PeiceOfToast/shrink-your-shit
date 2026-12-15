@@ -96,7 +96,9 @@ syp also keeps a copy of its database before it upgrades the database's layout, 
 
 Run the install line again after you add a graphics card too: the installer then sets up that card's helpers.
 
-The install line always fetches the newest build. There is no way to pick an older one.
+The install line fetches the newest release. To install an older one, use the same line with
+`releases/download/<version>/install.sh` in place of `releases/latest/download/install.sh`, for example
+`releases/download/v0.2.0/install.sh`.
 
 ## Uninstall
 

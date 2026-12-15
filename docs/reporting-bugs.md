@@ -15,7 +15,7 @@ If yours is already there, add a comment with anything new, or a thumbs-up, inst
 ## 2. What to include
 
 - **The version.** In the page: **Settings**, **General**, the line that starts with **Version**. On a machine:
-  `syp version`, which prints for example `syp rebuild-1a2b3c4`. For a worker problem, run it on the worker too.
+  `syp version`, which prints for example `syp v0.2.0`. For a worker problem, run it on the worker too.
 - **How you installed it.** The server install line, or the worker line from the **Workers** page.
 - **The machine.**
   - Distribution and version, for example Debian 13 or Ubuntu 24.04.

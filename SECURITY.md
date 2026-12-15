@@ -7,7 +7,7 @@ issue, a pull request or a discussion.
 
 1. Go to the repository's **Security** tab and click **Report a vulnerability**, or open
    [https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new](https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new) directly.
-2. Say what you found, which build (`syp version` prints it, for example `syp rebuild-1a2b3c4`), and how to
+2. Say what you found, which build (`syp version` prints it, for example `syp v0.2.0`), and how to
    reproduce it.
 
 Only you and the maintainers can see the report, and we answer you there.
