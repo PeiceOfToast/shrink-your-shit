@@ -141,6 +141,18 @@ esac
 
 [ -d /run/systemd/system ] || die "systemd is not running here. This installer needs systemd."
 
+# Shrink Your Shit v0.1 (November 2026) was a different program. It also uses port 8484 and mounts network shares
+# under /var/lib/syp/shares, so installing over it would clash on the port and could re-own or copy the person's
+# media. Refuse before anything changes; docs/install.md says how to remove v0.1 first.
+if [ -f /etc/systemd/system/shrink-your-shit.service ] || [ -e /usr/local/bin/shrink-your-shit ]; then
+  die "this machine has Shrink Your Shit v0.1 (shrink-your-shit.service). This is a new program that does not upgrade it, and both use port 8484. Remove v0.1 first: https://github.com/PeiceOfToast/shrink-your-shit/blob/main/docs/install.md#coming-from-v01. Nothing was changed."
+fi
+# Nothing may be mounted below the data folder: the install changes owners in it and an update copies it, and
+# neither may reach into a network share. (The folder itself may be its own disk.)
+if [ -r /proc/self/mounts ] && awk -v d="$DATA_DIR/" 'index($2, d) == 1 { found = 1 } END { exit !found }' /proc/self/mounts; then
+  die "something is mounted inside $DATA_DIR (see: grep ' $DATA_DIR/' /proc/self/mounts). Unmount it first; the install would change owners in it. Nothing was changed."
+fi
+
 # A machine that is a server stays one: --worker must not turn it into a worker. Checked before anything changes.
 if [ "$WORKER_MODE" = yes ] && [ -f "$UNIT" ]; then
   die "this machine is already a syp server, so it cannot also be a worker; nothing was changed."
