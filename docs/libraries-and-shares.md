@@ -29,10 +29,11 @@ See [Workflows](workflows.md) for that part.
 ![The Add library panel with a folder on this server](images/library-add.png)
 
 syp starts the first scan at once. The library's own panel then opens, showing **No workflow yet.** Pick one
-under **Workflow**, then press **Save**.
+under **Workflow**, then press **Save**. Until the first scan ends, a few seconds later, the library shows
+0 videos and **Last scan** reads **Never**.
 
-If you mistype a folder, syp may offer the nearest real one as **Did you mean** *path*? Press it to use that
-folder.
+If a folder you typed differs from a real one only in capital letters, for example `/srv/Media` for
+`/srv/media`, syp offers **Did you mean** *path*? Press it to use that folder. Other typos get no suggestion.
 
 ### What a library's panel shows
 
@@ -273,7 +274,7 @@ them, *address* is the address as syp read it, and *type* is "an SMB share" or "
 | "Couldn't mount *address* as *type*." | The mount failed for another reason. In a container, see [Troubleshooting](troubleshooting.md#unprivileged-containers-cant-mount-shares). |
 | "This server can't mount SMB shares yet: mount.cifs is missing. Install it with: sudo apt install cifs-utils" | Install `cifs-utils` on the syp server. |
 | "This server can't mount NFS shares yet: mount.nfs is missing. Install it with: sudo apt install nfs-common" | Install `nfs-common` on the syp server. |
-| "The share's mount service did not answer in time." | The mount took longer than the test allows (10 seconds). The server is often slow or not answering. |
+| "The share's mount service did not answer in time." | The mount took longer than the test allows (10 seconds). This is what you usually see, after about 12 seconds, when nothing answers at the address: wrong address, the NAS is off, or a firewall. |
 | "The share's mount service is not answering. Try again in a moment." | The mount helper didn't answer. Check `systemctl status syp-mount.socket`. |
 | "The share mounted, but its folder did not answer." | The mount worked, but the folder could not be read. |
 | "The share worked, but it could not be unmounted. Try again." | The test mount stayed busy. Try again. |

@@ -255,8 +255,10 @@ the page sets the password, so finish setup right after you install.
 **"Too many tries. Wait a minute, then try again."** After 5 wrong passwords within a minute, syp stops
 accepting tries from that address for a minute.
 
-**"That token isn't right."** The sign-in link's token is wrong or was rotated. Make a new one in **Settings**,
-**Access**, under **Access token**.
+**A sign-in link opens the plain Sign in page.** The link's `?token=` is wrong or the token was rotated. syp
+takes the token out of the address and shows the **Sign in** page with no message. Make a new token in
+**Settings**, **Access**, under **Access token**. A script that sends the token in a header gets
+"That token isn't right." instead.
 
 **Signed out on every device.** Changing the password, or pressing **Rotate token**, signs out every other
 device. Sign in again.
