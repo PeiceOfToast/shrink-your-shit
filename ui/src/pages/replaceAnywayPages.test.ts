@@ -28,6 +28,7 @@ test("the job page's bar is full and neutral for a replaced-bigger file", () => 
   const src = read("./JobDetail.tsx");
   assert.match(src, /const replacedBigger = d\.job\.result\.outcome === "bigger_replaced";/);
   // One bar mechanism: sizeBar takes the flag, and the bar uses rebuild's undone class (no second neutral class).
-  assert.match(src, /sizeBar\(d\.sizeBeforeBytes, d\.sizeAfterBytes, d\.putBack != null, d\.job\.result\.outcome === "bigger_replaced"\)/);
+  // The fifth argument says whether this run left the original in place, so the label doesn't say "Replaced" then.
+  assert.match(src, /sizeBar\(d\.sizeBeforeBytes, d\.sizeAfterBytes, d\.putBack != null, d\.job\.result\.outcome === "bigger_replaced", d\.job\.result\.originalLeftInPlace === true\)/);
   assert.doesNotMatch(src, /jd-bar\$\{replacedBigger/);
 });
