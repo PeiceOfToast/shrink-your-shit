@@ -21,6 +21,7 @@
       "queuedAt": "2026-11-27T04:00:00.000Z",
       "result": {
         "failedStep": null,
+        "originalLeftInPlace": false,
         "outcome": "skipped",
         "reason": "The file has more than one name, so it is left alone.",
         "sizeAfter": null,
