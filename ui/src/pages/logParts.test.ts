@@ -794,6 +794,16 @@ test("the Result header: the state's word when the outcome is null; Running only
   assert.ok(running.includes("Result:     Running\n"), "a running job reads Running");
 });
 
+test("the Result header says the original is left in place when this run replaced nothing (review-1146-4532780)", async () => {
+  const base = await detailWith({});
+  const withOutcome = (outcome: "smaller" | "bigger_replaced", originalLeftInPlace?: boolean) =>
+    logText({ ...base, job: { ...base.job, state: "done", putBack: null, result: { ...base.job.result, outcome, warnings: 0, originalLeftInPlace } } });
+  assert.ok(withOutcome("bigger_replaced", true).includes("Result:     Bigger, original left in place\n"));
+  assert.ok(withOutcome("smaller", true).includes("Result:     Smaller, original left in place\n"));
+  assert.ok(withOutcome("bigger_replaced").includes("Result:     Replaced, bigger (you chose to replace anyway)\n"));
+  assert.ok(withOutcome("smaller").includes("Result:     Smaller\n"));
+});
+
 test("a size under 1 MB prints in KB", async () => {
   const text = logText(await detailWith({ sizeBeforeBytes: 512000, sizeAfterBytes: 300000 }));
   assert.ok(text.includes("Size:       512.0 KB → 300.0 KB (41% smaller)"), text.split("\n").find((l) => l.startsWith("Size:")));
