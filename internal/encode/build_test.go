@@ -323,16 +323,6 @@ func TestBuildRefusesAFamilyItCannotWrite(t *testing.T) {
 	}
 }
 
-func TestBuildRefusesLaterStageFields(t *testing.T) {
-	plan := basePlan(CodecHEVC)
-	plan.Video.CRF = nil
-	plan.RateControl = &RateControl{Mode: "vbr", AvgMbps: 5, MaxMbps: 7, TwoPass: true}
-	if _, err := Build(plan, baseInfo(), cpuRung(CodecHEVC)); !errors.Is(err, ErrNotBuiltYet) {
-		t.Errorf("two passes: error = %v, want ErrNotBuiltYet", err)
-	}
-
-}
-
 func TestBuildSkipsHDRTheFlowLeavesAlone(t *testing.T) {
 	info := baseInfo()
 	info.Video[0].BitDepth = 10

@@ -119,8 +119,9 @@ type VideoPlan struct {
 
 // RateControl is page 07's VBR/CBR choice: a bitrate in place of a CRF. The flow fills in the
 // numbers from the ladder (or from the person's own typing); Build turns them into the encoder's
-// rate-control arguments. TwoPass is not built yet, so Build refuses it rather than encode half
-// of what the plan asked for.
+// rate-control arguments. TwoPass encodes the video twice on the processor: the first pass only
+// measures, into Plan.PassLog, and the second writes the file (Result.FirstPass). NVENC does its
+// own passes inside one run; the QSV and VA-API encoders have none and make one pass.
 type RateControl struct {
 	Mode             string // "vbr" or "cbr"
 	AvgMbps, MaxMbps float64
@@ -147,6 +148,11 @@ type Plan struct {
 	Output        string
 	// RateControl replaces the CRF when it is set; Video.CRF is then nil and ignored.
 	RateControl *RateControl
+	// PassLog is the path, without extension, the two passes share their statistics through. It is
+	// required when RateControl.TwoPass encodes on the processor; the encoder adds its own endings
+	// (x264's "-0.log" and ".mbtree", x265's ".cutree"), so the caller removes every file that starts
+	// with it once the encode is over.
+	PassLog string
 }
 
 // Family is the encoder family a rung names. Stage 1 builds the processor only.
@@ -184,8 +190,12 @@ type Rung struct {
 // Result is the command plus what Build had to leave out. Notes are sentences for the log: a
 // stream the container cannot hold, a Dolby Vision layer written as its HDR10 base.
 type Result struct {
-	Argv  []string
-	Notes []string
+	Argv []string
+	// FirstPass is the measuring pass of a two-pass encode: run it to the end before Argv. It
+	// reads the same source with the same video options and writes no file, only Plan.PassLog. It
+	// is nil for a one-pass encode.
+	FirstPass []string
+	Notes     []string
 }
 
 // CPUEncoder is the processor encoder for a codec (L-HW-13).

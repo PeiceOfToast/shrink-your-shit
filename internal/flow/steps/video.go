@@ -32,7 +32,7 @@ type VideoSettings struct {
 	BitrateLevel    string   `set:"bitrateLevel" label:"Recommended" group:"advanced" choices:"low=Low,medium=Medium,high=High,custom=Custom" default:"medium" showIf:"rateControl!=null" help:"Fills in the numbers for the picked size and format."`
 	AvgMbps         *float64 `set:"avgMbps" label:"Average" group:"advanced" unit:"Mb/s" min:"0.1" max:"1000" showIf:"rateControl!=null"`
 	MaxMbps         *float64 `set:"maxMbps" label:"At most" group:"advanced" unit:"Mb/s" min:"0.1" max:"1000" showIf:"rateControl=vbr"`
-	TwoPass         bool     `set:"twoPass" label:"Two passes" group:"advanced" showIf:"rateControl=vbr" help:"Slower, but the size stays closer to the average."`
+	TwoPass         bool     `set:"twoPass" label:"Two passes" group:"advanced" showIf:"rateControl=vbr" help:"Slower, but the size stays closer to the average. An Intel or AMD card makes one pass."`
 	Preset          *string  `set:"preset" label:"Speed" group:"advanced" choices:"faster=Faster,normal=Balanced,slower=Slower and smaller" default:"normal" widget:"select"`
 	FPS             *float64 `set:"fps" label:"Frame rate" group:"advanced" min:"1" max:"240" help:"Left empty, each file keeps its own frame rate."`
 	BitDepth        *int     `set:"bitDepth" label:"Colour depth" group:"advanced" choices:"8=8-bit,10=10-bit" unset:"Same as the source"`
@@ -154,6 +154,9 @@ func (VideoStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 		detail["avgMbps"] = rate.AvgMbps
 		if rate.Mode == "vbr" {
 			detail["maxMbps"] = rate.MaxMbps
+		}
+		if rate.TwoPass {
+			detail["twoPass"] = true
 		}
 	} else {
 		row := ladderRow(main, p.Video.Scale)
@@ -406,6 +409,9 @@ func rateControl(set VideoSettings, info media.Info, main media.VideoTrack, row 
 		// Custom did not type an at-most: the ladder's factor is the default.
 		rc.MaxMbps = rc.AvgMbps * ladder.VBRMaxFactor
 	}
+	// Two passes are a variable-bitrate choice: the box shows only for it, and a stored one under
+	// constant bitrate is left out like the hidden box it is.
+	rc.TwoPass = set.TwoPass && mode == "vbr"
 	return rc, nil
 }
 
@@ -535,7 +541,6 @@ func (VideoStep) Validate(s flow.Settings, vc flow.ValidateContext) flow.Check {
 				Message: "Type an average bitrate for Custom, or pick Low, Medium or High."})
 		}
 	}
-	c.Problems = append(c.Problems, videoNotYet(set)...)
 	c.Summary = videoSummary(set)
 	return c
 }
@@ -593,17 +598,6 @@ func tagDisabled(set VideoSettings) []flow.Disabled {
 		// ten-bit choice also gets the problem in Validate.
 		out = append(out, flow.Disabled{Field: "bitDepth", Value: "10",
 			Why: "10-bit H.264 plays on few devices, so it isn't offered. Pick HEVC or AV1 for 10-bit."})
-	}
-	return out
-}
-
-// videoNotYet is every Advanced setting the engine cannot act on yet. Two passes belong to item 6
-// and are not built, so they still report.
-func videoNotYet(set VideoSettings) []flow.Problem {
-	var out []flow.Problem
-	if set.TwoPass {
-		out = append(out, flow.Problem{Field: "twoPass", Code: "video.not_yet",
-			Message: "Two passes are not built yet; the encode makes one pass."})
 	}
 	return out
 }
