@@ -53,8 +53,14 @@ syp runs as the user `syp`, so that user must be able to read your video folders
 - [Workers: converting on other machines](docs/workers.md)
 - [Graphics cards](docs/hardware.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Reporting bugs](docs/reporting-bugs.md)
 - [Contributing](CONTRIBUTING.md) and [reporting a security problem](SECURITY.md)
 - [What's new](CHANGELOG.md)
+
+## Found a bug?
+
+See [Reporting bugs](docs/reporting-bugs.md), then [open an issue](https://github.com/PeiceOfToast/shrink-your-shit/issues/new/choose).
+Security problems go to [SECURITY.md](SECURITY.md), never to a public issue.
 
 ## Requirements
 

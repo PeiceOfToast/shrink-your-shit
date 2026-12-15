@@ -2,13 +2,19 @@
 
 ## Reporting a vulnerability
 
-Please report security problems privately, not in a public issue.
+Report security problems privately. Never put the details in a GitHub issue, a pull request or a discussion.
 
-1. Go to the repository's **Security** tab on GitHub.
-2. Click **Report a vulnerability**.
-3. Say what you found, which build (`syp version` prints it, for example `syp rebuild-1a2b3c4`), and how to reproduce it.
+If the repository's **Security** tab shows a **Report a vulnerability** button, use it: that report is private.
 
-We will answer in the report. Please give us time to fix the problem before you talk about it in public.
+That button is not turned on yet. Until it is:
+
+1. Open a new issue whose only text is "security report, please contact me". Put no details in it: no description,
+   no logs, no steps.
+2. The maintainer answers in that issue and sets up a private channel with you.
+3. Send the details there: what you found, which build (`syp version` prints it, for example
+   `syp rebuild-1a2b3c4`), and how to reproduce it.
+
+Please give us time to fix the problem before you talk about it in public.
 
 Fixes go to the newest build only. To get one, run the install line again (see [Install](docs/install.md#update)).
 

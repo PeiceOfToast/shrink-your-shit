@@ -104,4 +104,5 @@ Each push to `rebuild` also runs `.github/workflows/rebuild-publish.yml`, which 
 - New source files carry the license line the others have:
   `// Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.`
 
-Security problems go through [SECURITY.md](SECURITY.md), not a public issue.
+To report a bug, see [Reporting bugs](docs/reporting-bugs.md). Security problems go through
+[SECURITY.md](SECURITY.md), never a public issue.
