@@ -182,13 +182,13 @@ func TestContractGoldens(t *testing.T) {
 		e.do(http.MethodPost, "/api/v2/shares/test", offlineBody, write(withSession(cookie)), false))
 	// A mount failure whose sentence suggests the other form, built from what was typed (the fake
 	// mounter stands in for the helper, whose sentence the helper's own tests pin).
-	e.mounter.failOn("//10.10.1.50/SSD", &share.MountError{
+	e.mounter.failOn("//192.168.1.50/SSD", &share.MountError{
 		Reason: share.ReasonMountFailed,
-		Message: "Couldn't mount //10.10.1.50/SSD as an SMB share. If it's an NFS share, write it as " +
-			"10.10.1.50:/<the export path>, e.g. 10.10.1.50:/mnt/<pool>/SSD.",
+		Message: "Couldn't mount //192.168.1.50/SSD as an SMB share. If it's an NFS share, write it as " +
+			"192.168.1.50:/<the export path>, e.g. 192.168.1.50:/mnt/<pool>/SSD.",
 	})
 	ssdBody := mustJSON(t, map[string]any{
-		"address": "//10.10.1.50/SSD", "username": "viewer", "password": "share-password",
+		"address": "//192.168.1.50/SSD", "username": "viewer", "password": "share-password",
 	})
 	writeGolden(t, "share-test-suggestion", "ShareTest", http.MethodPost, "/api/v2/shares/test",
 		e.do(http.MethodPost, "/api/v2/shares/test", ssdBody, write(withSession(cookie)), false))

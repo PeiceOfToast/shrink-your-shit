@@ -7,12 +7,12 @@ import { readShareAddress } from "../api/mockLibraries.ts";
 import { ApiError } from "../api/errors.ts";
 
 test("an address reads as an SMB or an NFS share, in the words the page shows", async () => {
-  for (const raw of ["//10.10.1.50/share", "\\\\10.10.1.50\\share", "smb://10.10.1.50/share"]) {
+  for (const raw of ["//192.168.1.50/share", "\\\\192.168.1.50\\share", "smb://192.168.1.50/share"]) {
     const a = await readShareAddress(raw);
     assert.equal(a.type, "smb", raw);
     assert.equal(a.display, "an SMB share", raw);
   }
-  for (const raw of ["10.10.1.50:/mnt/pool/share", "nfs://10.10.1.50/mnt/pool/share"]) {
+  for (const raw of ["192.168.1.50:/mnt/pool/share", "nfs://192.168.1.50/mnt/pool/share"]) {
     const a = await readShareAddress(raw);
     assert.equal(a.type, "nfs", raw);
     assert.equal(a.display, "an NFS share", raw);
@@ -20,13 +20,13 @@ test("an address reads as an SMB or an NFS share, in the words the page shows", 
 });
 
 test("a folder inside the share reads as the sub path", async () => {
-  const a = await readShareAddress("//10.10.1.50/share/sub/deeper");
+  const a = await readShareAddress("//192.168.1.50/share/sub/deeper");
   assert.equal(a.type, "smb");
   assert.equal(a.sub, "sub/deeper");
 });
 
 test("a refused address is invalid_request on raw, with the server's message", async () => {
-  for (const raw of ["", "10.10.1.50", "//"]) {
+  for (const raw of ["", "192.168.1.50", "//"]) {
     await assert.rejects(readShareAddress(raw), (e: unknown) => {
       assert.ok(e instanceof ApiError, raw);
       assert.equal(e.code, "invalid_request", raw);
@@ -54,14 +54,14 @@ test("the help toggle is a button with aria-expanded, and nothing is a hover too
 
 test("the help panel lists every form the server accepts, and the share address field shows the example and the read", () => {
   const help = readFileSync(new URL("./ShareAddressHelp.tsx", import.meta.url), "utf8");
-  assert.match(help, /10\.10\.1\.50:\/mnt\/pool\/share/);
-  assert.match(help, /nfs:\/\/10\.10\.1\.50\/mnt\/pool\/share/);
-  assert.match(help, /\/\/10\.10\.1\.50\/share/);
-  assert.match(help, /smb:\/\/10\.10\.1\.50\/share/);
+  assert.match(help, /192\.168\.1\.50:\/mnt\/pool\/share/);
+  assert.match(help, /nfs:\/\/192\.168\.1\.50\/mnt\/pool\/share/);
+  assert.match(help, /\/\/192\.168\.1\.50\/share/);
+  assert.match(help, /smb:\/\/192\.168\.1\.50\/share/);
   const source = readFileSync(new URL("./LibrarySource.tsx", import.meta.url), "utf8");
   assert.match(source, /<ShareAddressRead raw=\{value\.address\} \/>/);
   assert.match(source, /<ShareAddressHelp \/>/);
-  assert.match(source, /Example: \/\/10\.10\.1\.50\/share or 10\.10\.1\.50:\/mnt\/pool\/share/);
+  assert.match(source, /Example: \/\/192\.168\.1\.50\/share or 192\.168\.1\.50:\/mnt\/pool\/share/);
 });
 
 test("the read calls the server's shares/address path with raw, and the types match the server's answer", () => {
@@ -72,7 +72,7 @@ test("the read calls the server's shares/address path with raw, and the types ma
 });
 
 // review2-1130-fef103b: a lone "?" read as a stray character and stretched across the field; and the user's
-// //10.10.1.50/SSD (an NFS export) read as SMB with no next step. The button has words and its own width, and the
+// //192.168.1.50/SSD (an NFS export) read as SMB with no next step. The button has words and its own width, and the
 // read-as line names the other form, by the type the server returned.
 test("the help button has words and its own width, and the read-as line names the other form", () => {
   const help = readFileSync(new URL("./ShareAddressHelp.tsx", import.meta.url), "utf8");

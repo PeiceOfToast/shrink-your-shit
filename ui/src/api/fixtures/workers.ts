@@ -48,7 +48,7 @@ export const WORKERS: WorkerDetail[] = [
     // A remote worker with no card: the processor only. It converts one file at a time.
     id: "nas-box",
     name: "NAS box",
-    address: "10.10.2.30",
+    address: "192.168.1.21",
     hostname: "nas-box",
     local: false,
     state: "converting",
@@ -84,7 +84,7 @@ export const WORKERS: WorkerDetail[] = [
     // A remote worker whose NVIDIA card fails its test (the reason sentence shows), and whose Intel card works.
     id: "office-pc",
     name: "Office PC",
-    address: "10.10.2.41",
+    address: "192.168.1.22",
     hostname: "office-pc",
     local: false,
     state: "offline",
@@ -130,7 +130,7 @@ export const WORKERS: WorkerDetail[] = [
     // A remote worker that is on and idle, but holding back: its disk is nearly full, so it takes no file.
     id: "garage-pc",
     name: "Garage PC",
-    address: "10.10.2.44",
+    address: "192.168.1.23",
     hostname: "garage-pc",
     local: false,
     state: "idle",

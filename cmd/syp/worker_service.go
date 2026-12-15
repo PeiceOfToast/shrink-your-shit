@@ -68,7 +68,7 @@ func runServiceInstall(args []string, out io.Writer) error {
 	}
 	flags := flag.NewFlagSet("syp worker install", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	join := flags.String("join", "", "the server's address, e.g. 10.10.2.201:8484")
+	join := flags.String("join", "", "the server's address, e.g. 192.168.1.10:8484")
 	work := flags.String("work", "", "where a job from a library this machine does not see waits while it runs")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return errors.New("usage: sudo syp worker install --join <host:port> [--work <dir>]")

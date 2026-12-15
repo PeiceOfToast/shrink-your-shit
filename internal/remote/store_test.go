@@ -465,20 +465,20 @@ func TestInLAN(t *testing.T) {
 // TestJoinCommandIsTheWorkerInstaller: the page shows the one line that installs this build as a worker and joins the
 // address, the same published installer the server one-liner uses. `syp worker` still takes --join itself.
 func TestJoinCommandIsTheWorkerInstaller(t *testing.T) {
-	want := `if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 10.10.2.201:8484`
-	if command := JoinCommand("10.10.2.201:8484"); command != want {
+	want := `if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 192.168.1.10:8484`
+	if command := JoinCommand("192.168.1.10:8484"); command != want {
 		t.Fatalf("command = %q, want %q", command, want)
 	}
-	if address, work, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484"}); err != nil || address != "10.10.2.201:8484" || work != "" {
+	if address, work, err := ParseJoinArgs([]string{"--join", "192.168.1.10:8484"}); err != nil || address != "192.168.1.10:8484" || work != "" {
 		t.Fatalf("parsed %q, %q, %v", address, work, err)
 	}
-	if _, work, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484", "--work", "/var/tmp/syp-work"}); err != nil || work != "/var/tmp/syp-work" {
+	if _, work, err := ParseJoinArgs([]string{"--join", "192.168.1.10:8484", "--work", "/var/tmp/syp-work"}); err != nil || work != "/var/tmp/syp-work" {
 		t.Fatalf("the work folder = %q, %v; want it parsed", work, err)
 	}
 	if address, _, err := ParseJoinArgs(nil); err != nil || address != "" {
 		t.Fatalf("no arguments = %q, %v; want a resume with no address", address, err)
 	}
-	if _, _, err := ParseJoinArgs([]string{"--join", "10.10.2.201:8484", "4f2a-9c31"}); !errors.Is(err, ErrUsage) {
+	if _, _, err := ParseJoinArgs([]string{"--join", "192.168.1.10:8484", "4f2a-9c31"}); !errors.Is(err, ErrUsage) {
 		t.Fatalf("a leftover code = %v, want ErrUsage", err)
 	}
 }
@@ -506,7 +506,7 @@ func TestJoinCommandRefusesAnythingButHostPort(t *testing.T) {
 			t.Fatalf("JoinCommand(%q) = %q, want no line", bad, command)
 		}
 	}
-	for _, good := range []string{"nas.lan:8484", "10.10.2.201:8484", "a-b_c.d:1"} {
+	for _, good := range []string{"nas.lan:8484", "192.168.1.10:8484", "a-b_c.d:1"} {
 		if JoinCommand(good) == "" {
 			t.Fatalf("JoinCommand(%q) has no line; a plain host:port must get one", good)
 		}

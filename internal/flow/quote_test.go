@@ -14,7 +14,7 @@ func TestQuoteArgTable(t *testing.T) {
 		{"a b", "'a b'"},
 		{`say "hi"`, `'say "hi"'`},
 		{"it's", `'it'\''s'`},
-		{"/home/mb/Videos/Bob's clip.mkv", `'/home/mb/Videos/Bob'\''s clip.mkv'`},
+		{"/home/user/Videos/Bob's clip.mkv", `'/home/user/Videos/Bob'\''s clip.mkv'`},
 		{"$HOME", "'$HOME'"},
 		{"a\tb", "'a\tb'"},
 	}

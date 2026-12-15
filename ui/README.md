@@ -18,7 +18,7 @@ Run `npm run build` before committing anything under `internal/ui/`, and commit 
 
 To look at a built copy on the server:
 
-    npm run preview -- --host 10.10.2.201 --port 8090
+    npm run preview -- --host 192.168.1.10 --port 8090
 
 ## Mock and real API
 
