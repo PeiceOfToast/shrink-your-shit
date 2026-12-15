@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security issue
+    url: https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new
+    about: Report it privately through GitHub's private vulnerability reporting, never in a public issue.
