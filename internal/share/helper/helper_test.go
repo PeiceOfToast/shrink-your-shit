@@ -181,8 +181,8 @@ func TestResponseShape(t *testing.T) {
 // A failed mount names the address and the type it was read as; the other form is suggested only
 // where the other type is plausible.
 func TestMountFailureNamesAddressAndSuggestsOtherForm(t *testing.T) {
-	smb := share.Address{Type: share.SMB, Source: "//10.10.1.50/SSD"}
-	nfs := share.Address{Type: share.NFS, Source: "10.10.1.50:/mnt/pool/SSD"}
+	smb := share.Address{Type: share.SMB, Source: "//192.168.1.50/SSD"}
+	nfs := share.Address{Type: share.NFS, Source: "192.168.1.50:/mnt/pool/SSD"}
 	for _, tc := range []struct {
 		name    string
 		addr    share.Address
@@ -194,54 +194,54 @@ func TestMountFailureNamesAddressAndSuggestsOtherForm(t *testing.T) {
 		{
 			name: "SMB read, plain failure suggests NFS form", addr: smb,
 			out: "mount: special device does not exist", reason: share.ReasonMountFailed,
-			want: []string{"Couldn't mount //10.10.1.50/SSD as an SMB share.",
-				"If it's an NFS share, write it as 10.10.1.50:/<the export path>, e.g. 10.10.1.50:/mnt/<pool>/SSD."},
+			want: []string{"Couldn't mount //192.168.1.50/SSD as an SMB share.",
+				"If it's an NFS share, write it as 192.168.1.50:/<the export path>, e.g. 192.168.1.50:/mnt/<pool>/SSD."},
 		},
 		{
 			name: "SMB read, no such share suggests NFS form", addr: smb,
 			out: "mount error(2): No such file or directory", reason: share.ReasonNoSuchShare,
-			want: []string{"//10.10.1.50/SSD as an SMB share", "write it as 10.10.1.50:/<the export path>"},
+			want: []string{"//192.168.1.50/SSD as an SMB share", "write it as 192.168.1.50:/<the export path>"},
 		},
 		{
 			name: "NFS read, plain failure suggests SMB form", addr: nfs,
 			out: "mount: wrong fs type", reason: share.ReasonMountFailed,
-			want: []string{"10.10.1.50:/mnt/pool/SSD as an NFS share.",
-				"If it's an SMB (Windows) share, write it as //10.10.1.50/<share name>."},
+			want: []string{"192.168.1.50:/mnt/pool/SSD as an NFS share.",
+				"If it's an SMB (Windows) share, write it as //192.168.1.50/<share name>."},
 		},
 		{
 			name: "bad sign-in names the type, no suggestion", addr: smb,
 			out: "mount error(13): Permission denied", reason: share.ReasonBadCredentials,
-			want:    []string{"username and password for //10.10.1.50/SSD as an SMB share"},
+			want:    []string{"username and password for //192.168.1.50/SSD as an SMB share"},
 			notWant: []string{"If it's"},
 		},
 		{
 			name: "SMB refused (NFS-only NAS) suggests NFS form", addr: smb,
-			out: "mount error(111): could not connect to 10.10.1.50Unable to find suitable address.", reason: share.ReasonUnreachable,
-			want: []string{"refused the connection for //10.10.1.50/SSD as an SMB share.",
-				"If it's an NFS share, write it as 10.10.1.50:/<the export path>"},
+			out: "mount error(111): could not connect to 192.168.1.50Unable to find suitable address.", reason: share.ReasonUnreachable,
+			want: []string{"refused the connection for //192.168.1.50/SSD as an SMB share.",
+				"If it's an NFS share, write it as 192.168.1.50:/<the export path>"},
 		},
 		{
 			name: "NFS refused suggests SMB form", addr: nfs,
 			out: "mount.nfs: Connection refused", reason: share.ReasonUnreachable,
-			want: []string{"refused the connection for 10.10.1.50:/mnt/pool/SSD as an NFS share.",
-				"write it as //10.10.1.50/<share name>"},
+			want: []string{"refused the connection for 192.168.1.50:/mnt/pool/SSD as an NFS share.",
+				"write it as //192.168.1.50/<share name>"},
 		},
 		{
 			name: "SMB host down (mount.cifs 113, real output) stays unreachable, no suggestion", addr: smb,
-			out: "mount error(113): could not connect to 10.10.1.50Unable to find suitable address.", reason: share.ReasonUnreachable,
-			want:    []string{"did not answer for //10.10.1.50/SSD as an SMB share"},
+			out: "mount error(113): could not connect to 192.168.1.50Unable to find suitable address.", reason: share.ReasonUnreachable,
+			want:    []string{"did not answer for //192.168.1.50/SSD as an SMB share"},
 			notWant: []string{"If it's"},
 		},
 		{
 			name: "SMB connect in progress (115) stays unreachable", addr: smb,
-			out: "mount error(115): could not connect to 10.10.1.50Unable to find suitable address.", reason: share.ReasonUnreachable,
-			want:    []string{"did not answer for //10.10.1.50/SSD"},
+			out: "mount error(115): could not connect to 192.168.1.50Unable to find suitable address.", reason: share.ReasonUnreachable,
+			want:    []string{"did not answer for //192.168.1.50/SSD"},
 			notWant: []string{"If it's"},
 		},
 		{
 			name: "unreachable names the type, no suggestion", addr: nfs,
 			out: "mount error(113): No route to host", reason: share.ReasonUnreachable,
-			want:    []string{"did not answer for 10.10.1.50:/mnt/pool/SSD as an NFS share"},
+			want:    []string{"did not answer for 192.168.1.50:/mnt/pool/SSD as an NFS share"},
 			notWant: []string{"If it's"},
 		},
 	} {

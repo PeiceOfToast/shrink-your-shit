@@ -1,6 +1,7 @@
 {
   "body": {
     "failedStep": null,
+    "originalLeftInPlace": false,
     "outcome": "bigger_replaced",
     "reason": "Replaced; the new file is 200 B bigger (you chose to replace anyway).",
     "sizeAfter": 1200,

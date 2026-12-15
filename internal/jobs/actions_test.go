@@ -121,7 +121,7 @@ func TestCancelKeepsTopAndRetryClearsIt(t *testing.T) {
 
 // TestCancelClearsTheFailedTryItWasWaitingOn: a may-pass job waits for its next try carrying that try's failure and
 // its promise ("try 1 of 5 failed ... will be tried again"). Cancelling it must read as cancelled: no next action and
-// no current failure, while the failed attempt stays in its row and history. CT117 finding 5.
+// no current failure, while the failed attempt stays in its row and history. field test finding 5.
 func TestCancelClearsTheFailedTryItWasWaitingOn(t *testing.T) {
 	ctx := context.Background()
 	env := newEnv(t)

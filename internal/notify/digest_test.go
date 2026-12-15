@@ -371,9 +371,9 @@ func addEndedJob(t *testing.T, db *store.DB, state jobs.State, outcome string, b
 	var id int64
 	if err := db.Tx(context.Background(), func(tx *sql.Tx) error {
 		res, err := tx.Exec(`INSERT INTO jobs
-			(file_id, library_id, path, state, outcome, size_before, size_after, queued_at, finished_at)
-			VALUES (1, 1, '/videos/x.mkv', ?, ?, ?, ?, ?, ?)`,
-			string(state), outcome, before, after, finished.UnixMilli(), finished.UnixMilli())
+			(file_id, library_id, path, state, outcome, size_before, size_after, queued_at, started_at, finished_at)
+			VALUES (1, 1, '/videos/x.mkv', ?, ?, ?, ?, ?, ?, ?)`,
+			string(state), outcome, before, after, finished.UnixMilli(), finished.UnixMilli(), finished.UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -516,13 +516,34 @@ func TestDigestNetsASavedAndAReplacedBiggerResult(t *testing.T) {
 	ctx := context.Background()
 	clock := testNow
 	d := &Digest{Store: s, DB: db, Now: func() time.Time { return clock }}
-	addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(time.Minute))
-	addEndedJob(t, db, jobs.Done, "bigger_replaced", 1_000_000_000, 1_200_000_000, clock.Add(2*time.Minute))
+	smaller := addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(time.Minute))
+	trashOriginal(t, db, smaller, filepath.Join(t.TempDir(), "x.mkv"))
+	bigger := addEndedJob(t, db, jobs.Done, "bigger_replaced", 1_000_000_000, 1_200_000_000, clock.Add(2*time.Minute))
+	trashOriginal(t, db, bigger, filepath.Join(t.TempDir(), "y.mkv"))
 	c, err := d.batchOf(ctx, clock.Add(-time.Hour))
 	if err != nil {
 		t.Fatalf("batch: %v", err)
 	}
 	if got := summaryMessage(c, clock, nil).Text; !strings.Contains(got, "1.3 GB smaller") {
 		t.Errorf("net message = %q; want 1.3 GB smaller", got)
+	}
+}
+
+// TestDigestLeavesOutBesideResults: a smaller job that replaced its original (1.5 GB) counts in the summary's saving;
+// one saved next to the original (no journal row) is converted but freed nothing, so the summary says 1.5 GB, not 3.0.
+func TestDigestLeavesOutBesideResults(t *testing.T) {
+	s, db := newStore(t)
+	ctx := context.Background()
+	clock := testNow
+	d := &Digest{Store: s, DB: db, Now: func() time.Time { return clock }}
+	replaced := addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(time.Minute))
+	trashOriginal(t, db, replaced, filepath.Join(t.TempDir(), "x.mkv"))
+	addEndedJob(t, db, jobs.Done, "smaller", 2_500_000_000, 1_000_000_000, clock.Add(2*time.Minute))
+	c, err := d.batchOf(ctx, clock.Add(-time.Hour))
+	if err != nil {
+		t.Fatalf("batch: %v", err)
+	}
+	if got := summaryMessage(c, clock, nil).Text; !strings.Contains(got, "1.5 GB smaller") || !strings.Contains(got, "2 converted") {
+		t.Errorf("message = %q; want 2 converted and 1.5 GB smaller (the beside job freed nothing)", got)
 	}
 }

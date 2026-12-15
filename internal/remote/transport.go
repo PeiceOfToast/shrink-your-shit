@@ -77,7 +77,7 @@ func plainJoinAddress(address string) bool {
 func ParseJoinArgs(args []string) (address, work string, err error) {
 	fs := flag.NewFlagSet("syp worker", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	join := fs.String("join", "", "the server's address, e.g. 10.10.2.201:8484")
+	join := fs.String("join", "", "the server's address, e.g. 192.168.1.10:8484")
 	workDir := fs.String("work", "", "where a job from a library this machine does not see waits while it runs")
 	if err := fs.Parse(args); err != nil {
 		return "", "", ErrUsage

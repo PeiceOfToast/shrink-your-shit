@@ -3,14 +3,16 @@
 #
 #   deploy/test/install-test.sh <vmid> <template>
 #
-# <vmid> is 500-519 (workshop's range on Host05); anything else is refused, so the user's containers (100, 101)
-# can never be touched. <template> is debian12, debian13, ubuntu24 — or a full local:vztmpl/... volume id.
+# <vmid> must be inside the lab's test range (SYP_LAB_VMID_FIRST-SYP_LAB_VMID_LAST); anything else is refused, so
+# containers outside it can never be touched. <template> is debian12, debian13, ubuntu24 — or a full
+# local:vztmpl/... volume id. The lab's node, API wrapper, addresses and key are read from deploy/test/lab.env
+# (git-ignored; copy deploy/test/lab.env.example and fill it in).
 #
 # By default it runs the EXACT published one-liner, with no SYP_BASE_URL:
 #
 #   wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
 #
-# on a fresh unprivileged container on Host05 tagged syp-test, then checks the whole stop-1 path. With
+# on a fresh unprivileged container on the lab node tagged syp-test, then checks the whole stop-1 path. With
 # SYP_ARTIFACTS holding syp-linux-amd64, syp-linux-arm64, install.sh and checksums.txt, the same one-liner shape runs
 # against that folder served over the container's loopback instead (for a build not published yet, and for the
 # wrong-checksum check). The installer needs both processor types' builds, so the folder must hold both.
@@ -18,32 +20,47 @@
 # with tokens redacted, to slices/15-rebuild/install-test-<template>-<vmid>-<UTC stamp>.log (SYP_SLICES
 # overrides). The vmid keeps two runs started in the same second from writing over each other's log.
 #
-# Needs: ssh, curl, tar, sha256sum, python3 and the pve-api5 wrapper that holds the Host05 token. The published
-# path also needs the container to reach github.com. The token itself is never printed.
+# Needs: ssh, curl, tar, sha256sum, python3 and the Proxmox API wrapper (SYP_LAB_API) that holds the token. The
+# published path also needs the container to reach github.com. The token itself is never printed.
 set -eu
 
-NODE=Host05
 VMID="${1:-}"
 TEMPLATE="${2:-}"
 PASSWORD="${SYP_TEST_PASSWORD:-install-test-password-1}"
 LIBRARY=/srv/syp-clips
 KEEP="${KEEP:-0}"
-KEY="${SYP_SSH_KEY:-$HOME/.ssh/openrig_proxmox_test}"
-SLICES="${SYP_SLICES:-/home/mb/.openrig/workspace/missions/shrink-your-shit/slices/15-rebuild}"
 # The installer's own documented command, word for word. Its get_syp and $s are the remote shell's, not this script's.
 # shellcheck disable=SC2016
 ONE_LINER='if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"'
 RELEASE_BASE=https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild
 
 if [ -z "$VMID" ] || [ -z "$TEMPLATE" ]; then
-  echo "usage: $0 <vmid 500-519> <debian12|debian13|ubuntu24|local:vztmpl/...>" >&2
+  echo "usage: $0 <vmid> <debian12|debian13|ubuntu24|local:vztmpl/...>" >&2
   exit 2
 fi
 case "$VMID" in
   *[!0-9]*) echo "install-test: vmid must be a number, got '$VMID'" >&2; exit 2 ;;
 esac
-if [ "$VMID" -lt 500 ] || [ "$VMID" -gt 519 ]; then
-  echo "install-test: refusing vmid $VMID; workshop's Host05 range is 500-519 (100 and 101 are the user's)" >&2
+# The lab's own names, addresses and paths (lab.env.example's lines keep a value already set in the environment).
+LAB_ENV="$(dirname "$0")/lab.env"
+if [ -f "$LAB_ENV" ]; then
+  # shellcheck disable=SC1090
+  . "$LAB_ENV"
+fi
+for v in SYP_LAB_NODE SYP_LAB_API SYP_LAB_VMID_FIRST SYP_LAB_VMID_LAST SYP_LAB_IP_FIRST SYP_LAB_PREFIX \
+  SYP_LAB_GATEWAY SYP_SSH_KEY SYP_SLICES; do
+  eval "val=\${$v:-}"
+  [ -n "$val" ] || { echo "install-test: $v is not set; put it in $LAB_ENV (see deploy/test/lab.env.example)" >&2; exit 2; }
+done
+NODE=$SYP_LAB_NODE
+API=$SYP_LAB_API
+KEY=$SYP_SSH_KEY
+SLICES=$SYP_SLICES
+for n in "$VMID" "$SYP_LAB_VMID_FIRST" "$SYP_LAB_VMID_LAST"; do
+  case "$n" in ''|*[!0-9]*) echo "install-test: vmid and the test range must be numbers; got '$n'" >&2; exit 2 ;; esac
+done
+if [ "$VMID" -lt "$SYP_LAB_VMID_FIRST" ] || [ "$VMID" -gt "$SYP_LAB_VMID_LAST" ]; then
+  echo "install-test: refusing vmid $VMID; the test range on $NODE is $SYP_LAB_VMID_FIRST-$SYP_LAB_VMID_LAST" >&2
   exit 2
 fi
 case "$TEMPLATE" in
@@ -59,7 +76,7 @@ SAFE_TPL=$(printf '%s' "$TEMPLATE" | tr -c 'A-Za-z0-9._-' '-')
 LOG_TMP=$(mktemp /tmp/syp-install-test.XXXXXX)
 LOG="$SLICES/install-test-$SAFE_TPL-$VMID-$STAMP.log"
 WORK=$(mktemp -d /tmp/syp-install-test-work.XXXXXX)
-IP="10.10.1.$((200 + VMID - 500))"
+IP="${SYP_LAB_IP_FIRST%.*}.$((${SYP_LAB_IP_FIRST##*.} + VMID - SYP_LAB_VMID_FIRST))"
 BASE=http://$IP:8484
 JAR=$WORK/cookies.txt
 FAILURES=0
@@ -84,13 +101,13 @@ finish() {
   rc=$?
   if [ "$CREATED" = 1 ]; then
     if [ "$KEEP" = 1 ]; then
-      say "KEEP=1: container $VMID is still there; delete it with: pve-api5 DELETE '/nodes/$NODE/lxc/$VMID?purge=1'"
+      say "KEEP=1: container $VMID is still there; delete it with: $API DELETE '/nodes/$NODE/lxc/$VMID?purge=1'"
     else
       say "Deleting container $VMID"
-      pve-api5 POST "/nodes/$NODE/lxc/$VMID/status/stop" >/dev/null 2>&1 || true
+      "$API" POST "/nodes/$NODE/lxc/$VMID/status/stop" >/dev/null 2>&1 || true
       i=0
       while [ "$i" -lt 120 ]; do
-        pve-api5 GET "/nodes/$NODE/lxc/$VMID/status/current" 2>/dev/null | grep -q '"status":"running"' || break
+        "$API" GET "/nodes/$NODE/lxc/$VMID/status/current" 2>/dev/null | grep -q '"status":"running"' || break
         i=$((i + 1))
         sleep 1
       done
@@ -99,12 +116,12 @@ finish() {
       # failure of this run rather than a note, so a green run never hides a container someone has to delete.
       i=0
       while [ "$i" -lt 3 ]; do
-        pve-api5 DELETE "/nodes/$NODE/lxc/$VMID?purge=1" >/dev/null 2>&1 && break
+        "$API" DELETE "/nodes/$NODE/lxc/$VMID?purge=1" >/dev/null 2>&1 && break
         i=$((i + 1))
         sleep 5
       done
       if [ "$i" -ge 3 ]; then
-        fail "container $VMID could not be deleted; delete it with: pve-api5 DELETE '/nodes/$NODE/lxc/$VMID?purge=1'"
+        fail "container $VMID could not be deleted; delete it with: $API DELETE '/nodes/$NODE/lxc/$VMID?purge=1'"
       fi
     fi
   fi
@@ -160,7 +177,7 @@ step "Container $VMID from $VOLID"
 # existing container, or an answer we cannot read — aborts before anything is touched. CREATED=1 is set only
 # after the create call itself succeeds.
 probe_rc=0
-probe=$(pve-api5 GET "/nodes/$NODE/lxc/$VMID" 2>&1) || probe_rc=$?
+probe=$("$API" GET "/nodes/$NODE/lxc/$VMID" 2>&1) || probe_rc=$?
 if [ "$probe_rc" -eq 0 ]; then
   fail "container $VMID already exists on $NODE; refusing to reuse it"
   exit 1
@@ -174,14 +191,14 @@ case "$probe" in
 esac
 # The values with "=" or spaces go as --data-urlencode: a bare -d for net0 makes Proxmox read only the first
 # key=value pair ("invalid format - value without key").
-if ! pve-api5 POST "/nodes/$NODE/lxc" \
+if ! "$API" POST "/nodes/$NODE/lxc" \
   -d vmid="$VMID" -d ostemplate="$VOLID" -d hostname="$CT_HOSTNAME" \
   -d memory=2048 -d cores=2 -d swap=512 -d rootfs=local-lvm:20 \
-  --data-urlencode "net0=name=eth0,bridge=vmbr0,ip=$IP/20,gw=10.10.0.1" \
+  --data-urlencode "net0=name=eth0,bridge=vmbr0,ip=$IP/$SYP_LAB_PREFIX,gw=$SYP_LAB_GATEWAY" \
   -d unprivileged=1 -d start=1 -d tags=syp-test -d pool=syp-test \
   --data-urlencode "description=R1-11 install test; deleted by deploy/test/install-test.sh" \
   --data-urlencode "ssh-public-keys=$(cat "$KEY.pub")" >>"$LOG_TMP" 2>&1; then
-  fail "the create call failed (the API's answer is in $LOG_TMP); if container $VMID exists now, it was not deleted — remove it with: pve-api5 DELETE '/nodes/$NODE/lxc/$VMID?purge=1'"
+  fail "the create call failed (the API's answer is in $LOG_TMP); if container $VMID exists now, it was not deleted — remove it with: $API DELETE '/nodes/$NODE/lxc/$VMID?purge=1'"
   exit 1
 fi
 CREATED=1

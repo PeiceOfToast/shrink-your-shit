@@ -292,6 +292,8 @@ export interface JobResult {
   failedStep: string | null;
   reason: string | null;
   warnings: number;
+  // A done job saved next to the original or in another folder: the original is still on disk, so nothing was freed.
+  originalLeftInPlace?: boolean;
 }
 
 export interface JobCounts {

@@ -220,7 +220,7 @@ func (d *Digest) finishedCount(ctx context.Context, since time.Time) (converted,
 func (d *Digest) batchOf(ctx context.Context, since time.Time) (digestCounts, error) {
 	var c digestCounts
 	rows, err := d.DB.Read().QueryContext(ctx,
-		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after, `+safety.PutBackSQL("jobs.id")+` FROM jobs
+		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after, `+safety.ReplacedSQL("jobs")+` FROM jobs
 			WHERE finished_at > ? AND state IN (?, ?)`,
 		since.UnixMilli(), string(jobs.Done), string(jobs.Failed))
 	if err != nil {
@@ -232,17 +232,18 @@ func (d *Digest) batchOf(ctx context.Context, since time.Time) (digestCounts, er
 		var id int64
 		var state, outcome string
 		var before, after sql.NullInt64
-		var putBack int
-		if err := rows.Scan(&id, &state, &outcome, &before, &after, &putBack); err != nil {
+		var replaced int
+		if err := rows.Scan(&id, &state, &outcome, &before, &after, &replaced); err != nil {
 			return c, fmt.Errorf("read the finished jobs: %w", err)
 		}
 		switch jobs.State(state) {
 		case jobs.Done:
 			c.converted++
 			done[id] = true
-			// A job put back saved nothing now: its original is in place again.
+			// Only a job that replaced its original saved space: one put back has its original in place again,
+			// and a next-to or folder save never removed it.
 			// A result replaced on purpose (bigger_replaced) is counted as a negative saving, so the total is honest.
-			if (outcome == "smaller" || outcome == "bigger_replaced") && before.Valid && after.Valid && putBack == 0 {
+			if (outcome == "smaller" || outcome == "bigger_replaced") && before.Valid && after.Valid && replaced == 1 {
 				if s := before.Int64 - after.Int64; s > 0 || outcome == "bigger_replaced" {
 					c.saved += s
 				}
