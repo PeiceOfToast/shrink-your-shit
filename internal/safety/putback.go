@@ -24,10 +24,16 @@ func PutBackSQL(jobRef string) string {
 // ReplacedSQL is a SQL condition that is true for a job that replaced its original: its latest replace-journal row is
 // done (the original is in the trash) or purged (the sweep removed it). Only such a job freed space. A next-to or
 // folder save writes no journal row, so its original is still on disk; a swap still moving, needing attention or put
-// back is not counted either (an under-count at worst). jobRef is the jobs.id column of the query it is in.
-func ReplacedSQL(jobRef string) string {
-	return fmt.Sprintf(`EXISTS (SELECT 1 FROM replace_journal r WHERE r.job_id = %s AND r.state IN ('done', 'purged')
-		AND r.id = (SELECT MAX(id) FROM replace_journal WHERE job_id = %s))`, jobRef, jobRef)
+// back is not counted either (an under-count at worst). jobs is the name of the jobs table (or its alias) in the query.
+//
+// Run again reuses the jobs row, so a row from an earlier run would still be the latest after a next-to save. Only a
+// row written during the current run counts: created at or after the job's started_at. The journal keeps seconds and
+// jobs keep milliseconds, so started_at is floored to its second; a row from the earlier run in that same second could
+// only count if a whole run fit in it. A job with no started_at counts as not replaced.
+func ReplacedSQL(jobs string) string {
+	return fmt.Sprintf(`EXISTS (SELECT 1 FROM replace_journal r WHERE r.job_id = %[1]s.id AND r.state IN ('done', 'purged')
+		AND r.created_at >= %[1]s.started_at / 1000
+		AND r.id = (SELECT MAX(id) FROM replace_journal WHERE job_id = %[1]s.id))`, jobs)
 }
 
 // ForJob is the latest replace-journal row of job id, with the time the row was last updated (the journal keeps seconds). ok is false for a job

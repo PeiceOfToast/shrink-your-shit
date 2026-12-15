@@ -371,9 +371,9 @@ func addEndedJob(t *testing.T, db *store.DB, state jobs.State, outcome string, b
 	var id int64
 	if err := db.Tx(context.Background(), func(tx *sql.Tx) error {
 		res, err := tx.Exec(`INSERT INTO jobs
-			(file_id, library_id, path, state, outcome, size_before, size_after, queued_at, finished_at)
-			VALUES (1, 1, '/videos/x.mkv', ?, ?, ?, ?, ?, ?)`,
-			string(state), outcome, before, after, finished.UnixMilli(), finished.UnixMilli())
+			(file_id, library_id, path, state, outcome, size_before, size_after, queued_at, started_at, finished_at)
+			VALUES (1, 1, '/videos/x.mkv', ?, ?, ?, ?, ?, ?, ?)`,
+			string(state), outcome, before, after, finished.UnixMilli(), finished.UnixMilli(), finished.UnixMilli())
 		if err != nil {
 			return err
 		}

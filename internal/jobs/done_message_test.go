@@ -64,17 +64,22 @@ func TestDoneEventSaysBesideLeftOriginalInPlace(t *testing.T) {
 	if got := doneEventFor(t, r, 1, false).Message; got != "73% smaller · original left in place · 1 warning" {
 		t.Errorf("message = %q; want the original left in place, not freed", got)
 	}
+	bigger := Result{Verdict: VerdictDone, Outcome: "bigger_replaced", SizeBefore: 10_000_000, SizeAfter: 10_800_000}
+	if got := doneEventFor(t, bigger, 0, false).Message; got != "8% bigger · original left in place" {
+		t.Errorf("message = %q; want the original left in place, not replaced", got)
+	}
 }
 
-// addJournalRow gives job id a replace-journal row in state: done or purged is a swap that replaced the original.
+// addJournalRow gives job id a replace-journal row in state, written during its current run (at its started_at): done
+// or purged is a swap that replaced the original.
 func addJournalRow(t *testing.T, db *store.DB, id int64, state string) {
 	t.Helper()
 	if err := db.Tx(context.Background(), func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO replace_journal (job_id, original, trash, staged, final, state,
 			orig_file_id, orig_size, orig_mtime, orig_ctime, orig_hash, new_file_id, new_size, new_mtime, new_hash,
 			created_at, updated_at)
-			VALUES (?, '/lib/x.mkv', '/lib/.syp-trash/x.mkv', '/lib/x.part', '/lib/x.mkv', ?,
-			'1:1', 1, 1, 1, 'h1', '2:2', 1, 1, 'h2', 1, 1)`, id, state)
+			SELECT id, '/lib/x.mkv', '/lib/.syp-trash/x.mkv', '/lib/x.part', '/lib/x.mkv', ?,
+			'1:1', 1, 1, 1, 'h1', '2:2', 1, 1, 'h2', started_at / 1000, started_at / 1000 FROM jobs WHERE id = ?`, state, id)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -141,5 +146,46 @@ func TestTallyCountsOnlyReplacedSavings(t *testing.T) {
 	if tally.Done != 4 || tally.SavedBytes != 1200 || tally.BeforeBytes != 2000 {
 		t.Errorf("tally = done %d, saved %d of %d; want 4 done, 1200 saved of 2000 (the two replaced jobs only)",
 			tally.Done, tally.SavedBytes, tally.BeforeBytes)
+	}
+}
+
+// TestRunAgainBesideAfterReplaceFreesNothing: Run again reuses the jobs row. A job whose first run replaced its
+// original, run again with a next-to save, still has the first run's done journal row as its latest; that row is from
+// an earlier run, so the second run's saving is not freed, and its line says the original is left in place.
+func TestRunAgainBesideAfterReplaceFreesNothing(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	id := env.enqueue(t, 1, 1)
+	job := mustClaim(t, env, id)
+	addJournalRow(t, env.db, id, "done")
+	if err := env.q.Finish(ctx, id, job.Attempt, Result{Verdict: VerdictDone, Outcome: "smaller", SizeBefore: 1000, SizeAfter: 400}); err != nil {
+		t.Fatal(err)
+	}
+	if tally, err := env.q.Tally(ctx, 1); err != nil || tally.SavedBytes != 600 {
+		t.Fatalf("first run: tally saved %d (%v); want 600, the replace freed it", tally.SavedBytes, err)
+	}
+	if err := env.q.RunAgain(ctx, id, 1); err != nil {
+		t.Fatal(err)
+	}
+	env.clk.advance(2 * time.Second) // the second run starts after the first run's journal row was written
+	job = mustClaim(t, env, id)
+	r := Result{Verdict: VerdictDone, Outcome: "smaller", SizeBefore: 400, SizeAfter: 300}
+	if err := env.q.Finish(ctx, id, job.Attempt, r); err != nil {
+		t.Fatal(err)
+	}
+	tally, err := env.q.Tally(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tally.SavedBytes != 0 || tally.BeforeBytes != 0 {
+		t.Errorf("tally saved %d of %d; want 0 of 0 (the second run saved next to the original)", tally.SavedBytes, tally.BeforeBytes)
+	}
+	j, err := env.q.Get(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Replaced || !env.q.leftInPlace(ctx, id, r) {
+		t.Errorf("job.Replaced = %v, leftInPlace = %v; want false and true", j.Replaced, env.q.leftInPlace(ctx, id, r))
 	}
 }

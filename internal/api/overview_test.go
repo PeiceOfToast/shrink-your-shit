@@ -67,16 +67,20 @@ func insertBesideJob(t *testing.T, e *env, state, outcome string, startedMS, fin
 	return id
 }
 
-// markReplaced gives job id a purged replace-journal row: it replaced its original, and the original has left the
-// trash, so it adds nothing to the trash figures.
+// markReplaced gives job id a purged replace-journal row written during its current run: it replaced its original,
+// and the original has left the trash, so it adds nothing to the trash figures. A job row with no started_at (one a
+// test moved to done by hand) takes its finished_at as its start.
 func markReplaced(t *testing.T, e *env, id int64) {
 	t.Helper()
 	if err := e.db.Tx(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE jobs SET started_at = COALESCE(started_at, finished_at) WHERE id = ?`, id); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`INSERT INTO replace_journal (job_id, original, trash, staged, final, state,
 			orig_file_id, orig_size, orig_mtime, orig_ctime, orig_hash, new_file_id, new_size, new_mtime, new_hash,
 			created_at, updated_at)
-			VALUES (?, '/lib/x.mkv', '/lib/.syp-trash/x.mkv', '/lib/x.part', '/lib/x.mkv', 'purged',
-			'1:1', 1, 1, 1, 'h1', '2:2', 1, 1, 'h2', 1, 1)`, id)
+			SELECT id, '/lib/x.mkv', '/lib/.syp-trash/x.mkv', '/lib/x.part', '/lib/x.mkv', 'purged',
+			'1:1', 1, 1, 1, 'h1', '2:2', 1, 1, 'h2', started_at / 1000, started_at / 1000 FROM jobs WHERE id = ?`, id)
 		return err
 	}); err != nil {
 		t.Fatal(err)
