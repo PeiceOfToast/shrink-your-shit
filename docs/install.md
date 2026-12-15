@@ -142,7 +142,8 @@ To remove a worker, see [Workers](workers.md).
 |---|---|---|
 | 8484/tcp | The web page, its API, and the workers' connection | Browsers and workers |
 
-syp listens on all addresses (`0.0.0.0:8484`). It serves plain HTTP; it has no HTTPS of its own. Workers connect to
+syp listens on all addresses (`0.0.0.0:8484`). Its log says `syp serving on [::]:8484`: that is the same thing,
+written the way Go names "every address". It serves plain HTTP; it has no HTTPS of its own. Workers connect to
 the server; they open no port of their own.
 
 The installer always sets port 8484. It has no option to change it.
@@ -169,7 +170,8 @@ Inside `/var/lib/syp`:
 | `syp.db` | The database: settings, libraries, workflows, jobs, workers |
 | `secret.key` | The key that seals saved secrets (the access token, share passwords, notification addresses). Mode 600 |
 | `logs/system.log` | The system log. It rotates at 10 MB and keeps 5 old files |
-| `backups/` | Backups made on **Settings**, **Backup** |
+| `jobs/` | One numbered folder per job (owner `syp`, mode 700), with the job's log for each attempt |
+| `backups/` | Backups made on **Settings**, **Backup**. The folder appears with the first backup |
 | `tmp/` | Work in progress. Leftovers from a stopped run are removed when syp starts |
 
 ## Logs
