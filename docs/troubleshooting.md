@@ -41,11 +41,11 @@ How to add a share, and every message it can show, is in
 or "Couldn't mount //192.168.1.50/mnt as an SMB share." with the same hint.
 
 **Why.** An address that starts with `//`, `\\` or `smb://` is always read as SMB. syp tries an SMB mount of the
-share `mnt`, and a NAS that only serves NFS refuses it. The line under the address field already said "Read as
+share `mnt`, and a NAS that only serves NFS refuses it. The line under the address field already started with "Read as
 an SMB share."
 
 **Fix.** Write NFS exports as `server:/path` with the full export path: `192.168.1.50:/mnt/tank/media`. The line
-under the field should then say "Read as an NFS share." Leave **User name** and **Password** empty: "An NFS
+under the field should then start with "Read as an NFS share." Leave **User name** and **Password** empty: "An NFS
 share takes no username or password."
 
 The opposite mix-up, an SMB share written as `192.168.1.50:/media`, ends with "If it's an SMB (Windows) share,
@@ -152,9 +152,12 @@ How to add and set up workers is in [Workers](workers.md).
 
 ### A worker is not allowed yet
 
-**What you see.** On the worker, the install script ends with:
+**What you see.** On the worker, the install script ends with these two lines (`<server>` is your server's
+address):
 
-> Installed. Approve this machine on the server's Workers page.
+> Installed. Approve this machine on the server's Workers page. Logs: journalctl -u syp-worker -f. Remove with: sudo syp worker uninstall
+>
+> Waiting for approval: open http://<server> > Workers > Waiting to join
 
 and its log (`journalctl -u syp-worker -f`) says "join: waiting for this computer to allow it". The worker gets
 no work.
@@ -175,10 +178,12 @@ machines already waiting first.
 **What you see.** "This computer only takes workers from its own network over plain HTTP. Use an HTTPS address
 from anywhere else."
 
-**Why.** syp itself serves plain HTTP. It only accepts a worker over plain HTTP from its own network.
+**Why.** syp serves plain HTTP only, and it takes a worker only from a private address (such as
+`192.168.x.x`, `10.x.x.x` or `172.16.x.x` to `172.31.x.x`) that reaches it directly. It also refuses a worker
+whose requests come through a proxy, so putting syp behind an HTTPS reverse proxy does not help.
 
-**Fix.** Join from the same network, or put syp behind an HTTPS address and use that address in the join
-command.
+**Fix.** Today a worker can join only from the same local network as the server. The message mentions an HTTPS
+address, but syp has no way to serve one yet.
 
 ### A worker's folder test fails
 
@@ -190,8 +195,8 @@ The **Workers** page says "Not taking work: no library has passed its folder tes
 
 **Why.** When you give a path on the worker for a library, syp checks that it is really the same folder. The
 server writes a small test file in the library's folder, and the worker looks for it at its own path. A copy
-of the videos on the worker, or a different folder, fails the test. The worker only takes jobs from libraries
-whose test passed.
+of the videos on the worker, or a different folder, fails the test. For a library with a path on the worker, the
+worker takes its jobs only after that test passed.
 
 Other messages from the same test: "This worker can't open *path*." (the path is missing on the worker),
 "This worker can't write *path*.", and "This computer can't write *path*." (the server could not write its
