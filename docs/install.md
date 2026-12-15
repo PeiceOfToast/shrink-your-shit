@@ -99,6 +99,40 @@ Run the install line again after you add a graphics card too: the installer then
 
 The install line always fetches the newest build. There is no way to pick an older one.
 
+## Coming from v0.1
+
+v0.1.0 and v0.1.1 (November 2026) were a different program. This version doesn't upgrade them: nothing carries over,
+so libraries, workflows and workers are set up again. Your videos are not touched.
+
+The installer refuses to run on a machine that still has v0.1 ("this machine has Shrink Your Shit v0.1"), because
+both use port 8484 and v0.1 mounts network shares inside `/var/lib/syp`. Remove v0.1 first, as root:
+
+1. Stop and remove its services and program:
+
+   ```sh
+   systemctl disable --now shrink-your-shit
+   systemctl disable --now syp-network-helper || true   # only there when v0.1 used network shares
+   rm -f /etc/systemd/system/shrink-your-shit.service /etc/systemd/system/syp-network-helper.service
+   rm -f /usr/local/bin/shrink-your-shit /etc/default/shrink-your-shit
+   rm -rf /usr/local/libexec/shrink-your-shit
+   systemctl daemon-reload
+   ```
+
+2. Make sure no network share is still mounted inside `/var/lib/syp`. Reboot, or unmount each one listed by
+   `grep ' /var/lib/syp/' /proc/self/mounts` with `umount <path>`. Run the `grep` again: it must print nothing.
+   Don't delete anything in `/var/lib/syp` while a share is mounted there: it would delete files on the share.
+3. Remove v0.1's empty share folders: `find /var/lib/syp/shares -xdev -depth -type d -empty -delete`. If
+   `/var/lib/syp/shares` is still there afterwards, something is still inside it: look before you go on.
+4. v0.1's database is in `/var/lib/shrink-your-shit`. Keep it if you want its history, or delete that folder.
+5. Run the install line above.
+
+With Docker, stop v0.1 with `docker compose -f /opt/shrink-your-shit/docker-compose.yml down` (add `-v` to delete
+its database too), then install.
+
+A first install also refuses while anything is mounted inside `/var/lib/syp`, for the same reason. An update of
+this version never does: it mounts its shares in `/var/lib/syp-shares`, and its backup and owner change stay out of
+anything mounted elsewhere.
+
 ## Uninstall
 
 There is no uninstall command for the server yet. To remove it by hand, as root:
