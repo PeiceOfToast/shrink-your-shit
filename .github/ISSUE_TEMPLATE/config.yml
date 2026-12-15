@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security issue
+    url: https://github.com/PeiceOfToast/shrink-your-shit/blob/rebuild/SECURITY.md
+    about: Never put security details in a public issue. Read this first for how to report privately.
