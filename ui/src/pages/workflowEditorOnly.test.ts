@@ -42,10 +42,15 @@ test("a starter's name and line go on the new workflow, for any starter (not onl
   assert.doesNotMatch(editor, /detail\.guided/, "the editor no longer checks the starter's guided flag");
 });
 
-test("the Graphics card choice greys Automatic with the server's reason, and shows it", () => {
+test("with no card, the Graphics card choice keeps Automatic choosable, says it uses the processor for now, and shows the server's reason", () => {
   assert.match(editor, /const gpuWhy = why\("video", "useGpu"\);/);
   assert.match(editor, /hint=\{gpuWhy \?\? "Made on the graphics card when a worker has one\."\}/);
-  assert.match(editor, /off=\{gpuWhy \? \{ true: gpuWhy \} : undefined\}/);
+  // QA on rebuild-8b539a3: a greyed Automatic was still the shown value, one the person couldn't pick.
+  assert.doesNotMatch(editor, /off=\{gpuWhy/);
+  // The label follows "If the graphics card can't do it": with Stop and tell me, no card means every file stops (review2-1137-5ef28a3).
+  assert.match(editor, /label: ifGpuFails === "stop" \? "Automatic \(files stop until a worker has a card\)" : "Automatic \(the processor for now\)"/);
+  assert.match(editor, /choices=\{gpuWhy \? gpuChoicesNoCard\(valueOf\(V, video, "ifGpuFails"\)\) : GPU_CHOICES\}/);
+  assert.doesNotMatch(editor, /off=\{[^}]*gpuWhy/);
 });
 
 test("old guided addresses move to the editor, keeping the starter; a saved workflow's guided address moves to its page", () => {
