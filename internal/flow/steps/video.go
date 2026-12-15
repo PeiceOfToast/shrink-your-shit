@@ -181,7 +181,7 @@ func (VideoStep) Plan(s flow.Settings, in flow.PlanInput, p *encode.Plan) (flow.
 		detail["off"] = why
 	} else {
 		// The source's own codec is the value that decided the conversion, so the sentence carries it for the
-		// log. A downscale is another reason the file converts, so the label names it too (field-test finding 6).
+		// log. A downscale is another reason the file converts, so the label names it too (field test finding 6).
 		label += " (the file is " + codecName(encode.Codec(main.Codec))
 		if why := pictureTarget(set, main, box); why != "" {
 			label += "; " + why

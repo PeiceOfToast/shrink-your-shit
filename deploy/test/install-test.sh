@@ -56,6 +56,9 @@ NODE=$SYP_LAB_NODE
 API=$SYP_LAB_API
 KEY=$SYP_SSH_KEY
 SLICES=$SYP_SLICES
+for n in "$VMID" "$SYP_LAB_VMID_FIRST" "$SYP_LAB_VMID_LAST"; do
+  case "$n" in ''|*[!0-9]*) echo "install-test: vmid and the test range must be numbers; got '$n'" >&2; exit 2 ;; esac
+done
 if [ "$VMID" -lt "$SYP_LAB_VMID_FIRST" ] || [ "$VMID" -gt "$SYP_LAB_VMID_LAST" ]; then
   echo "install-test: refusing vmid $VMID; the test range on $NODE is $SYP_LAB_VMID_FIRST-$SYP_LAB_VMID_LAST" >&2
   exit 2

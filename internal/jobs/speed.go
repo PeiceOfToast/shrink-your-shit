@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Speed-aware claims (field-test finding 1): a worker leaves a job for a peer that would finish it much sooner.
+// Speed-aware claims (field test finding 1): a worker leaves a job for a peer that would finish it much sooner.
 
 const (
 	// SpeedSamples is how many finished runs a worker's speed is the median of.
