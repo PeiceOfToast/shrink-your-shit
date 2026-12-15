@@ -72,6 +72,9 @@ test("a replace-anyway result whose run replaced nothing says the original is le
   assert.equal(jobResultText(noSize), "Bigger · original left in place · 2 warnings");
   const replaced = job({ result: result({ sizeAfter: 12 * GB, outcome: "bigger_replaced" }) });
   assert.match(jobResultText(replaced), /^Replaced; the new file is 2\.0 GB bigger/);
+  // Rounds as the server does, multiplying before dividing: 4 GB to 6.3 GB is 58% (dividing first would give 57%).
+  const rounding = job({ result: result({ sizeBefore: 4 * GB, sizeAfter: 6.3 * GB, outcome: "bigger_replaced", originalLeftInPlace: true }) });
+  assert.equal(jobResultText(rounding), "58% bigger · original left in place");
   assert.equal(sizeBar(10 * GB, 12 * GB, false, true, true).label, "Original left in place: the new file is 2.0 GB bigger");
   assert.equal(sizeBar(10 * GB, 12 * GB, false, true).label, "Replaced: the new file is 2.0 GB bigger");
 });
