@@ -892,6 +892,35 @@
   input:not([type="checkbox"]):not([type="radio"]), select { min-height: 32px; }
 }
 
+/* Jobs Filter: the popover's fields stack; the chips sit under the page head. */
+.jobs-filter label {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.jobs-filter select,
+.jobs-filter input[type="date"] {
+  font: inherit;
+  font-size: 13.5px;
+  min-width: 200px;
+  padding: 4px 6px;
+}
+.jobs-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+/* The Filter popover opens to the right of its button on a wide page, and to the left of it on a phone, where the head starts at the left. */
+.jobs-filter {
+  max-width: calc(100vw - 32px);
+}
+@media (max-width: 600px) {
+  .jobs-filter {
+    left: 0;
+    right: auto;
+  }
+}
 /* Share address help: the panel under the Share address field. Its button keeps its own width in the .field column. */
 .share-help-btn {
   align-self: flex-start;

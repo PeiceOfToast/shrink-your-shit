@@ -212,11 +212,15 @@ type progressJSON struct {
 	Speed *float64 `json:"speed"`
 	EtaMs *int64   `json:"etaMs"`
 	FPS   *float64 `json:"fps"`
+	// Pass and Passes are a two-pass encode's "Pass 1 of 2"; they are left out of a one-pass encode's
+	// progress. Pct and etaMs already cover both passes, so the bar does not move back at pass 2.
+	Pass   int `json:"pass,omitempty"`
+	Passes int `json:"passes,omitempty"`
 }
 
 // progressOf is a live progress as the wire shapes it: a zero speed, time left or frame rate is not known, so null.
 func progressOf(p events.Progress) *progressJSON {
-	out := &progressJSON{Pct: p.Pct}
+	out := &progressJSON{Pct: p.Pct, Pass: p.Pass, Passes: p.Passes}
 	if p.Speed > 0 {
 		out.Speed = &p.Speed
 	}
