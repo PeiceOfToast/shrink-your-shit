@@ -104,7 +104,10 @@ export function jobResultText(job: Job): string {
   switch (r.outcome) {
     case "smaller": {
       const freed = r.sizeBefore - (r.sizeAfter ?? r.sizeBefore);
-      return `${Math.round((freed / r.sizeBefore) * 100)}% smaller · ${sizeText(freed)} freed${warn}`;
+      const pct = Math.round((freed / r.sizeBefore) * 100);
+      // Saved next to the original or in another folder: the original is still there, so nothing was freed.
+      if (r.originalLeftInPlace) return `${pct}% smaller · original left in place${warn}`;
+      return `${pct}% smaller · ${sizeText(freed)} freed${warn}`;
     }
     case "bigger_kept": {
       // The size is compared only when the new file is bigger (the size rule kept it). A check that kept the original

@@ -106,6 +106,8 @@ func TestBiggerReplacedResultGolden(t *testing.T) {
 	if err != nil || j == nil || j.ID != f.waiting {
 		t.Fatalf("claim the waiting job: %+v, %v", j, err)
 	}
+	// The swap replaced the original, as a Replace save does, so the golden reads originalLeftInPlace false.
+	markReplaced(t, f.e, j.ID)
 	if err := f.q.Finish(ctx, j.ID, j.Attempt, jobs.Result{
 		Verdict: jobs.VerdictDone, Outcome: "bigger_replaced", SizeBefore: 1000, SizeAfter: 1200,
 		Reason: "Replaced; the new file is 200 B bigger (you chose to replace anyway).",

@@ -95,6 +95,9 @@ type resultJSON struct {
 	FailedStep *string `json:"failedStep"`
 	Reason     *string `json:"reason"`
 	Warnings   int     `json:"warnings"`
+	// OriginalLeftInPlace is true for a done smaller or bigger_replaced job that did not replace its original (a
+	// next-to or folder save): the original is still on disk, so the job freed nothing.
+	OriginalLeftInPlace bool `json:"originalLeftInPlace"`
 }
 
 // jobsPageJSON is GET /jobs: the counts for the five states and one page of items.
@@ -119,6 +122,13 @@ func jobState(s jobs.State) string {
 		return string(jobs.Waiting)
 	}
 	return string(s)
+}
+
+// originalLeftInPlace is a done job with a saving outcome whose original was not replaced. A job put back says so in
+// putBack instead.
+func originalLeftInPlace(j jobs.Job) bool {
+	o := outcomeOf(j)
+	return j.State == jobs.Done && (o == "smaller" || o == "bigger_replaced") && !j.Replaced && !j.PutBack
 }
 
 // outcomeOf is result.outcome, the contract's values (types.ts JobResult): "smaller", "bigger_kept" or
@@ -182,6 +192,7 @@ func (s *Server) view(ctx context.Context, d *jobDeps, j jobs.Job) jobJSON {
 	v.Result.Outcome = nonEmpty(outcomeOf(j))
 	v.Result.FailedStep = nonEmpty(j.FailedStep)
 	v.Result.Reason = nonEmpty(j.Reason)
+	v.Result.OriginalLeftInPlace = originalLeftInPlace(j)
 	// A waiting job's own sentence (a retry's "try 1 of 3 failed") gives way while a disk is short: the space
 	// is what holds it now. With space back, the row's own sentence returns on the next list.
 	if j.State == jobs.Waiting || j.State == jobs.RetryWait {

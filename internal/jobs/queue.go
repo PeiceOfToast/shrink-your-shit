@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/safety"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/sizes"
 	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
@@ -562,7 +563,7 @@ func (q *Queue) finish(ctx context.Context, id int64, attempt int, leaseID strin
 		// The message is the line a person reads, so it is the sentence the Summary shows, not the
 		// stored outcome code; the code stays the event's reason. The Summary also counts the job's
 		// warning lines, so the sentence ends with that count.
-		_ = q.emit(events.KindDone, events.LevelInfo, id, attempt, libraryID, r.Outcome, doneSentence(r, q.countWarnings(ctx, id)))
+		_ = q.emit(events.KindDone, events.LevelInfo, id, attempt, libraryID, r.Outcome, doneSentence(r, q.countWarnings(ctx, id), q.leftInPlace(ctx, id, r)))
 	case Skipped:
 		_ = q.emit(events.KindSkipped, events.LevelInfo, id, attempt, libraryID, r.SkipReason, r.Reason)
 	case Failed:
@@ -602,8 +603,9 @@ func attemptOutcome(r Result) string {
 
 // doneSentence is a done job's log line, in the words the Summary uses (ui/src/format/job.ts): the
 // saving in percent and size, or that the bigger file was not kept and why, then the job's warning
-// count. The outcome code is not a sentence, so it never becomes the line.
-func doneSentence(r Result, warnings int) string {
+// count. The outcome code is not a sentence, so it never becomes the line. leftInPlace is a result saved next to
+// the original or in another folder: the original is still on disk, so nothing was freed or replaced.
+func doneSentence(r Result, warnings int, leftInPlace bool) string {
 	warn := ""
 	if warnings > 0 {
 		word := "warnings"
@@ -617,6 +619,9 @@ func doneSentence(r Result, warnings int) string {
 		if r.SizeBefore > 0 {
 			freed := r.SizeBefore - r.SizeAfter
 			pct := int(math.Round(float64(freed) * 100 / float64(r.SizeBefore)))
+			if leftInPlace {
+				return fmt.Sprintf("%d%% smaller · original left in place", pct) + warn
+			}
 			return fmt.Sprintf("%d%% smaller · %s freed", pct, sizes.Bytes(freed)) + warn
 		}
 		return "Smaller" + warn
@@ -624,7 +629,13 @@ func doneSentence(r Result, warnings int) string {
 		if r.SizeBefore > 0 && r.SizeAfter > r.SizeBefore {
 			grew := r.SizeAfter - r.SizeBefore
 			pct := int(math.Round(float64(grew) * 100 / float64(r.SizeBefore)))
+			if leftInPlace {
+				return fmt.Sprintf("%d%% bigger · original left in place", pct) + warn
+			}
 			return fmt.Sprintf("%d%% bigger · replaced anyway", pct) + warn
+		}
+		if leftInPlace {
+			return "Bigger · original left in place" + warn
 		}
 		return "Replaced anyway" + warn
 	case "bigger_kept":
@@ -648,6 +659,18 @@ func doneSentence(r Result, warnings int) string {
 		return "Original kept" + warn
 	}
 	return "Done" + warn
+}
+
+// leftInPlace is a done smaller or bigger_replaced job that did not replace its original in this run
+// (safety.ReplacedSQL), as the jobs API's result.originalLeftInPlace says. A read that fails says false, so the line
+// keeps its usual words.
+func (q *Queue) leftInPlace(ctx context.Context, id int64, r Result) bool {
+	if r.Outcome != "smaller" && r.Outcome != "bigger_replaced" {
+		return false
+	}
+	var replaced int
+	err := q.db.Read().QueryRowContext(ctx, `SELECT `+safety.ReplacedSQL("jobs")+` FROM jobs WHERE id = ?`, id).Scan(&replaced)
+	return err == nil && replaced == 0
 }
 
 // countWarnings is how many warning lines the job has, the count the Summary shows: its countWarnings
