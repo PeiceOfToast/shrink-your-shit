@@ -27,7 +27,7 @@ func besideFixture(t *testing.T) *jobsFixture {
 }
 
 // TestFreedBytesLeavesOutBesideResults (L-Q-10): only a job that replaced its original freed space. The beside job
-// (600 saved on paper) is still converted, but the freed total, today, the chart's day, the week's shrink and the
+// (600 saved on paper) is still converted, but the freed total, today, the chart's day and the
 // library's saved bytes count only the replaced job's 700. The digest's half is TestDigestLeavesOutBesideResults.
 func TestFreedBytesLeavesOutBesideResults(t *testing.T) {
 	f := besideFixture(t)
@@ -61,8 +61,9 @@ func TestFreedBytesLeavesOutBesideResults(t *testing.T) {
 	if today.FreedBytes == nil || *today.FreedBytes != 700 {
 		t.Errorf("the chart's today freed = %v; want 700", today.FreedBytes)
 	}
-	if o.AvgShrink.Pct != 35 {
-		t.Errorf("avgShrink.pct = %v; want 35 (700 freed of 2000 before)", o.AvgShrink.Pct)
+	// The average is how much smaller the new files came out, not freed space, so the beside job counts in it.
+	if o.AvgShrink.Pct != 65 {
+		t.Errorf("avgShrink.pct = %v; want 65 (1300 smaller of 2000 before, both conversions)", o.AvgShrink.Pct)
 	}
 
 	lrec := f.get("/api/v2/libraries")

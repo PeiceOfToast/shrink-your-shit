@@ -171,10 +171,9 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.state == "done" && row.finishedMS >= weekStart && !row.putBack {
 			weekBefore += row.before
-			// A job that left its original in place freed nothing, so it shrinks the week's average like a kept one.
-			if row.replaced {
-				weekSaved += savedOf(row)
-			}
+			// The average is how much smaller the new files came out, so a job that left its original in place counts
+			// too: it is a conversion, not freed space.
+			weekSaved += savedOf(row)
 			weekMS += row.finishedMS - row.startedMS
 		}
 	}
