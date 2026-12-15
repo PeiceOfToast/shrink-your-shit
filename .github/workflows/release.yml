@@ -1,0 +1,104 @@
+name: release
+
+# Publishes a release when a vX.Y.Z tag is pushed: the same files as the rolling rebuild pre-release (install.sh, the
+# two binaries, checksums.txt), built from the tagged commit. The release is marked Latest, so
+# https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh is the stable install line.
+# Its install.sh fetches the binaries from this same release, and its server hands out this release's installer in the
+# Add worker line. The notes come from .github/release-notes/<tag>.md, which must exist. The rolling rebuild
+# pre-release (rebuild-publish.yml) is not touched.
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: The tag is on main and has release notes
+        run: |
+          set -eu
+          tag="$GITHUB_REF_NAME"
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "release: $tag is not on main" >&2; exit 1; }
+          test -s ".github/release-notes/$tag.md" || { echo "release: .github/release-notes/$tag.md is missing" >&2; exit 1; }
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build the UI (the same build CI checks)
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Build syp for amd64 and arm64, and point install.sh at this release
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -eu
+          tag="$GITHUB_REF_NAME"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
+          for arch in amd64 arm64; do
+            GOOS=linux GOARCH="$arch" go build -trimpath \
+              -ldflags "-X main.version=$tag -X github.com/PeiceOfToast/shrink-your-shit/internal/remote.InstallerURL=$base/install.sh" \
+              -o "syp-linux-$arch" ./cmd/syp
+          done
+          # install.sh's default download folder is the rolling pre-release; a release's installer uses its own.
+          sed "s#releases/download/rebuild}#releases/download/$tag}#" deploy/install.sh > install.sh
+          test "$(grep -c "releases/download/$tag}" install.sh)" = 1 || { echo "release: install.sh's download folder was not rewritten exactly once" >&2; exit 1; }
+          sh -n install.sh
+          sha256sum syp-linux-amd64 syp-linux-arm64 install.sh > checksums.txt
+          cat checksums.txt
+          cp ".github/release-notes/$tag.md" notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: syp-release
+          path: |
+            install.sh
+            syp-linux-amd64
+            syp-linux-arm64
+            checksums.txt
+            notes.md
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: syp-release
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="$GITHUB_REF_NAME"
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
+            --title "$tag" --notes-file notes.md \
+            install.sh syp-linux-amd64 syp-linux-arm64 checksums.txt
