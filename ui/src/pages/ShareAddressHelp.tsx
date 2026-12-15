@@ -70,9 +70,9 @@ export function ShareAddressHelp() {
         <div id={panel} className="share-help" role="region" aria-label="How to write a share address">
           <p>Write the address in one of these forms:</p>
           <ul>
-            <li>NFS (TrueNAS, Synology, Unraid, Linux): <code>10.10.1.50:/mnt/pool/share</code>, or <code>nfs://10.10.1.50/mnt/pool/share</code></li>
+            <li>NFS (TrueNAS, Synology, Unraid, Linux): <code>192.168.1.50:/mnt/pool/share</code>, or <code>nfs://192.168.1.50/mnt/pool/share</code></li>
             <li>
-              SMB (Windows, TrueNAS and Synology SMB): <code>//10.10.1.50/share</code>, <code>\\10.10.1.50\share</code>, or <code>smb://10.10.1.50/share</code>
+              SMB (Windows, TrueNAS and Synology SMB): <code>//192.168.1.50/share</code>, <code>\\192.168.1.50\share</code>, or <code>smb://192.168.1.50/share</code>
             </li>
             <li>A folder inside the share goes at the end: <code>//server/share/sub</code>, <code>server:/export/sub</code></li>
           </ul>

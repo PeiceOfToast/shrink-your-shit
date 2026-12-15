@@ -20,10 +20,10 @@ the main section, so the install needs no apt changes; Debian 12 has it in main 
 The Workers page shows the line to copy. Run it on the other machine (as root, or with `sudo` as shown on the page):
 
 ```sh
-if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 10.10.2.201:8484
+if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 192.168.1.10:8484
 ```
 
-This installs syp and ffmpeg on that machine, and makes it a worker of the server at `10.10.2.201:8484`. It sets up no
+This installs syp and ffmpeg on that machine, and makes it a worker of the server at `192.168.1.10:8484`. It sets up no
 server there. The worker runs as the `syp-worker` systemd service, which starts on boot and restarts after a failure.
 The first start asks the server to join; approve the machine on the server's Workers page, and after that the saved
 credential makes each start a plain resume. Run the same line again to update the worker; it keeps its name. To move
