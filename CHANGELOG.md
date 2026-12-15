@@ -1,9 +1,10 @@
 # Changelog
 
-## Rebuild (pre-release)
+## v0.2.0 (2026-12-15)
 
-A new program and a new web page, written from scratch on the `rebuild` branch. Nothing from the old version is
-carried over: install it fresh.
+A rebuild: a new program and a new web page, written from scratch. It replaces v0.1.0 and v0.1.1 and doesn't upgrade
+them; nothing from v0.1 is carried over. The installer refuses to run over v0.1: remove v0.1 first, as
+[docs/install.md](docs/install.md#coming-from-v01) says.
 
 ### Install
 
