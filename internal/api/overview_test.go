@@ -35,14 +35,48 @@ func num(m map[string]any, path ...string) float64 {
 	return f
 }
 
-// insertJob writes one job row for the overview's tests.
-func insertJob(t *testing.T, e *env, state, outcome string, startedMS, finishedMS, before, after int64, fileID int64) {
+// insertJob writes one job row for the overview's tests. A done smaller or bigger_replaced job replaced its original
+// (markReplaced), as a Replace save does; insertBesideJob writes one that left it in place.
+func insertJob(t *testing.T, e *env, state, outcome string, startedMS, finishedMS, before, after int64, fileID int64) int64 {
 	t.Helper()
+	id := insertBesideJob(t, e, state, outcome, startedMS, finishedMS, before, after, fileID)
+	if state == "done" && (outcome == "smaller" || outcome == "bigger_replaced") {
+		markReplaced(t, e, id)
+	}
+	return id
+}
+
+// insertBesideJob writes one job row with no replace-journal row: a next-to or folder save, whose original is still
+// on disk.
+func insertBesideJob(t *testing.T, e *env, state, outcome string, startedMS, finishedMS, before, after int64, fileID int64) int64 {
+	t.Helper()
+	var id int64
 	if err := e.db.Tx(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.Exec(`INSERT INTO jobs (file_id, library_id, workflow_id, path, state, outcome, queued_at, started_at, finished_at,
+		res, err := tx.Exec(`INSERT INTO jobs (file_id, library_id, workflow_id, path, state, outcome, queued_at, started_at, finished_at,
 			size_before, size_after, queued_by, attempt, tries, top, preview)
 			VALUES (?, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'test', 1, 1, 0, 0)`,
 			fileID, fmt.Sprintf("/lib/f%d.mkv", fileID), state, outcome, startedMS-1000, startedMS, finishedMS, before, after)
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// markReplaced gives job id a purged replace-journal row: it replaced its original, and the original has left the
+// trash, so it adds nothing to the trash figures.
+func markReplaced(t *testing.T, e *env, id int64) {
+	t.Helper()
+	if err := e.db.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO replace_journal (job_id, original, trash, staged, final, state,
+			orig_file_id, orig_size, orig_mtime, orig_ctime, orig_hash, new_file_id, new_size, new_mtime, new_hash,
+			created_at, updated_at)
+			VALUES (?, '/lib/x.mkv', '/lib/.syp-trash/x.mkv', '/lib/x.part', '/lib/x.mkv', 'purged',
+			'1:1', 1, 1, 1, 'h1', '2:2', 1, 1, 'h2', 1, 1)`, id)
 		return err
 	}); err != nil {
 		t.Fatal(err)
