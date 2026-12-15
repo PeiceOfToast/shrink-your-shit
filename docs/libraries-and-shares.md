@@ -33,13 +33,16 @@ under **Workflow**, then press **Save**. Until the first scan ends, a few second
 0 videos and **Last scan** reads **Never**.
 
 If a folder you typed differs from a real one only in capital letters, for example `/srv/Media` for
-`/srv/media`, syp offers **Did you mean** *path*? Press it to use that folder. Other typos get no suggestion.
+`/srv/media`, **Add library** offers **Did you mean** *path*? Press it to use that folder. Other typos get no suggestion, and
+**Check** only says the folder isn't there.
 
 ### What a library's panel shows
 
 Click a library on the **Libraries** page to open its panel:
 
-- the number of **videos**, how many are **waiting**, and how much space was **saved**;
+- the number of **videos**, how many are **waiting**, and how much space was **saved**. Like the **Saved** column
+  on the **Libraries** page, it counts only jobs that replaced their original, not files saved next to
+  it;
 - **Scan now**, which looks for new and changed files at once;
 - **Workflow**, with **Edit this workflow** and **New workflow** links;
 - **Folder**, with **Change** to pick another folder;
@@ -107,7 +110,7 @@ sudo apt install nfs-common    # for NFS shares
    the panel. See [Mount errors](#mount-errors).
 5. Type a **Name**; it is not filled in for a share. Then press **Add library**.
 
-![The Add library panel with an NFS share address](images/library-share.png)
+![The Add library panel with an SMB share address (//192.168.1.50/media)](images/library-share.png)
 
 **Add library** saves the share, mounts it, and adds the library on its folder. If you change the address or
 the sign-in after the test, test again. syp refuses with "Test the connection first."

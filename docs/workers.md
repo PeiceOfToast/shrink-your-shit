@@ -118,6 +118,17 @@ On its page:
 
 Press **Save** after a change.
 
+## Pause every worker
+
+The switch at the top of every page, **Workers on** (on a phone, **On**), pauses all workers at once, **This
+computer** and every joined worker. There is no question first.
+
+- Press it to pause: no new job starts anywhere, and the files already running finish. While they finish, it says
+  **Workers paused · 2 finishing**, then **Workers paused** (on a phone, **Paused**). Waiting jobs stay waiting.
+- Press it again to start them. A worker you paused on its own page stays paused until you press its **Resume**.
+
+The pause is kept by the server, so it still holds after a restart.
+
 ## Libraries on a worker
 
 A worker only takes jobs from the libraries you tick for it. Until you tick one, the worker says "Not taking work: no
