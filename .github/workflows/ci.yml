@@ -1,270 +1,266 @@
 name: CI
 
 on:
-  push:
-    branches: [main, dev]
   pull_request:
+    branches: [rebuild]
+  push:
+    branches: [rebuild]
 
 permissions:
   contents: read
 
-# Linux jobs run on ubuntu-latest (the distro ffmpeg); the real ffmpeg 8 job stays on ubuntu-24.04 with its pinned static build.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  # Code the tests do not look at: Go formatting. (The name keeps "UI JavaScript" in case it is a required
-  # check; the UI is TypeScript in web/, typechecked when its build runs.)
-  lint:
-    name: lint (gofmt, UI JavaScript)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: gofmt
-        run: |
-          unformatted=$(gofmt -l .)
-          if [ -n "$unformatted" ]; then echo "Not gofmt-formatted (run gofmt -w on them):"; echo "$unformatted"; exit 1; fi
-
-  test:
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - run: go vet ./...
-      # Linux: real ffmpeg, so the real-ffmpeg tests (verify, picture comparison, .ts) run instead of
-      # skipping. SYP_REQUIRE_FFMPEG=1 makes a skipped real test a failure, and the step also fails if
-      # the log shows one skipped, so a broken install cannot quietly turn them off.
-      - name: Install ffmpeg
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends ffmpeg
-          ffmpeg -version | head -n 1
-      - name: Test (with real ffmpeg)
-        if: runner.os == 'Linux'
-        shell: bash
-        env:
-          SYP_REQUIRE_FFMPEG: "1"
-        run: |
-          go test -count=1 -v ./... > test.log 2>&1 || { cat test.log; exit 1; }
-          grep -E '^(ok|FAIL)[[:space:]]' test.log
-          echo "Real-ffmpeg tests:"
-          grep -E '^[[:space:]]*--- (PASS|FAIL|SKIP): TestReal' test.log
-          if grep -qE '^[[:space:]]*--- SKIP: TestReal' test.log; then echo "a real-ffmpeg test was skipped"; exit 1; fi
-      # Windows and macOS: no ffmpeg on the runner, so the real tests skip there (fake runner only).
-      - name: Test
-        if: runner.os != 'Linux'
-        run: go test -count=1 ./...
-
-  # The real-ffmpeg tests again on ffmpeg 8: ubuntu-latest is moving to it (8.0.1) while the test job above
-  # has the distribution's ffmpeg, so a break with a new ffmpeg shows here. A pinned static build (BtbN,
-  # n8.0.1, checked by hash), so the version does not drift with the runner image.
-  ffmpeg8:
-    name: real ffmpeg 8
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      SYP_REQUIRE_FFMPEG: "1"
-      FFMPEG8_TAR: ffmpeg-n8.0.1-17-g27a297f186-linux64-gpl-8.0.tar.xz
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Install ffmpeg 8
-        run: |
-          curl -fsSL -o "$RUNNER_TEMP/ff.tar.xz" "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2025-11-30-12-53/$FFMPEG8_TAR"
-          echo "cab6b5dd9cede8a8db8891e28f2fec2ddfd6401785328d139cbcfd23af9f691e  $RUNNER_TEMP/ff.tar.xz" | sha256sum -c -
-          tar -xf "$RUNNER_TEMP/ff.tar.xz" -C "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/${FFMPEG8_TAR%.tar.xz}/bin" >> "$GITHUB_PATH"
-      - name: Test (real ffmpeg 8)
-        run: |
-          ffmpeg -version | head -n 1
-          go test -count=1 -v -run TestReal ./... > test.log 2>&1 || { cat test.log; exit 1; }
-          grep -E '^[[:space:]]*--- (PASS|FAIL|SKIP): TestReal' test.log
-          if grep -qE '^[[:space:]]*--- SKIP: TestReal' test.log; then echo "a real-ffmpeg test was skipped"; exit 1; fi
-
-  # The race detector needs cgo (a C compiler), which the dev machines lack; ubuntu runners have gcc.
-  # Packages that run goroutines, at unit level: no ffmpeg here, so the real-ffmpeg tests skip.
-  race:
-    name: race (ubuntu-latest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      CGO_ENABLED: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - run: go test -race -count=1 -timeout 15m ./internal/worker ./internal/doctor ./internal/jobs ./internal/web ./internal/scanner
-
-  # The UI (web/, served at /): typecheck and build it once; the build matrix embeds this output (artifact),
-  # and the test job runs without it, so the no-Node placeholder path stays tested too.
-  web:
-    name: web (typecheck, build, embed check)
+  ui:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
-          node-version-file: web/.nvmrc
+          node-version-file: ui/.nvmrc
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Install
+        working-directory: ui
+        run: npm ci --no-audit --no-fund
+
+      - name: Typecheck
+        working-directory: ui
+        run: npx tsc -b
+
+      - name: Test
+        working-directory: ui
+        run: npm test
+
+      - name: Build
+        working-directory: ui
+        run: npm run build
+
+      - name: Contract
+        working-directory: ui
+        run: npm run contract
+
+  go:
+    runs-on: ubuntu-latest
+    # Unit tests (-race) take ~9 min and the real-ffmpeg tests follow; 10 cancelled #1000 mid-run (11-29). internal/api
+    # under -race then approached Go's 10-minute package bound (12-03), so the package bound is 20m and the job 30.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: install
-        working-directory: web
-        run: npm ci --no-audit --no-fund
-      - name: typecheck
-        working-directory: web
-        run: npm run typecheck
-      - name: build (into internal/web/next/dist)
-        working-directory: web
-        run: npm run build
-      - name: the build is the real app, not the "not built" page (workshop's release check)
-        env:
-          SYP_REQUIRE_WEBUI: "1"
-        run: go test -count=1 ./internal/web/next
-      - uses: actions/upload-artifact@v4
-        with:
-          name: next-dist
-          path: internal/web/next/dist/
-          include-hidden-files: true
-          if-no-files-found: error
 
-  build:
-    name: build (${{ matrix.goos }}/${{ matrix.goarch }})
-    needs: web
+      # The web interface is embedded in the binary (internal/ui), so build it before the Go
+      # steps: the tests then run against the real dist, not the committed placeholder page. A
+      # build wipes internal/ui/dist and writes new hashed assets; nothing here is committed.
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build the web interface
+        working-directory: ui
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race -timeout 20m ./...
+
+      # writeGolden rewrites internal/api/testdata/contract from the live answer instead of comparing it, so a server
+      # change whose author does not commit the regenerated goldens passes here; the ui job only checks the goldens on
+      # its own checkout. Fail where the drift is made, and print the diff.
+      - name: Contract goldens are committed
+        run: |
+          git diff --exit-code -- internal/api/testdata/contract || {
+            echo "The API's answers changed: regenerate and commit the goldens (go test ./internal/api)."
+            exit 1
+          }
+          new=$(git ls-files --others --exclude-standard -- internal/api/testdata/contract)
+          test -z "$new" || {
+            echo "A new golden is uncommitted: regenerate and commit the goldens ($new)."
+            exit 1
+          }
+
+      # The bind-mount test makes a real mount, which needs a user and mount namespace (S2-10a). Ubuntu 24.04 restricts
+      # unprivileged user namespaces through AppArmor, so the runner lifts that restriction first. In CI the test must
+      # PASS: no silent fallback. A local run without the namespace keeps the test's own skip.
+      - name: Bind-mount test in a user and mount namespace
+        run: |
+          set -o pipefail
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          if sudo sysctl -n kernel.unprivileged_userns_clone >/dev/null 2>&1; then
+            sudo sysctl -w kernel.unprivileged_userns_clone=1
+          fi
+          unshare -rm go test -count=1 -v -run '^TestNestedThroughASecondMountIsRefused$' ./internal/library | tee bindmount.log
+          grep -q -- '--- PASS: TestNestedThroughASecondMountIsRefused' bindmount.log
+
+      - name: Format
+        run: test -z "$(gofmt -l .)"
+
+      # Real ffmpeg, pinned by name and sha256 so the runner image cannot move it (L-INST-7).
+      # BtbN's static build n8.0.1, the same source the installer's later pin may reuse.
+      # The cache is keyed on the checksum: a cached copy skips the download, and a BtbN prune
+      # breaks CI only once the cache has expired.
+      - name: Cache ffmpeg 8
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ffmpeg-8
+          key: ffmpeg-cab6b5dd9cede8a8db8891e28f2fec2ddfd6401785328d139cbcfd23af9f691e
+
+      - name: Install ffmpeg 8
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ff.tar.xz" \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2025-11-30-12-53/ffmpeg-n8.0.1-17-g27a297f186-linux64-gpl-8.0.tar.xz"
+          echo "cab6b5dd9cede8a8db8891e28f2fec2ddfd6401785328d139cbcfd23af9f691e  $RUNNER_TEMP/ff.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ffmpeg-8"
+          tar -xf "$RUNNER_TEMP/ff.tar.xz" -C "$RUNNER_TEMP/ffmpeg-8"
+
+      - name: Put ffmpeg 8 on PATH
+        run: echo "$RUNNER_TEMP/ffmpeg-8/ffmpeg-n8.0.1-17-g27a297f186-linux64-gpl-8.0/bin" >> "$GITHUB_PATH"
+
+      # Every real test must run, not skip: SYP_REQUIRE_FFMPEG turns a missing tool into a
+      # failure, and the grep turns any "--- SKIP: TestReal" into one too.
+      - name: Test real (ffmpeg 8)
+        env:
+          SYP_REQUIRE_FFMPEG: "1"
+        run: |
+          ffmpeg -version | head -n 1
+          go test -count=1 -v -run TestReal ./... > real.log 2>&1 || { cat real.log; exit 1; }
+          grep -E '^[[:space:]]*--- (PASS|FAIL|SKIP): TestReal' real.log
+          grep -qE '^[[:space:]]*--- PASS: TestReal' real.log || { echo "no real test ran"; exit 1; }
+          if grep -qE '^[[:space:]]*--- SKIP: TestReal' real.log; then echo "a real test was skipped"; exit 1; fi
+
+  # The real path in a real browser: the built interface against a server on a temp data folder, the way
+  # pages 01-03 are walked after a fresh install (contract section 6). Runs ui/e2e/real.spec.ts through the
+  # interface's own script (npm run e2e:real), both tests in one run on fresh data.
+  e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      CGO_ENABLED: "0"
-      GOOS: ${{ matrix.goos }}
-      GOARCH: ${{ matrix.goarch }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # The same pinned ffmpeg 8 as the go job, so a clip this job makes is one a real install can read.
+      - name: Cache ffmpeg 8
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ffmpeg-8
+          key: ffmpeg-cab6b5dd9cede8a8db8891e28f2fec2ddfd6401785328d139cbcfd23af9f691e
+
+      - name: Install ffmpeg 8
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ff.tar.xz" \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2025-11-30-12-53/ffmpeg-n8.0.1-17-g27a297f186-linux64-gpl-8.0.tar.xz"
+          echo "cab6b5dd9cede8a8db8891e28f2fec2ddfd6401785328d139cbcfd23af9f691e  $RUNNER_TEMP/ff.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/ffmpeg-8"
+          tar -xf "$RUNNER_TEMP/ff.tar.xz" -C "$RUNNER_TEMP/ffmpeg-8"
+
+      - name: Put ffmpeg 8 on PATH
+        run: echo "$RUNNER_TEMP/ffmpeg-8/ffmpeg-n8.0.1-17-g27a297f186-linux64-gpl-8.0/bin" >> "$GITHUB_PATH"
+
+      # The interface first: the Go build embeds internal/ui/dist, and a binary built without it serves
+      # the "not built" page.
+      - name: Build the interface and syp
+        run: |
+          (cd ui && npm ci --no-audit --no-fund && npm run build)
+          go build -o "$RUNNER_TEMP/syp" ./cmd/syp
+
+      - name: Make the library's three clips
+        run: |
+          mkdir -p "$RUNNER_TEMP/clips" "$RUNNER_TEMP/data"
+          for i in 1 2 3; do
+            ffmpeg -v error -f lavfi -i testsrc2=size=1280x720:rate=30 -t 3 \
+              -c:v libx264 -preset veryfast -crf 6 -pix_fmt yuv420p "$RUNNER_TEMP/clips/clip$i.mp4"
+          done
+
+      - name: Start syp
+        run: |
+          "$RUNNER_TEMP/syp" -data "$RUNNER_TEMP/data" -listen 127.0.0.1:18484 \
+            -ffmpeg "$(dirname "$(command -v ffmpeg)")" &
+          echo $! > "$RUNNER_TEMP/syp.pid"
+          for i in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:18484/api/v2/health; then exit 0; fi
+            sleep 1
+          done
+          echo "syp did not answer health" >&2
+          exit 1
+
+      # ui's npm ci ran in the build step above; this adds the browser revision @playwright/test expects.
+      - name: Playwright
+        working-directory: ui
+        run: npx playwright install --with-deps chromium
+
+      - name: Run the real path
+        working-directory: ui
+        env:
+          BASE_URL: http://127.0.0.1:18484
+          E2E_LIBRARY: ${{ runner.temp }}/clips
+          E2E_PASSWORD: e2e-password-1
+          E2E_CONVERT: "1"
+        run: npm run e2e:real -- --trace retain-on-failure
+
+      # The pid this job started, never a pattern: someone else's syp can be on the runner.
+      - name: Stop syp
+        if: always()
+        run: kill "$(cat "$RUNNER_TEMP/syp.pid")" 2>/dev/null || true
+
+      - name: Keep the trace of a failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-trace
+          path: ui/test-results
+          if-no-files-found: ignore
+
+  go-build:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { goos: linux, goarch: amd64 }
-          - { goos: linux, goarch: arm64 }
-          - { goos: windows, goarch: amd64 }
-          - { goos: darwin, goarch: arm64 }
-          - { goos: darwin, goarch: amd64 }
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: actions/download-artifact@v4 # every platform build embeds the new UI
-        with:
-          name: next-dist
-          path: internal/web/next/dist/
-      - run: test -f internal/web/next/dist/index.html
-      - run: go build ./...
-      - run: go vet ./...
 
-  docker:
-    name: docker image
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test ./...
+
+  shellcheck:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t shrink-your-shit .
-      - name: Intel Quick Sync and VA-API are built into ffmpeg
-        run: |
-          hw=$(docker run --rm --entrypoint ffmpeg shrink-your-shit -hide_banner -hwaccels)
-          echo "$hw" | grep -qw qsv || { echo "$hw"; echo "qsv is not in -hwaccels"; exit 1; }
-          echo "$hw" | grep -qw vaapi || { echo "$hw"; echo "vaapi is not in -hwaccels"; exit 1; }
-          enc=$(docker run --rm --entrypoint ffmpeg shrink-your-shit -hide_banner -encoders)
-          echo "$enc" | grep -qw hevc_qsv || { echo "$enc" | grep hevc; echo "hevc_qsv is not an encoder"; exit 1; }
-          echo "$enc" | grep -qw hevc_vaapi || { echo "$enc" | grep hevc; echo "hevc_vaapi is not an encoder"; exit 1; }
-      - name: Intel GPU runtime files are in the x86_64 image
-        run: |
-          docker run --rm --entrypoint sh shrink-your-shit -c 'ls /usr/lib/x86_64-linux-gnu/libmfx-gen.so.1.2 /usr/lib/x86_64-linux-gnu/libvpl.so.2 /usr/lib/x86_64-linux-gnu/dri/iHD_drv_video.so'
-      - name: the app runs with the /dev/dri groups (render group is automatic)
-        run: |
-          # A fake device folder: run-as-syp must add its group, the one Docker added, and syp's own.
-          g=$(docker run --rm --group-add 4242 --entrypoint sh shrink-your-shit -c \
-            'mkdir /tmp/dri && touch /tmp/dri/renderD128 && chgrp 4343 /tmp/dri/renderD128 && SYP_DRI=/tmp/dri run-as-syp sh -c "id -u; id -G"')
-          echo "$g"
-          echo "$g" | head -1 | grep -qx 1000 || { echo "not running as uid 1000"; exit 1; }
-          for want in 1000 4242 4343; do echo "$g" | tail -1 | tr ' ' '\n' | grep -qx "$want" || { echo "group $want missing"; exit 1; }; done
-          echo "$g" | tail -1 | tr ' ' '\n' | grep -qx 0 && { echo "root group kept"; exit 1; } || true
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
-      - name: arm64 image builds (no push)
-        run: docker buildx build --platform linux/arm64 .
-      - name: smoke test (web page answers inside the container)
-        run: |
-          docker run -d --name syp -p 8484:8484 -v "$RUNNER_TEMP":/media shrink-your-shit
-          up=
-          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8484/healthz && up=1 && break; sleep 1; done
-          [ -n "$up" ] || { docker logs syp; exit 1; }
-          # no capabilities here: the container cannot mount, so the Shares page stays in manual mode
-          docker logs syp 2>&1 | grep -q 'network shares: manual' || { docker logs syp; exit 1; }
-          # listening beyond loopback: /api needs the token that `shrink-your-shit token` shows
-          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8484/api/status)" = 401
-          # the image carries the built UI at / (a 200 page that loads its script), not the 503 "not built" page
-          curl -fsS http://127.0.0.1:8484/ | grep -q 'src="/assets/'
-          # old bookmarks answer one 301 to an app page that is a 200
-          for pair in "/next/|/" "/next/jobs|/jobs" "/libraries/|/libraries" "/activity/?show=failed|/jobs?tab=failed" "/settings/system/|/settings/about"; do
-            from=${pair%%|*}; to=${pair#*|}
-            got=$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:8484$from")
-            test "$got" = "301 http://127.0.0.1:8484$to" || { echo "$from: $got, want 301 to $to"; exit 1; }
-            test "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8484$to")" = 200 || { echo "$to is not a 200"; exit 1; }
-          done
-          tok=$(docker exec syp shrink-your-shit token | sed -n 's/^Access token: //p')
-          test -n "$tok"
-          curl -fsS -H "Authorization: Bearer $tok" http://127.0.0.1:8484/api/status
-          # no /dev/dri here: after a real encoder test, Quick Sync and VA-API are not_present with the device reason
-          w=$(curl -fsS -X POST -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8484/api/v2/workers/local/capabilities/test)
-          for e in hevc_qsv hevc_vaapi; do
-            echo "$w" | jq -e --arg k "encoder:$e" '.capabilities[] | select(.key == $k) | select(.test == "not_present" and (.detail | contains("/dev/dri is missing")))' >/dev/null || { echo "$w" | jq '.capabilities'; echo "$e: want not_present with the /dev/dri reason"; exit 1; }
-          done
-      - name: network shares mount inside the container when it is allowed to
-        run: |
-          docker run -d --name syp-caps --cap-add SYS_ADMIN --cap-add DAC_READ_SEARCH --security-opt apparmor=unconfined -v "$RUNNER_TEMP":/media shrink-your-shit
-          for i in $(seq 1 20); do docker logs syp-caps 2>&1 | grep -q 'network shares:' && break; sleep 1; done
-          docker logs syp-caps 2>&1 | grep -q 'network shares: mounting inside the container' || { docker logs syp-caps; exit 1; }
-          docker exec syp-caps test -S /run/shrink-your-shit/helper.sock || { docker logs syp-caps; exit 1; }
-          docker rm -f syp-caps
 
-  windows-installer:
-    name: windows installer (build + install/convert/uninstall test)
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Install Inno Setup if the runner lacks it
-        run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-      - name: Build the installer
-        run: pwsh installer/windows/build.ps1 -Version 0.0.0-ci
-      - name: Silent install, real conversion, upgrade, uninstall
-        run: pwsh installer/windows/smoke-test.ps1 -Setup dist/shrink-your-shit-setup.exe
-      - name: Keep the installer's logs when something went wrong
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-installer-diagnostics
-          path: dist/diag
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-installer
-          path: dist/shrink-your-shit-setup.exe
+      - name: Lint the deploy scripts
+        run: shellcheck deploy/*.sh deploy/test/*.sh

@@ -1,0 +1,9 @@
+{
+  "body": {
+    "scanStarted": true
+  },
+  "method": "POST",
+  "path": "/api/v2/setup",
+  "status": 200,
+  "type": "SetupDone"
+}

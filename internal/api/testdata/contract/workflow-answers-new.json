@@ -1,0 +1,30 @@
+{
+  "body": {
+    "answers": {
+      "allLanguages": true,
+      "audio": "stereo_aac",
+      "fileType": "mkv",
+      "folder": "",
+      "format": "hevc",
+      "ifGpuFails": "cpu",
+      "includeDolbyVision": false,
+      "languages": [],
+      "languagesEverywhere": false,
+      "nameSuffix": "shrunk",
+      "original": "next_to_original",
+      "quality": 3,
+      "resolution": "keep",
+      "slower": false,
+      "subtitleLanguages": [],
+      "subtitles": "keep_all",
+      "useGpu": true,
+      "whenBigger": "keep"
+    },
+    "fitsGuided": true,
+    "rev": 0
+  },
+  "method": "GET",
+  "path": "/api/v2/workflows/new/answers",
+  "status": 200,
+  "type": "GuideAnswers"
+}

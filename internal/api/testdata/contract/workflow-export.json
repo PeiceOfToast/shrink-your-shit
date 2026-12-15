@@ -1,0 +1,46 @@
+{
+  "body": {
+    "appVersion": "test-version",
+    "flow": {
+      "description": "Smaller HEVC files next to the originals.",
+      "name": "Holidays",
+      "steps": [
+        {
+          "id": "video",
+          "settings": {
+            "format": "hevc",
+            "ifGpuFails": "cpu",
+            "quality": 4,
+            "useGpu": false
+          },
+          "type": "video.convert",
+          "version": 1
+        },
+        {
+          "id": "audio",
+          "settings": {
+            "format": "copy"
+          },
+          "type": "audio.tracks",
+          "version": 1
+        },
+        {
+          "id": "save",
+          "settings": {
+            "container": "mkv",
+            "nameSuffix": "shrunk",
+            "where": "next_to"
+          },
+          "type": "file.save",
+          "version": 1
+        }
+      ]
+    },
+    "format": "syp-workflow",
+    "formatVersion": 1
+  },
+  "method": "GET",
+  "path": "/api/v2/workflows/2/export",
+  "status": 200,
+  "type": "WorkflowFile"
+}

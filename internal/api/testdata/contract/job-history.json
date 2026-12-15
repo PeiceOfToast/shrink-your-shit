@@ -1,0 +1,23 @@
+{
+  "body": [
+    {
+      "level": "info",
+      "text": "queued",
+      "time": "2026-11-27T04:00:00.000Z"
+    },
+    {
+      "level": "info",
+      "text": "picked",
+      "time": "2026-11-27T04:00:00.000Z"
+    },
+    {
+      "level": "info",
+      "text": "60% smaller · original left in place",
+      "time": "2026-11-27T04:00:00.000Z"
+    }
+  ],
+  "method": "GET",
+  "path": "/api/v2/jobs/3/history",
+  "status": 200,
+  "type": "HistoryLine[]"
+}

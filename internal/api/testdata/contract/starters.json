@@ -1,0 +1,16 @@
+{
+  "body": [
+    {
+      "guided": true,
+      "icon": "flow",
+      "id": "shrink-videos",
+      "kind": "video",
+      "line": "Converts each video to a smaller HEVC file and checks every result before it is kept.",
+      "name": "Shrink videos"
+    }
+  ],
+  "method": "GET",
+  "path": "/api/v2/workflows/starters",
+  "status": 200,
+  "type": "Starter[]"
+}

@@ -4,529 +4,339 @@ package media
 
 import (
 	"context"
-	"encoding/json"
-	"math"
+	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"reflect"
-	"strconv"
-	"strings"
 	"testing"
+	"time"
 )
 
-func fixture(t *testing.T, name string) Info {
+// loadProbe parses one checked-in ffprobe answer. No ffmpeg is needed, so these run on every OS.
+func loadProbe(t *testing.T, name string) Info {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", name))
+	data, err := os.ReadFile(filepath.Join("testdata", "probe", name))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read fixture %s: %v", name, err)
 	}
 	info, err := ParseProbe(data)
 	if err != nil {
-		t.Fatalf("%s: %v", name, err)
+		t.Fatalf("parse %s: %v", name, err)
 	}
 	return info
 }
 
-func near(a, b, tol float64) bool { return math.Abs(a-b) <= tol }
+func TestParseProbeMP4(t *testing.T) {
+	info := loadProbe(t, "mp4-h264-aac.json")
 
-// ---- real ffprobe output for files made with ffmpeg (testdata/real) ----
-
-func TestRealPlainMP4(t *testing.T) {
-	i := fixture(t, "real/plain.json")
-	v := i.Video()
-	if v == nil || v.Codec != "h264" || v.Width != 640 || v.Height != 360 || v.PixFmt != "yuv420p" ||
-		v.BitDepth != 8 || v.FieldOrder != "progressive" || !near(v.FrameRate, 30, 0.01) || v.VFR {
-		t.Errorf("video %+v", v)
+	if got := info.Format.Names[0]; got != "mov" {
+		t.Errorf("container name = %q, want mov", got)
 	}
-	if i.VideoCodec != "h264" || i.IsHDR() || i.HasBitmapSubs() || len(i.Audio()) != 0 || i.Chapters != 0 {
-		t.Errorf("%+v", i)
+	if info.Format.Duration != 2*time.Second {
+		t.Errorf("duration = %v, want 2s", info.Format.Duration)
+	}
+	if info.Format.Size != 222943 {
+		t.Errorf("size = %d, want 222943", info.Format.Size)
+	}
+	if info.Format.BitRate <= 0 {
+		t.Errorf("bit rate = %d, want > 0", info.Format.BitRate)
+	}
+
+	if len(info.Video) != 1 {
+		t.Fatalf("video tracks = %d, want 1", len(info.Video))
+	}
+	v := info.Video[0]
+	if v.Index != 0 || v.Codec != "h264" || v.Profile != "Constrained Baseline" {
+		t.Errorf("video = %+v, want index 0, h264, Constrained Baseline", v)
+	}
+	if v.Width != 320 || v.Height != 240 {
+		t.Errorf("size = %dx%d, want 320x240", v.Width, v.Height)
+	}
+	if v.FrameRate.Float() != 30 {
+		t.Errorf("frame rate = %v, want 30", v.FrameRate.Float())
+	}
+	if v.PixelFormat != "yuv420p" || v.BitDepth != 8 {
+		t.Errorf("pixel format/bit depth = %s/%d, want yuv420p/8", v.PixelFormat, v.BitDepth)
+	}
+	if v.AttachedPicture {
+		t.Error("the main video is marked as cover art")
+	}
+	if v.HDRKind() != "SDR" {
+		t.Errorf("HDR kind = %q, want SDR", v.HDRKind())
+	}
+
+	if len(info.Audio) != 1 {
+		t.Fatalf("audio tracks = %d, want 1", len(info.Audio))
+	}
+	a := info.Audio[0]
+	if a.Codec != "aac" || a.Channels != 2 || a.ChannelLayout != "stereo" || a.SampleRate != 48000 {
+		t.Errorf("audio = %+v, want aac, 2 channels, stereo, 48000", a)
+	}
+	if a.Language != "und" || !a.Default {
+		t.Errorf("audio language/default = %q/%v, want und/true", a.Language, a.Default)
+	}
+	if len(info.Subtitles) != 0 {
+		t.Errorf("subtitles = %d, want 0", len(info.Subtitles))
 	}
 }
 
-func TestRealMultiAudio(t *testing.T) {
-	i := fixture(t, "real/multi_audio.json")
-	a := i.Audio()
-	if len(a) != 2 {
-		t.Fatalf("audio streams: %d", len(a))
+func TestParseProbeTenBit(t *testing.T) {
+	info := loadProbe(t, "mkv-hevc10.json")
+
+	if len(info.Video) != 1 {
+		t.Fatalf("video tracks = %d, want 1", len(info.Video))
 	}
-	if a[0].Language != "eng" || a[0].Title != "Main" || a[0].Channels != 1 || a[0].ChannelLayout != "mono" || a[0].SampleRate != 44100 || a[0].Codec != "aac" {
-		t.Errorf("first audio %+v", a[0])
+	v := info.Video[0]
+	if v.Codec != "hevc" || v.Profile != "Main 10" {
+		t.Errorf("video = %s/%s, want hevc/Main 10", v.Codec, v.Profile)
 	}
-	if a[1].Language != "jpn" || a[1].Title != "" || a[1].Index != 2 {
-		t.Errorf("second audio %+v", a[1])
+	if v.PixelFormat != "yuv420p10le" || v.BitDepth != 10 {
+		t.Errorf("pixel format/bit depth = %s/%d, want yuv420p10le/10", v.PixelFormat, v.BitDepth)
+	}
+	if got := info.Format.Names[0]; got != "matroska" {
+		t.Errorf("container name = %q, want matroska", got)
 	}
 }
 
-func TestRealSubtitlesTextAndForced(t *testing.T) {
-	i := fixture(t, "real/subs.json")
-	subs := i.Subtitles()
-	if len(subs) != 2 {
-		t.Fatalf("subtitle streams: %d", len(subs))
+func TestParseProbeHDR10SideData(t *testing.T) {
+	info := loadProbe(t, "mkv-hdr10-side-data.json")
+
+	v := info.Video[0]
+	if v.ColorPrimaries != "bt2020" || v.ColorTransfer != "smpte2084" || v.ColorSpace != "bt2020nc" {
+		t.Errorf("colour = %s/%s/%s, want bt2020/smpte2084/bt2020nc",
+			v.ColorPrimaries, v.ColorTransfer, v.ColorSpace)
 	}
-	if subs[0].Codec != "subrip" || subs[0].SubKind != "text" || subs[0].Language != "eng" || subs[0].Forced {
-		t.Errorf("srt %+v", subs[0])
+	if !v.HDR.MasteringDisplay || !v.HDR.ContentLight {
+		t.Errorf("HDR side data = %+v, want mastering display and content light", v.HDR)
 	}
-	if subs[1].Codec != "ass" || subs[1].SubKind != "text" || subs[1].Language != "fre" || !subs[1].Forced {
-		t.Errorf("ass %+v", subs[1])
+	if v.HDR.DolbyVision {
+		t.Error("HDR10 is marked as Dolby Vision")
 	}
-	if i.HasBitmapSubs() {
-		t.Error("text subtitles are not bitmap")
+	if v.HDRKind() != "HDR10" {
+		t.Errorf("HDR kind = %q, want HDR10", v.HDRKind())
+	}
+	if v.BitDepth != 10 {
+		t.Errorf("bit depth = %d, want 10", v.BitDepth)
 	}
 }
 
-func TestRealAttachment(t *testing.T) {
-	i := fixture(t, "real/attach.json")
-	at := i.Attachments()
-	if len(at) != 1 || at[0].Filename != "f.ttf" || at[0].MimeType != "application/x-truetype-font" || at[0].Codec != "ttf" {
-		t.Errorf("%+v", at)
+// TestParseProbeCodecTagAndDolbyVisionProfile covers the two stream facts the encoder needs: the
+// container tag it should write, and which Dolby Vision profile a stream carries (5 has no HDR10
+// base and is not converted; 7 and 8 are).
+func TestParseProbeCodecTagAndDolbyVisionProfile(t *testing.T) {
+	const answer = `{
+	  "format": {"format_name": "matroska,webm"},
+	  "streams": [
+	    {"index": 0, "codec_type": "video", "codec_name": "hevc", "codec_tag_string": "hvc1",
+	     "pix_fmt": "yuv420p10le", "color_transfer": "smpte2084",
+	     "side_data_list": [{"side_data_type": "DOVI configuration record", "dv_profile": 5}]}
+	  ]
+	}`
+	info, err := ParseProbe([]byte(answer))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
 	}
-	for _, s := range i.Streams { // no language tags at all in this file
-		if s.Language != "" {
-			t.Errorf("stream %d invented a language %q", s.Index, s.Language)
+	v := info.Video[0]
+	if v.Tag != "hvc1" {
+		t.Errorf("tag = %q, want hvc1", v.Tag)
+	}
+	if !v.HDR.DolbyVision || v.HDR.DVProfile != 5 {
+		t.Errorf("HDR = %+v, want Dolby Vision profile 5", v.HDR)
+	}
+	if v.HDRKind() != "Dolby Vision" {
+		t.Errorf("HDR kind = %q, want Dolby Vision", v.HDRKind())
+	}
+}
+
+// TestParseProbeRotation covers the Display Matrix's rotation, the fact the encoder needs to fit
+// a scale box to the upright picture rather than the coded one (review 44dbabe).
+func TestParseProbeRotation(t *testing.T) {
+	v := loadProbe(t, "mp4-rotated90.json").Video[0]
+	if v.Width != 320 || v.Height != 240 {
+		t.Errorf("coded size = %dx%d, want 320x240", v.Width, v.Height)
+	}
+	if v.Rotation != 90 {
+		t.Errorf("rotation = %d, want 90", v.Rotation)
+	}
+	if got := loadProbe(t, "mp4-h264-aac.json").Video[0].Rotation; got != 0 {
+		t.Errorf("rotation without a matrix = %d, want 0", got)
+	}
+}
+
+func TestParseProbeLanguagesAndSubtitles(t *testing.T) {
+	info := loadProbe(t, "mkv-chapters.json")
+
+	if len(info.Audio) != 2 {
+		t.Fatalf("audio tracks = %d, want 2", len(info.Audio))
+	}
+	if a := info.Audio[0]; a.Language != "eng" || a.Title != "English" || !a.Default {
+		t.Errorf("first audio = %+v, want eng/English/default", a)
+	}
+	if a := info.Audio[1]; a.Language != "ger" || a.Title != "Deutsch" || a.Default {
+		t.Errorf("second audio = %+v, want ger/Deutsch/not default", a)
+	}
+	if len(info.Subtitles) != 1 {
+		t.Fatalf("subtitles = %d, want 1", len(info.Subtitles))
+	}
+	s := info.Subtitles[0]
+	if s.Codec != "subrip" || s.Language != "eng" || s.Kind() != SubtitleText {
+		t.Errorf("subtitle = %+v, want subrip/eng/text kind", s)
+	}
+
+	if len(info.Chapters) != 2 {
+		t.Fatalf("chapters = %d, want 2", len(info.Chapters))
+	}
+	if c := info.Chapters[0]; c.Title != "Intro" || c.Start != 0 || c.End != 500*time.Millisecond {
+		t.Errorf("first chapter = %+v, want Intro 0-500ms", c)
+	}
+	if c := info.Chapters[1]; c.Title != "Main" || c.Start != 500*time.Millisecond {
+		t.Errorf("second chapter = %+v, want Main from 500ms", c)
+	}
+}
+
+func TestParseProbeCoverArt(t *testing.T) {
+	info := loadProbe(t, "mp4-cover-art.json")
+
+	if len(info.Video) != 2 {
+		t.Fatalf("video tracks = %d, want 2 (the video and its cover)", len(info.Video))
+	}
+	if info.Video[0].AttachedPicture {
+		t.Error("the main video is marked as cover art")
+	}
+	if !info.Video[1].AttachedPicture || info.Video[1].Codec != "png" {
+		t.Errorf("second video = %+v, want a png cover", info.Video[1])
+	}
+}
+
+// TestParseProbePlainValues checks the parse without any fixture: streams the app does not use are
+// left out, bitmap subtitles are not text, and ffprobe's "0/0" frame rate reads as unknown.
+func TestParseProbePlainValues(t *testing.T) {
+	const answer = `{
+	  "format": {"format_name": "matroska,webm", "duration": "N/A", "size": 10, "bit_rate": "N/A"},
+	  "streams": [
+	    {"index": 0, "codec_type": "data", "codec_name": "bin_data"},
+	    {"index": 1, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+	     "disposition": {"default": 0, "forced": 1}},
+	    {"index": 2, "codec_type": "video", "codec_name": "hevc", "avg_frame_rate": "0/0",
+	     "r_frame_rate": "0/0", "pix_fmt": "yuv420p10le"}
+	  ]
+	}`
+	info, err := ParseProbe([]byte(answer))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(info.Video) != 1 || len(info.Subtitles) != 1 {
+		t.Fatalf("video/subtitles = %d/%d, want 1/1", len(info.Video), len(info.Subtitles))
+	}
+	if s := info.Subtitles[0]; s.Kind() != SubtitleBitmap || !s.Forced {
+		t.Errorf("PGS subtitle = %+v, want bitmap, forced", s)
+	}
+	if v := info.Video[0]; v.FrameRate.Float() != 0 || v.BitDepth != 10 {
+		t.Errorf("video = %+v, want unknown frame rate and 10-bit pixel format", v)
+	}
+	if info.Format.Names[1] != "webm" {
+		t.Errorf("container names = %v, want matroska,webm", info.Format.Names)
+	}
+}
+
+// TestSubtitleKindsAreExplicit covers both lists and the third value: the longer L-AUD-19 text
+// list, known bitmap codecs, and everything else, which must not be mistaken for convertible text.
+func TestSubtitleKindsAreExplicit(t *testing.T) {
+	cases := map[string]SubtitleKind{
+		"subrip":            SubtitleText,
+		"srt":               SubtitleText,
+		"ass":               SubtitleText,
+		"ssa":               SubtitleText,
+		"webvtt":            SubtitleText,
+		"mov_text":          SubtitleText,
+		"text":              SubtitleText,
+		"subviewer":         SubtitleText,
+		"subviewer1":        SubtitleText,
+		"jacosub":           SubtitleText,
+		"sami":              SubtitleText,
+		"realtext":          SubtitleText,
+		"stl":               SubtitleText,
+		"vplayer":           SubtitleText,
+		"mpl2":              SubtitleText,
+		"pjs":               SubtitleText,
+		"microdvd":          SubtitleText,
+		"eia_608":           SubtitleText,
+		"hdmv_pgs_subtitle": SubtitleBitmap,
+		"dvd_subtitle":      SubtitleBitmap,
+		"dvb_subtitle":      SubtitleBitmap,
+		"dvb_teletext":      SubtitleBitmap,
+		"xsub":              SubtitleBitmap,
+		"ttml":              SubtitleOther, // TTML has no kind, so it is left alone
+		"":                  SubtitleOther,
+		"something_new":     SubtitleOther,
+	}
+	for codec, want := range cases {
+		if got := subtitleKind(codec); got != want {
+			t.Errorf("subtitleKind(%q) = %q, want %q", codec, got, want)
 		}
 	}
 }
 
-func TestRealCoverArtIsNotTheVideo(t *testing.T) {
-	i := fixture(t, "real/cover.json")
-	if len(i.ByType("video")) != 2 {
-		t.Fatalf("want main video + cover: %+v", i.Streams)
+// TestParseProbeHearingImpaired reads the flag that decides whether a name says .sdh, including a
+// file that does not carry it at all.
+func TestParseProbeHearingImpaired(t *testing.T) {
+	const answer = `{
+	  "format": {"format_name": "matroska,webm"},
+	  "streams": [
+	    {"index": 1, "codec_type": "subtitle", "codec_name": "subrip",
+	     "tags": {"language": "eng"},
+	     "disposition": {"default": 0, "forced": 0, "hearing_impaired": 1}},
+	    {"index": 2, "codec_type": "subtitle", "codec_name": "subrip",
+	     "tags": {"language": "eng"},
+	     "disposition": {"default": 0, "forced": 0}}
+	  ]
+	}`
+	info, err := ParseProbe([]byte(answer))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
 	}
-	cover := i.Streams[2]
-	if !cover.AttachedPic || cover.Codec != "mjpeg" || cover.VFR {
-		t.Errorf("cover %+v", cover)
+	if len(info.Subtitles) != 2 {
+		t.Fatalf("subtitles = %d, want 2", len(info.Subtitles))
 	}
-	if v := i.Video(); v == nil || v.Codec != "h264" || v.AttachedPic {
-		t.Errorf("Video() must skip cover art: %+v", v)
+	if s := info.Subtitles[0]; !s.HearingImpaired {
+		t.Errorf("first subtitle = %+v, want hearing impaired", s)
 	}
-}
-
-func TestRealChapters(t *testing.T) {
-	if n := fixture(t, "real/chapters.json").Chapters; n != 2 {
-		t.Errorf("chapters %d, want 2", n)
-	}
-}
-
-func TestRealTenBit(t *testing.T) {
-	v := fixture(t, "real/tenbit.json").Video()
-	if v == nil || v.Codec != "hevc" || v.PixFmt != "yuv420p10le" || v.BitDepth != 10 {
-		t.Errorf("%+v", v)
-	}
-	if v.IsHDR() {
-		t.Error("10-bit is not HDR by itself")
-	}
-}
-
-func TestRealFrameRates(t *testing.T) {
-	if v := fixture(t, "real/ntsc_mp4.json").Video(); !near(v.FrameRate, 29.97, 0.01) || v.VFR {
-		t.Errorf("29.97 fps clip: %+v", v)
-	}
-	if v := fixture(t, "real/vfr_mp4.json").Video(); !v.VFR || !near(v.FrameRate, 20.15, 0.1) {
-		t.Errorf("variable frame rate mp4 must be flagged: %+v", v)
+	if s := info.Subtitles[1]; s.HearingImpaired {
+		t.Errorf("second subtitle = %+v, want no hearing-impaired flag", s)
 	}
 }
 
-// A variable-frame-rate MKV reports the nominal rate as its average, so stream data alone cannot
-// reveal it. This test pins that known limit so nobody assumes otherwise (see Stream.VFR).
-func TestRealVFRInMKVIsNotDetectable(t *testing.T) {
-	if v := fixture(t, "real/vfr_mkv.json").Video(); v.VFR {
-		t.Errorf("if this starts passing detection, update Stream.VFR's comment: %+v", v)
-	}
-}
-
-func TestRealInterlaced(t *testing.T) {
-	if v := fixture(t, "real/inter_mp4.json").Video(); v.FieldOrder != "tt" {
-		t.Errorf("field order %q", v.FieldOrder)
-	}
-}
-
-// ---- hand-written JSON for what lavfi cannot make (testdata/crafted/README.md) ----
-
-func TestCraftedDolbyVisionHDR10(t *testing.T) {
-	i := fixture(t, "crafted/dv_hdr10_mkv.json")
-	v := i.Video()
-	if !v.DolbyVision || v.HDR10Plus || v.ColorTransfer != "smpte2084" || v.ColorPrimaries != "bt2020" || v.BitDepth != 10 {
-		t.Errorf("%+v", v)
-	}
-	if !i.IsHDR() || !i.HasDolbyVision() || !i.HasBitmapSubs() || i.Chapters != 3 {
-		t.Errorf("helpers: hdr=%v dv=%v bitmap=%v chapters=%d", i.IsHDR(), i.HasDolbyVision(), i.HasBitmapSubs(), i.Chapters)
-	}
-	if a := i.Audio(); len(a) != 1 || a[0].Channels != 6 || a[0].ChannelLayout != "5.1(side)" || a[0].BitrateKbps != 768 || a[0].Title == "" {
-		t.Errorf("%+v", a)
-	}
-}
-
-func TestCraftedHDR10Plus(t *testing.T) {
-	v := fixture(t, "crafted/hdr10plus_mkv.json").Video()
-	if !v.HDR10Plus || v.DolbyVision || !v.IsHDR() {
-		t.Errorf("%+v", v)
-	}
-}
-
-func TestCraftedHLG(t *testing.T) {
-	i := fixture(t, "crafted/hlg_bt2020.json")
-	if !i.IsHDR() || i.HasDolbyVision() || i.Video().ColorTransfer != "arib-std-b67" {
-		t.Errorf("%+v", i.Video())
-	}
-}
-
-func TestCraftedSDRIsNotHDR(t *testing.T) {
-	i := fixture(t, "crafted/sdr_bt709_h264.json")
-	if i.IsHDR() || i.HasDolbyVision() {
-		t.Error("bt709 is not HDR")
-	}
-	if i.BitrateKbps != 9000 || i.VideoCodec != "h264" {
-		t.Errorf("headline fields changed: %+v", i)
-	}
-}
-
-func TestCraftedBitmapSubtitles(t *testing.T) {
-	i := fixture(t, "crafted/bluray_remux_bitmap_subs.json")
-	kinds := []string{}
-	for _, s := range i.Subtitles() {
-		kinds = append(kinds, s.SubKind)
-	}
-	if strings.Join(kinds, ",") != "bitmap,text,bitmap" || !i.HasBitmapSubs() {
-		t.Errorf("kinds %v", kinds)
-	}
-	if a := i.Audio(); len(a) != 2 || a[0].Channels != 8 || a[0].ChannelLayout != "7.1" || a[0].BitrateKbps != 0 {
-		t.Errorf("audio %+v", a)
-	}
-}
-
-func TestCraftedOddAndMissingFields(t *testing.T) {
-	i := fixture(t, "crafted/odd_missing_fields.json")
-	if len(i.Streams) != 6 {
-		t.Fatalf("streams %d", len(i.Streams))
-	}
-	v := i.Video()
-	if v.Codec != "mpeg2video" || v.BitDepth != 0 || v.VFR || !near(v.FrameRate, 25, 0.001) {
-		t.Errorf("avg 0/0 must fall back to the nominal rate: %+v", v)
-	}
-	if i.BitrateKbps != 6000 {
-		t.Errorf("numeric (not string) bit_rate must still count: %d", i.BitrateKbps)
-	}
-	if a := i.Audio()[0]; a.Channels != 2 || a.SampleRate != 48000 || a.Language != "" {
-		t.Errorf("string channels / numeric sample_rate: %+v", a)
-	}
-	sub := i.Subtitles()[0]
-	if sub.Index != 7 || sub.Language != "ger" || sub.Title != "Deutsch" || sub.SubKind != "" {
-		t.Errorf("tags are case-insensitive and unknown codecs stay unclassified: %+v", sub)
-	}
-	if at := i.Attachments()[0]; at.Filename != "a.ttf" || at.MimeType != "font/ttf" {
-		t.Errorf("%+v", at)
-	}
-	if got := i.ByType("somethingnew"); len(got) != 1 {
-		t.Errorf("unknown stream types are kept as ffprobe names them: %+v", got)
-	}
-	if i.Streams[3].Index != 3 { // no "index" field: position is used
-		t.Errorf("index fallback: %d", i.Streams[3].Index)
-	}
-}
-
-func TestCoverArtListedFirst(t *testing.T) {
-	i := fixture(t, "crafted/cover_art_first.json")
-	if v := i.Video(); v == nil || v.Codec != "h264" {
-		t.Errorf("Video() must skip a leading cover: %+v", v)
-	}
-	// The headline field keeps its old meaning ("first video stream"): this slice changes no behaviour.
-	if i.VideoCodec != "mjpeg" {
-		t.Errorf("VideoCodec semantics changed: %q", i.VideoCodec)
-	}
-}
-
-func TestNoVideoStillAnError(t *testing.T) {
-	data, _ := os.ReadFile("testdata/crafted/no_video_audio_only.json")
-	if _, err := ParseProbe(data); err == nil {
-		t.Error("an audio-only file has no video stream")
-	}
-}
-
-// ---- robustness ----
-
-func TestGarbageNeverPanics(t *testing.T) {
-	inputs := []string{
-		"", "null", "[]", "{}", `{"streams":null}`, `{"streams":[null,1,"x",[]]}`,
-		`{"streams":[{"codec_type":"video","codec_name":5,"width":"wide","disposition":3,"tags":"no","side_data_list":"no"}]}`,
-		`{"streams":[{"codec_type":"video","tags":{"language":7},"side_data_list":[1,null,{"side_data_type":9}]}]}`,
-		`{"streams":[{"codec_type":"video","r_frame_rate":"1/0","avg_frame_rate":"x/y","bits_per_raw_sample":"-3"}]}`,
-		strings.Repeat("[", 5000), strings.Repeat(`{"a":`, 5000), "\x00\x01\x02garbage",
-	}
-	for _, in := range inputs {
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					t.Errorf("panic on %.40q: %v", in, r)
-				}
-			}()
-			ParseProbe([]byte(in)) // an error or a result are both fine; a panic is not
-		}()
-	}
-	// Truncate real output at every length: always an error or a result, never a panic.
-	data, _ := os.ReadFile("testdata/real/subs.json")
-	for n := 0; n < len(data); n += 7 {
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					t.Errorf("panic on truncation at %d: %v", n, r)
-				}
-			}()
-			ParseProbe(data[:n])
-		}()
-	}
-}
-
-func TestOversizeOutputIsRejected(t *testing.T) {
-	big := []byte(`{"streams":[{"codec_type":"video"}],"x":"` + strings.Repeat("a", maxProbeBytes) + `"}`)
-	if _, err := ParseProbe(big); err == nil || !strings.Contains(err.Error(), "too large") {
-		t.Errorf("want a too-large error, got %v", err)
-	}
-}
-
-func TestLimitedBufferStopsRunaways(t *testing.T) {
-	var l limitedBuffer
-	if _, err := l.Write(make([]byte, maxProbeBytes)); err != nil {
+func TestProbeWithNoFFprobe(t *testing.T) {
+	clip := filepath.Join(t.TempDir(), "clip.mp4")
+	if err := os.WriteFile(clip, []byte("media"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.Write([]byte("x")); err == nil || !l.over {
-		t.Error("writing past the limit must fail")
+	t.Setenv("PATH", t.TempDir())
+	_, err := Probe(context.Background(), clip)
+	if !errors.Is(err, ErrFFprobeMissing) {
+		t.Fatalf("error = %v, want ErrFFprobeMissing", err)
 	}
 }
 
-func TestBitDepth(t *testing.T) {
-	for _, c := range []struct {
-		raw, pix string
-		want     int
-	}{
-		{"10", "yuv420p10le", 10}, {"", "yuv420p10le", 10}, {"", "yuv420p", 8}, {"", "nv12", 8},
-		{"", "p010le", 10}, {"", "yuv444p12be", 12}, {"", "gray16le", 16}, {"", "", 0},
-		{"junk", "yuv420p", 8}, {"0", "yuv420p10le", 10}, {"99", "yuv420p", 8},
-		{"", "y210le", 0}, {"", "rgb48le", 0},
-	} {
-		if got := bitDepth(c.raw, c.pix); got != c.want {
-			t.Errorf("bitDepth(%q,%q)=%d want %d", c.raw, c.pix, got, c.want)
-		}
+// A missing file is reported as missing, not as "not media": a scanner skips ErrNotMedia, and a
+// folder that went away is a person's problem.
+func TestProbeOfAMissingFileIsNotNotMedia(t *testing.T) {
+	_, err := Probe(context.Background(), filepath.Join(t.TempDir(), "gone.mp4"))
+	if err == nil {
+		t.Fatal("a missing file returned no error")
+	}
+	if errors.Is(err, ErrNotMedia) || errors.Is(err, ErrFFprobeMissing) {
+		t.Errorf("error = %v, want the file's own error", err)
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("error = %v, want os.ErrNotExist in it", err)
 	}
 }
 
-func TestFraction(t *testing.T) {
-	for in, want := range map[string]float64{"30/1": 30, "30000/1001": 29.97002997, "0/0": 0, "25": 25, "": 0, "a/b": 0, "1/0": 0, " 24 / 1 ": 24} {
-		if got := fraction(in); !near(got, want, 1e-6) {
-			t.Errorf("fraction(%q)=%v want %v", in, got, want)
-		}
-	}
-}
-
-// ---- the real ffprobe, on files generated here (skipped when ffmpeg is not installed) ----
-
-func needFFmpeg(t *testing.T) {
-	t.Helper()
-	for _, tool := range []string{"ffmpeg", "ffprobe"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			if os.Getenv("SYP_REQUIRE_FFMPEG") == "1" { // CI's Linux job: these tests must run, never skip
-				t.Fatalf("SYP_REQUIRE_FFMPEG=1 but %s is not installed", tool)
-			}
-			t.Skipf("%s not installed", tool)
-		}
-	}
-}
-
-func ffmpeg(t *testing.T, args ...string) {
-	t.Helper()
-	out, err := exec.Command("ffmpeg", append([]string{"-v", "error", "-y"}, args...)...).CombinedOutput()
-	if err != nil {
-		t.Fatalf("ffmpeg %v: %v\n%s", args, err, out)
-	}
-}
-
-func TestRealFFprobeOnGeneratedFiles(t *testing.T) {
-	needFFmpeg(t)
-	dir := t.TempDir()
-	srt := filepath.Join(dir, "s.srt")
-	os.WriteFile(srt, []byte("1\n00:00:00,000 --> 00:00:01,000\nhi\n"), 0o644)
-	ass := filepath.Join(dir, "s.ass")
-	os.WriteFile(ass, []byte("[Script Info]\nScriptType: v4.00+\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize\nStyle: Default,Arial,20\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:00.00,0:00:01.00,Default,hi\n"), 0o644)
-	chap := filepath.Join(dir, "ch.txt")
-	os.WriteFile(chap, []byte(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1000\ntitle=A\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=1000\nEND=2000\ntitle=B\n"), 0o644)
-	font := filepath.Join(dir, "f.ttf")
-	os.WriteFile(font, []byte("not really a font, ffmpeg only stores the bytes"), 0o644)
-
-	out := filepath.Join(dir, "odd.mkv")
-	ffmpeg(t,
-		"-f", "lavfi", "-i", "testsrc2=duration=2:size=320x180:rate=25",
-		"-f", "lavfi", "-i", "sine=duration=2", "-f", "lavfi", "-i", "sine=frequency=880:duration=2",
-		"-i", srt, "-i", ass, "-i", chap,
-		"-map", "0", "-map", "1", "-map", "2", "-map", "3", "-map", "4", "-map_metadata", "5",
-		"-c:v", "libx264", "-pix_fmt", "yuv420p10le", "-c:a", "aac", "-c:s:0", "srt", "-c:s:1", "ass",
-		"-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=jpn", "-metadata:s:a:1", "title=Commentary",
-		"-metadata:s:s:1", "language=fre", "-disposition:s:1", "forced",
-		"-attach", font, "-metadata:s:t", "mimetype=application/x-truetype-font", out)
-
-	info, err := Probe(context.Background(), OSExec{}, "ffprobe", out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v := info.Video()
-	if v == nil || v.Codec != "h264" || v.Width != 320 || v.Height != 180 || v.BitDepth != 10 || !near(v.FrameRate, 25, 0.01) {
-		t.Errorf("video %+v", v)
-	}
-	a := info.Audio()
-	if len(a) != 2 || a[0].Language != "eng" || a[1].Language != "jpn" || a[1].Title != "Commentary" {
-		t.Errorf("audio %+v", a)
-	}
-	s := info.Subtitles()
-	if len(s) != 2 || s[0].SubKind != "text" || s[1].Codec != "ass" || !s[1].Forced || s[1].Language != "fre" {
-		t.Errorf("subs %+v", s)
-	}
-	if at := info.Attachments(); len(at) != 1 || at[0].Filename != "f.ttf" {
-		t.Errorf("attachments %+v", at)
-	}
-	if info.Chapters != 2 {
-		t.Errorf("chapters %d", info.Chapters)
-	}
-	if info.HasBitmapSubs() || info.IsHDR() {
-		t.Error("neither bitmap subtitles nor HDR here")
-	}
-	if info.VideoCodec != "h264" || info.DurationSec < 1.5 {
-		t.Errorf("headline fields %+v", info)
-	}
-}
-
-func TestRealFFprobeOnNonVideoAndMissingFile(t *testing.T) {
-	needFFmpeg(t)
-	dir := t.TempDir()
-	junk := filepath.Join(dir, "junk.mkv")
-	os.WriteFile(junk, []byte("this is not a video"), 0o644)
-	if _, err := Probe(context.Background(), OSExec{}, "ffprobe", junk); err == nil {
-		t.Error("garbage file must be an error")
-	}
-	if _, err := Probe(context.Background(), OSExec{}, "ffprobe", filepath.Join(dir, "missing.mkv")); err == nil {
-		t.Error("missing file must be an error")
-	}
-	audio := filepath.Join(dir, "a.mka")
-	ffmpeg(t, "-f", "lavfi", "-i", "sine=duration=1", audio)
-	if _, err := Probe(context.Background(), OSExec{}, "ffprobe", audio); err == nil || !strings.Contains(err.Error(), "no video") {
-		t.Errorf("audio-only: %v", err)
-	}
-}
-
-// legacyHeadline is the probe parser as it was before the per-stream model (copied from slice 8's
-// media.go). The new parser must give identical Container/VideoCodec/BitrateKbps/DurationSec/SizeBytes
-// for every file, so that nothing converted today changes.
-func legacyHeadline(data []byte) (Info, bool) {
-	var p struct {
-		Streams []struct {
-			CodecType string `json:"codec_type"`
-			CodecName string `json:"codec_name"`
-			BitRate   string `json:"bit_rate"`
-		} `json:"streams"`
-		Format struct {
-			FormatName string `json:"format_name"`
-			Duration   string `json:"duration"`
-			Size       string `json:"size"`
-			BitRate    string `json:"bit_rate"`
-		} `json:"format"`
-	}
-	if json.Unmarshal(data, &p) != nil {
-		return Info{}, false
-	}
-	info := Info{Container: p.Format.FormatName}
-	found := false
-	streamRate := 0
-	for _, s := range p.Streams {
-		if s.CodecType == "video" {
-			info.VideoCodec = s.CodecName
-			streamRate, _ = strconv.Atoi(s.BitRate)
-			found = true
-			break
-		}
-	}
-	if !found {
-		return Info{}, false
-	}
-	info.DurationSec, _ = strconv.ParseFloat(p.Format.Duration, 64)
-	info.SizeBytes, _ = strconv.ParseInt(p.Format.Size, 10, 64)
-	rate := streamRate
-	if rate == 0 {
-		rate, _ = strconv.Atoi(p.Format.BitRate)
-	}
-	info.BitrateKbps = rate / 1000
-	return info, true
-}
-
-func TestHeadlineFieldsUnchangedOnEveryFixture(t *testing.T) {
-	files, _ := filepath.Glob("testdata/*/*.json")
-	if len(files) < 15 {
-		t.Fatalf("expected the fixture set, found %d files", len(files))
-	}
-	for _, f := range files {
-		data, _ := os.ReadFile(f)
-		old, oldOK := legacyHeadline(data)
-		got, err := ParseProbe(data)
-		if oldOK != (err == nil) {
-			// the new parser may accept a file the old one could not read (numeric bit_rate), never the reverse
-			if oldOK && err != nil {
-				t.Errorf("%s: new parser rejects what the old one accepted: %v", f, err)
-			}
-			continue
-		}
-		if !oldOK {
-			continue
-		}
-		if got.Container != old.Container || got.VideoCodec != old.VideoCodec || got.BitrateKbps != old.BitrateKbps ||
-			got.DurationSec != old.DurationSec || got.SizeBytes != old.SizeBytes {
-			t.Errorf("%s: headline fields changed\n old %+v\n new %+v", f, old, got)
-		}
-	}
-}
-
-// The probe cache stores Info as JSON: every real probe reads back the same.
-func TestInfoSurvivesJSON(t *testing.T) {
-	files, _ := filepath.Glob(filepath.Join("testdata", "*", "*.json"))
-	for _, f := range files {
-		raw, _ := os.ReadFile(f)
-		info, err := ParseProbe(raw)
-		if err != nil {
-			continue
-		}
-		b, _ := json.Marshal(info)
-		var back Info
-		if err := json.Unmarshal(b, &back); err != nil || !reflect.DeepEqual(info, back) {
-			t.Errorf("%s: %v\n%+v\n%+v", f, err, info, back)
-		}
-	}
-}
-
-// TTML is text, but ffmpeg cannot read it: it has no kind, so it is never converted to .srt (and "Text
-// subtitles only" keeps it). Subrip and PGS keep their kinds.
-func TestTTMLSubtitlesHaveNoKind(t *testing.T) {
-	info, err := ParseProbe([]byte(`{"streams":[
- {"index":0,"codec_type":"video","codec_name":"h264"},
- {"index":1,"codec_type":"subtitle","codec_name":"ttml"},
- {"index":2,"codec_type":"subtitle","codec_name":"subrip"},
- {"index":3,"codec_type":"subtitle","codec_name":"hdmv_pgs_subtitle"}],"format":{"format_name":"mp4"}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var kinds []string
-	for _, s := range info.Subtitles() {
-		kinds = append(kinds, s.Codec+"="+s.SubKind)
-	}
-	if got := strings.Join(kinds, " "); got != "ttml= subrip=text hdmv_pgs_subtitle=bitmap" {
-		t.Errorf("kinds %s", got)
-	}
-}
-
-// A phone video's rotation is side data on its video stream; FFmpeg 7.1's ffprobe then answers the
-// packet count as "50," and such files were refused at the frame-count check.
-func TestRealCountPacketsOfARotatedVideo(t *testing.T) {
-	needFFmpeg(t)
-	dir := t.TempDir()
-	plain, rot := filepath.Join(dir, "plain.mp4"), filepath.Join(dir, "rot.mp4")
-	ffmpeg(t, "-f", "lavfi", "-i", "testsrc2=duration=2:size=640x360:rate=25", "-c:v", "libx264", plain)
-	ffmpeg(t, "-display_rotation", "90", "-i", plain, "-c", "copy", rot)
-	if n, err := CountVideoPackets(context.Background(), OSExec{}, "ffprobe", rot, 0); err != nil || n != 50 {
-		t.Errorf("rotated: %d %v", n, err)
+func TestProbeCancelledBeforeItStarts(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := Probe(ctx, "clip.mp4")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 }

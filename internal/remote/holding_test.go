@@ -3,58 +3,69 @@
 package remote
 
 import (
-	"bytes"
 	"context"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 )
 
-// #174 QA e: a worker short of room takes no work and says why: once in its log (and once when it takes
-// work again), and with each heartbeat for the Workers page.
-func TestHoldingBackForLowDisk(t *testing.T) {
+// A paired machine's reason for taking no work (page 10): every hello carries it, so it clears on the server as
+// soon as the room is back, and its log says it once per transition rather than on every try.
+
+// TestAWorkerSaysWhyItTakesNoWork: a hello with no reason says null, one while short of room names low_disk with
+// the room it has now, and one after the room comes back says null again.
+func TestAWorkerSaysWhyItTakesNoWork(t *testing.T) {
 	var mu sync.Mutex
-	var beats []string
+	var bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
-		if strings.HasSuffix(r.URL.Path, "/heartbeat") {
-			mu.Lock()
-			beats = append(beats, string(b))
-			mu.Unlock()
-		}
-		w.Write([]byte(`{"lease":null}`))
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+		io.WriteString(w, `{}`)
 	}))
 	defer srv.Close()
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
-	defer log.SetOutput(os.Stderr)
-	c := &Client{Server: srv.URL, Token: "t", Version: "test"}
-	free := uint64(1 << 30)
-	cv := Converter{Work: t.TempDir(), MinFree: 2 << 30, FreeSpace: func(string) (uint64, error) { return free, nil }}
+
+	out := &strings.Builder{}
+	c := &Client{Address: srv.URL, Out: out}
 	ctx := context.Background()
-	for i := 0; i < 3; i++ {
-		if did, err := c.workOne(ctx, cv); did || err != nil {
-			t.Fatalf("short of room: %v %v", did, err)
-		}
+	if _, err := c.sayHello(ctx, srv.URL, "token"); err != nil {
+		t.Fatalf("hello with no reason = %v", err)
 	}
-	c.Heartbeat(ctx, 1)
-	free = 5 << 30
-	c.workOne(ctx, cv) // room again: it asks for work
-	c.Heartbeat(ctx, 1)
-	if n := strings.Count(logged.String(), "Not taking work: 1.0 GB free on "+cv.Work+", below the 2.0 GB it keeps free (--min-free-gb)."); n != 1 {
-		t.Errorf("logged %d times:\n%s", n, logged.String())
+
+	// The reason enters, then its figures move: the page is told the newer figures, but the log is not repeated.
+	c.holding(&holdingWire{Code: "low_disk", Message: "Not taking work: 1.2 GB free on /data/work, below the 2.1 GB it keeps free."})
+	c.holding(&holdingWire{Code: "low_disk", Message: "Not taking work: 1.1 GB free on /data/work, below the 2.1 GB it keeps free."})
+	if _, err := c.sayHello(ctx, srv.URL, "token"); err != nil {
+		t.Fatalf("hello while holding back = %v", err)
 	}
-	if strings.Count(logged.String(), "Taking work again") != 1 {
-		t.Errorf("resumed: %s", logged.String())
+
+	c.holding(nil)
+	if _, err := c.sayHello(ctx, srv.URL, "token"); err != nil {
+		t.Fatalf("hello after taking work again = %v", err)
 	}
+
 	mu.Lock()
 	defer mu.Unlock()
-	if len(beats) != 2 || !strings.Contains(beats[0], `"holdingBack":{"code":"low_disk","message":"Not taking work: 1.0 GB free`) || !strings.Contains(beats[1], `"holdingBack":null`) {
-		t.Errorf("heartbeats %v", beats)
+	if len(bodies) != 3 {
+		t.Fatalf("%d hellos; want 3: %v", len(bodies), bodies)
+	}
+	if !strings.Contains(bodies[0], `"holdingBack":null`) {
+		t.Errorf("the first hello = %s; want holdingBack null", bodies[0])
+	}
+	if !strings.Contains(bodies[1], `"holdingBack":{"code":"low_disk","message":"Not taking work: 1.1 GB free on /data/work`) {
+		t.Errorf("the hello while short of room = %s; want the newer figures", bodies[1])
+	}
+	if !strings.Contains(bodies[2], `"holdingBack":null`) {
+		t.Errorf("the hello after the room came back = %s; want holdingBack null", bodies[2])
+	}
+	if n := strings.Count(out.String(), "Not taking work: "); n != 1 {
+		t.Errorf("the low-room line was said %d times; want once: %s", n, out)
+	}
+	if n := strings.Count(out.String(), "taking work again"); n != 1 {
+		t.Errorf("the resume line was said %d times; want once: %s", n, out)
 	}
 }

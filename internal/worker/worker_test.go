@@ -3,1376 +3,641 @@
 package worker
 
 import (
-	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"math"
 	"os"
 	"path/filepath"
-	"regexp"
-	"runtime"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/shrink-your-shit/shrink-your-shit/internal/jobs"
-	"github.com/shrink-your-shit/shrink-your-shit/internal/media"
-	"github.com/shrink-your-shit/shrink-your-shit/internal/rules"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
 )
 
-// ---- a scripted fake ffmpeg/ffprobe ----
-
-// spec describes a file for the fake ffprobe.
-type spec struct {
-	duration float64
-	chapters int
-	streams  []map[string]any
-	format   string // ffprobe's format_name; "" is Matroska
+// fakeSource hands out queued work and records what the worker wrote back.
+type fakeSource struct {
+	mu        sync.Mutex
+	queue     []Work
+	claims    int
+	finished  []jobs.Result
+	finishIDs []int64
+	requeued  []string
+	cancelled []int64
+	// running is what Running answers; nil means the job is still running.
+	running *bool
 }
 
-func vid(codec string, w, h int, pix string) map[string]any {
-	return map[string]any{"codec_type": "video", "codec_name": codec, "width": w, "height": h, "pix_fmt": pix,
-		"r_frame_rate": "25/1", "avg_frame_rate": "25/1", "disposition": map[string]any{}}
-}
-func aud(codec, lang string, ch int) map[string]any {
-	m := map[string]any{"codec_type": "audio", "codec_name": codec, "channels": ch, "sample_rate": "48000", "disposition": map[string]any{}}
-	if lang != "" {
-		m["tags"] = map[string]any{"language": lang}
+func (f *fakeSource) Running(ctx context.Context, id int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running == nil {
+		return true, nil
 	}
-	return m
+	return *f.running, nil
 }
-func sub(codec, lang string, forced bool) map[string]any {
-	f := 0
-	if forced {
-		f = 1
+
+func (f *fakeSource) Claim(ctx context.Context, workerID string) (*Work, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.claims++
+	if len(f.queue) == 0 {
+		return nil, nil
 	}
-	m := map[string]any{"codec_type": "subtitle", "codec_name": codec, "disposition": map[string]any{"forced": f}}
-	if lang != "" {
-		m["tags"] = map[string]any{"language": lang}
-	}
-	return m
-}
-func att(name string) map[string]any {
-	return map[string]any{"codec_type": "attachment", "codec_name": "ttf", "tags": map[string]any{"filename": name}}
+	w := f.queue[0]
+	f.queue = f.queue[1:]
+	return &w, nil
 }
 
-func (s spec) json() string {
-	chapters := make([]any, s.chapters)
-	for i := range chapters {
-		chapters[i] = map[string]any{"id": i}
-	}
-	b, _ := json.Marshal(map[string]any{
-		"streams":  s.streams,
-		"chapters": chapters,
-		// 8 Mbps, as a file the scanner queued under the default rule has (the worker honours a Plan's skip: review 6cafc6f)
-		"format": map[string]any{"format_name": cmp.Or(s.format, "matroska,webm"), "duration": fmt.Sprint(s.duration), "size": "14", "bit_rate": "8000000"},
-	})
-	return string(b)
+func (f *fakeSource) Finish(ctx context.Context, id int64, attempt int, r jobs.Result) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.finishIDs = append(f.finishIDs, id)
+	f.finished = append(f.finished, r)
+	return nil
 }
 
-// sourceSpec is the original file in most tests: H.264 video, English stereo audio, English subtitles,
-// a font attachment, two chapters, 100 seconds.
-func sourceSpec() spec {
-	return spec{duration: 100, chapters: 2, streams: []map[string]any{
-		vid("h264", 640, 360, "yuv420p"), aud("aac", "eng", 2), sub("subrip", "eng", false), att("font.ttf")}}
+func (f *fakeSource) Requeue(ctx context.Context, id int64, why string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requeued = append(f.requeued, why)
+	return nil
 }
 
-// goodOutput is what a correct conversion of sourceSpec looks like.
-func goodOutput() spec {
-	s := sourceSpec()
-	s.streams = []map[string]any{vid("hevc", 640, 360, "yuv420p"), aud("aac", "eng", 2), sub("subrip", "eng", false), att("font.ttf")}
-	return s
+func (f *fakeSource) Cancel(ctx context.Context, id int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cancelled = append(f.cancelled, id)
+	return nil
 }
 
-type scenario struct {
-	t     *testing.T
-	store *jobs.Store
-	dir   string
-	src   string
-	id    int64
-
-	srcSpec, outSpec       spec
-	outProbeRaw            string // if set, the new file's ffprobe answer is exactly this (to test garbage)
-	srcProbeFails          bool
-	srcPackets, outPackets int
-	content                string // what the fake encoder writes
-	encodeErr              error
-	failEncoder            string                                // an encode that asks for this ffmpeg encoder fails (encodeErr); others run
-	encodeStderr           string                                // what ffmpeg prints while converting (decode errors in the original show up here)
-	hang                   func(name string, args []string) bool // if it returns true the call blocks until its context ends
-	decodeStderr           string
-	decodeStdout           string // ffmpeg's -progress output for a playback test (how far it got)
-	decodeErr              error
-	hasSSIM                bool
-	ssimStderr             string
-	ssimStats              string // the ssim filter's per-frame lines (stdout)
-	ssimErr                error
-	freeBytes              uint64
-	freeErr                error
-	onEncode               func() // runs while "encoding", e.g. to modify the source
-	progressOut            string // ffmpeg's -progress output for the encode ("": one point at 50%)
-	afterChecks            func() // runs at the picture comparison, the last check
-
-	mu       sync.Mutex // calls and afterChecks: a pool's workers share the scenario (race CI, 06:22Z)
-	calls    []string
-	exec     *media.FakeExec
-	moreSrcs map[string]bool // other originals in the queue (probed like src)
-	srtBytes int             // the size the fake encoder gives an extracted .srt (0: a few bytes)
+func (f *fakeSource) snapshot() (finished []jobs.Result, requeued []string, cancelled []int64, claims int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]jobs.Result(nil), f.finished...), append([]string(nil), f.requeued...),
+		append([]int64(nil), f.cancelled...), f.claims
 }
 
-// scenarioDuration is the length a new scenario's job has on record (a test may set 0: unknown).
-var scenarioDuration = 100.0
+func (f *fakeSource) push(w Work) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.queue = append(f.queue, w)
+}
 
-func newScenario(t *testing.T) *scenario { t.Helper(); return newScenarioNamed(t, "movie.mkv") }
+// recorder keeps every event the worker emits.
+type recorder struct {
+	mu     sync.Mutex
+	events []events.Event
+}
 
-// newScenarioNamed is newScenario with the original named name (in the scenario's folder).
-func newScenarioNamed(t *testing.T, name string) *scenario {
+func (r *recorder) Emit(e events.Event) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, e)
+	return nil
+}
+
+func (r *recorder) all() []events.Event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]events.Event(nil), r.events...)
+}
+
+func job(id int64) Work {
+	return Work{Job: jobs.Job{ID: id, Attempt: 1}, In: flow.RunInput{JobID: id, Attempt: 1}}
+}
+
+// waitFor polls until cond holds or the test has waited two seconds.
+func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	st, err := jobs.Open(filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	st.SetPaused(false) // the test's worker is started (S2: a new install starts stopped)
-	t.Cleanup(func() { st.Close() })
-	dir := t.TempDir()
-	src := filepath.Join(dir, name)
-	os.WriteFile(src, []byte("original-bytes"), 0o644)
-	id, _ := st.Enqueue(jobs.Job{Library: dir, Path: src, DurationSec: scenarioDuration, SizeBefore: 14})
-	s := &scenario{
-		t: t, store: st, dir: dir, src: src, id: id,
-		srcSpec: sourceSpec(), outSpec: goodOutput(),
-		srcPackets: 2500, outPackets: 2500, content: "new",
-		hasSSIM: true, ssimStderr: "[Parsed_ssim_0] SSIM Y:0.99 U:0.99 V:0.99 All:0.990000 (20.0)",
-		freeBytes: 1 << 40,
-	}
-	s.exec = &media.FakeExec{Handler: s.handle, Block: func(name string, args []string) bool { return s.hang != nil && s.hang(name, args) }}
-	return s
+	waitForWithin(t, 2*time.Second, what, cond)
 }
 
-func (s *scenario) has(args []string, want string) bool {
-	for _, a := range args {
-		if a == want {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *scenario) handle(name string, args []string) (string, string, error) {
-	s.mu.Lock()
-	s.calls = append(s.calls, name+" "+strings.Join(args, " "))
-	s.mu.Unlock()
-	last := args[len(args)-1]
-	switch name {
-	case "ffprobe":
-		isSrc := last == s.src || s.moreSrcs[last]
-		if s.has(args, "-count_packets") {
-			if isSrc {
-				return fmt.Sprint(s.srcPackets), "", nil
-			}
-			return fmt.Sprint(s.outPackets), "", nil
-		}
-		if isSrc {
-			if s.srcProbeFails {
-				return "", "", errors.New("ffprobe: moov atom not found")
-			}
-			return s.srcSpec.json(), "", nil
-		}
-		if s.outProbeRaw != "" {
-			return s.outProbeRaw, "", nil
-		}
-		return s.outSpec.json(), "", nil
-	case "ffmpeg":
-		switch {
-		case (s.has(args, "libx265") || s.has(args, "-progress")) && !s.has(args, "-xerror"): // the encode (or a repackaging, S4: -c copy only); the playback test also passes -progress
-			if s.onEncode != nil {
-				s.onEncode()
-			}
-			if s.failEncoder != "" && s.has(args, s.failEncoder) {
-				os.WriteFile(last, []byte("partial"), 0o644)
-				// a second name keeps this file's inode alive, so a file removed and made again can't reuse it:
-				// the identity check then tells the two apart on every platform, not only where inodes are reused
-				os.Link(last, last+".pin")
-				return "", "Impossible to open the device\n", errors.New("ffmpeg exited 1")
-			}
-			if s.encodeErr != nil {
-				os.WriteFile(last, []byte("partial"), 0o644)
-				return "out_time_us=50000000\n", s.encodeStderr, s.encodeErr // ffmpeg prints why on the error too
-			}
-			// the new file is the first output; extracted subtitles (sub.N.srt) come after it (slice 25b)
-			for _, a := range args {
-				switch {
-				case filepath.Base(a) == "new"+filepath.Ext(a) && strings.Contains(a, ".syp-tmp"):
-					os.WriteFile(a, []byte(s.content), 0o644)
-				case strings.HasSuffix(a, ".srt") && strings.Contains(a, ".syp-tmp"):
-					body := []byte("1\n00:00:00,000 --> 00:00:01,000\nsubtitle from " + filepath.Base(a) + "\n")
-					if s.srtBytes > 0 { // a big one, for checks that must read all of it
-						body = append(body, make([]byte, s.srtBytes-len(body))...)
-					}
-					os.WriteFile(a, body, 0o644)
-				}
-			}
-			if s.progressOut != "" {
-				return s.progressOut, s.encodeStderr, nil
-			}
-			return "out_time_us=50000000\n", s.encodeStderr, nil
-		case s.has(args, "-filters"):
-			if s.hasSSIM {
-				return " T.C ssim              VV->V      Calculate the SSIM between two video streams.\n", "", nil
-			}
-			return " ... psnr              VV->V      Calculate the PSNR.\n", "", nil
-		case s.has(args, "-xerror"):
-			return s.decodeStdout, s.decodeStderr, s.decodeErr
-		case s.has(args, "-lavfi"):
-			s.mu.Lock()
-			after := s.afterChecks
-			s.afterChecks = nil
-			s.mu.Unlock()
-			if after != nil {
-				after()
-			}
-			return s.ssimStats, s.ssimStderr, s.ssimErr
-		}
-	}
-	return "", "", fmt.Errorf("unexpected call: %s %v", name, args)
-}
-
-func (s *scenario) worker(mode OutputMode) *Worker {
-	return &Worker{ID: "t", Queue: s.store, Exec: s.exec, FFmpeg: "ffmpeg", FFprobe: "ffprobe",
-		Rule: rules.Default(), Mode: mode, FreeSpace: func(string) (uint64, error) { return s.freeBytes, s.freeErr }}
-}
-
-func (s *scenario) run(mode OutputMode) error {
-	_, err := s.worker(mode).RunOne(context.Background())
-	return err
-}
-
-func (s *scenario) job() jobs.Job {
-	j, err := s.store.Get(s.id)
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	return j
-}
-
-func (s *scenario) count(substr string) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := 0
-	for _, c := range s.calls {
-		if strings.Contains(c, substr) {
-			n++
-		}
-	}
-	return n
-}
-
-// assertOriginalSafe is what every rejection must leave behind.
-func (s *scenario) assertOriginalSafe() {
-	s.t.Helper()
-	if b, err := os.ReadFile(s.src); err != nil || string(b) != "original-bytes" {
-		s.t.Errorf("the original was touched: %q %v", b, err)
-	}
-	if tempLeft(s.src) {
-		s.t.Error("a temp file was left behind")
-	}
-	if _, err := os.Stat(BesidePath(s.src)); err == nil {
-		s.t.Error("an output file appeared beside the original")
-	}
-}
-
-// assertKept: the job is "kept original" with a reason containing want, and the original is safe.
-func (s *scenario) assertKept(want string) {
-	s.t.Helper()
-	j := s.job()
-	if j.Status != jobs.Kept {
-		s.t.Errorf("status %s (error %q), want kept", j.Status, j.Error)
-	}
-	if !strings.Contains(strings.ToLower(j.Error), strings.ToLower(want)) {
-		s.t.Errorf("reason %q should mention %q", j.Error, want)
-	}
-	s.assertOriginalSafe()
-}
-
-// assertPlain: a detail shown in the page says what happened in plain words (COPY-1): no file paths,
-// no tool names, no raw error text such as "exit status".
-func assertPlain(t *testing.T, detail string) {
+// waitForWithin is waitFor with its own limit, for tests that run a real encode: a loaded CI runner can take
+// longer than two seconds for one (#858's go job timed out at 2.46 s on a 1.9 s encode).
+func waitForWithin(t *testing.T, limit time.Duration, what string, cond func() bool) {
 	t.Helper()
-	if detail == "" {
-		t.Error("no detail")
-	}
-	for _, bad := range []string{"/", "\\", "exit status", "ffmpeg", "ffprobe", "libx265", "x265", "encoder", "@ 0x", "%!", "<nil>", "syscall", "errno", "no such file"} {
-		if strings.Contains(strings.ToLower(detail), bad) {
-			t.Errorf("detail %q contains %q", detail, bad)
+	deadline := time.Now().Add(limit)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
 		}
+		time.Sleep(2 * time.Millisecond)
 	}
 }
 
-// ---- success ----
-
-func TestReplaceSuccess(t *testing.T) {
-	s := newScenario(t)
-	if err := s.run(Replace); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(s.src); string(b) != "new" {
-		t.Errorf("original should be replaced, has %q", b)
-	}
-	if tempLeft(s.src) {
-		t.Error("temp file should be gone")
-	}
-	j := s.job()
-	if j.Status != jobs.Done || j.SizeAfter != 3 || j.Progress != 100 {
-		t.Errorf("%+v", j)
-	}
-	// Every safety check actually ran.
-	for _, want := range []string{"-count_packets", "-xerror", "ssim"} {
-		if s.count(want) == 0 {
-			t.Errorf("no call containing %q", want)
-		}
-	}
-}
-
-func TestBesideKeepsOriginal(t *testing.T) {
-	s := newScenario(t)
-	if err := s.run(Beside); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(s.src); string(b) != "original-bytes" {
-		t.Errorf("original changed: %q", b)
-	}
-	if b, _ := os.ReadFile(BesidePath(s.src)); string(b) != "new" {
-		t.Errorf("output missing: %q", b)
-	}
-	if s.job().Status != jobs.Done {
-		t.Errorf("%+v", s.job())
-	}
-}
-
-// "Put the new file next to the original" never replaces a file already at that name: one that was there
-// before, or one that appeared while converting. Its bytes stay, the original too, and the job fails
-// with a plain reason (review 3454c17).
-func TestBesideNeverOverwritesAFile(t *testing.T) {
-	for name, early := range map[string]bool{"there before": true, "appears while converting": false} {
-		t.Run(name, func(t *testing.T) {
-			s := newScenario(t)
-			other := BesidePath(s.src)
-			put := func() { os.WriteFile(other, []byte("someone else's file"), 0o644) }
-			if early {
-				put()
-			} else {
-				s.onEncode = put
-			}
-			s.run(Beside)
-			if b, _ := os.ReadFile(other); string(b) != "someone else's file" {
-				t.Errorf("the file at %s was replaced: %q", other, b)
-			}
-			j := s.job()
-			if j.Status != jobs.Failed || !strings.Contains(j.Error, "There is already a file named movie.hevc.mkv next to the original") {
-				t.Errorf("%s %q", j.Status, j.Error)
-			}
-			if n := s.count("libx265"); early && n != 0 {
-				t.Errorf("converted %d times although the name was taken", n)
-			}
-			assertPlain(t, j.Error)
-			if b, _ := os.ReadFile(s.src); string(b) != "original-bytes" {
-				t.Errorf("original changed: %q", b)
-			}
-			if tempLeft(s.src) {
-				t.Error("temp left")
-			}
-		})
-	}
-}
-
-func TestPermissionsKept(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no Unix permission bits")
-	}
-	for _, perm := range []os.FileMode{0o640, 0o444} {
-		s := newScenario(t)
-		os.Chmod(s.src, perm)
-		s.run(Replace)
-		if j := s.job(); j.Status != jobs.Done {
-			t.Errorf("%v: %s %q", perm, j.Status, j.Error)
-		}
-		if st, _ := os.Stat(s.src); st.Mode().Perm() != perm {
-			t.Errorf("perm %v, want %v", st.Mode().Perm(), perm)
-		}
-	}
-}
-
-// ---- every rejection keeps the original ----
-
-func TestRejections(t *testing.T) {
-	oneTry(t) // the outcome of one try (failures that may pass are tried again: DD-2)
-	cases := []struct {
-		name   string
-		mutate func(s *scenario)
-		reason string // a phrase the plain-words reason must contain
-	}{
-		{"truncated: far too short", func(s *scenario) { s.outSpec.duration = 40 }, "long but the original"},
-		{"no readable duration", func(s *scenario) { s.outSpec.duration = 0 }, "no readable duration"},
-		{"frames dropped", func(s *scenario) { s.outPackets = 1800 }, "video frames"},
-		{"audio track missing", func(s *scenario) {
-			s.srcSpec.streams = append(s.srcSpec.streams, aud("ac3", "jpn", 6))
-			s.outSpec.streams = goodOutput().streams
-		}, "audio"},
-		{"subtitle missing", func(s *scenario) {
-			s.outSpec.streams = []map[string]any{vid("hevc", 640, 360, "yuv420p"), aud("aac", "eng", 2), att("font.ttf")}
-		}, "subtitle"},
-		{"attachment missing", func(s *scenario) {
-			s.outSpec.streams = []map[string]any{vid("hevc", 640, 360, "yuv420p"), aud("aac", "eng", 2), sub("subrip", "eng", false)}
-		}, "attachment"},
-		{"extra stream", func(s *scenario) {
-			s.outSpec.streams = append(goodOutput().streams, aud("aac", "eng", 2))
-		}, "audio"},
-		{"resolution changed", func(s *scenario) {
-			s.outSpec.streams[0] = vid("hevc", 320, 180, "yuv420p")
-		}, "picture size"},
-		{"colour depth lost", func(s *scenario) {
-			s.srcSpec.streams[0] = vid("h264", 640, 360, "yuv420p10le")
-			s.outSpec.streams[0] = vid("hevc", 640, 360, "yuv420p")
-		}, "colour depth"},
-		{"video not hevc", func(s *scenario) { s.outSpec.streams[0] = vid("h264", 640, 360, "yuv420p") }, "format"},
-		{"HDR lost (S3)", func(s *scenario) {
-			s.srcSpec.streams[0] = hdrVid("h264", true)
-			s.outSpec.streams[0] = vid("hevc", 640, 360, "yuv420p10le")
-		}, "lost its HDR"},
-		{"HDR mastering display lost (S3)", func(s *scenario) {
-			s.srcSpec.streams[0] = hdrVid("h264", true)
-			s.outSpec.streams[0] = hdrVid("hevc", false)
-		}, "mastering display"},
-		{"audio language changed", func(s *scenario) { s.outSpec.streams[1] = aud("aac", "und", 2) }, "language"},
-		{"audio channels changed", func(s *scenario) { s.outSpec.streams[1] = aud("aac", "eng", 1) }, "channel"},
-		{"subtitle turned into another kind", func(s *scenario) { s.outSpec.streams[2] = sub("hdmv_pgs_subtitle", "eng", false) }, "kind"},
-		{"forced flag lost", func(s *scenario) {
-			s.srcSpec.streams[2] = sub("subrip", "eng", true)
-		}, "forced"},
-		{"chapters lost", func(s *scenario) { s.outSpec.chapters = 0 }, "chapters"},
-		{"zero-byte output", func(s *scenario) { s.content = "" }, "empty"},
-		{"new file unreadable", func(s *scenario) { s.outProbeRaw = "this is not json" }, "cannot be read"},
-		{"decode errors", func(s *scenario) {
-			s.decodeStderr = "[hevc @ 0x1] Invalid NAL unit size\nError while decoding stream #0:0"
-		}, "does not play cleanly"},
-		{"decode exits non-zero", func(s *scenario) { s.decodeErr = errors.New("exit status 69") }, "does not play cleanly"},
-		{"picture too different", func(s *scenario) {
-			s.ssimStderr = "[Parsed_ssim_0] SSIM Y:0.50 U:0.50 V:0.50 All:0.500000 (3.0)"
-		}, "too different"},
-		{"ssim filter missing", func(s *scenario) { s.hasSSIM = false }, "cannot compare picture quality"},
-		{"ssim gives no result", func(s *scenario) { s.ssimStderr = "nothing useful" }, "gave no result"},
-		{"ssim run fails", func(s *scenario) { s.ssimErr = errors.New("exit status 1") }, "picture comparison at"},
-		{"not enough disk space", func(s *scenario) { s.freeBytes = 1 << 20 }, "not enough free disk space"},
-		{"cannot check disk space", func(s *scenario) { s.freeErr = errors.New("no such device") }, "free disk space"},
-		{"source cannot be read", func(s *scenario) { s.srcProbeFails = true }, "can't be read any more"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			s := newScenario(t)
-			c.mutate(s)
-			s.run(Replace)
-			s.assertKept(c.reason)
-			assertPlain(t, s.job().Error)
-		})
-	}
-}
-
-func TestPreflightRunsBeforeAnyEncoding(t *testing.T) {
-	oneTry(t) // the outcome of one try (failures that may pass are tried again: DD-2)
-	s := newScenario(t)
-	s.freeBytes = 1 << 20
-	s.run(Replace)
-	s.assertKept("not enough free disk space")
-	if s.count("libx265") != 0 {
-		t.Error("ffmpeg must not even start when the disk is too full")
-	}
-}
-
-func TestCheapChecksRunBeforeExpensiveOnes(t *testing.T) {
-	s := newScenario(t)
-	s.outSpec.streams = goodOutput().streams[:2] // subtitle and attachment missing
-	s.run(Replace)
-	s.assertKept("subtitle")
-	if s.count("-xerror") != 0 || s.count("-lavfi") != 0 {
-		t.Error("the playback test and picture comparison are only for files that already look right")
-	}
-}
-
-func TestRejectionReasonNamesEveryProblem(t *testing.T) {
-	s := newScenario(t)
-	s.outSpec.duration = 40
-	s.outSpec.chapters = 0
-	s.run(Replace)
-	j := s.job()
-	if !strings.Contains(j.Error, "chapters") || !strings.Contains(j.Error, "long but the original") {
-		t.Errorf("both problems should be listed: %q", j.Error)
-	}
-}
-
-func TestFFmpegFailureIsFailedNotKept(t *testing.T) {
-	s := newScenario(t)
-	s.encodeErr = errors.New("ffmpeg exited 1")
-	err := s.run(Replace)
-	if err == nil {
-		t.Fatal("want failure")
-	}
-	j := s.job()
-	if j.Status != jobs.Failed || j.Error == "" {
-		t.Errorf("%+v", j)
-	}
-	s.assertOriginalSafe()
-}
-
-func TestMissingSourceFails(t *testing.T) {
-	s := newScenario(t)
-	os.Remove(s.src)
-	s.run(Replace)
-	if j := s.job(); j.Status != jobs.Failed {
-		t.Errorf("%+v", j)
-	}
-}
-
-func TestSourceChangedWhileEncodingIsKept(t *testing.T) {
-	oneTry(t) // the outcome of one try (failures that may pass are tried again: DD-2)
-	s := newScenario(t)
-	s.onEncode = func() { os.WriteFile(s.src, []byte("user replaced this file meanwhile"), 0o644) }
-	s.run(Replace)
-	j := s.job()
-	if j.Status != jobs.Kept || !strings.Contains(j.Error, "changed") {
-		t.Errorf("%+v", j)
-	}
-	if b, _ := os.ReadFile(s.src); string(b) != "user replaced this file meanwhile" {
-		t.Errorf("newer file clobbered: %q", b)
-	}
-	if tempLeft(s.src) {
-		t.Error("temp left behind")
-	}
-}
-
-func TestShutdownRequeuesInsteadOfFailing(t *testing.T) {
-	s := newScenario(t)
+// start runs a worker in the background and returns a stop function that waits for it to return.
+func start(t *testing.T, w *Worker) (stop func()) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	s.onEncode = cancel
-	s.encodeErr = errors.New("signal: killed")
-	s.worker(Replace).RunOne(ctx)
-	if j := s.job(); j.Status != jobs.Queued {
-		t.Errorf("want queued after shutdown, got %+v", j)
-	}
-	s.assertOriginalSafe()
-}
-
-func TestNoJob(t *testing.T) {
-	s := newScenario(t)
-	w := s.worker(Replace)
-	w.RunOne(context.Background())
-	if ran, err := w.RunOne(context.Background()); ran || err != nil {
-		t.Errorf("%v %v", ran, err)
+	done := make(chan struct{})
+	go func() {
+		w.Run(ctx)
+		close(done)
+	}()
+	return func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("worker did not return after shutdown")
+		}
 	}
 }
 
-type recQueue struct {
-	Queue
-	progress []float64
-}
-
-func (r *recQueue) Progress(id int64, p float64) error {
-	r.progress = append(r.progress, p)
-	return r.Queue.Progress(id, p)
-}
-
-func TestProgressReported(t *testing.T) {
-	s := newScenario(t)
-	w := s.worker(Replace)
-	rq := &recQueue{Queue: s.store}
-	w.Queue = rq
-	w.RunOne(context.Background())
-	if len(rq.progress) != 1 || rq.progress[0] != 50 {
-		t.Errorf("want [50] (50s of 100s), got %v", rq.progress)
-	}
-}
-
-// ---- the playback test modes ----
-
-func TestDecodeModes(t *testing.T) {
-	for _, c := range []struct {
+func TestSettleMapsEveryOutcome(t *testing.T) {
+	cases := []struct {
 		name     string
-		mode     string
-		duration float64
-		want     int // how many playback runs
-		sampled  bool
+		res      flow.Result
+		stopping bool
+		want     jobs.Verdict
+		outcome  string
+		end      End
 	}{
-		{"auto, short file: full", "auto", 100, 1, false},
-		{"default mode is auto", "", 100, 1, false},
-		{"auto, long file: three samples", "auto", 5 * 3600, 3, true},
-		{"always: full even when long", "always", 5 * 3600, 1, false},
-	} {
+		{"smaller", flow.Result{Outcome: flow.OutcomeSmaller, Message: "ok"}, false, jobs.VerdictDone, "smaller", EndFinish},
+		{"bigger kept", flow.Result{Outcome: flow.OutcomeBiggerKept, Message: "kept"}, false, jobs.VerdictDone, "bigger_kept", EndFinish},
+		{"bigger replaced", flow.Result{Outcome: flow.OutcomeBiggerReplaced, Message: "replaced"}, false, jobs.VerdictDone, "bigger_replaced", EndFinish},
+		{"skip", flow.Result{Outcome: flow.OutcomeSkip, Reason: "already_hevc"}, false, jobs.VerdictSkip, "", EndFinish},
+		{"may pass", flow.Result{Outcome: flow.OutcomeMayPass, Reason: "check.unavailable"}, false, jobs.VerdictRetry, "", EndFinish},
+		{"fatal", flow.Result{Outcome: flow.OutcomeFatal, Reason: "encode.failed"}, false, jobs.VerdictFail, "", EndFinish},
+		{"requeue is not a try", flow.Result{Outcome: flow.OutcomeRequeue, Reason: "file.still_changing"}, false, "", "", EndRequeue},
+		{"cancelled by a person", flow.Result{Outcome: flow.OutcomeCancelled}, false, "", "", EndCancel},
+		{"cancelled by shutdown", flow.Result{Outcome: flow.OutcomeCancelled}, true, "", "", EndRequeue},
+		{"empty outcome fails", flow.Result{}, false, jobs.VerdictFail, "", EndFinish},
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			s := newScenario(t)
-			s.srcSpec.duration, s.outSpec.duration = c.duration, c.duration
-			// each playback run plays frames: a sample that reports none is kept, not passed
-			s.decodeStdout = "out_time_us=0\nframe=100\nprogress=end\n"
-			w := s.worker(Replace)
-			w.DecodeCheck = c.mode
-			w.RunOne(context.Background())
-			if got := s.count("-xerror"); got != c.want {
-				t.Errorf("playback runs: %d, want %d", got, c.want)
+			got, end := Settle(c.res, c.stopping)
+			if end != c.end {
+				t.Fatalf("end = %v, want %v", end, c.end)
 			}
-			if sampled := s.count("-xerror") > 0 && strings.Contains(strings.Join(s.calls, "\n"), "-xerror -nostdin -progress pipe:1 -ss"); sampled != c.sampled {
-				t.Errorf("sampled=%v, want %v", sampled, c.sampled)
+			if end != EndFinish {
+				return
 			}
-			if j := s.job(); j.Status != jobs.Done {
-				t.Errorf("%+v", j)
+			if got.Verdict != c.want || got.Outcome != c.outcome {
+				t.Fatalf("result = %+v, want verdict %q outcome %q", got, c.want, c.outcome)
 			}
 		})
 	}
 }
 
-func TestSampleSegments(t *testing.T) {
-	if got := sampleSegments(0); len(got) != 1 || got[0].start != 0 {
-		t.Errorf("unknown length: %v", got)
-	}
-	if got := sampleSegments(12); len(got) != 1 || got[0].length != 12 {
-		t.Errorf("short file is compared whole: %v", got)
-	}
-	got := sampleSegments(3600)
-	if len(got) != 3 || got[0].start != 0 || got[1].start != 1795 || got[2].start != 3585 {
-		t.Errorf("start, middle, end: %v", got)
-	}
-	for _, g := range got {
-		if g.start < 0 || g.start+g.length > 3600 {
-			t.Errorf("segment outside the file: %v", g)
-		}
-	}
-	// the smallest file that gets three samples still has them inside the file
-	for _, g := range sampleSegments(30) {
-		if g.start < 0 || g.start+g.length > 30 {
-			t.Errorf("segment outside a 30s file: %v", g)
-		}
-	}
-}
-
-func TestSSIMThresholdIsConfigurable(t *testing.T) {
-	s := newScenario(t)
-	s.ssimStderr = "SSIM Y:0.9 U:0.9 V:0.9 All:0.900000 (10.0)"
-	w := s.worker(Replace)
-	w.MinSSIM = 0.85
-	w.RunOne(context.Background())
-	if j := s.job(); j.Status != jobs.Done {
-		t.Errorf("0.90 passes a 0.85 threshold: %+v", j)
-	}
-	s2 := newScenario(t)
-	s2.ssimStderr = "SSIM Y:0.9 U:0.9 V:0.9 All:0.900000 (10.0)"
-	s2.run(Replace) // default threshold 0.95
-	s2.assertKept("too different")
-}
-
-func TestSSIMWorstSegmentDecides(t *testing.T) {
-	s := newScenario(t)
-	n := 0
-	good := "SSIM Y:1 U:1 V:1 All:0.990000 (20.0)"
-	bad := "SSIM Y:1 U:1 V:1 All:0.700000 (5.0)"
-	inner := s.exec.Handler
-	s.exec.Handler = func(name string, args []string) (string, string, error) {
-		if name == "ffmpeg" && s.has(args, "-lavfi") {
-			s.calls = append(s.calls, name+" "+strings.Join(args, " "))
-			n++
-			if n >= 3 { // the sample at the end of the file is bad at every alignment tried
-				return "", bad, nil
-			}
-			return "", good, nil
-		}
-		return inner(name, args)
-	}
-	s.run(Replace)
-	s.assertKept("0.700")
-	if n != 5 { // two good samples, then the bad one tried at three alignments
-		t.Errorf("expected 2 + 3 comparisons, got %d", n)
-	}
-}
-
-func TestSSIMFilterAskedOnce(t *testing.T) {
-	s := newScenario(t)
-	w := s.worker(Replace)
-	w.RunOne(context.Background())
-	id2, _ := s.store.Enqueue(jobs.Job{Library: s.dir, Path: s.src, DurationSec: 100})
-	_ = id2
-	os.WriteFile(s.src, []byte("original-bytes"), 0o644)
-	w.RunOne(context.Background())
-	if s.count("-filters") != 1 {
-		t.Errorf("the filter list should be asked once, was %d times", s.count("-filters"))
-	}
-}
-
-func TestSSIMComparesTheMainVideoNotCoverArt(t *testing.T) {
-	s := newScenario(t)
-	cover := vid("mjpeg", 300, 300, "yuvj420p")
-	cover["disposition"] = map[string]any{"attached_pic": 1}
-	// the cover art is listed first in both files; the main video is the second video stream
-	s.srcSpec.streams = []map[string]any{cover, vid("h264", 640, 360, "yuv420p"), aud("aac", "eng", 2)}
-	out := []map[string]any{vid("hevc", 300, 300, "yuv420p"), vid("h264", 640, 360, "yuv420p"), aud("aac", "eng", 2)}
-	out[0]["disposition"] = map[string]any{"attached_pic": 1}
-	s.outSpec.streams = out
-	s.srcSpec.chapters, s.outSpec.chapters = 0, 0
-	s.run(Replace)
-	// (the default plan re-encodes the FIRST video stream, so this synthetic output has an h264 main
-	// video and is correctly refused; what matters here is which stream the comparison would use)
-	joined := strings.Join(s.calls, "\n")
-	if s.count("-lavfi") > 0 && (!strings.Contains(joined, "[0:v:1]setpts=") || !strings.Contains(joined, "[1:v:1]setpts=")) {
-		t.Errorf("the comparison must use the main video (v:1) of both files, calls:\n%s", joined)
-	}
-}
-
-// ---- picture comparison alignment ----
-
-var setptsRe = regexp.MustCompile(`setpts=PTS-\((-?[0-9.]+)\)/TB`)
-
-// ssimAligned wraps the handler: the comparison scores 0.93 unless the new file's timeline is shifted
-// exactly delta seconds against the source's (what a correct alignment of a delayed encoder does),
-// then 0.99.
-func ssimAligned(s *scenario, delta float64) {
-	inner := s.exec.Handler
-	s.exec.Handler = func(name string, args []string) (string, string, error) {
-		if name == "ffmpeg" && s.has(args, "-lavfi") {
-			s.calls = append(s.calls, name+" "+strings.Join(args, " "))
-			var offs []float64
-			for _, m := range setptsRe.FindAllStringSubmatch(strings.Join(args, " "), -1) {
-				v, _ := strconv.ParseFloat(m[1], 64)
-				offs = append(offs, v)
-			}
-			if len(offs) == 2 && math.Abs(offs[1]-offs[0]-delta) < 0.0005 {
-				return "", "SSIM Y:1 U:1 V:1 All:0.990000 (20.0)", nil
-			}
-			return "", "SSIM Y:1 U:1 V:1 All:0.930000 (11.0)", nil
-		}
-		return inner(name, args)
-	}
-}
-
-func TestSSIMAlignsTheNewFileByTheEncodersStartDelay(t *testing.T) {
-	s := newScenario(t)
-	s.srcSpec.streams[0]["start_time"] = "0.023"
-	s.outSpec.streams[0]["start_time"] = "0.040" // the encoder delays the first frame by 17 ms more
-	s.srcSpec.duration, s.outSpec.duration = 110, 110
-	ssimAligned(s, 0.017)
-	s.run(Replace)
-	if j := s.job(); j.Status != jobs.Done {
-		t.Fatalf("a good conversion must pass when aligned by the start-time difference: %+v", j)
-	}
-	joined := strings.Join(s.calls, "\n")
-	for _, want := range []string{
-		"-noaccurate_seek -ss 38.000 -i", // both read from 12 s before the middle sample, with no input -t
-		"[0:v:0]setpts=PTS-(0.023000)/TB,trim=start=50.000:duration=10.000[a]",
-		"[1:v:0]setpts=PTS-(0.040000)/TB,trim=start=50.000:duration=10.000[b]",
-	} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("missing %q in:\n%s", want, joined)
-		}
-	}
-}
-
-func TestSSIMTriesOneFrameEitherWayWhenTheStartTimesLie(t *testing.T) {
-	s := newScenario(t)
-	// start times say "no difference", but the good alignment is one frame (1/25 s) later
-	ssimAligned(s, 0.04)
-	s.run(Replace)
-	if j := s.job(); j.Status != jobs.Done {
-		t.Fatalf("one frame of misalignment must be forgiven by the retry: %+v", j)
-	}
-}
-
-func TestSSIMGenuinelyBadStaysBadAtEveryAlignment(t *testing.T) {
-	s := newScenario(t)
-	s.ssimStderr = "SSIM Y:1 U:1 V:1 All:0.700000 (5.0)"
-	s.run(Replace)
-	s.assertKept("too different")
-	if s.count("-lavfi") != 3 {
-		t.Errorf("the first sample is tried at 3 alignments and the file refused right there, was %d runs", s.count("-lavfi"))
-	}
-}
-
-// ---- damage in the original, seen while converting ----
-
-// Damage to the file as a whole keeps the original, however little of it there is. (A few damaged pictures
-// are tolerated: see source_damage_test.go.)
-func TestOriginalWithFileDamageIsNotConverted(t *testing.T) {
-	for _, stderr := range []string{
-		"[matroska,webm @ 0x1] Invalid data found when processing input",
-		"[mov,mp4 @ 0x1] moov atom not found",
-	} {
-		s := newScenario(t)
-		s.encodeStderr = stderr
-		s.run(Replace)
-		s.assertKept("the original file has errors")
-		if s.count("-xerror") != 0 {
-			t.Error("no point verifying a conversion of a damaged original")
-		}
-	}
-}
-
-func TestBenignMessagesDoNotRefuseAGoodFile(t *testing.T) {
-	s := newScenario(t)
-	s.encodeStderr = "[h264 @ 0x55] non-existing PPS 0 referenced\n[h264 @ 0x55] decode_slice_header error\n[h264 @ 0x55] no frame!\nx265 [info]: HEVC encoder version 4.1\nx265 [warning]: halving the quality when psy-rd is enabled for 444 input\n[h264 @ 0x55] Last message repeated 4 times"
-	s.run(Replace)
-	if j := s.job(); j.Status != jobs.Done {
-		t.Errorf("harmless start-of-stream messages must not refuse a good file: %+v", j)
-	}
-}
-
-func TestSourceDamageClassifier(t *testing.T) {
-	if sourceDamage("").Found() || sourceDamage("\n  \n").Found() {
-		t.Error("nothing printed means nothing wrong")
-	}
-	got := sourceDamage("noise\n[h264 @ 1] error while decoding MB 1 2\n[h264 @ 1] Last message repeated 3 times\n[h264 @ 1] concealing 5 DC")
-	if got.Pictures != 1 || got.FileLevel || len(got.Lines) != 2 || !strings.Contains(got.Lines[0], "error while decoding") || !strings.Contains(got.Lines[1], "concealing") {
-		t.Errorf("%+v", got)
-	}
-}
-
-// ---- order and time limits ----
-
-func TestSourceChangeIsReportedBeforeTheExpensiveChecks(t *testing.T) {
-	oneTry(t) // the outcome of one try (failures that may pass are tried again: DD-2)
-	s := newScenario(t)
-	s.onEncode = func() { os.WriteFile(s.src, []byte("user replaced this file meanwhile"), 0o644) }
-	s.outSpec.streams = goodOutput().streams[:2] // would also fail parity
-	s.run(Replace)
-	j := s.job()
-	if j.Status != jobs.Kept || !strings.Contains(j.Error, "changed while") || strings.Contains(j.Error, "subtitle") {
-		t.Errorf("the change must be reported first, not a confusing parity message: %+v", j)
-	}
-	if s.count("-count_packets") > 1 || s.count("-xerror") != 0 {
-		t.Errorf("no verification should run after the source changed: %v", s.calls)
-	}
-}
-
-func withTimeouts(t *testing.T, quick, count, sample time.Duration) {
-	t.Helper()
-	q, c, sm := quickTimeout, countTimeout, sampleTimeout
-	quickTimeout, countTimeout, sampleTimeout = quick, count, sample
-	t.Cleanup(func() { quickTimeout, countTimeout, sampleTimeout = q, c, sm })
-}
-
-func TestAHungCheckKeepsTheOriginalInsteadOfFreezingTheWorker(t *testing.T) {
-	oneTry(t) // the outcome of one try (failures that may pass are tried again: DD-2)
-	cases := []struct {
+// A run that failed or skipped still knows the original's size: the job row keeps it, so the failure
+// card's "before" is not 0 and the list can say what the file weighed.
+func TestSettleKeepsTheSourceSizeForAFinishedJob(t *testing.T) {
+	for _, c := range []struct {
 		name string
-		hang func(name string, args []string) bool
-		want string
+		res  flow.Result
+		want jobs.Verdict
 	}{
-		{"probe of the new file", func(n string, a []string) bool {
-			return n == "ffprobe" && !strings.Contains(strings.Join(a, " "), "movie.mkv ") && strings.Contains(a[len(a)-1], ".syp-tmp") && !strings.Contains(strings.Join(a, " "), "count_packets")
-		}, "reading the new file took too long"},
-		{"frame count of the new file", func(n string, a []string) bool {
-			return n == "ffprobe" && strings.Contains(strings.Join(a, " "), "count_packets") && strings.Contains(a[len(a)-1], ".syp-tmp")
-		}, "counting the new file's video frames took too long"},
-		{"playback test", func(n string, a []string) bool {
-			return n == "ffmpeg" && strings.Contains(strings.Join(a, " "), "-xerror")
-		}, "playback test of the new file took too long"},
-		{"picture comparison", func(n string, a []string) bool {
-			return n == "ffmpeg" && strings.Contains(strings.Join(a, " "), "-lavfi")
-		}, "picture comparison at 0:00:00 took too long"},
-	}
-	for _, c := range cases {
+		{"failed", flow.Result{Outcome: flow.OutcomeFatal, Reason: "encode.failed", Message: "The video encoder stopped unexpectedly (ffmpeg exit 255).", SizeBefore: 1234}, jobs.VerdictFail},
+		{"skipped", flow.Result{Outcome: flow.OutcomeSkip, Reason: "already_hevc", Message: "Already HEVC.", SizeBefore: 1234}, jobs.VerdictSkip},
+	} {
 		t.Run(c.name, func(t *testing.T) {
-			withTimeouts(t, 150*time.Millisecond, 150*time.Millisecond, 150*time.Millisecond)
-			oldBase, oldCap := fullDecodeBase, fullDecodeCap
-			fullDecodeBase, fullDecodeCap = 150*time.Millisecond, 300*time.Millisecond
-			t.Cleanup(func() { fullDecodeBase, fullDecodeCap = oldBase, oldCap })
-			s := newScenario(t)
-			s.hang = c.hang
-			start := time.Now()
-			s.run(Replace)
-			s.assertKept(c.want)
-			if time.Since(start) > 10*time.Second {
-				t.Error("the worker took far too long to give up")
+			got, end := Settle(c.res, false)
+			if end != EndFinish || got.Verdict != c.want {
+				t.Fatalf("settle = %+v, %v; want a finished %s", got, end, c.want)
+			}
+			if got.SizeBefore != 1234 {
+				t.Errorf("size before = %d; want the run's 1234", got.SizeBefore)
+			}
+			if got.Reason != c.res.Message {
+				t.Errorf("reason = %q; want the run's sentence %q", got.Reason, c.res.Message)
 			}
 		})
 	}
 }
 
-func TestShutdownDuringACheckReleasesTheJob(t *testing.T) {
-	s := newScenario(t)
+func TestPanicFailsTheJobAndTheSlotCarriesOn(t *testing.T) {
+	src := &fakeSource{queue: []Work{job(1), job(2)}}
+	bus := &recorder{}
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		if in.JobID == 1 {
+			panic("boom")
+		}
+		return flow.Result{Outcome: flow.OutcomeSmaller, SizeBefore: 10, SizeAfter: 4}
+	}
+	w := New(Config{Source: src, Run: run, Bus: bus, Tick: 5 * time.Millisecond})
+	stop := start(t, w)
+	defer stop()
+
+	waitFor(t, "two results", func() bool {
+		f, _, _, _ := src.snapshot()
+		return len(f) == 2
+	})
+	f, _, _, _ := src.snapshot()
+	if f[0].Verdict != jobs.VerdictFail || f[0].Reason != "internal_error" {
+		t.Errorf("panicking job = %+v, want fail with internal_error", f[0])
+	}
+	if f[1].Verdict != jobs.VerdictDone || f[1].Outcome != "smaller" {
+		t.Errorf("next job = %+v, want done/smaller", f[1])
+	}
+	var sawStack bool
+	for _, e := range bus.all() {
+		if e.Code == "internal_error" && e.Level == events.LevelError &&
+			strings.Contains(e.Message, "panic in run: boom") && strings.Contains(e.Message, "goroutine ") {
+			sawStack = true
+		}
+	}
+	if !sawStack {
+		t.Errorf("no error event with the panic and its stack: %+v", bus.all())
+	}
+}
+
+func TestAttemptLogGoesToItsOwnFile(t *testing.T) {
+	src := &fakeSource{queue: []Work{job(7)}}
+	dir := t.TempDir()
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		_, _ = env.Raw.Write([]byte("ffmpeg says hi\n"))
+		return flow.Result{Outcome: flow.OutcomeSmaller}
+	}
+	w := New(Config{Source: src, Run: run, DataDir: dir, Tick: 5 * time.Millisecond})
+	stop := start(t, w)
+	defer stop()
+	waitFor(t, "a result", func() bool {
+		f, _, _, _ := src.snapshot()
+		return len(f) == 1
+	})
+	b, err := os.ReadFile(filepath.Join(dir, "jobs", "7", "1.log"))
+	if err != nil || string(b) != "ffmpeg says hi\n" {
+		t.Fatalf("log = %q, %v; want the run's output in jobs/7/1.log", b, err)
+	}
+}
+
+func TestShutdownPastGraceRequeuesWithoutATry(t *testing.T) {
+	src := &fakeSource{queue: []Work{job(3)}}
+	started := make(chan struct{})
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		close(started)
+		<-ctx.Done() // a run that ignores shutdown until it is cancelled
+		return flow.Result{Outcome: flow.OutcomeCancelled}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s.hang = func(n string, a []string) bool {
-		if n == "ffmpeg" && strings.Contains(strings.Join(a, " "), "-xerror") {
-			go cancel() // Ctrl+C while the playback test runs
-			return true
-		}
-		return false
+	w := New(Config{Source: src, Run: run, ShutdownGrace: 20 * time.Millisecond, Tick: time.Hour})
+	done := make(chan struct{})
+	go func() {
+		w.Run(ctx)
+		close(done)
+	}()
+	<-started
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not return after the grace period")
 	}
-	s.worker(Replace).RunOne(ctx)
-	if j := s.job(); j.Status != jobs.Queued {
-		t.Errorf("Ctrl+C during a check puts the job back in the queue, not 'kept': %+v", j)
-	}
-	s.assertOriginalSafe()
-}
 
-// Reading the start sample needs no seek: "-ss 0" made an AVI jump to a later keyframe and a good
-// conversion fail its start sample. Later samples still seek.
-func TestSSIMStartSampleDoesNotSeek(t *testing.T) {
-	s := newScenario(t)
-	s.srcSpec.duration, s.outSpec.duration = 110, 110
-	s.run(Replace)
-	var samples []string
-	for _, c := range s.calls {
-		if strings.Contains(c, "-lavfi") {
-			samples = append(samples, c)
-		}
+	finished, requeued, cancelled, _ := src.snapshot()
+	if len(finished) != 0 || len(cancelled) != 0 {
+		t.Errorf("finished %v, cancelled %v; want neither", finished, cancelled)
 	}
-	if len(samples) < 2 {
-		t.Fatalf("want the start and middle samples compared, got %d calls:\n%s", len(samples), strings.Join(s.calls, "\n"))
-	}
-	if strings.Contains(samples[0], "-ss") {
-		t.Errorf("the start sample must read from the start without -ss:\n%s", samples[0])
-	}
-	if !strings.Contains(samples[1], "-ss 38.000") {
-		t.Errorf("the middle sample still seeks:\n%s", samples[1])
+	if len(requeued) != 1 || requeued[0] != "shutdown" {
+		t.Errorf("requeued = %v; want one requeue for shutdown", requeued)
 	}
 }
 
-// Every way a conversion fails leaves a plain detail (COPY-1/COPY-2): the raw error goes to the log only.
-func TestFailedDetailsArePlain(t *testing.T) {
-	oneTry(t) // the outcome of one try (failures that may pass are tried again: DD-2)
-	cases := []struct {
-		name   string
-		mutate func(s *scenario)
-		want   string
-	}{
-		{"converter crash", func(s *scenario) {
-			s.encodeErr = fmt.Errorf("ffmpeg: exit status 187: %s/x.mkv: Invalid data found", "/media")
-		}, "Converting stopped with an error"},
-		{"disk full while converting", func(s *scenario) {
-			s.encodeErr = fmt.Errorf("ffmpeg: exit status 1: av_interleaved_write_frame(): No space left on device")
-		}, "The disk is full"},
-		{"disk full, as an error", func(s *scenario) {
-			s.encodeErr = &os.PathError{Op: "write", Path: "/media/x.mkv", Err: syscall.ENOSPC}
-		}, "The disk is full"},
-		{"source gone", func(s *scenario) { os.Remove(s.src) }, "not there any more"},
-		{"source cannot be opened for reading", func(s *scenario) {
-			os.Chmod(s.src, 0)
-			s.t.Cleanup(func() { os.Chmod(s.src, 0o644) })
-		}, "not allowed to read this file"},
-		{"old temp file cannot be removed", func(s *scenario) { // through the hook: works on every OS
-			os.WriteFile(filepath.Join(s.dir, "movie.syp-tmp.mkv"), []byte("x"), 0o644)
-			removeFile = func(p string) error { return &os.PathError{Op: "remove", Path: p, Err: syscall.EACCES} }
-			s.t.Cleanup(func() { removeFile = os.Remove })
-		}, "old temp file"},
+// TestCancelJobStopsTheRunningRun: the api's cancel ends the run's context, the run reports cancelled, and the queue
+// records it (S3-6a). The stop is looked up by job id while the job runs.
+func TestCancelJobStopsTheRunningRun(t *testing.T) {
+	src := &fakeSource{queue: []Work{job(4)}}
+	started := make(chan struct{})
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		close(started)
+		<-ctx.Done()
+		return flow.Result{Outcome: flow.OutcomeCancelled}
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			// chmod 0 stops reading only on POSIX, for a user other than root; the words are checked
-			// on every OS below (cannotRead)
-			if c.name == "source cannot be opened for reading" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
-				t.Skip("needs POSIX permissions and a user other than root")
-			}
-			s := newScenario(t)
-			c.mutate(s)
-			s.run(Replace)
-			j := s.job()
-			if j.Status != jobs.Failed || !strings.Contains(j.Error, c.want) {
-				t.Errorf("%s %q, want failed with %q", j.Status, j.Error, c.want)
-			}
-			assertPlain(t, j.Error)
-		})
-	}
-	// errors that come from below a stage, by class
-	for _, c := range []struct {
-		err  error
-		want string
-	}{
-		{&os.PathError{Op: "open", Path: "/media/a.mkv", Err: syscall.EACCES}, "not allowed to write"},
-		{&os.PathError{Op: "write", Path: "/media/a.mkv", Err: syscall.ENOSPC}, "The disk is full"},
-		{errors.New("rename /a /b: exit status 1"), "Converting did not finish"},
-		{failed("Plain words.", &os.PathError{Op: "write", Path: "/x", Err: syscall.ENOSPC}), "Plain words."},
-		{failed(cannotRead, &os.PathError{Op: "open", Path: "/media/a.mkv", Err: syscall.EACCES}), "not allowed to read this file"},
-	} {
-		got := plainFailure(c.err)
-		if !strings.Contains(got, c.want) {
-			t.Errorf("plainFailure(%v) = %q, want %q", c.err, got, c.want)
-		}
-		assertPlain(t, got)
-	}
-	// a check that ran out of time
-	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-	defer cancel()
-	var ke *KeptError
-	if err := checkFailed(ctx, "the playback test of the new file", errors.New("signal: killed")); !errors.As(err, &ke) || !strings.Contains(err.Error(), "took too long") {
-		t.Errorf("timeout: %v", err)
-	} else {
-		assertPlain(t, ke.Reason)
-	}
-}
+	w := New(Config{Source: src, Run: run, Tick: 5 * time.Millisecond})
+	stop := start(t, w)
+	defer stop()
 
-// A job whose file became a link or gained another name after it was queued is refused before anything
-// is written (slice 23's file guards, again at the start).
-func TestWorkerRefusesLinksAndSharedFiles(t *testing.T) {
-	t.Run("shared", func(t *testing.T) {
-		s := newScenario(t)
-		if err := os.Link(s.src, filepath.Join(t.TempDir(), "seeding.mkv")); err != nil {
-			t.Skip(err)
-		}
-		s.run(Replace)
-		s.assertKept("shared with another folder")
-		if n := s.count("libx265"); n != 0 {
-			t.Errorf("%d encodes", n)
-		}
+	<-started
+	if !w.CancelJob(4) {
+		t.Fatal("CancelJob did not find the running job")
+	}
+	waitFor(t, "the cancelled job to be recorded", func() bool {
+		_, _, cancelled, _ := src.snapshot()
+		return len(cancelled) == 1 && cancelled[0] == 4
 	})
-	t.Run("link", func(t *testing.T) {
-		s := newScenario(t)
-		real := filepath.Join(t.TempDir(), "real.mkv")
-		os.Rename(s.src, real)
-		if err := os.Symlink(real, s.src); err != nil {
-			t.Skip(err)
+	f, _, _, _ := src.snapshot()
+	if len(f) != 0 {
+		t.Fatalf("finished = %v; a cancelled run must not write a result", f)
+	}
+	// The run records cancelled before its deferred cleanup drops the stop, so wait for that rather than read it once.
+	waitFor(t, "the job to leave the running set", func() bool { return !w.CancelJob(4) })
+}
+
+// TestCancelBeforeTheRunStartsStopsIt: a cancel between the claim and the run leaves the row cancelled, so the worker
+// asks the queue before it runs and stops at once rather than encoding a job the person cancelled (L-Q-7).
+func TestCancelBeforeTheRunStartsStopsIt(t *testing.T) {
+	notRunning := false
+	src := &fakeSource{queue: []Work{job(5)}, running: &notRunning}
+	entered := make(chan struct{})
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		close(entered)
+		if ctx.Err() == nil {
+			return flow.Result{Outcome: flow.OutcomeSmaller}
 		}
-		s.run(Replace)
-		j := s.job()
-		if j.Status != jobs.Kept || !strings.Contains(j.Error, "a link to a file") {
-			t.Errorf("%s %q", j.Status, j.Error)
+		return flow.Result{Outcome: flow.OutcomeCancelled}
+	}
+	w := New(Config{Source: src, Run: run, Tick: 5 * time.Millisecond})
+	stop := start(t, w)
+	defer stop()
+
+	waitFor(t, "the cancelled row to be recorded", func() bool {
+		_, _, cancelled, _ := src.snapshot()
+		return len(cancelled) == 1 && cancelled[0] == 5
+	})
+	<-entered
+	f, _, _, _ := src.snapshot()
+	if len(f) != 0 {
+		t.Fatalf("finished = %v; the run was already cancelled by the row", f)
+	}
+}
+
+func TestIdleSlotWakesOnEnqueueWithoutSpinning(t *testing.T) {
+	src := &fakeSource{}
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		return flow.Result{Outcome: flow.OutcomeSmaller}
+	}
+	// The tick is an hour: only a wake can get the job run inside the test's time.
+	w := New(Config{Source: src, Run: run, Tick: time.Hour})
+	stop := start(t, w)
+	defer stop()
+
+	time.Sleep(50 * time.Millisecond)
+	_, _, _, idleClaims := src.snapshot()
+	if idleClaims > 3 {
+		t.Fatalf("idle slot claimed %d times in 50 ms; want it parked", idleClaims)
+	}
+
+	src.push(job(9))
+	w.Wake()
+	start2 := time.Now()
+	waitFor(t, "the woken job to finish", func() bool {
+		f, _, _, _ := src.snapshot()
+		return len(f) == 1
+	})
+	if d := time.Since(start2); d > 500*time.Millisecond {
+		t.Fatalf("woken job took %v; want well under the tick", d)
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	_, _, _, after := src.snapshot()
+	if after-idleClaims > 5 {
+		t.Fatalf("claims rose from %d to %d with no work; the slot is spinning", idleClaims, after)
+	}
+}
+
+// Every slot claims its own job: with work for three, one Wake starts all three at once instead of one slot
+// draining the queue while the others stay parked.
+func TestFilesAtOnceRunThatManyJobsAtOnce(t *testing.T) {
+	const n = 3
+	src := &fakeSource{}
+	started := make(chan int64, n)
+	release := make(chan struct{})
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(release) }) }
+
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		started <- in.JobID
+		<-release
+		return flow.Result{Outcome: flow.OutcomeSmaller}
+	}
+	// The tick is an hour: only a wake can start the jobs inside the test's time, and a slot that misses the
+	// wake would fail here rather than in the field.
+	w := New(Config{Slots: n, Source: src, Run: run, Tick: time.Hour})
+	stop := start(t, w)
+	defer stop()
+	defer letGo() // before stop: a failure must not leave a job waiting on release
+
+	// Every slot makes its first, empty claim, so they are all parked when the work arrives: a slot still on its
+	// first claim would take a job without any wake and hide a wake that reached one slot only.
+	waitFor(t, "every slot to park", func() bool {
+		_, _, _, claims := src.snapshot()
+		return claims >= n
+	})
+	for id := int64(1); id <= n; id++ {
+		src.push(job(id))
+	}
+	w.Wake()
+	seen := map[int64]bool{}
+	for len(seen) < n {
+		select {
+		case id := <-started:
+			seen[id] = true
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%d of %d jobs started; a wake reached one slot only", len(seen), n)
 		}
-		if lst, _ := os.Lstat(s.src); lst.Mode()&os.ModeSymlink == 0 {
-			t.Error("the link must stay a link")
-		}
-		if b, _ := os.ReadFile(real); string(b) != "original-bytes" {
-			t.Errorf("the real file changed: %q", b)
-		}
+	}
+	letGo()
+	waitFor(t, "every job to finish", func() bool {
+		f, _, _, _ := src.snapshot()
+		return len(f) == n
 	})
 }
 
-// The converted file keeps the original's modification time (slice 23): media servers and backups key on it.
-func TestModificationTimeKept(t *testing.T) {
-	for _, mode := range []OutputMode{Replace, Beside} {
-		t.Run(string(mode), func(t *testing.T) {
-			s := newScenario(t)
-			old := time.Date(2019, 5, 4, 3, 2, 1, 0, time.UTC)
-			os.Chtimes(s.src, old, old)
-			s.run(mode)
-			if j := s.job(); j.Status != jobs.Done {
-				t.Fatalf("%s %q", j.Status, j.Error)
-			}
-			out := s.src
-			if mode == Beside {
-				out = BesidePath(s.src)
-			}
-			if st, _ := os.Stat(out); st == nil || !st.ModTime().Equal(old) {
-				t.Errorf("new file's time %v, want %v", st.ModTime(), old)
-			}
-		})
+// A saved slot count resizes the running worker with no restart: a raised count starts more files at once, and a
+// lowered one lets the running files finish and then starts no more than the new count.
+func TestFilesAtOnceFollowASavedCount(t *testing.T) {
+	var live atomic.Int64
+	live.Store(1)
+	src := &fakeSource{}
+	started := make(chan int64, 8)
+	release := make(chan struct{})
+	var running atomic.Int64
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		running.Add(1)
+		defer running.Add(-1)
+		started <- in.JobID
+		<-release
+		return flow.Result{Outcome: flow.OutcomeSmaller}
 	}
-}
+	// A tick of an hour: only the saved count's wake can start a slot inside the test's time.
+	w := New(Config{Slots: 1, SlotsNow: func() int { return int(live.Load()) }, Source: src, Run: run, Tick: time.Hour})
+	stop := start(t, w)
+	defer stop()
 
-// Another name for the original appearing while it converts stops the swap (review f4c41fd): Linux and
-// macOS see it as a change (ctime), Windows, which has no ctime, by the link count checked in stillOK.
-func TestSharedDuringConversionIsRefusedAtTheSwap(t *testing.T) {
-	oneTry(t) // the outcome of one try (failures that may pass are tried again: DD-2)
-	for _, mode := range []OutputMode{Replace, Beside} {
-		t.Run(string(mode), func(t *testing.T) {
-			s := newScenario(t)
-			other := filepath.Join(t.TempDir(), "seeding.mkv")
-			s.onEncode = func() {
-				if err := os.Link(s.src, other); err != nil {
-					t.Skip(err)
-				}
-			}
-			s.run(mode)
-			j := s.job()
-			if j.Status != jobs.Kept || !(strings.Contains(j.Error, "shared with another folder") || strings.Contains(j.Error, "changed while it was being converted")) {
-				t.Errorf("%s %q", j.Status, j.Error)
-			}
-			s.assertOriginalSafe()
-			if b, _ := os.ReadFile(other); string(b) != "original-bytes" {
-				t.Errorf("the other name changed: %q", b)
-			}
-		})
+	// Only the three files the raised count runs are queued now. A fourth would be left waiting, and the first slot
+	// to finish could claim it and eat one of the three release tokens meant for the files already running.
+	for id := int64(1); id <= 3; id++ {
+		src.push(job(id))
 	}
-}
+	w.Wake()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a job never started with one slot saved")
+	}
+	select {
+	case id := <-started:
+		t.Fatalf("job %d started with one slot saved; the count did not hold it", id)
+	case <-time.After(100 * time.Millisecond):
+	}
 
-// An edit of the original while it converts that keeps its size and modification time, seen only in
-// what media.FileState reports (on Windows its change time; os.FileInfo carries none there), stops the
-// swap: whether it happens during the encode (the check before verifying) or just before the swap
-// (the check before each rename). The edit is simulated by moving the reported change time, as Windows
-// would (review 86970d8).
-func TestInFlightEditSeenOnlyInFileStateIsRefused(t *testing.T) {
-	oneTry(t) // the outcome of one try (failures that may pass are tried again: DD-2)
-	for _, when := range []string{"encode", "before swap"} {
-		for _, mode := range []OutputMode{Replace, Beside} {
-			t.Run(when+"/"+string(mode), func(t *testing.T) {
-				s := newScenario(t)
-				edited := false
-				readSourceState = func(p string, fi os.FileInfo) (media.State, error) {
-					st, err := media.FileState(p, fi)
-					if edited && p == s.src {
-						st.Changed = st.Changed.Add(time.Second)
-					}
-					return st, err
-				}
-				t.Cleanup(func() { readSourceState = media.FileState; swapHook = nil })
-				if when == "encode" {
-					s.onEncode = func() { edited = true }
-				} else {
-					swapHook = func(at string) error {
-						if at == "before swap" {
-							edited = true
-						}
-						return nil
-					}
-				}
-				s.run(mode)
-				if j := s.job(); j.Status != jobs.Kept || !strings.Contains(j.Error, "changed while it was being converted") {
-					t.Errorf("%s %q", j.Status, j.Error)
-				}
-				s.assertOriginalSafe()
-			})
+	// The person saves 3: the running worker starts two more files at once.
+	live.Store(3)
+	w.Wake()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("a raised slot count did not start another file")
+		}
+	}
+	// The person saves 1 again while the three run: each finishes its file, and then no more than one runs at a time,
+	// even with more files waiting than the count.
+	live.Store(1)
+	for i := 0; i < 3; i++ {
+		release <- struct{}{}
+	}
+	waitFor(t, "the three files to finish", func() bool {
+		f, _, _, _ := src.snapshot()
+		return len(f) == 3
+	})
+	for id := int64(4); id <= 6; id++ {
+		src.push(job(id))
+	}
+	w.Wake()
+	waitFor(t, "a file to run with one slot saved", func() bool { return running.Load() == 1 })
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if n := running.Load(); n > 1 {
+			t.Fatalf("%d files ran at once with one slot saved; the lowered count did not hold them", n)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		f, _, _, _ := src.snapshot()
+		if len(f) == 6 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the waiting files never finished: %d done", len(f))
+		}
+		select {
+		case release <- struct{}{}:
+		case <-time.After(10 * time.Millisecond): // no file is waiting for its token this moment
 		}
 	}
 }
 
-// oneTry gives jobs a single try for the rest of t, so a test sees what one try ends in, also for
-// failures that are otherwise tried again later (DD-2).
-func oneTry(t *testing.T) {
-	old := maxTries
-	maxTries = 1
-	t.Cleanup(func() { maxTries = old })
+// Every family at 0 slots is the person turning every encoder off: the worker claims nothing, rather than
+// converting the file on the processor (the encoders API doc's "a family with 0 slots takes no jobs").
+func TestNoSlotsTakesNoJob(t *testing.T) {
+	var live atomic.Int64
+	src := &fakeSource{}
+	started := make(chan int64, 1)
+	release := make(chan struct{})
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		started <- in.JobID
+		<-release
+		return flow.Result{Outcome: flow.OutcomeSmaller}
+	}
+	w := New(Config{Slots: 1, SlotsNow: func() int { return int(live.Load()) }, Source: src, Run: run, Tick: time.Hour})
+	stop := start(t, w)
+	defer stop()
+
+	src.push(job(1))
+	w.Wake()
+	select {
+	case id := <-started:
+		t.Fatalf("job %d started with every encoder at 0 slots; the person turned them all off", id)
+	case <-time.After(150 * time.Millisecond):
+	}
+	// A saved count above 0 opens the worker again: it was off, not broken.
+	live.Store(1)
+	w.Wake()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a job never started after the count rose from 0")
+	}
+	release <- struct{}{}
 }
 
-// Always standardize (USER-REVIEW 2026-11-07): a checked new file that is bigger than the original is
-// kept all the same, done with both sizes recorded; the safety checks still refuse a bad one.
-func TestABiggerResultIsKept(t *testing.T) {
-	s := newScenario(t)
-	s.content = "this output is much longer than the original bytes"
-	s.run(Replace)
-	if j := s.job(); j.Status != jobs.Done || j.SizeBefore != 14 || j.SizeAfter != int64(len(s.content)) {
-		t.Fatalf("%s %d -> %d %q", j.Status, j.SizeBefore, j.SizeAfter, j.Error)
+// Outside its hours the worker takes no new job; a job already running still finishes, and the next look
+// after the hours opens picks up the work waiting (page 10's "a running job finishes").
+func TestHoursHoldNewJobsAndLetRunningOnesFinish(t *testing.T) {
+	src := &fakeSource{}
+	var open atomic.Bool
+	started := make(chan int64, 2)
+	release := make(chan struct{})
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(release) }) }
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		started <- in.JobID
+		<-release
+		return flow.Result{Outcome: flow.OutcomeSmaller}
 	}
-	if read(s.src) != s.content {
-		t.Errorf("at the name: %q", read(s.src))
-	}
-	bad := newScenario(t)
-	bad.content = "this output is much longer than the original bytes"
-	bad.ssimStderr = "[Parsed_ssim_0] SSIM Y:0.50 U:0.50 V:0.50 All:0.500000 (3.0)"
-	bad.run(Replace)
-	bad.assertKept("too different")
-}
+	w := New(Config{Source: src, Run: run, Tick: 5 * time.Millisecond, MayClaim: open.Load})
+	stop := start(t, w)
+	defer stop()
+	defer letGo()
 
-// Basic repackages an HEVC file it would only change around the picture (S4): the video is copied (no
-// encode), the 5.1 track becomes stereo AAC, the picture comparison is not run (the same video bytes),
-// and the job is done.
-func TestBasicRepackagesHEVC(t *testing.T) {
-	s := newScenario(t)
-	s.srcSpec.streams = []map[string]any{vid("hevc", 640, 360, "yuv420p"), aud("eac3", "eng", 6), sub("subrip", "eng", false), att("font.ttf")}
-	s.outSpec.streams = []map[string]any{vid("hevc", 640, 360, "yuv420p"), aud("aac", "eng", 2), sub("subrip", "eng", false), att("font.ttf")}
-	w := s.worker(Replace)
-	tmpl := rules.BasicTemplate(3, "")
-	w.Template = func(jobs.Job) (rules.Template, error) { return tmpl, nil }
-	w.RunOne(context.Background())
-	if j := s.job(); j.Status != jobs.Done {
-		t.Fatalf("%s %q", j.Status, j.Error)
+	src.push(job(1))
+	src.push(job(2))
+	time.Sleep(50 * time.Millisecond)
+	if _, _, _, claims := src.snapshot(); claims != 0 {
+		t.Fatalf("claimed %d jobs outside the hours, want none", claims)
 	}
-	if s.count("libx265") != 0 || s.count("-ac:a:0 2") != 1 {
-		t.Errorf("not a repackaging:\n%s", strings.Join(s.calls, "\n"))
-	}
-	if s.count("ssim") != 0 {
-		t.Error("the picture comparison ran on a copied video")
-	}
-}
 
-// hdrVid is an HDR10 (PQ, BT.2020, 10-bit) video stream, with its mastering display and light levels
-// when md (S3).
-func hdrVid(codec string, md bool) map[string]any {
-	v := vid(codec, 640, 360, "yuv420p10le")
-	v["color_transfer"], v["color_primaries"], v["color_space"] = "smpte2084", "bt2020", "bt2020nc"
-	if md {
-		v["side_data_list"] = []any{map[string]any{"side_data_type": "Mastering display metadata", "red_x": "34000/50000", "red_y": "16000/50000",
-			"green_x": "13250/50000", "green_y": "34500/50000", "blue_x": "7500/50000", "blue_y": "3000/50000",
-			"white_point_x": "15635/50000", "white_point_y": "16450/50000", "min_luminance": "50/10000", "max_luminance": "10000000/10000"}}
+	// The hours open: the waiting file starts. The hours closing again does not stop it.
+	open.Store(true)
+	w.Wake()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the file did not start once the hours opened")
 	}
-	return v
-}
-
-// A Dolby Vision job queued before migration 17 (or before its flow changed) is never encoded when the
-// flow now leaves it alone (review a09f6f5): it ends as a skipped file with that reason, not failed.
-func TestQueuedDolbyVisionIsSkippedNotEncoded(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		profile int
-		include bool
-		code    string
-		codec   string // the source's codec now
-		legacy  bool   // an earlier install's flow, whose rule skips the file (its bitrate is unknown)
-	}{
-		{"profile 5, Dolby Vision included", 5, true, rules.SkipDVProfile5, "h264", false},
-		{"profile 8, Dolby Vision left alone", 8, false, rules.SkipDV, "h264", false},
-		// review 7ab8f72: the Plan's own skip comes first (already HEVC; the legacy rule's), the job still must not encode
-		{"AV1 + Dolby Vision, Standard (the plan says modern_format: S6)", 8, false, rules.SkipDV, "av1", false},
-		{"Dolby Vision, legacy flow skipping it for its bitrate", 8, false, rules.SkipDV, "h264", true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			s := newScenario(t)
-			v := hdrVid(c.codec, true)
-			v["side_data_list"] = append(v["side_data_list"].([]any), map[string]any{"side_data_type": "DOVI configuration record", "dv_profile": c.profile, "dv_bl_signal_compatibility_id": 1})
-			s.srcSpec.streams[0] = v
-			w := s.worker(Replace)
-			sel := rules.DefaultSelectors(3)
-			sel.Speed, sel.IncludeDolbyVision = "slower", c.include
-			tmpl := sel.Template()
-			if c.legacy { // a rule whose minimum is far above the file's 8 Mbps: it skips the file
-				tmpl = rules.LegacyTemplate(rules.Rule{FromCodec: "h264", MinBitrateKbps: 100000, CRF: 28, Preset: "medium"}, "replace")
-			}
-			if plan := tmpl.Compile(must(media.ParseProbe([]byte(s.srcSpec.json())))); c.codec == "av1" && plan.SkipCode != rules.SkipModernFormat || c.legacy && plan.SkipCode == c.code {
-				t.Fatalf("the case does not take the path it is about: %q", plan.SkipCode)
-			}
-			w.Template = func(jobs.Job) (rules.Template, error) { return tmpl, nil }
-			w.RunOne(context.Background())
-			if s.count("libx265") != 0 {
-				t.Fatalf("encoded:\n%s", strings.Join(s.calls, "\n"))
-			}
-			if _, err := s.store.Get(s.id); err == nil {
-				t.Errorf("the job is still there: %+v", s.job())
-			}
-			if f, _ := s.store.GetFile(s.src); f == nil || f.Reason != c.code || !strings.HasPrefix(f.Decision, "skip: ") {
-				t.Errorf("file record %+v, want %s", f, c.code)
-			}
-			s.t = t
-			s.assertOriginalSafe()
-		})
+	open.Store(false)
+	letGo()
+	waitFor(t, "the running file to finish", func() bool {
+		f, _, _, _ := src.snapshot()
+		return len(f) == 1
+	})
+	f, requeued, cancelled, _ := src.snapshot()
+	if f[0].Verdict != jobs.VerdictDone {
+		t.Errorf("result = %+v, want the running file done", f[0])
+	}
+	if len(requeued) != 0 || len(cancelled) != 0 {
+		t.Errorf("requeued %v, cancelled %v; closing the hours must not stop a running file", requeued, cancelled)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if _, _, _, claims := src.snapshot(); claims != 1 {
+		t.Errorf("claimed %d jobs, want 1: the second file waits outside the hours", claims)
 	}
 }
 
-func must[T any](v T, err error) T {
-	if err != nil {
-		panic(err)
+func TestClaimErrorBacksOffAndKeepsRunning(t *testing.T) {
+	errSrc := &erroringSource{fakeSource: &fakeSource{queue: []Work{job(5)}}, failures: 2}
+	run := func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result {
+		return flow.Result{Outcome: flow.OutcomeSmaller}
 	}
-	return v
+	w := New(Config{Source: errSrc, Run: run, Tick: 5 * time.Millisecond})
+	stop := start(t, w)
+	defer stop()
+	waitFor(t, "the job after two claim errors", func() bool {
+		f, _, _, _ := errSrc.snapshot()
+		return len(f) == 1
+	})
 }
 
-// Design 03:40Z (REDESIGN C Log panel): one run-log line per 10% of a conversion, 10% to 90%, with
-// etaSeconds's time in minutes; a jump past several marks writes only the highest.
-func TestProgressLines(t *testing.T) {
-	var lines progressLines
-	for _, c := range []struct {
-		pct, eta float64
-		want     string
-	}{
-		{5, 900, ""}, {12, 1320, "10% done · about 22 min left"}, {18, 1200, ""},
-		{45, 1300, "40% done · about 22 min left"}, // 20 and 30 jumped past: only 40
-		{52, 119, "50% done · about 1 min left"}, {61, -1, "60% done"},
-		{99.5, 0, "90% done · about 1 min left"}, {100, 0, ""},
-	} {
-		got := ""
-		if c.pct >= 0 {
-			got = lines.next(media.Progress{Percent: c.pct, ETASeconds: c.eta})
-		}
-		if got != c.want {
-			t.Errorf("%g%%, eta %g: %q, want %q", c.pct, c.eta, got, c.want)
-		}
-	}
-	if got := progressWords(40, 22*60+29); got != "40% done · about 22 min left" {
-		t.Errorf("rounding: %q", got)
-	}
+// erroringSource fails its first claims, then behaves like the fake.
+type erroringSource struct {
+	*fakeSource
+	failures int
 }
 
-func TestRunLogProgress(t *testing.T) {
-	s := newScenario(t)
-	var out strings.Builder
-	for _, sec := range []int{5, 15, 25, 55, 95} { // of the job's 100 s, at 1x
-		fmt.Fprintf(&out, "speed=1x\nout_time_us=%d\n", sec*1000000)
+func (e *erroringSource) Claim(ctx context.Context, workerID string) (*Work, error) {
+	e.fakeSource.mu.Lock()
+	if e.failures > 0 {
+		e.failures--
+		e.fakeSource.mu.Unlock()
+		return nil, errors.New("database is locked")
 	}
-	s.progressOut = out.String()
-	w := s.worker(Replace)
-	w.RunOne(context.Background())
-	text := logTextOf(s.store, s.id)
-	var got []string
-	for _, l := range strings.Split(text, "\n") {
-		if i := strings.Index(l, "% done"); i > 0 {
-			got = append(got, l[strings.LastIndex(l[:i], " ")+1:])
-		}
-	}
-	if fmt.Sprint(got) != "[10% done · about 1 min left 20% done · about 1 min left 50% done · about 1 min left 90% done · about 1 min left]" {
-		t.Errorf("progress lines %q in:\n%s", got, text)
-	}
-}
-
-// Review 6cafc6f (P1): a queued HDR file whose flow now makes H.264 (which has no HDR path) ends as a
-// skipped file with the Plan's reason: no libx264 runs, the original is untouched.
-func TestQueuedHDRToH264IsSkipped(t *testing.T) {
-	rules.SetAvailableFormats(map[string]bool{"libx264": true})
-	defer rules.SetAvailableFormats(nil)
-	s := newScenario(t)
-	s.srcSpec.streams[0] = hdrVid("mpeg2video", true) // an HDR source H.264 would really be encoded from
-	w := s.worker(Replace)
-	sel := rules.DefaultSelectors(3)
-	sel.Format = "h264"
-	tmpl := sel.Template()
-	w.Template = func(jobs.Job) (rules.Template, error) { return tmpl, nil }
-	w.RunOne(context.Background())
-	if s.count("libx264") != 0 {
-		t.Fatalf("encoded:\n%s", strings.Join(s.calls, "\n"))
-	}
-	if _, err := s.store.Get(s.id); err == nil {
-		t.Errorf("the job is still there: %+v", s.job())
-	}
-	if f, _ := s.store.GetFile(s.src); f == nil || f.Reason != rules.SkipSettingCannotRun {
-		t.Errorf("file record %+v", f)
-	}
-	s.assertOriginalSafe()
-}
-
-// Review 48f07eb: a Plan that is skipped logs no action note (here "7.1 sound became 5.1" from MP4's
-// TrueHD rule), since nothing is converted: an MP4 can't hold the PGS subtitle.
-func TestSkippedPlanLogsNoActionNotes(t *testing.T) {
-	s := newScenario(t)
-	s.srcSpec.streams[1] = aud("truehd", "eng", 8)
-	s.srcSpec.streams[2] = sub("hdmv_pgs_subtitle", "eng", false)
-	w := s.worker(Replace)
-	sel := rules.DefaultSelectors(3)
-	sel.Audio, sel.FileType = "as_is", "mp4"
-	tmpl := sel.Template()
-	if p := tmpl.Compile(must(media.ParseProbe([]byte(s.srcSpec.json())))); !p.AudioFolded || p.Skip == "" {
-		t.Fatalf("the case does not take the path it is about: folded %v, skip %q", p.AudioFolded, p.Skip)
-	}
-	w.Template = func(jobs.Job) (rules.Template, error) { return tmpl, nil }
-	w.RunOne(context.Background())
-	if s.count("libx265") != 0 {
-		t.Fatalf("encoded:\n%s", strings.Join(s.calls, "\n"))
-	}
-	text := logTextOf(s.store, s.id)
-	if strings.Contains(text, rules.FoldedNote) {
-		t.Errorf("a skipped file's log claims a conversion:\n%s", text)
-	}
-	if f, _ := s.store.GetFile(s.src); f == nil || !strings.HasPrefix(f.Decision, "skip: ") {
-		t.Errorf("file record %+v", f)
-	}
-}
-
-// Design (02:49Z): an ASS subtitle made plain mov_text for MP4 says so once in the job log.
-func TestStyledSubtitlesNote(t *testing.T) {
-	s := newScenario(t)
-	s.srcSpec.streams = s.srcSpec.streams[:3] // no font attachment: MP4 can't hold one (that file is skipped)
-	s.outSpec.streams = s.outSpec.streams[:3]
-	s.srcSpec.streams[2] = sub("ass", "eng", false)
-	s.outSpec.streams[2] = sub("mov_text", "eng", false)
-	w := s.worker(Replace)
-	sel := rules.DefaultSelectors(3)
-	sel.FileType, sel.AfterConverting = "mp4", "beside"
-	tmpl := sel.Template()
-	w.Template = func(jobs.Job) (rules.Template, error) { return tmpl, nil }
-	w.RunOne(context.Background())
-	text := logTextOf(s.store, s.id)
-	if strings.Count(text, rules.StyledSubsNote) != 1 {
-		t.Errorf("the note %d times in:\n%s", strings.Count(text, rules.StyledSubsNote), text)
-	}
-}
-
-// logTextOf is job id's log lines as one text, for a test to look in (the log lives in the database).
-func logTextOf(store *jobs.Store, id int64) string {
-	lines, _ := store.LogLines(id)
-	var texts []string
-	for _, l := range lines {
-		texts = append(texts, l.Text)
-	}
-	return strings.Join(texts, "\n")
+	e.fakeSource.mu.Unlock()
+	return e.fakeSource.Claim(ctx, workerID)
 }

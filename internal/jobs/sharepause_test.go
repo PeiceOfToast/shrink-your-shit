@@ -3,100 +3,58 @@
 package jobs
 
 import (
-	"path/filepath"
+	"context"
+	"errors"
 	"testing"
-
-	"github.com/shrink-your-shit/shrink-your-shit/internal/rules"
 )
 
-// D4b: a library paused by its share (an outage) takes no job until the share answers; the person's own
-// pause (started) is a separate thing and survives an outage and its recovery.
+// TestSharePauseStopsClaimsUntilResumed: a library whose share dropped is skipped beside the
+// person's own pause — no claim takes its jobs, an enqueue for it is refused — and clearing the
+// share pause (reconnect) lets both happen again without the person touching anything (S3-7 §4).
 func TestSharePauseStopsClaimsUntilResumed(t *testing.T) {
-	s := open(t)
-	s.SetPaused(false)
-	mount := t.TempDir()
-	nas, _ := s.AddLibrary("NAS", filepath.Join(mount, "Movies"), rules.SliderTemplate(3), true)
-	other, _ := s.AddLibrary("Local", t.TempDir(), rules.SliderTemplate(3), true)
-	job, _ := s.Enqueue(Job{Library: nas.Path, LibraryID: nas.ID, Path: filepath.Join(nas.Path, "a.mkv")})
-	localJob, _ := s.Enqueue(Job{Library: other.Path, LibraryID: other.ID, Path: filepath.Join(other.Path, "b.mkv")})
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	waiting := env.enqueue(t, 1, 1)
 
-	paused, err := s.PauseLibrariesForShare(7, mount)
-	if err != nil || len(paused) != 1 || paused[0] != nas.ID {
-		t.Fatalf("paused %v %v, want only NAS %d", paused, err, nas.ID)
+	// The share drops: the library waits for it, but the person did not pause it.
+	env.exec(t, `UPDATE libraries SET share_paused = 1, share_down_at = 1800000000000 WHERE id = 1`)
+
+	if job, err := env.q.Claim(ctx, "w", ClaimOptions{}); err != nil || job != nil {
+		t.Fatalf("claim on a share-paused library took %v (err %v), want nothing", job, err)
 	}
-	if l, _ := s.GetLibrary(nas.ID); l.SharePausedBy != 7 || l.SharePausedSince == "" || !l.Started {
-		t.Fatalf("share pause not recorded, or the person's start changed: %+v", l)
+	if _, _, err := env.q.Enqueue(ctx, 2, 1, 1, 1, "/m/b.mkv", "test"); !errors.Is(err, ErrLibraryUnavailable) {
+		t.Fatalf("enqueue on a share-paused library: err = %v, want ErrLibraryUnavailable", err)
 	}
-	if j, err := s.Claim("w"); err != nil || j.ID != localJob {
-		t.Fatalf("claimed %d %v, want the local library's %d", j.ID, err, localJob)
-	}
-	if _, err := s.Claim("w"); err != ErrNoJob {
-		t.Errorf("a share-paused library's job was taken: %v", err)
+	if n := env.countJobs(t); n != 1 {
+		t.Fatalf("%d jobs, want only the waiting one", n)
 	}
 
-	if ids, err := s.ResumeSharePause(7); err != nil || len(ids) != 1 {
-		t.Fatalf("resume %v %v", ids, err)
-	}
-	if j, err := s.Claim("w"); err != nil || j.ID != job {
-		t.Errorf("after the share answers: %d %v, want %d", j.ID, err, job)
+	// The share answers again: the pause is cleared and the waiting job may be taken.
+	env.exec(t, `UPDATE libraries SET share_paused = 0, share_down_at = NULL WHERE id = 1`)
+	job, err := env.q.Claim(ctx, "w", ClaimOptions{})
+	if err != nil || job == nil || job.ID != waiting {
+		t.Fatalf("claim after the resume = %v (err %v), want job %d", job, err, waiting)
 	}
 }
 
-// The person's own pause is never changed by a share: after an outage and its recovery the library is
-// still paused by the person.
-func TestSharePauseLeavesThePersonsPause(t *testing.T) {
-	s := open(t)
-	s.SetPaused(false)
-	mount := t.TempDir()
-	nas, _ := s.AddLibrary("NAS", filepath.Join(mount, "Movies"), rules.SliderTemplate(3), true)
-	if err := s.StopLibrary(nas.ID); err != nil {
-		t.Fatal(err)
-	}
-	s.PauseLibrariesForShare(7, mount)
-	s.ResumeSharePause(7)
-	if l, _ := s.GetLibrary(nas.ID); l.Started || l.SharePausedBy != 0 {
-		t.Errorf("after an outage and recovery: started=%v sharePausedBy=%d, want paused by the person only", l.Started, l.SharePausedBy)
-	}
-}
+// TestSharePauseLeavesOtherLibrariesAlone: the pause is per library. One library waiting for its
+// share does not hold back another library's jobs, and a claim with neither library named still
+// takes the one that is ready.
+func TestSharePauseLeavesOtherLibrariesAlone(t *testing.T) {
+	ctx := context.Background()
+	env := newEnv(t)
+	env.addLibrary(t, 1, false)
+	env.addLibrary(t, 2, false)
+	shareLib := env.enqueue(t, 1, 1)
+	readyLib := env.enqueue(t, 2, 2)
+	env.exec(t, `UPDATE libraries SET share_paused = 1 WHERE id = 1`)
 
-// Deleting a share does not leave its libraries paused by nothing.
-func TestDeleteShareClearsItsPause(t *testing.T) {
-	s := open(t)
-	mount := t.TempDir()
-	nas, _ := s.AddLibrary("NAS", filepath.Join(mount, "Movies"), rules.SliderTemplate(3), true)
-	s.PauseLibrariesForShare(7, mount)
-	if err := s.DeleteShare(7); err != nil {
-		t.Fatal(err)
+	job, err := env.q.Claim(ctx, "w", ClaimOptions{})
+	if err != nil || job == nil || job.ID != readyLib {
+		t.Fatalf("claim = %v (err %v), want the ready library's job %d", job, err, readyLib)
 	}
-	if l, _ := s.GetLibrary(nas.ID); l.SharePausedBy != 0 {
-		t.Errorf("still share-paused by %d after the share was deleted", l.SharePausedBy)
-	}
-}
-
-// D4c: a running job whose share stopped answering goes back in the queue (share_dropped, no try counted), and
-// its library is paused by the share at once.
-func TestShareDroppedRequeuesAndPausesTheLibrary(t *testing.T) {
-	s := open(t)
-	s.SetPaused(false)
-	mount := t.TempDir()
-	nas, _ := s.AddLibrary("NAS", filepath.Join(mount, "Movies"), rules.SliderTemplate(3), true)
-	job, _ := s.Enqueue(Job{Library: nas.Path, LibraryID: nas.ID, Path: filepath.Join(nas.Path, "a.mkv")})
-	if _, err := s.Claim("w"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ShareDropped(job, 7, mount, "Put back in the queue: NAS stopped answering."); err != nil {
-		t.Fatal(err)
-	}
-	j, _ := s.Get(job)
-	var code string
-	s.db.QueryRow(`SELECT error_code FROM jobs WHERE id=?`, job).Scan(&code)
-	if j.Status != Queued || code != ReasonShareDropped || j.Attempts != 0 {
-		t.Errorf("want queued with share_dropped and no try counted, got %s %+v", code, j)
-	}
-	if l, _ := s.GetLibrary(nas.ID); l.SharePausedBy != 7 {
-		t.Errorf("library not paused by its share: %+v", l)
-	}
-	if _, err := s.Claim("w"); err != ErrNoJob {
-		t.Errorf("the file was taken again while its share is down: %v", err)
+	if job.ID == shareLib {
+		t.Fatal("a share-paused library's job was claimed")
 	}
 }

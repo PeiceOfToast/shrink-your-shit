@@ -1,0 +1,55 @@
+{
+  "body": {
+    "address": "10.0.0.1",
+    "busyUntil": null,
+    "doneToday": 0,
+    "encoders": [
+      {
+        "codecs": [
+          {
+            "name": "libx265",
+            "ok": true
+          },
+          {
+            "name": "libx264",
+            "ok": true
+          },
+          {
+            "name": "libsvtav1",
+            "ok": true
+          }
+        ],
+        "device": null,
+        "family": "cpu",
+        "label": "CPU (x265)",
+        "reason": null,
+        "slots": 1,
+        "status": "ok"
+      }
+    ],
+    "finishing": 0,
+    "gpu": null,
+    "holdingBack": null,
+    "hostname": "Den PC",
+    "id": "$DIR",
+    "lastSeen": null,
+    "local": false,
+    "name": "Worker-001",
+    "now": [],
+    "olderBuild": true,
+    "paused": false,
+    "pausedGlobally": false,
+    "serverVersion": "test-version",
+    "since": null,
+    "slots": 1,
+    "speed": null,
+    "state": "offline",
+    "test": null,
+    "update": null,
+    "version": "1.2"
+  },
+  "method": "POST",
+  "path": "/api/v2/workers/join-requests/{id}/allow",
+  "status": 200,
+  "type": "Worker"
+}

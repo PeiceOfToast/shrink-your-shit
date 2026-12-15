@@ -1,223 +1,76 @@
-# shrink-your-shit
+# Shrink Your Shit
 
-> **⚠️ Work in progress. Not finished and not ready for use.**
-> Expect breakage, missing features and changes without notice. It re-encodes and
-> can replace your video files, so do not point it at media you can't afford to lose.
+A self-hosted Linux server with a web page that makes your video library smaller with ffmpeg, on the processor, on a
+graphics card, or on other machines you add as workers.
 
+![The Dashboard: running jobs, space saved and recent results](docs/images/dashboard.png)
 
-Free, open-source tool that shrinks your video library. Point it at a folder: new
-video files are checked with `ffprobe`, and the ones that match a simple rule
-(default: **H.264 at 4000 kbps or more → HEVC**) are re-encoded with `ffmpeg` in the
-background. A small web page shows the queue and progress.
+There is a dark theme too: [dashboard-dark.png](docs/images/dashboard-dark.png).
 
-Licensed under **AGPL-3.0-or-later** (see `LICENSE`). No paid tiers, ever.
+## What it does
 
-## Install (one step)
+- Converts videos to HEVC, H.264 or AV1, with a quality slider and an **Advanced** section for picture size,
+  bitrate, **Two passes**, HDR and more.
+- Uses a graphics card when there is one: NVIDIA (NVENC), Intel (Quick Sync, VA-API) and AMD (VA-API). Falls back to
+  the processor when the card can't do a file, unless you tell it to stop.
+- Checks every result before it is kept: it must play, be as long as the original, and look like it (a picture
+  comparison). A result that fails is thrown away and the original stays. So
+  is one that isn't smaller, unless you chose **Replace anyway**.
+- Keeps the original safe: by default the new file goes next to it. If you choose **Replace the original**, the
+  original goes to a trash folder for a number of days, and you can put it back.
+- Watches folders on the server or on a network share (SMB or NFS) and queues new and changed files.
+- Spreads the work over other Linux machines: run one line on each, then **Allow** it on the **Workers** page.
+- Shows every job with its log, filters and history, on a desktop or a phone.
 
-**Linux and macOS** (also a Proxmox/Debian container): paste this into a terminal.
+## Quick start
 
-```
-curl -fsSL https://raw.githubusercontent.com/PeiceOfToast/shrink-your-shit/main/install.sh | sh
-```
+On a Debian 12, Debian 13 or Ubuntu 24.04 machine, run this as root (or put `sudo` before the last `sh`):
 
-It downloads the program (and compares it with the checksum file published beside it, which
-catches a damaged download, not a compromised release), installs ffmpeg if you don't have it,
-sets the program up as a service that starts on boot, starts it, and prints the web address.
-Run the same line again later to upgrade; your settings are kept. It uses `sudo` on Linux
-and tells you when it does; on macOS it installs for your user only (no sudo).
-
-Point it at your videos, and (on a server you will open from another computer) let the
-network in. Other machines then sign in with an access token; the installer ends by printing an
-address that already carries it (see [Signing in](#signing-in)):
-
-```
-curl -fsSL https://raw.githubusercontent.com/PeiceOfToast/shrink-your-shit/main/install.sh | sh -s -- --library /path/to/videos --addr 0.0.0.0:8484
+```sh
+if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"
 ```
 
-On macOS the service is a login item (a launchd agent), so the installer must be run in a
-normal desktop session (Terminal.app), not over plain SSH; the service then starts at login.
-The program is unsigned: macOS or Windows may warn the first time it runs.
+Then:
 
-> **Not working yet:** the installer downloads a published release, and none has been
-> published. Until the first release exists the Linux/macOS installer stops with "could not
-> download" and the Windows download link gives a "not found" page; use the manual steps below
-> instead. The macOS installer has never been run on a Mac. The Windows installer passed an automated
-> silent install / convert a video / upgrade / uninstall test on a GitHub Windows runner, but it has
-> **not** been tried on a real PC.
+1. Open the address the install prints, for example `http://192.168.1.10:8484`. Do this straight away: until a
+   password is set, anyone who can reach the page can set it.
+2. On **Set up syp**, choose a **Password** (8 characters or more) and click **Finish**.
+3. On the Dashboard, click **Add library**. Pick **On this server** and a **Folder**, or **Network share** and its
+   address, then click **Add library**.
+4. Go to **Workflows**, click **New workflow**, pick **Shrink videos** and click **Start**. Look it over and click
+   **Publish**. It makes a smaller HEVC copy next to each original, with `-shrunk` added to the name.
+5. Open the library on **Libraries**, pick the workflow under **Workflow**, and click **Save**. Jobs start.
 
-**Windows:** download **[shrink-your-shit-setup.exe](https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/shrink-your-shit-setup.exe)**
-and run it. It installs for your user only (no administrator prompt), asks which folder holds your
-videos, downloads ffmpeg if you don't have a suitable one (about 115 MB, once), starts the program,
-adds a Start Menu shortcut, starts it again whenever you log in, and opens the web page
-(http://127.0.0.1:8484). Uninstall from Settings > Apps (your job database in
-`%LOCALAPPDATA%\shrink-your-shit\data` is left behind; delete that folder if you want it gone). Run the new setup file again to upgrade;
-your settings are kept. For scripts: `shrink-your-shit-setup.exe /VERYSILENT /LIBRARY=D:\Videos`.
+syp runs as the user `syp`, so that user must be able to read your video folders, and write to them to save results.
 
-The Windows installer is **unsigned**, so Windows SmartScreen will say "Windows protected your
-PC": click **More info**, then **Run anyway**. That warning is about the file having no paid
-publisher signature, not about anything found in it. The same goes for Chrome or Edge saying the
-file "isn't commonly downloaded". On Windows 11, if **Smart App Control** is turned ON, it can block
-an unsigned program outright, with no "Run anyway" option; you would have to turn Smart App Control
-off (Windows Security > App & browser control) to install.
+## Guides
 
-The program **replaces your original video files** once it has checked the result is good.
-Start with a copy of some videos. Other install options (Docker, Proxmox): [docs/proxmox.md](docs/proxmox.md).
+- [Install, update and uninstall](docs/install.md)
+- [Libraries and network shares](docs/libraries-and-shares.md)
+- [Workflows](docs/workflows.md)
+- [Jobs and the Dashboard](docs/jobs-and-dashboard.md)
+- [Workers: converting on other machines](docs/workers.md)
+- [Graphics cards](docs/hardware.md)
+- [Troubleshooting](docs/troubleshooting.md)
+- [Reporting bugs](docs/reporting-bugs.md)
+- [Contributing](CONTRIBUTING.md) and [reporting a security problem](SECURITY.md)
+- [What's new](CHANGELOG.md)
 
-## Manual / advanced
+## Found a bug?
 
-You need ffmpeg (which includes ffprobe) and Go 1.26+ to build. It builds without a C
-compiler, and the same source builds for Linux, Windows and macOS (Intel and ARM).
+See [Reporting bugs](docs/reporting-bugs.md), then [open an issue](https://github.com/PeiceOfToast/shrink-your-shit/issues/new/choose).
+Security problems never go in a public issue: [report them privately](https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new) on the **Security** tab. See
+[SECURITY.md](SECURITY.md).
 
-1. Install ffmpeg:
-   - **Linux / WSL2:** `sudo apt install ffmpeg`
-   - **macOS:** `brew install ffmpeg`
-   - **Windows:** `winget install Gyan.FFmpeg`, or put `ffmpeg.exe` and `ffprobe.exe` in the
-     same folder as `shrink-your-shit.exe`.
-2. Build and start (Windows: `go build -o shrink-your-shit.exe .` and run
-   `shrink-your-shit.exe -library "D:\Videos"`):
-   ```
-   go build -o shrink-your-shit .
-   ./shrink-your-shit -library /path/to/your/videos
-   ```
-3. Open http://127.0.0.1:8484. The first run shows your folder, lets you choose how much to
-   shrink, and starts it when you press Start; nothing is converted before that. After an update,
-   converting is stopped until you press Start on the Workers page. Stop with Ctrl+C
-   (works on every OS); a job in progress is put back in the queue and starts over next time.
+## Requirements
 
-Add `-library` more than once to watch several folders.
+- Debian 12, Debian 13 or Ubuntu 24.04, on x86_64 (amd64) or ARM (arm64), with systemd.
+- Root, or a user with `sudo`, and `wget` or `curl`.
+- A web browser on the same network. syp serves plain HTTP on port 8484 and has no HTTPS of its own, so keep it off
+  the open internet.
+- A graphics card is optional. The install sets up ffmpeg 8 and the card's helper packages; it never installs an
+  NVIDIA driver.
 
-**Where things live.** The database goes in your user config folder
-(`~/.config/shrink-your-shit` on Linux, `~/Library/Application Support/shrink-your-shit`
-on macOS, `%AppData%\shrink-your-shit` on Windows). Change it with `-data` or the
-`SYP_DATA` environment variable. ffmpeg is looked for on `PATH`, then next to the
-program; point at it explicitly with `-ffmpeg` / `-ffprobe` or `SYP_FFMPEG` /
-`SYP_FFPROBE`.
+## License
 
-**Per-OS notes.**
-- Windows: if a media player or antivirus has the original open when the new file is
-  ready, replacing it is retried for about 10 seconds, then the job fails safely and
-  can be retried. Very long paths (over 260 characters) are not specially handled.
-- macOS/Windows file names are case-insensitive; `.MKV` and `.mkv` are both recognised.
-  Hidden files and folders (names starting with `.`, such as macOS `._name.mp4` or
-  `.Trash`) and the Synology `@eaDir` and Windows `$RECYCLE.BIN` folders are ignored.
-- **HDR10 and HLG videos stay HDR:** they are converted to 10-bit HEVC with their HDR information
-  kept, and a result that lost it is refused (the original stays). HDR10+ becomes HDR10.
-- **Dolby Vision videos are left as they are**, unless a Standard setting turns on "Include Dolby
-  Vision files": then they become HDR10 (the Dolby Vision layer is removed). Profile 5 is always left
-  as it is, because converting it would show wrong colours.
-- **Files shared with another folder** (a hardlink, as Radarr, Sonarr and torrent clients make) are left as
-  they are: converting one would free no space, because the other folder keeps the old copy. **Links**
-  are never followed: a link to a file outside the library is skipped, and a link to a file inside it is
-  converted once, under the real file's name. A library can't be a system folder, `/` or a whole home folder.
-- The converted file keeps the original's modification time, permissions and (where allowed) owner.
-- A new or changed file is converted only after it has not changed between two scans (so a download or
-  copy in progress is left alone), and never within `-settle` of its last change
-  (15 seconds by default); on a slow network share raise it.
-- File permission bits are copied on Linux/macOS. Windows has no equivalent, so the
-  new file just gets the folder's normal permissions.
-
-**Proxmox / Docker / a Linux server:** see [docs/proxmox.md](docs/proxmox.md). The web page
-only listens on this computer by default (`127.0.0.1`). `-addr 0.0.0.0:8484` (or `SYP_ADDR`)
-lets other machines in; they sign in with the access token.
-
-## Signing in
-
-On this computer only (the default, `127.0.0.1`) there is nothing to sign in to. As soon as the
-program listens beyond this computer (`-addr 0.0.0.0:8484`, the container, a Proxmox LXC), it makes a
-random access token, keeps it in its data folder (file `access-token`, readable only by the user it
-runs as), and asks for it on every page that shows or changes anything. The installer ends by
-printing a sign-in address with the token in it; opening it signs that browser in. To see the token
-and address again:
-
-| Where it runs | Command |
-|---|---|
-| Linux service | `sudo shrink-your-shit token` |
-| macOS | `shrink-your-shit token` |
-| Docker | `docker exec <container name> shrink-your-shit token` |
-| Windows | `shrink-your-shit token` |
-
-Settings can make a new token, which signs out every other browser. Scripts send the token as
-`Authorization: Bearer <token>`. There is no HTTPS, so the token crosses the network in plain text:
-use it on a network you trust, never on the internet.
-
-## Checking the setup
-
-`shrink-your-shit doctor` checks the converter (ffmpeg, ffprobe, the HEVC encoder, the picture check),
-the data folder and every library folder, and says in plain words what to fix. It asks the running
-program, so the folder checks are made as the user the service runs as:
-
-| Where it runs | Command |
-|---|---|
-| Linux service | `sudo shrink-your-shit doctor` |
-| macOS | `shrink-your-shit doctor` |
-| Docker | `docker exec <container name> shrink-your-shit doctor` |
-| Windows | `shrink-your-shit doctor` |
-
-It exits with 1 if something needs fixing. The web page shows the same checks under Settings > About,
-and checks a folder as soon as you choose it. On Linux the service runs as the user `syp`: a folder it
-cannot write needs `sudo chown -R syp:syp /path/to/videos` (or `syp` in the folder's group with group
-write access).
-
-## Is it safe for my files?
-
-Yes by design. The new file is written next to the original under a temporary
-folder (like `.name.4185293.syp-tmp/`) that, on Linux and macOS, only you can open. Only when ffmpeg finishes successfully is it moved into
-place. If anything fails, the original is untouched and the job shows as *failed*
-with a Retry button.
-
-`-output` decides what happens on success:
-- `replace` (default): the new HEVC file takes the original's name. The original is **kept for 7
-  days** in a hidden `.syp-trash` folder next to it (Settings > Safety, "Keep originals"; 0 days
-  deletes it at once, as versions before this one did). This is the default for new installs and
-  for upgrades alike: it changes nothing about what is converted or how, it only keeps more. Kept
-  originals use disk space until they are deleted, so the space a conversion saves is only freed
-  then. The move into `.syp-trash` is a rename on the same disk (no copy) and is recorded first, so
-  a crash or power cut at any moment leaves either the original or the new file in place.
-  To get an original back: Activity > Kept originals, "Get original back", or in a terminal
-  `shrink-your-shit restore <path of the converted file>` (`--force` if you changed the converted
-  file since and still want the original; it works only while the service is stopped, and says so). The file is then left alone by later scans.
-- `beside`: keep the original and write `name.hevc.mkv` next to it.
-
-The first video stream becomes HEVC; audio, subtitles, attachments (fonts) and extra
-streams are copied unchanged. The new file keeps the original's container (`.mkv` stays
-`.mkv`). Data streams (e.g. timecode) are dropped. Before replacing anything the program
-checks that the new file has the same streams (audio, subtitles, chapters...), the same length and frame count, plays
-without decode errors, looks like the original, and is **smaller**. If any check fails, or cannot run, the original
-is kept and the job shows "original kept" with the reason in plain words. It also needs free disk space about the
-size of the original.
-
-## Settings
-
-Run `./shrink-your-shit -h` for all of them. The main ones:
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `-library` | none | folder to watch, added as a library if no library has it yet (repeatable; or env `SYP_LIBRARIES`). Libraries can also be added on the web page; with neither, the program starts with none |
-| `-data` | user config folder | where the database lives |
-| `-from-codec` | `h264` | only convert this video codec |
-| `-min-bitrate` | `4000` | only convert files at or above this video bitrate (kbps) |
-| `-crf` | `26` | quality: lower is better and bigger |
-| `-preset` | `medium` | x265 speed: `ultrafast` … `veryslow` |
-| `-output` | `replace` | `replace` or `beside` |
-| `-decode-check` | `auto` | play the new file through a decoder before replacing the original: `auto` (completely up to 3 hours long, else at 3 places) or `always` |
-| `-min-ssim` | `0.95` | how similar the new picture must be to the original (0.90-1.0); an untuned starting value |
-| `-scan-every` | `30s` | how often to look for new files |
-| `-settle` | `15s` | skip files changed this recently (still copying) |
-| `-addr` | `127.0.0.1:8484` | web UI address (env `SYP_ADDR`) |
-
-On a new install, libraries from `-library` wait for the first run on the web page, where you
-choose their setting and press Start. `-from-codec`, `-min-bitrate`, `-crf`, `-preset` and
-`-output` only matter for an install upgraded from a version before libraries: they are the
-settings its libraries keep converting with. Each library keeps its own settings (its flow) after
-that: changing these flags later does not change libraries that already exist.
-
-## For developers
-
-```
-go build ./... && go test ./...
-```
-
-- [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md): build, test, run, CI, how changes are made
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): packages, job lifecycle, settings, where to add things
-- [docs/STATUS.md](docs/STATUS.md): what's done, what has never been verified, known limits, next steps
-- [docs/proxmox.md](docs/proxmox.md): Docker and Proxmox LXC
+GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later). See [LICENSE](LICENSE).

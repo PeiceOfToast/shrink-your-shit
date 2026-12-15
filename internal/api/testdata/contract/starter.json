@@ -1,0 +1,34 @@
+{
+  "body": {
+    "answers": {
+      "allLanguages": true,
+      "audio": "as_is",
+      "fileType": "mkv",
+      "folder": "",
+      "format": "hevc",
+      "ifGpuFails": "cpu",
+      "includeDolbyVision": false,
+      "languages": [],
+      "languagesEverywhere": false,
+      "nameSuffix": "shrunk",
+      "original": "next_to_original",
+      "quality": 3,
+      "resolution": "keep",
+      "slower": false,
+      "subtitleLanguages": [],
+      "subtitles": "keep_all",
+      "useGpu": true,
+      "whenBigger": "keep"
+    },
+    "guided": true,
+    "icon": "flow",
+    "id": "shrink-videos",
+    "kind": "video",
+    "line": "Converts each video to a smaller HEVC file and checks every result before it is kept.",
+    "name": "Shrink videos"
+  },
+  "method": "GET",
+  "path": "/api/v2/workflows/starters/shrink-videos",
+  "status": 200,
+  "type": "StarterDetail"
+}

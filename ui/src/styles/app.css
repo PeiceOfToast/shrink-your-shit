@@ -1,0 +1,231 @@
+/* Parts the draft does not have: menus, the Workers switch, dev switcher, placeholder notes. Tokens come from draft-b.css. */
+.app{min-height:100vh}
+/* Paths, card names and file names. The class was used on several pages but never defined. */
+.mono{font-family:var(--mono)}
+.topbar .brand{text-decoration:none;color:var(--text)}
+/* The all-workers switch in the top bar: green word when on, amber when paused. The short word shows on a phone. */
+.gsw-wrap{display:inline-flex;align-items:center;gap:8px}
+.gsw{min-height:32px;height:32px;padding:0 10px;border:1px solid var(--border);border-radius:4px;font-size:13px;white-space:nowrap}
+.gsw.on b{color:var(--ok)}
+.gsw .k.on{background:var(--ok)}
+.gsw.paused b{color:var(--warn)}
+.gsw:disabled{cursor:progress}
+.gsw .short{display:none}
+.statusbar .warn-t{color:var(--warn);font-weight:500}
+.menu{position:relative;display:inline-flex}
+.menu-panel{position:absolute;top:calc(100% + 6px);right:0;min-width:220px;background:var(--raised);border:1px solid var(--border);border-radius:4px;padding:4px;z-index:5;display:flex;flex-direction:column}
+.menu-panel button{background:none;border:0;color:var(--text);text-align:left;padding:8px 10px;border-radius:4px;font:inherit;font-size:13.5px;cursor:pointer}
+.menu-panel button:hover,.menu-panel button:focus-visible{background:var(--surface)}
+.statusbar a{color:inherit}
+.statusbar{cursor:default}
+.statusbar-lost .lost{color:var(--warn)}
+.row-link{cursor:pointer}
+.row-link:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.pad{padding:14px}
+.bad{color:var(--bad)}
+.nowrap{white-space:nowrap}
+.linklike{background:none;border:0;padding:0;font:inherit;color:var(--accent);cursor:pointer;text-decoration:underline}
+.skel{display:block;height:14px;width:100%;border-radius:3px;background:var(--border);animation:skel 1.2s ease-in-out infinite}
+@keyframes skel{50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.skel{animation:none}}
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:10;display:flex;align-items:flex-start;justify-content:center;padding-top:12vh}
+/* Dev only (?states): sits in the status row's empty right end, under the top bar, so it covers no buttons. */
+.dev-chip{position:fixed;right:12px;top:52px;z-index:20;background:var(--raised);border:1px solid var(--border);border-radius:4px;padding:4px 8px}
+.dev-states{position:fixed;right:12px;top:52px;max-width:calc(100vw - 24px);flex-wrap:wrap;z-index:20;display:flex;gap:4px;align-items:center;background:var(--raised);border:1px solid var(--border);border-radius:4px;padding:6px}
+@media (max-width:900px){
+  /* The bottom bar is fixed on a phone: keep the content and the settings save bar clear of it (about 64px). */
+  .main-col{padding-bottom:84px}
+  .savebar{bottom:64px}
+  .gsw .long{display:none}
+  .gsw .short{display:inline}
+  .topbar .menu.acct{display:none}
+  .kpis > .kpi:last-child{grid-column:1 / -1}
+  .seg button:last-child{border-right:1px solid var(--border)}
+  .statusbar .lg-only{display:none}
+  .statusbar.open .lg-only{display:inline}
+  .statusbar{cursor:pointer}
+  /* The dev state chip sits above the bottom bar (about 64 px) instead of over its first label. */
+  .dev-chip,.dev-states{bottom:76px}
+}
+
+/* Dashboard error state: the Workers switch and Scan all are disabled. Muted tones, no opacity. */
+.sw.dis,.btn.dis{cursor:not-allowed;color:var(--text2)}
+.sw.dis .k,.sw.dis .k.on{background:var(--strong)}
+.sw.dis .k::after{background:var(--text2)}
+
+/* Workflows list (page 04): the filter is 320px wide on desktop. */
+.wft-filter { max-width: 320px }
+
+/* Workflows list at phone width: line 1 is name, state chip and menu; line 2 is used by · last changed. */
+@media (max-width: 600px) {
+  .wft-filter { max-width: none; width: 100% }
+  table.tbl.wft tr { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: 10px; padding: 10px 14px }
+  table.tbl.wft tr::after { content: ""; order: 3; flex-basis: 100% }
+  table.tbl.wft td.wft-name { order: 1; flex: 1 1 0; min-width: 0 }
+  table.tbl.wft td.wft-state { order: 2; flex: none }
+  table.tbl.wft td.wft-act { order: 2; flex: none }
+  table.tbl.wft td.wft-used { order: 4 }
+  table.tbl.wft td.wft-changed { order: 5; margin-left: -6px }
+  table.tbl.wft td.wft-changed::before { content: "· "; color: var(--text2) }
+  .pagehead.wft-head .sp { display: none }
+  .pagehead.wft-head .btn { flex: 1 1 0 }
+}
+
+/* Workers (page 10): confirm dialogs, the Add worker command, and the libraries rows on a worker page. */
+.dlg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:12;width:min(440px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:20px;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+.dlg h2{margin:0 0 14px;font-size:17px;font-weight:700}
+.dlg-actions{justify-content:flex-end;gap:8px;flex-wrap:wrap}
+pre.cmd{margin:8px 0 14px;padding:12px 14px;border:1px solid var(--border);border-radius:calc(var(--radius) - 4px);background:var(--bg);font-family:var(--mono);font-size:13px;white-space:pre-wrap;word-break:break-all;user-select:all}
+/* Fixed columns so every path field starts at the same x: name | path field | Test and status. A failure or
+   "save first" note sits under the field on desktop, and under the last line on a phone. */
+.librow{display:grid;grid-template-columns:240px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
+.librow > label{min-width:0}
+.librow input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);vertical-align:middle}
+.librow-path{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.librow-field{min-width:0}
+/* The path field fills its column, so Test and the chip sit right after it. Placeholders stay in sans. */
+.librow-field .inp{width:100%}
+.librow-field .inp::placeholder{font-family:var(--sans)}
+/* A disabled button shows as disabled: the page's own background, muted text and border, no opacity. */
+.btn:disabled,.btn.dis{cursor:not-allowed;background:var(--bg);color:var(--strong);border-color:var(--border)}
+/* A disabled field shows as disabled, the same way as a button: the page's background, muted text and border. */
+.inp:disabled,.sel:disabled{cursor:not-allowed;background:var(--bg);color:var(--text2);border-color:var(--border)}
+.librow-act{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.librow-msg{grid-column:2;font-size:13px}
+.librow-msg span{display:block}
+@media (max-width:640px){
+  .librow{grid-template-columns:1fr}
+  .librow-msg{grid-column:auto}
+}
+
+/* Worker settings: the number inputs are about 120px, not full width. */
+.inp.narrow{width:120px;max-width:100%}
+
+/* Worker page recent jobs at phone width: the Jobs card, with the labelled facts wrapping in one run. */
+@media (max-width:900px){
+  table.tbl.wk-jobs tr{display:flex;flex-wrap:wrap;column-gap:14px;row-gap:4px;padding:10px 14px}
+  table.tbl.wk-jobs td.full{flex-basis:100%}
+  table.tbl.wk-jobs td[data-l]{flex:none}
+}
+
+/* Jobs list at phone width: the same card as a worker's recent jobs, inset 14 px from both card edges, with each fact's value on one line. */
+@media (max-width:900px){
+  table.tbl.jobs-list tr{display:flex;flex-wrap:wrap;column-gap:14px;row-gap:4px;padding:10px 14px}
+  table.tbl.jobs-list td.full{flex-basis:100%;min-width:0;overflow-wrap:anywhere}
+  table.tbl.jobs-list td[data-l]{flex:none}
+  /* A result can be a long reason or a put-back line: it takes its own full-width line and wraps inside the card. */
+  table.tbl.jobs-list td[data-l="Result"]{flex:1 1 100%;min-width:0;overflow-wrap:anywhere}
+}
+
+/* Worker settings: the same gap between every setting. */
+section.card > .field + .field{margin-top:14px}
+
+/* Workers list: the phone card. Line 1 is name and state chip; line 2 is address · graphics card · Now. */
+table.tbl.wkr td.wk-sub{display:none}
+table.tbl.wkr .wk-hold-phone{display:none}
+@media (max-width:900px){
+  table.tbl.wkr tr{display:flex;flex-wrap:wrap;align-items:center;column-gap:10px;padding:10px 14px}
+  table.tbl.wkr td.wk-name{order:1;flex:1 1 0;min-width:0}
+  table.tbl.wkr td.wk-state{order:2;flex:none}
+  table.tbl.wkr td.wk-sub{display:block;order:3;flex:1 0 100%;margin-top:2px;overflow-wrap:anywhere}
+  table.tbl.wkr td.wk-state .wk-hold{display:none}
+  table.tbl.wkr .wk-hold-phone{display:block;margin-top:2px;overflow-wrap:anywhere}
+  table.tbl.wkr td.wk-slots,table.tbl.wkr td.wk-gpu,table.tbl.wkr td.wk-now,table.tbl.wkr td.wk-done,table.tbl.wkr .wk-addr{display:none}
+}
+
+/* Settings (page 11): a section list beside the section; on a phone the list is the first screen. */
+.set{display:grid;grid-template-columns:200px minmax(0,1fr);gap:28px;align-items:start}
+/* Room under the last row, so the sticky save bar never covers it at the end of a section. */
+.set-main{padding-bottom:96px}
+.set-nav{display:flex;flex-direction:column;gap:2px;position:sticky;top:12px}
+.set-nav a{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--text2);text-decoration:none;padding:7px 10px;border-radius:4px}
+.set-nav a[aria-current=page]{color:var(--text);background:var(--raised)}
+.set-nav .set-log{margin-top:12px;border-top:1px solid var(--border);padding-top:12px}
+.set-main{min-width:0;display:flex;flex-direction:column}
+.set-title{font-size:18px;margin:0 0 12px}
+.set-sub{font-size:14px;margin:24px 0 4px}
+.set-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,320px);gap:16px;align-items:start;padding:12px 0;border-bottom:1px solid var(--border)}
+.set-lab label{font-weight:600}
+.set-ctl{min-width:0;display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.set-ctl .inp,.set-ctl .sel{width:100%}
+.set-msg{margin:4px 0 0;font-size:13px}
+.set-saved{margin:8px 0}
+.set-group{border:1px solid var(--border);border-radius:var(--radius);padding:4px 14px 12px;margin:14px 0;background:var(--surface)}
+.set-grouphead{display:flex;align-items:center;gap:8px;padding:10px 0 4px}
+.set-main .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0}
+.set-back{display:none;color:var(--accent);font-size:14px;margin-bottom:8px}
+.set-account{display:none}
+.savebar{position:sticky;bottom:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--raised);border:1px solid var(--border);border-radius:var(--radius);padding:10px 14px;margin-top:16px;z-index:4}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--bad);margin-left:6px;vertical-align:middle}
+@media (max-width:900px){
+  .set{grid-template-columns:1fr}
+  .set-nav{position:static}
+  .set.open .set-nav{display:none}
+  .set:not(.open) .set-main{display:none}
+  .set-back{display:inline-block}
+  .set-row{grid-template-columns:1fr}
+  .set-account{display:block;padding:12px 0;border-bottom:1px solid var(--border);margin-bottom:8px}
+  .set.open .set-account{display:none}
+}
+.set-account-who{margin:0 0 6px;font-size:13px;color:var(--text2)}
+.set-account-acts{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+/* Settings #777 fixes */
+.set-sub{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;color:var(--text2);margin:28px 0 0;padding-top:14px;border-top:1px solid var(--border)}
+.set-row.full{grid-template-columns:minmax(0,1fr)}
+.ticks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 16px;padding-top:4px}
+@media (max-width:900px){.ticks{grid-template-columns:repeat(2,minmax(0,1fr))}.pagehead-desk{display:none}}
+/* Jobs at phone width: Filter and Columns keep their own width and sit together at the left, not stretched across the row. */
+@media (max-width:900px){.jobs-head .btn{flex:none}}
+.seg button{white-space:nowrap}
+/* A greyed segment or radio row is disabled the same way as a button: the page's background, muted text and border. */
+.seg button:disabled{cursor:not-allowed;background:var(--bg);color:var(--strong);border-color:var(--border)}
+.hc .set-row{border-bottom:0}
+
+/* At 600px and below, the status line's links are inline-flex (panels.css), which drops the space between a label and
+   its value ("converting2 of 3 workers"). A gap between the link's parts keeps it. */
+@media (max-width:600px){.statusbar a{gap:5px}}
+/* The trash series on the dashboard: a neutral blue-grey, never the accent or a status hue. */
+:root{--trash:#7C93AD}
+.trash-t{color:var(--trash)}
+:root[data-theme="light"]{--trash:#4F6480}
+@media (prefers-color-scheme:light){:root:not([data-theme]){--trash:#4F6480}}
+
+/* Appearance: the chosen accent, per theme (set by applyAppearance in shell/theme.ts). The default green is the
+   stylesheet's own values. Status colours (--ok, --warn, --bad) are never mapped from the accent. */
+:root{--accent:var(--acc-dark,#22C55E);--on:var(--on-dark,#06130B)}
+:root[data-theme="dark"]{--accent:var(--acc-dark,#22C55E);--on:var(--on-dark,#06130B)}
+:root[data-theme="light"]{--accent:var(--acc-light,#15803D);--on:var(--on-light,#FFFFFF)}
+@media (prefers-color-scheme:light){:root:not([data-theme]){--accent:var(--acc-light,#15803D);--on:var(--on-light,#FFFFFF)}}
+.ap-sw{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.ap-sw button{width:32px;height:32px;border-radius:50%;border:2px solid var(--border);padding:0;cursor:pointer}
+.ap-sw button[aria-pressed="true"]{outline:2px solid var(--text);outline-offset:2px}
+.set-own{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+.set-own label{display:flex;gap:8px;align-items:center;color:var(--text2)}
+.set-own input[type="color"]{width:40px;height:30px;padding:0;border:1px solid var(--border);background:none}
+.ap-preview{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ap-sample{border:1px solid var(--border);border-radius:4px;padding:14px;display:flex;flex-direction:column;gap:10px}
+.ap-dark{background:#10161D;color:#E6EDF3}
+.ap-light{background:#FFFFFF;color:#0F1720}
+.ap-btn{display:inline-block;padding:6px 12px;border-radius:4px;background:var(--ap-acc);color:var(--ap-on)}
+.ap-sample a{color:var(--ap-acc)}
+.ap-tabs{display:flex;gap:6px}
+.ap-tabs span{padding:4px 10px;border-bottom:2px solid transparent}
+.ap-tabs span.on{border-bottom-color:var(--ap-acc);color:var(--ap-acc)}
+.ap-chips{display:flex;gap:6px;flex-wrap:wrap}
+.ap-chips span{padding:2px 8px;border-radius:4px;font-size:12px;border:1px solid currentColor}
+.ap-chips .ok{color:#4ADE80}.ap-chips .warn{color:#FBBF24}.ap-chips .bad{color:#F87171}
+.ap-light .ap-chips .ok{color:#166534}.ap-light .ap-chips .warn{color:#854D0E}.ap-light .ap-chips .bad{color:#991B1B}
+@media (max-width:900px){.ap-preview{grid-template-columns:1fr}}
+
+/* The Unsaved changes bar sits above the phone's tab bar on every settings page: fixed, not sticky, because a sticky
+   bar can't leave its section, so on a short page it covered the tab bar. The section keeps room under its last row. */
+@media (max-width:900px){.savebar{position:fixed;left:12px;right:12px;bottom:64px;margin-top:0;z-index:4}.set-main{padding-bottom:140px}}
+
+/* The bottom bar's problem dot sits on the icon's top-right, like the Jobs badge. Absolute, so the label keeps its place. */
+@media (max-width:900px){.bottomnav a{position:relative}.bottomnav .dot{position:absolute;top:2px;left:calc(50% + 9px);margin:0;width:8px;height:8px}}
+
+/* Settings > Trash: one row per kept original, the file and its details on the left, Restore on the right. */
+.trash-list{list-style:none;margin:0;padding:0}
+.trash-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border)}
+.trash-main{display:flex;flex-direction:column;gap:2px;min-width:0}
+.trash-main b{overflow-wrap:anywhere}

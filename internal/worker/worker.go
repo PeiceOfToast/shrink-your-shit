@@ -1,1762 +1,466 @@
 // Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.
 
-// Package worker runs transcode jobs. It only talks to the Queue interface,
-// so a remote worker (HTTP pull) can implement Queue later; the built-in
-// worker is just one instance using the local store.
+// Package worker is the loop that joins jobs and flow: claim a job, run it, write its result. A panic, a cancel or
+// a shutdown never leaves a job in running, and a shutdown never counts as a try.
 package worker
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
-	"strings"
+	"runtime/debug"
+	"strconv"
 	"sync"
-	"sync/atomic"
-	"syscall"
 	"time"
 
-	"github.com/shrink-your-shit/shrink-your-shit/internal/jobs"
-	"github.com/shrink-your-shit/shrink-your-shit/internal/media"
-	"github.com/shrink-your-shit/shrink-your-shit/internal/rules"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/jobs"
+	"github.com/PeiceOfToast/shrink-your-shit/internal/store"
 )
 
-// Queue is everything a worker needs from the job store.
-type Queue interface {
-	Claim(worker string) (jobs.Job, error)
-	Progress(id int64, pct float64) error
-	Complete(id int64, outputPath string, sizeAfter int64) error
-	Fail(id int64, code, msg string) error
-	// Release puts a running job back in the queue (used on shutdown).
-	Release(id int64) error
-	// The job's log lines, steps and failure summary in the database (user review 11-13 item E).
-	AppendLogLine(id int64, step int, stream, text string) error
-	RecordRunStep(id int64, st jobs.RunStep) error
-	SetFailureSummary(id int64, f jobs.FailureSummary) error
-	ClearFailureSummary(id int64) error
-	// UserStopped turns a job the person stopped into a file skipped as user_stopped.
-	UserStopped(id int64) error
-	// StopRequested reports whether "Stop this file" was asked for a running job (checked before the swap).
-	StopRequested(id int64) (bool, error)
-	// Keep marks a job "kept original": a safety check refused the result (reason says why).
-	Keep(id int64, code, reason string) error
-	// RetryLater puts a job whose failure may pass back in the queue, not to be taken before at (DD-2).
-	RetryLater(id int64, at time.Time, code, reason string) error
-	// ShareDropped puts a job back in the queue because its share stopped answering (D4c): not a failure.
-	ShareDropped(id, shareID int64, mountPath, words string) error
-	// OutputFolder is a library's folder for new files with "Next to each library" (V5a), or why it has
-	// none.
-	OutputFolder(libraryID int64, libPath string) (string, *jobs.FolderProblem, error)
-	// LeaseOf, RenewLease and HoldsLease: a running job's lease (V7a).
-	LeaseOf(id int64) (string, error)
-	RenewLease(id int64, lease string) (bool, error)
-	HoldsLease(id int64, lease string) (bool, error)
-	// FallbackOf is the path a job falls back to (a rules.Branch, JSON; "" none) (V6b).
-	FallbackOf(id int64) (string, error)
-	// FallBack puts a job back in the queue along another path; AddFailureStep records a failure (V6b).
-	FallBack(id int64, branch string, path []string, nodeID, words string) error
-	AddFailureStep(id int64, nodeID, words string) error
-	// IsOwnOutput reports whether the file at path (this size and time) is one a done job wrote.
-	IsOwnOutput(path string, size, mtime int64) (bool, error)
-	// RecordPlan stores the Plan a running job converts with (JSON) and its fingerprint.
-	RecordPlan(id int64, plan, fingerprint string) error
-	// Skip ends a job as a skipped file with words and a reason code (S3: Dolby Vision left alone).
-	Skip(id int64, words, code string) error
-	// AddStep adds a line to a job's step summary (S5): converted, verified, kept, replaced.
-	AddStep(id int64, step string, ok bool, words string) error
-	// PutProbe stores a file's probe (JSON) for its size and time: the new file's, for the Files view.
-	PutProbe(path string, size, mtime int64, info string) error
+// DefaultTick is the fallback wake for an idle slot, in case a wake is missed.
+const DefaultTick = 5 * time.Second
+
+// DefaultShutdownGrace is how long a running job may finish after shutdown starts.
+const DefaultShutdownGrace = 30 * time.Second
+
+// Work is a claimed job with everything flow needs to run it. A Work with Err set could not be built (the file or
+// the library is gone, or the workflow has no published revision); the worker fails it without running flow.
+type Work struct {
+	Job jobs.Job
+	In  flow.RunInput
+	Err error
+	// Transient is true when Err is a database read that may work on a later try. The job retries; it does not fail.
+	Transient bool
 }
 
-// OutputMode says what happens to the result.
-type OutputMode string
-
-const (
-	// Replace swaps the original for the new file, only after the new file is complete.
-	Replace OutputMode = "replace"
-	// Beside keeps the original and writes name.hevc.ext next to it.
-	Beside OutputMode = "beside"
-	// Folder (S6) keeps the original where it is and writes the new file to another folder, in the same
-	// sub-folders as in its library, under the same name (its new type's extension).
-	Folder OutputMode = "folder"
-)
-
-// Worker pulls jobs from a Queue and runs ffmpeg.
-// ShareDown is the saved share a library's folder is in, when that share does not answer (D4c). Answering
-// is set when the share answers now but had an outage or reconnect while the job ran: the job is still put
-// back, and nothing is paused.
-type ShareDown struct {
-	ShareID   int64
-	Name      string
-	MountPath string
-	Answering bool
+// Source is where the worker gets and reports jobs. The built-in source is a thin adapter over jobs; the remote
+// client implements the same shape in a later stage.
+type Source interface {
+	Claim(ctx context.Context, workerID string) (*Work, error)
+	Finish(ctx context.Context, id int64, attempt int, r jobs.Result) error
+	Requeue(ctx context.Context, id int64, why string) error
+	Cancel(ctx context.Context, id int64) error
+	// Running says whether the job is still running in the queue. The worker asks once before a run starts, so
+	// a cancel that landed between the claim and the run still stops the run before anything is encoded.
+	Running(ctx context.Context, id int64) (bool, error)
 }
 
+// RunFunc runs one attempt. flow.Run has this shape.
+type RunFunc func(ctx context.Context, in flow.RunInput, env flow.Env) flow.Result
+
+// Emitter is the event bus as the worker uses it.
+type Emitter interface {
+	Emit(events.Event) error
+}
+
+// Config is what a worker needs. Zero durations take the defaults above. DataDir holds the raw ffmpeg logs at
+// <DataDir>/jobs/<id>/<attempt>.log. Bus may be nil, in which case the worker records nothing.
+type Config struct {
+	// Slots is the files at once the worker starts with. SlotsNow, when set, is what it may run now: a risen count
+	// starts more slots and a lowered one stops extra slots claiming, so a saved setting needs no restart. A slot
+	// over the count waits and never kills the job it is running.
+	Slots int
+	// SlotsNow is read whenever the worker looks at its count; nil keeps Slots fixed. 0 means the worker runs nothing.
+	SlotsNow      func() int
+	WorkerID      string
+	Source        Source
+	Run           RunFunc
+	Env           flow.Env
+	DataDir       string
+	Bus           Emitter
+	Tick          time.Duration
+	ShutdownGrace time.Duration
+	// DB holds the pause (settings keys workers.<id>.paused and workers.all.paused). nil means it is not kept.
+	DB *store.DB
+	// afterClaim is a test seam: it runs after a claim returns and before the job is registered as running.
+	afterClaim func(Work)
+	// MayClaim is the worker's hours (page 10): whether it may take a new job now. nil means any time.
+	// A slot outside the hours waits for its next wake or its next look; a job already running always
+	// finishes.
+	MayClaim func() bool
+	// SharePause marks a library's share down when a job hit a dropped share (S3-7): the job waits
+	// for the share instead of failing, and the library stays paused until it is back. nil means no
+	// share libraries.
+	SharePause SharePause
+}
+
+// SharePause is the library's share pause as the worker uses it. *library.Catalog has this shape.
+type SharePause interface {
+	MarkShareDown(ctx context.Context, libraryID int64) (time.Time, error)
+}
+
+// Worker runs jobs from a Source. Each of Slots slots claims and runs its own job, so the files at once run in
+// parallel; a Wake reaches every idle slot. With SlotsNow the count may rise or fall while it runs.
 type Worker struct {
-	// ShareDown says whether a library's folder is on a share that does not answer now (nil: no shares
-	// are checked). A convert that fails while it does is put back in the queue, not failed (D4c).
-	ShareDown func(folder string, jobID int64) (ShareDown, bool)
-	// Encoder is the graphics encoder the local worker uses for a video codec (ffmpeg's name, e.g. libx264), or ""
-	// for the processor (or nil: the processor). A plan it can't do, and a graphics encode that fails, use the processor.
-	// note, when set, is the job-log line for a processor the worker fell back to (not set for a processor by choice).
-	Encoder func(codec string) (enc, note string)
-	// verified is the probe of the new file the last check passed (S5: stored for its final path).
-	verified media.Info
-	check    *CheckScore // the picture check's score for the job in hand (nil: none ran); set by the comparison
-	// remote is the job a worker on another computer converts, run here (V7b2); nil for a local one.
-	remote *RemoteJob
-	// failures: the running job's path's choices for when it doesn't work (V6b; under mu)
-	failures *rules.Failures
-	// lease: the running job's lease (V7a; under mu)
-	lease  string
-	ID     string
-	Queue  Queue
-	Exec   media.Exec
-	FFmpeg string
-	// FFprobe checks the result before it replaces anything.
-	FFprobe string
-	// Template returns the template of a job's library's flow, compiled per file into the job's Plan.
-	// Nil: a legacy template from Rule and Mode for every job.
-	Template func(jobs.Job) (rules.Template, error)
-	Rule     rules.Rule
-	Mode     OutputMode
-	Poll     time.Duration
-	// OnDone is called after a job succeeds with the final path (optional).
-	OnDone func(job jobs.Job, finalPath string)
+	cfg Config
+	// wake has one token channel per slot: Wake offers a token to each, and a slot that is busy keeps its token
+	// for its next idle moment. One channel for all slots would let a single slot drain the queue while the
+	// others parked. A risen count adds channels (wmu guards the slice).
+	wake []chan struct{}
+	wmu  sync.Mutex
+	// grow is poked by Wake so a risen count starts its new slots now rather than at the next tick.
+	grow chan struct{}
 
-	// Safety checks (see verify.go). Zero values mean the defaults.
-	DecodeCheck string  // "auto" (default), "always" or "off"
-	MinSSIM     float64 // 0 = DefaultMinSSIM
-	// FullDecodeMaxSec: in "auto" mode, files up to this length are decoded completely, longer ones at
-	// three sampled places. 0 = 3 hours.
-	FullDecodeMaxSec float64
-	// FreeSpace reports the writable bytes on the volume holding dir; nil = the real thing.
-	FreeSpace func(dir string) (uint64, error)
-	// Paused, when it says so, makes the worker take no new job (Pause all, slice 24).
-	Paused func() bool
-	// StallAfter: an encode with no progress for this long is stopped and fails (0: DefaultStallAfter).
-	StallAfter time.Duration
-	// KeepDays is how many days a replaced original is kept in .syp-trash (keep.go); 0 or nil: it is
-	// deleted by the rename, as before slice 17. Journal records those swaps (needed when keeping).
-	KeepDays func() int
-	Journal  Journal
-	Now      func() time.Time // nil: time.Now
+	// mu guards stops: the cancel of each job this worker is running now. The api reaches it through
+	// CancelJob when a person cancels a running job (S3-6a).
+	mu    sync.Mutex
+	stops map[int64]context.CancelFunc
 
-	mu         sync.Mutex
-	filterMemo map[string]bool
-	current    int64              // the running job's id (0: none)
-	cancelJob  context.CancelFunc // stops only the running job
-	stopped    stopKind           // why the running job was stopped (stopNone: it was not)
-	progressAt atomic.Int64       // UnixNano of the running encode's last progress (stall watchdog)
-	// Sidecars records .srt files before they are put beside a new file (slice 25b); nil: not recorded
-	// (they are still only removed while they are ours).
-	Sidecars SidecarJournal
+	// pmu guards the pause: own is this worker's pause, all the pause for every worker, and stoppedForPause the
+	// jobs a Stop now cancelled, so their run is put back to waiting rather than cancelled.
+	pmu             sync.Mutex
+	own, all        bool
+	stoppedForPause map[int64]bool
 }
 
-// stopKind is why a running job was stopped, which decides what becomes of it.
-type stopKind int
+// New returns a worker with defaults filled in. Slots below 1 means 1.
+func New(cfg Config) *Worker {
+	if cfg.Slots < 1 {
+		cfg.Slots = 1
+	}
+	if cfg.Tick <= 0 {
+		cfg.Tick = DefaultTick
+	}
+	if cfg.ShutdownGrace <= 0 {
+		cfg.ShutdownGrace = DefaultShutdownGrace
+	}
+	if cfg.WorkerID == "" {
+		cfg.WorkerID = "local"
+	}
+	w := &Worker{cfg: cfg, stops: make(map[int64]context.CancelFunc), stoppedForPause: make(map[int64]bool),
+		grow: make(chan struct{}, 1)}
+	w.wake = make([]chan struct{}, cfg.Slots)
+	for i := range w.wake {
+		w.wake[i] = make(chan struct{}, 1)
+	}
+	w.loadPause(context.Background())
+	return w
+}
 
-const (
-	stopNone  stopKind = iota
-	stopPause          // Pause all, or its library being removed: back to the queue
-	stopUser           // Stop this file: skipped, reason user_stopped
-	stopStall          // no progress for StallAfter: failed
-)
+// slotsNow is how many files the worker may run now: SlotsNow when it is set, else the count it started with. A
+// negative answer runs nothing, like 0: the person's sum is what the page shows, and the worker follows it.
+func (w *Worker) slotsNow() int {
+	n := w.cfg.Slots
+	if w.cfg.SlotsNow != nil {
+		n = w.cfg.SlotsNow()
+	}
+	if n < 0 {
+		return 0
+	}
+	return n
+}
 
-// DefaultStallAfter is how long an encode may go without progress before the watchdog stops it.
-const DefaultStallAfter = 10 * time.Minute
+// ensureWakeLocked makes sure slot i has its token channel. The caller holds wmu.
+func (w *Worker) ensureWakeLocked(i int) {
+	for len(w.wake) <= i {
+		w.wake = append(w.wake, make(chan struct{}, 1))
+	}
+}
 
-// RequeueJob stops job id if this worker is running it and puts it back in the queue, as a pause does:
-// the original is left untouched and the temp files removed (its library is being removed, which then
-// deletes the waiting job). One already inside its swap finishes. It does not wait.
-func (w *Worker) RequeueJob(id int64) { w.stop(id, stopPause) }
+// wakeAt is the token channel of slot i, made if a risen count reached it first.
+func (w *Worker) wakeAt(i int) chan struct{} {
+	w.wmu.Lock()
+	defer w.wmu.Unlock()
+	w.ensureWakeLocked(i)
+	return w.wake[i]
+}
 
-// StopFile stops job id if this worker is running it ("Stop this file"): the original is untouched,
-// and the file is recorded as stopped by the person. It reports whether this worker was running it.
-func (w *Worker) StopFile(id int64) bool { return w.stop(id, stopUser) }
-
-// PauseNow stops this worker's running job, if any, and puts it back in the queue (Pause all; the
-// worker takes no new job while Paused says so).
-func (w *Worker) PauseNow() {
+// CancelJob stops the job if this worker is running it: its run context ends, which kills ffmpeg and lets the
+// flow remove its staging. The queue row is cancelled by the caller before this; the run then reports cancelled,
+// which the queue treats as already done. It says whether this worker had the job running.
+func (w *Worker) CancelJob(id int64) bool {
 	w.mu.Lock()
-	id := w.current
+	stop := w.stops[id]
 	w.mu.Unlock()
-	if id != 0 {
-		w.stop(id, stopPause)
+	if stop == nil {
+		return false
 	}
+	stop()
+	return true
 }
 
-func (w *Worker) busy() bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.current != 0
-}
-
-func (w *Worker) stop(id int64, why stopKind) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.current == id && w.cancelJob != nil {
-		if w.stopped == stopNone {
-			w.stopped = why
-		}
-		w.cancelJob()
-		return true
-	}
-	return false
-}
-
-func (w *Worker) templateFor(job jobs.Job) (rules.Template, error) {
-	if w.Template == nil {
-		return rules.LegacyTemplate(w.Rule, string(w.Mode)), nil
-	}
-	return w.Template(job)
-}
-
-// Run processes jobs until ctx is cancelled.
-func (w *Worker) Run(ctx context.Context) {
-	for ctx.Err() == nil {
-		ran, err := w.RunOne(ctx)
-		if err != nil {
-			log.Printf("worker %s: %v", w.ID, err)
-		}
-		if !ran {
-			select {
-			case <-ctx.Done():
-			case <-time.After(w.Poll):
-			}
+// Wake tells every idle slot that work may be waiting. Call it after a job is enqueued. It never blocks, and a wake
+// that arrives while a slot is busy is kept for that slot's next idle moment. It also tells the running worker to
+// look at its count, so a saved encoder setting takes effect at once.
+func (w *Worker) Wake() {
+	w.wmu.Lock()
+	chans := w.wake // the channels are never removed; a later append may move the slice, not this copy
+	w.wmu.Unlock()
+	for _, c := range chans {
+		select {
+		case c <- struct{}{}:
+		default:
 		}
 	}
-}
-
-// RunOne claims and processes a single job. It reports whether a job was run.
-func (w *Worker) RunOne(ctx context.Context) (bool, error) {
-	// The claim and this worker's "current" are set under its lock, so a pause or a stop that looks for
-	// the job waits for the claim and finds it: there is no moment when a job is claimed but not
-	// stoppable. (The claim itself takes no job while paused or once its stop was requested.)
-	w.mu.Lock()
-	if w.Paused != nil && w.Paused() {
-		w.mu.Unlock()
-		return false, nil
-	}
-	job, err := w.Queue.Claim(w.ID)
-	if err != nil {
-		w.mu.Unlock()
-		if errors.Is(err, jobs.ErrNoJob) {
-			return false, nil
-		}
-		return false, err
-	}
-	jobCtx, cancel := context.WithCancel(ctx)
-	w.current, w.cancelJob, w.stopped = job.ID, cancel, stopNone
-	w.failures = nil // this job's own, once its plan is made (V6b)
-	w.lease, _ = w.Queue.LeaseOf(job.ID)
-	lease := w.lease
-	w.mu.Unlock()
-	return w.runClaimed(ctx, job, jobCtx, cancel, lease, true)
-}
-
-// runClaimed runs job, claimed for this worker (current, cancelJob and lease set), and records its
-// outcome. renew: this worker renews its lease (a local job; a remote worker renews its own, V7b2).
-func (w *Worker) runClaimed(ctx context.Context, job jobs.Job, jobCtx context.Context, cancel context.CancelFunc, lease string, renew bool) (bool, error) {
-	var err error
-	if renew {
-		renewDone := make(chan struct{})
-		defer close(renewDone)
-		go w.renewLease(job.ID, lease, renewDone) // V7a: kept while it works, the probe and the checks too
-	}
-	w.jobf(job.ID, ": started")
-	// a new attempt: an earlier attempt's failure summary is not this one's (a kept attempt would show it)
-	if err := w.Queue.ClearFailureSummary(job.ID); err != nil {
-		log.Printf("clear failure summary of job %d: %v", job.ID, err)
-	}
-	if testHook != nil {
-		testHook("registered")
-	}
-	var final string
-	if w.Paused != nil && w.Paused() { // a pause that landed after the check above: nothing has started
-		w.stop(job.ID, stopPause)
-		err = context.Canceled
-	} else {
-		final, err = w.process(jobCtx, job)
-	}
-	cancel()
-	w.mu.Lock()
-	stopped := w.stopped
-	w.mu.Unlock()
-	// The job stays this worker's "current" until its outcome is recorded (deferred), so a stop in the
-	// meantime is still answered by this worker.
-	defer func() {
-		w.mu.Lock()
-		w.current, w.cancelJob, w.stopped = 0, nil, stopNone
-		w.mu.Unlock()
-	}()
-	// The job was given back to the queue (its lease ended: V7a, V7b2): another worker has it now, so
-	// there is nothing to record here.
-	if errors.Is(err, errLeaseLost) {
-		w.jobf(job.ID, ": given back to the queue (this worker no longer holds it)")
-		return true, nil
-	}
-	// A stop asked for on the job's record wins over a pause or a shutdown, so it never waits in the
-	// queue as a job no claim takes. Once the new file is in place (err == nil) the job is done.
-	if err != nil {
-		if req, rerr := w.Queue.StopRequested(job.ID); rerr == nil && req {
-			stopped = stopUser
-		}
-	}
-	if err != nil && stopped == stopUser {
-		w.jobf(job.ID, ": stopped by the person, original untouched")
-		return true, w.Queue.UserStopped(job.ID)
-	}
-	// A stop that came after the new file was in place changes nothing: the job is done (below).
-	if err != nil && stopped != stopNone && ctx.Err() == nil {
-		switch stopped {
-		case stopPause:
-			w.jobf(job.ID, ": paused, back in the queue")
-			return true, w.Queue.Release(job.ID)
-		case stopUser:
-			return true, w.Queue.UserStopped(job.ID)
-		case stopStall:
-			return true, w.Queue.Fail(job.ID, jobs.ReasonStalled, fmt.Sprintf("Stopped: no progress for %s. The original is untouched; press Retry to try again.", w.stallAfter()))
-		}
-	}
-	if err != nil {
-		if ctx.Err() != nil {
-			// Shutting down: not the file's fault, so run it again next start.
-			return true, w.Queue.Release(job.ID)
-		}
-		// D4c: a share that stopped answering is not this file's failure: back in the queue, its libraries
-		// paused by the share until it answers, and no try counted.
-		if w.ShareDown != nil {
-			if sd, down := w.ShareDown(job.Library, job.ID); down {
-				if sd.Answering {
-					words := "Put back in the queue: " + sd.Name + " lost its connection during the convert."
-					w.jobf(job.ID, " (%s): %s", job.Path, words)
-					return true, w.Queue.ShareDropped(job.ID, 0, "", words)
-				}
-				words := "Put back in the queue: " + sd.Name + " stopped answering."
-				w.jobf(job.ID, " (%s): %s", job.Path, words)
-				return true, w.Queue.ShareDropped(job.ID, sd.ShareID, sd.MountPath, words)
-			}
-		}
-		var se *SkippedError
-		if errors.As(err, &se) { // left alone by its flow (S3): Skipped, not failed, never retried
-			w.jobf(job.ID, " (%s): skipped: %s", job.Path, se.Words)
-			return true, w.Queue.Skip(job.ID, se.Words, se.Code)
-		}
-		// V6b: the path's own choice for when its conversion doesn't work comes first.
-		w.mu.Lock()
-		fs := w.failures
-		w.mu.Unlock()
-		var kept *KeptError
-		noRetry := false
-		if f := fs.For(errors.As(err, &kept)); f != nil {
-			done, rerr := w.applyFailure(job, err, f)
-			if done {
-				return true, rerr
-			}
-			noRetry = true // stop, or the last try: it fails or is kept as before, without another
-		}
-		// A failure that may pass, with a try left: back in the queue for later, from the start (DD-2).
-		if wait, ok := retryIn(err, job.Attempts); ok && !noRetry {
-			w.jobf(job.ID, " (%s): try %d of %d failed, trying again in %s: %v", job.Path, job.Attempts+1, maxTries, wait, err)
-			return true, w.Queue.RetryLater(job.ID, w.now().Add(wait), reasonCode(err), plainReason(err))
-		}
-		var ke *KeptError
-		if errors.As(err, &ke) {
-			// A safety check said no: the original is untouched, the temp file is gone.
-			w.jobf(job.ID, ": a check said no, the original is kept: %s", ke.Reason)
-			w.Queue.AddStep(job.ID, "verified", false, ke.Reason)
-			if kerr := w.Queue.Keep(job.ID, reasonCode(err), ke.Reason); kerr != nil {
-				return true, kerr
-			}
-			return true, err
-		}
-		// Mark errors from the place/replace phase (after the check: staging -> final path,
-		// the swap into the library, kept-original moves) with a type.
-		var pe *placeError
-		if errors.As(err, &pe) {
-			// The new file was made and checked, but putting it in place was refused (user review 11-13
-			// item E, the manager's check): a failed 'replace' step with the OS error as its key line,
-			// and a 'replaced' timeline entry instead of a second 'converted'.
-			w.jobf(job.ID, " (%s) failed putting the new file in place: %v", job.Path, err)
-			w.replaceStep(job.ID, pe.Started, true, pe.keyLine())
-			w.Queue.AddStep(job.ID, "replaced", false, plainFailure(err))
-			if ferr := w.Queue.Fail(job.ID, reasonCode(err), plainFailure(err)); ferr != nil {
-				return true, ferr
-			}
-			return true, err
-		}
-		w.jobf(job.ID, " (%s) failed: %v", job.Path, err)
-		w.Queue.AddStep(job.ID, "converted", false, plainFailure(err))
-		if ferr := w.Queue.Fail(job.ID, reasonCode(err), plainFailure(err)); ferr != nil {
-			return true, ferr
-		}
-		return true, err
-	}
-	st, _ := os.Stat(final)
-	var size int64
-	if st != nil {
-		size = st.Size()
-	}
-	if st != nil && w.verified.Video() != nil { // the new file's codec, size and length for the Files view (S5)
-		if b, err := json.Marshal(w.verified); err == nil {
-			w.Queue.PutProbe(final, st.Size(), st.ModTime().UnixNano(), string(b))
-		}
-	}
-	// The log line and the steps first, then done: a job's record is complete by the time its state says
-	// done, so a stream that ends on done never misses them (review-7484a34). The new file is in place
-	// already, so they are true even if recording done fails.
-	// before and after, also when the new file is not smaller (it is kept: always standardize)
-	w.jobf(job.ID, ": done, %s: %s -> %s", final, rules.HumanBytes(job.SizeBefore), rules.HumanBytes(size))
-	w.Queue.AddStep(job.ID, "verified", true, "Every check passed: the new file is complete, plays cleanly and looks like the original.")
-	if filepath.Dir(final) != filepath.Dir(job.Path) { // "Save to another folder" (S6)
-		w.Queue.AddStep(job.ID, "kept", true, "The new file was written to "+filepath.Dir(final)+"; the original stays where it is.")
-	} else if w.Mode == Beside {
-		w.Queue.AddStep(job.ID, "kept", true, "The new file was written next to the original, which stays as it is.")
-	} else {
-		w.Queue.AddStep(job.ID, "replaced", true, fmt.Sprintf("The new file is in place: %s to %s.", rules.HumanBytes(job.SizeBefore), rules.HumanBytes(size)))
-	}
-	if err := w.Queue.Complete(job.ID, final, size); err != nil {
-		return true, err
-	}
-	if w.OnDone != nil {
-		w.OnDone(job, final)
-	}
-	return true, nil
-}
-
-// FailedError is a failed conversion: Plain is what the person sees (COPY-1/COPY-2: what happened,
-// what was not touched, what to do), Err the technical cause, for the log.
-type FailedError struct {
-	Plain string
-	Err   error
-}
-
-func (e *FailedError) Error() string { return e.Plain + " (" + e.Err.Error() + ")" }
-func (e *FailedError) Unwrap() error { return e.Err }
-
-func failed(plain string, err error) error { return &FailedError{plain, err} }
-
-// jobf logs a line about job id, to the program's log and to the job's own run log (S5).
-func (w *Worker) jobf(id int64, format string, a ...any) {
-	msg := fmt.Sprintf(format, a...)
-	log.Printf("worker %s: job %d%s", w.ID, id, msg)
-	if w.Queue != nil { // the job's log lives in the database (user review 11-13 item E)
-		w.Queue.AppendLogLine(id, 0, "app", strings.TrimPrefix(strings.TrimPrefix(msg, ":"), " "))
-	}
-}
-
-// recordEncode keeps the encode step in the database: its command, how long it took, the ffmpeg lines it wrote
-// and, when it failed, the failure summary (the last error lines of ffmpeg, or the last lines if none report one).
-func (w *Worker) recordEncode(id int64, args []string, started time.Time, encErr string, terr error, probe string) {
-	if w.Queue == nil {
-		return
-	}
-	lines := strings.Split(strings.TrimSpace(encErr), "\n")
-	if encErr == "" {
-		lines = nil
-	}
-	for _, l := range lines {
-		stream := "stderr"
-		if strings.HasPrefix(strings.ToLower(l), "libva info:") { // the GPU driver's chatter: kept in the log, not shown as ffmpeg's output
-			stream = "info"
-		}
-		w.Queue.AppendLogLine(id, 0, stream, l)
-	}
-	outcome := "ok"
-	if terr != nil {
-		outcome = "failed"
-	}
-	w.Queue.RecordRunStep(id, jobs.RunStep{Index: 0, Name: "encode", StartedAt: started.UTC().Format(time.RFC3339),
-		TookMs: w.now().Sub(started).Milliseconds(), Outcome: outcome, Command: "ffmpeg " + strings.Join(args, " "), Probe: probe, OutputLines: len(lines)})
-	if terr == nil {
-		return
-	}
-	var keys []string
-	for _, l := range lines {
-		if jobs.InfoLine(l) {
-			continue
-		}
-		if strings.Contains(strings.ToLower(l), "error") || strings.Contains(strings.ToLower(l), "invalid") {
-			keys = append(keys, l)
-		}
-	}
-	ran, exit := ffmpegExit(terr)
-	w.Queue.SetFailureSummary(id, jobs.FailureSummary{Step: 0, StepCount: 1, AfterMs: w.now().Sub(started).Milliseconds(),
-		ExitCode: exit, FfmpegRan: ran, KeyLines: keys})
-}
-
-// SkippedError: the file is not converted because its flow leaves it alone (S3's Dolby Vision skips);
-// the job ends as a skipped file with these words and code.
-type SkippedError struct{ Words, Code string }
-
-// placeError is an error from the place/replace phase (after the encode and check).
-// It wraps the underlying error with the path that was being written to.
-type placeError struct {
-	Path    string    // the file or folder the system refused, exactly as the OS error names it
-	Words   string    // the OS error's own words ("permission denied", "read-only file system")
-	Started time.Time // when putting the new file in place began, for the replace step's timing
-	Err     error
-}
-
-func (e *placeError) Error() string { return e.Err.Error() }
-func (e *placeError) Unwrap() error { return e.Err }
-
-// replaceStep records a replace step (Index 2) when the file swap/placement
-// phase completes or fails. On success Outcome is "ok"; on failure it records
-// the failure details so the log shows what went wrong with the placement.
-func (w *Worker) replaceStep(id int64, started time.Time, failed bool, result string) {
-	if w.Queue == nil {
-		return
-	}
-	outcome := "ok"
-	tookMs := w.now().Sub(started).Milliseconds()
-	if failed {
-		outcome = "failed"
-	}
-	w.Queue.RecordRunStep(id, jobs.RunStep{Index: 2, Name: "replace",
-		StartedAt: started.UTC().Format(time.RFC3339),
-		TookMs:    tookMs, Outcome: outcome, Result: result})
-	if !failed {
-		return
-	}
-	w.Queue.AppendLogLine(id, 2, "app", result)
-	w.Queue.SetFailureSummary(id, jobs.FailureSummary{
-		Step: 2, StepCount: 3, AfterMs: tookMs,
-		ExitCode: -1, FfmpegRan: true, KeyLines: []string{result},
-	})
-}
-
-// placeError records the place failure steps and returns a wrapped error.
-// It extracts the path from *os.PathError / *os.LinkError when present, and
-// names a .syp staging folder's parent instead of the staging folder itself.
-func (w *Worker) placeError(jobID int64, placeStarted time.Time, final string, err error) error {
-	if err == nil {
-		return nil
-	}
-	pe := &placeError{Path: final, Started: placeStarted, Err: err}
-	var pathErr *os.PathError
-	var linkErr *os.LinkError
-	switch {
-	case errors.As(err, &linkErr): // rename/link: the destination is where the write was refused
-		pe.Path, pe.Words = linkErr.New, linkErr.Err.Error()
-	case errors.As(err, &pathErr):
-		pe.Path, pe.Words = pathErr.Path, pathErr.Err.Error()
+	select {
+	case w.grow <- struct{}{}:
 	default:
-		pe.Words = err.Error()
 	}
-	return pe
 }
 
-// keyLine is the failure summary's line for a place error, in the form jobs.DeniedFolder reads
-// ("Couldn't write <path>: <words>"), so the person's sentence names the real folder.
-func (e *placeError) keyLine() string { return "Couldn't write " + e.Path + ": " + e.Words }
-
-func (e *SkippedError) Error() string { return "skipped: " + e.Words }
-
-const cannotRead = "shrink-your-shit is not allowed to read this file, so nothing was converted. Let it read the file (Settings > About says how), then press Retry."
-
-const diskFull = "The disk is full, so converting stopped. Your original was not touched. Free some space, then press Retry."
-
-// plainFailure is the plain words for a failed conversion: a full disk and a folder it may not write
-// in are said as such; a FailedError says its own; anything else gets the general sentence.
-func plainFailure(err error) string {
-	var fe *FailedError
-	switch {
-	case errors.As(err, &fe): // a stage that says its own, more precisely
-		return fe.Plain
-	case errors.Is(err, syscall.ENOSPC):
-		return diskFull
-	case errors.Is(err, fs.ErrPermission):
-		return "shrink-your-shit is not allowed to write in this folder, so converting stopped. Your original was not touched. Let it write there (Settings > About says how), then press Retry."
+// Run starts the slots and blocks until ctx is done and every slot has returned. A job running when ctx is done gets
+// ShutdownGrace to finish; after that it is cancelled and requeued. With SlotsNow, slots are added as the count
+// rises; a slot over the count stops claiming until it may again, so a lowered count lets the running files finish.
+func (w *Worker) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	started := 0
+	startMore := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for n := w.slotsNow(); started < n; {
+			i := started
+			started++
+			ch := w.wakeAt(i)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				w.slot(ctx, i, ch)
+			}()
+		}
 	}
-	return "Converting did not finish. Your original was not touched. Press Retry; if it keeps failing, Settings > About shows what went wrong."
-}
-
-// reasonCode is the code of a failed or refused conversion (one of jobs.JobReasonCodes), beside its
-// plain words (plainReason): the same cases, in the same order.
-func reasonCode(err error) string {
-	var ke *KeptError
-	var fe *FailedError
-	switch {
-	case errors.As(err, &ke):
-		return ke.Code
-	case errors.As(err, &fe) && fe.Plain == diskFull:
-		return jobs.ReasonDiskFull
-	case errors.As(err, &fe) && fe.Plain == cannotRead:
-		return jobs.ReasonCannotRead
-	case errors.As(err, &fe):
-		return jobs.ReasonConvertFailed
-	case errors.Is(err, syscall.ENOSPC):
-		return jobs.ReasonDiskFull
-	case errors.Is(err, fs.ErrPermission):
-		return jobs.ReasonCannotWrite
-	}
-	return jobs.ReasonConvertFailed
-}
-
-// plainReason is the plain words of a failed or refused conversion.
-func plainReason(err error) string {
-	var ke *KeptError
-	if errors.As(err, &ke) {
-		return ke.Reason
-	}
-	return plainFailure(err)
-}
-
-// errIsLink: the file is a link (or another reparse point), which is never followed (slice 23).
-var errIsLink = errors.New("the file is a link")
-
-func errorIs(err, target error) bool { return errors.Is(err, target) }
-
-// errStopRequested: "Stop this file" was recorded on the job before its swap; nothing was replaced.
-var errStopRequested = errors.New("stopped by the person before the new file was put in place")
-
-// testHook, if set, is called at named points of RunOne ("registered"), so tests can land a pause or a
-// stop exactly there.
-var testHook func(at string)
-
-func (w *Worker) stallAfter() time.Duration {
-	if w.StallAfter > 0 {
-		return w.StallAfter
-	}
-	return DefaultStallAfter
-}
-
-// watchStall stops job id (stopStall) if its encode reports no progress for stallAfter. The returned
-// func ends the watch. Checks after the encode have their own time limits (slice 10).
-func (w *Worker) watchStall(id int64) func() {
-	w.progressAt.Store(time.Now().UnixNano())
-	after := w.stallAfter()
-	done := make(chan struct{})
+	startMore()
+	// One supervisor watches the count: the tick catches a change whose wake was missed, and Wake pokes it for the
+	// common case. Once it has returned, no more slots are added, so waiting for the started ones is safe.
+	supDone := make(chan struct{})
 	go func() {
-		t := time.NewTicker(max(after/20, 10*time.Millisecond))
+		defer close(supDone)
+		t := time.NewTicker(w.cfg.Tick)
 		defer t.Stop()
 		for {
 			select {
-			case <-done:
+			case <-ctx.Done():
 				return
 			case <-t.C:
-				if time.Since(time.Unix(0, w.progressAt.Load())) >= after {
-					w.jobf(id, ": no progress for %s, stopping it", after)
-					w.stop(id, stopStall)
-					return
-				}
+				startMore()
+			case <-w.grow:
+				startMore()
 			}
 		}
 	}()
-	return func() { close(done) }
+	<-ctx.Done()
+	<-supDone
+	wg.Wait()
 }
 
-// watchRemoteStall is watchStall for a remote worker's encode: the worker reports its position, and the
-// job is stopped (stopStall, the same words and retry rules) when it hasn't moved on for stallAfter
-// while the worker says it is converting.
-func (w *Worker) watchRemoteStall(id int64, rj *RemoteJob) func() {
-	after := w.stallAfter()
+func (w *Worker) slot(ctx context.Context, i int, wake chan struct{}) {
+	for ctx.Err() == nil {
+		if i >= w.slotsNow() {
+			// The count is below this slot's number: it waits without claiming. A running job is never killed by a
+			// lowered count; this is only reached between jobs (or on the first look of a newly risen slot).
+			w.idle(ctx, wake)
+			continue
+		}
+		if w.paused() {
+			// A paused worker starts no new file; a running one finishes or is stopped by the pause itself.
+			w.idle(ctx, wake)
+			continue
+		}
+		if w.cfg.MayClaim != nil && !w.cfg.MayClaim() {
+			// Outside its hours the worker takes nothing new; a wake (the hours were saved, a job was
+			// queued) or the tick brings the slot back for another look.
+			w.idle(ctx, wake)
+			continue
+		}
+		work, err := w.cfg.Source.Claim(ctx, w.cfg.WorkerID)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			w.record(events.KindError, events.LevelError, 0, 0, "claim.failed", err.Error())
+			w.idle(ctx, wake)
+			continue
+		}
+		if work == nil {
+			w.idle(ctx, wake)
+			continue
+		}
+		if w.cfg.afterClaim != nil {
+			w.cfg.afterClaim(*work)
+		}
+		w.execute(ctx, *work)
+	}
+}
+
+// idle waits for this slot's wake, the fallback tick, or shutdown. It never spins.
+func (w *Worker) idle(ctx context.Context, wake chan struct{}) {
+	t := time.NewTimer(w.cfg.Tick)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-wake:
+	case <-t.C:
+	}
+}
+
+// execute runs one claimed job and writes its result. The run gets its own context: it ends when the job does, or
+// when shutdown has lasted ShutdownGrace, so the write-back below can still reach the database during shutdown.
+func (w *Worker) execute(ctx context.Context, work Work) {
+	j := work.Job
+	wctx := context.WithoutCancel(ctx)
+
+	if work.Err != nil {
+		if work.Transient {
+			w.finish(wctx, j, jobs.Result{
+				Verdict: jobs.VerdictRetry, Reason: "could not read the library right now: " + work.Err.Error(),
+				Code: "worker.read_failed", FailedStep: "worker", NextAction: flow.NextTriedAgain,
+			})
+			return
+		}
+		w.finish(wctx, j, jobs.Result{
+			Verdict: jobs.VerdictFail, Reason: "could not build the run: " + work.Err.Error(),
+			Code: "worker.build_failed", FailedStep: "worker", NextAction: flow.NextWorker,
+		})
+		return
+	}
+
+	runCtx, cancel := context.WithCancel(wctx)
+	defer cancel()
+	w.mu.Lock()
+	w.stops[j.ID] = cancel
+	w.mu.Unlock()
+	defer func() {
+		w.mu.Lock()
+		delete(w.stops, j.ID)
+		w.mu.Unlock()
+	}()
+	// A pause or Stop now that landed between the claim and this registration found nothing to stop. The file has not
+	// started, so its job goes back to waiting (not a try), the same as a Stop now would have left it.
+	if w.paused() {
+		if err := w.cfg.Source.Requeue(wctx, j.ID, StopReason); err != nil {
+			w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "requeue.failed", err.Error())
+		}
+		return
+	}
+	// A person may have cancelled the job between the claim and this point: the row is already cancelled, and
+	// nothing should be encoded for it. A read that fails leaves the run going; if the job really was cancelled,
+	// the result write is refused and startup recovery has nothing left to do.
+	if running, err := w.cfg.Source.Running(wctx, j.ID); err == nil && !running {
+		cancel()
+	}
 	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		t := time.NewTicker(max(after/20, 10*time.Millisecond))
-		defer t.Stop()
-		for {
+		select {
+		case <-ctx.Done():
+			t := time.NewTimer(w.cfg.ShutdownGrace)
+			defer t.Stop()
 			select {
 			case <-done:
-				return
-			case now := <-t.C:
-				if still, judging := rj.stillFor(now); judging && still >= after {
-					w.jobf(id, ": the remote encode made no progress for %s, stopping it", after)
-					w.stop(id, stopStall)
-					return
-				}
+			case <-t.C:
+				cancel()
 			}
-		}
-	}()
-	return func() { close(done) }
-}
-
-// BesidePath is the output name in Beside mode.
-func BesidePath(src string) string { return BesidePathAs(src, filepath.Ext(src)) }
-
-// BesidePathAs is the output name in Beside mode for a new file of type ext (".mkv"): name.hevc.mkv.
-func BesidePathAs(src, ext string) string {
-	return strings.TrimSuffix(src, filepath.Ext(src)) + ".hevc" + ext
-}
-
-// process converts one file and replaces the original only if every safety check passes. The order is
-// the safety story: nothing is written until the pre-checks pass; the new file is only ever a temp
-// file next to the original; every check runs on that temp file; the rename is the very last step, and
-// any error or "no" before it removes the temp file and leaves the original exactly as it was.
-func (w *Worker) process(ctx context.Context, job jobs.Job) (final string, err error) {
-	// An earlier try of this job may have left .srt files it could not remove (they are on record): they
-	// go first, on every try and whatever the setting is now, each only if it is still exactly ours, so a
-	// try never takes its own file for someone else's and none is left behind. One that still cannot be
-	// removed makes this try one to repeat later (DD-2, reviews 222be8f, 13fb51f).
-	if err := w.clearOwnSidecars(job.ID); err != nil {
-		return "", retryable(err, retryGeneral)
-	}
-	tmpl, err := w.templateFor(job)
-	if err != nil {
-		ferr := failed("This library's setting could not be read, so converting did not start. Your original was not touched. Open the library and save its setting again, then press Retry.", err)
-		if errors.Is(err, jobs.ErrLibraryGone) || errors.Is(err, jobs.ErrNotFound) { // gone: trying again changes nothing
-			return "", ferr
-		}
-		return "", retryable(ferr, retryGeneral) // the database was busy
-	}
-	// Convert again (design 11:45Z): a file that replaced its original runs from the original kept in
-	// .syp-trash, never from our own output; the new file replaces our earlier one (replaceOwnOutput).
-	srcPath, again, err := w.againSource(job)
-	if err != nil {
-		return "", err
-	}
-	// A link is never followed: checked before opening, and the open itself does not follow one (slice 23).
-	if lst, err := os.Lstat(srcPath); err == nil && lst.Mode()&fs.ModeSymlink != 0 {
-		return "", kept("%s", rules.SkipWords[rules.SkipSymlink])
-	}
-	before, serr := statOpen(srcPath)
-	if errors.Is(serr, errIsLink) {
-		return "", kept("%s", rules.SkipWords[rules.SkipSymlink])
-	}
-	if serr != nil {
-		if errors.Is(serr, fs.ErrNotExist) {
-			return "", failed("The file is not there any more, so nothing was converted.", serr)
-		}
-		if errors.Is(serr, fs.ErrPermission) { // not a write: the generic permission words would point the wrong way
-			return "", failed(cannotRead, serr)
-		}
-		return "", fmt.Errorf("source file: %w", serr)
-	}
-	// The file as the system keeps it (on Windows read through its handle, with its change time, which
-	// os.FileInfo does not carry there): compared again before the swap (review 86970d8).
-	beforeState, err := readSourceState(srcPath, before)
-	if err != nil {
-		return "", failed(cannotRead, err)
-	}
-	// The file guards again (slice 23; the scanner decided earlier, and the file may have gained another
-	// name since): a shared file is left alone. sourceUnchanged checks it again right before the swap.
-	if media.LinkCount(srcPath, before) > 1 {
-		return "", kept("%s", rules.SkipWords[rules.SkipSharedFile])
-	}
-	if err := removeLeftoverTemps(job.Path); err != nil {
-		return "", err
-	}
-	var stage *staged
-	defer func() {
-		if stage != nil {
-			stage.remove() // after a successful move only the empty folder is left
-		}
-	}()
-
-	// What the source looks like (and so what the new file must look like).
-	pctx, pcancel := context.WithTimeout(ctx, quickTimeout)
-	src, perr := media.Probe(pctx, w.Exec, w.FFprobe, srcPath)
-	pcancel()
-	if perr != nil {
-		if errors.Is(pctx.Err(), context.DeadlineExceeded) {
-			return "", checkFailed(pctx, "reading the original", perr)
-		}
-		log.Printf("worker %s: %s: %v", w.ID, job.Path, perr)
-		return "", kept("the original can't be read any more, so it was left as it is")
-	}
-	if err := w.preflight(srcPath, before.Size()); err != nil {
-		return "", err
-	}
-	var packets int64
-	if ord := src.MainVideoOrdinal(); ord >= 0 {
-		cctx, ccancel := context.WithTimeout(ctx, countTimeout)
-		n, cerr := media.CountVideoPackets(cctx, w.Exec, w.FFprobe, srcPath, ord)
-		ccancel()
-		if cerr != nil {
-			return "", checkFailed(cctx, "counting the original's video frames", cerr)
-		}
-		packets = n
-	}
-	// The Plan for this file, from its library's flow and the probe just taken: what to run, and what
-	// the result must look like. Whether to convert it was the scanner's decision (as before Plans);
-	// only a flow that cannot say how to convert stops the job here.
-	plan := tmpl.Compile(src)
-	if fb, err := w.Queue.FallbackOf(job.ID); err == nil && fb != "" { // V6b: it falls back to another path
-		var b rules.Branch
-		if json.Unmarshal([]byte(fb), &b) == nil {
-			plan = rules.CompileBranch(b, src, tmpl.Languages)
-		}
-	}
-	w.mu.Lock()
-	w.failures = plan.OnFailure // what this path does when it doesn't work (RunOne reads it)
-	w.mu.Unlock()
-	// Dolby Vision the flow leaves alone is never encoded, whatever was decided when the job was queued
-	// (review a09f6f5: a job queued before migration 17 or a setting change). Only these skips: the
-	// others stay the scanner's decision, as before Plans.
-	if words, code := tmpl.DolbyVisionHold(src); code != "" { // from the probe, not the Plan's skip (review 7ab8f72)
-		if again != nil {
-			return "", againLeftAlone()
-		}
-		return "", &SkippedError{Words: words, Code: code}
-	}
-	// Any skip of the Plan made now (the flow changed since the job was queued: an HDR file with a
-	// non-HEVC target, a choice that can't run...) ends the job as a skipped file with that reason,
-	// never an encode (review 6cafc6f: the second such case after Dolby Vision). The scanner's rules
-	// for what is queued are unchanged.
-	if plan.Skip != "" && again != nil { // the done job stays done: its file and kept original as they are
-		return "", againLeftAlone()
-	}
-	if plan.Skip != "" {
-		code := plan.SkipCode
-		if code == "" {
-			code = rules.SkipSettingCannotRun
-		}
-		return "", &SkippedError{Words: plan.Skip, Code: code}
-	}
-	if plan.Video.Codec == "" {
-		return "", failed("This library's setting can't convert this file, so it was left as it is.", fmt.Errorf("its library's flow cannot convert it: %s", plan.Skip))
-	}
-	// What the conversion will do, logged only now that it runs (review 48f07eb: a skipped Plan
-	// converts nothing, so its notes would be untrue).
-	if plan.MainAudioUsed { // Basic's stereo AAC found no track in the person's languages (S4)
-		w.jobf(job.ID, " (%s): %s", job.Path, rules.NoAudioInMyLanguageMain)
-	}
-	if plan.TypeNote != "" { // "keep" made this MP4 an MKV (review 4ac9c0d)
-		w.jobf(job.ID, " (%s): %s", job.Path, plan.TypeNote)
-	}
-	if plan.SmallKept { // design, 02:26Z: once per file
-		w.jobf(job.ID, " (%s): %s", job.Path, rules.SmallKeptNote)
-	}
-	if plan.AudioFolded { // design, 01:52Z: once per file
-		w.jobf(job.ID, " (%s): %s", job.Path, rules.FoldedNote)
-	}
-	if plan.StyledSubsPlain { // design, 02:49Z: once per file
-		w.jobf(job.ID, " (%s): %s", job.Path, rules.StyledSubsNote)
-	}
-	if plan.HDRNote != "" { // what the HDR conversion does not keep (S3)
-		w.jobf(job.ID, " (%s): %s", job.Path, plan.HDRNote)
-	}
-	exp := plan.Expect(src, packets)
-	if exp.DurationSec <= 0 {
-		exp.DurationSec = job.DurationSec
-	}
-	// The job keeps what it is about to do and how the result will be judged. If that cannot be
-	// recorded, it does not start: nothing has been written yet.
-	snap := rules.Snapshot{Plan: plan, Expect: exp, Verify: w.verification(exp), Source: &src}
-	b, err := json.Marshal(snap)
-	if err == nil {
-		err = w.Queue.RecordPlan(job.ID, string(b), snap.Fingerprint())
-	}
-	if err != nil {
-		return "", retryable(failed("What this conversion will do could not be recorded, so it did not start. Your original was not touched. Press Retry.", err), retryGeneral)
-	}
-
-	ext := filepath.Ext(job.Path)
-	if plan.Container != "" {
-		ext = "." + plan.Container
-	}
-	// Where the new file goes: beside the original, at its name, or, in replace mode with another file
-	// type, at its name with the new extension (25a-2).
-	newName := rules.ReplaceName(job.Path, ext)
-	switch OutputMode(plan.Output) {
-	case Beside:
-		newName = BesidePathAs(job.Path, ext)
-	case Folder:
-		dir := plan.OutputDir
-		if plan.FolderMode == rules.NextToLibrary { // V5a: the library's own folder beside it, or its override
-			d, problem, err := w.Queue.OutputFolder(job.LibraryID, job.Library)
-			if err != nil {
-				return "", retryable(failed("This library's folder for new files could not be read, so converting did not start. Your original was not touched. Press Retry.", err), retryGeneral)
-			}
-			if problem != nil {
-				return "", failed(problem.Message+" Your original was not touched.", errors.New(problem.Code))
-			}
-			dir = d
-		}
-		newName = FolderPath(dir, job.Library, job.Path, ext)
-		if err := os.MkdirAll(filepath.Dir(newName), 0o755); err != nil {
-			return "", failed("The folder for new files can't be written to, so nothing was converted. Your original was not touched. Check the flow's folder, then press Retry.", err)
-		}
-		if err := removeLeftoverTemps(newName); err != nil { // an earlier run's, staged there (review-697332b P2)
-			return "", err
-		}
-		if err := w.preflight(newName, before.Size()); err != nil { // its own disk: the new file is made there (review 6cafc6f)
-			return "", err
-		}
-	}
-	if keepsOriginal(plan) { // the name is taken already: no point converting (checked again at the end)
-		if OutputMode(plan.Output) == Folder || OutputMode(plan.Output) == Beside { // beside too (Convert again, design 11:45Z)
-			// our own earlier output may be there (the original changed and is converted again): it is
-			// replaced once the new file passes its checks; a file we didn't make never is (design 01:04Z)
-			if lst, err := os.Lstat(newName); err == nil && !w.ownOutput(newName, lst) {
-				return "", failed(takenWords(plan)(newName), fs.ErrExist)
-			}
-		} else if _, err := os.Lstat(newName); err == nil {
-			return "", failed(fmt.Sprintf("There is already a file named %s next to the original, so the new file was not made. Nothing was changed. Move or rename that file, then press Retry.", filepath.Base(newName)), fs.ErrExist)
-		}
-	} else if again != nil && OutputMode(plan.Output) != Replace {
-		return "", failed("This library's workflow no longer replaces files, so this file can't be converted again from its kept original. Nothing was changed.", errors.New("convert again: not a replace"))
-	} else if newName != job.Path && exists(newName) && (again == nil || newName != again.Dest()) { // a renaming replace never replaces another file (Convert again: but our own earlier one)
-		return "", failed(rules.NameTaken(newName), fs.ErrExist)
-	}
-	// Subtitles saved as .srt files go beside the new file and never over another file: a name taken
-	// already stops the job before anything is converted (checked again when they are put in place).
-	for _, o := range plan.SubtitleFiles() {
-		if name := rules.SrtName(newName, o.Extract); exists(name) {
-			return "", failed(srtTaken(name), fs.ErrExist)
-		}
-	}
-	stageNear := job.Path
-	if OutputMode(plan.Output) == Folder {
-		stageNear = newName // staged in the folder for new files: the last step is a rename on its disk
-	}
-	stage, err = newStaged(stageNear, ext)
-	if err != nil {
-		return "", err
-	}
-	tmp := stage.path
-	// The local worker encodes with its graphics encoder for this plan's format when it can do this plan; else,
-	// and for a remote worker, the processor (its own arguments are FFmpegArgs, unchanged).
-	gpu := ""
-	args := plan.FFmpegArgs(srcPath, tmp)
-	if w.remote == nil && w.Encoder != nil {
-		want, note := w.Encoder(plan.Video.Codec)
-		if want != "" && !plan.Video.Copy {
-			var ok bool
-			if args, ok = plan.FFmpegArgsWith(srcPath, tmp, want); ok {
-				gpu = want
-			} else {
-				w.jobf(job.ID, ": encoder %s can't do this file; using the processor", want)
-			}
-		} else if note != "" && !plan.Video.Copy {
-			w.jobf(job.ID, ": %s", note)
-		}
-	}
-	setLive(job.ID, LiveJob{Worker: w.ID, Started: w.now(), ConvertingTo: convertingTo(plan, src), Encoder: encoderWordsUsed(plan, gpu),
-		Decoder: decoderWords(src), Progress: media.Progress{ETASeconds: -1}})
-	defer dropLive(job.ID)
-	var encErr string
-	var terr error
-	encStart := w.now()
-	if w.remote != nil { // V7b2: a worker on another computer converts and checks; its file comes up here
-		stopWatch := w.watchRemoteStall(job.ID, w.remote)
-		var ran []string
-		encErr, ran, terr = w.remote.convert(ctx, w, job, snap, srcPath, tmp)
-		stopWatch()
-		if ran != nil { // the command the remote ran (its processor's after a graphics encoder fell back), not the server's plan
-			args = ran
-		}
-		var k *KeptError
-		if errors.As(terr, &k) || errors.Is(terr, errLeaseLost) {
-			return "", terr
-		}
-	} else {
-		encErr, terr = w.encodeLocal(ctx, job, args)
-		if gpu != "" && w.gpuFailed(ctx, terr) { // a graphics encoder that fails converts again on the processor
-			w.recordEncode(job.ID, args, encStart, encErr, terr, probeSummary(src))
-			reason := firstLines(encErr, 1)
-			if reason == "" {
-				reason = terr.Error()
-			}
-			// Truncate, don't remove: the staged file is checked by identity (staged.intact), so the retry must
-			// write into the same file, not a new one that may get another inode.
-			if err := os.Truncate(tmp, 0); err != nil {
-				encErr, terr = "", fmt.Errorf("clearing the partial output: %w", err)
-			} else {
-				w.jobf(job.ID, ": %s failed (%s); converted on the processor", gpu, reason)
-				args = plan.FFmpegArgs(srcPath, tmp)
-				setLive(job.ID, LiveJob{Worker: w.ID, Started: w.now(), ConvertingTo: convertingTo(plan, src), Encoder: encoderWords(plan),
-					Decoder: decoderWords(src), Progress: media.Progress{ETASeconds: -1}})
-				encStart = w.now()
-				encErr, terr = w.encodeLocal(ctx, job, args)
-			}
-		}
-	}
-	w.recordEncode(job.ID, args, encStart, encErr, terr, probeSummary(src))
-	if terr == nil {
-		w.Queue.AddStep(job.ID, "converted", true, "Converted: "+convertingTo(plan, src)+".")
-	}
-	if terr != nil {
-		if errors.Is(terr, context.Canceled) || ctx.Err() != nil {
-			return "", terr // stopped or shutting down: RunOne decides, not a failure of the file
-		}
-		if errors.Is(terr, syscall.ENOSPC) || strings.Contains(encErr+terr.Error(), "No space left on device") {
-			return "", retryable(failed(diskFull, terr), retrySpace)
-		}
-		ferr := failed("Converting stopped with an error. Your original was not touched. Press Retry; if it keeps failing, the file may be damaged.", fmt.Errorf("%w: %s", terr, firstLines(encErr, 3)))
-		if killedBySignal(terr) { // stopped by the system (out of memory...), not a problem of the file
-			return "", retryable(ferr, retryGeneral)
-		}
-		return "", ferr
-	}
-	// Errors ffmpeg reported while reading the original mean it is damaged: converting it would bake
-	// the damage in and delete the only copy that might still be repaired or fetched again.
-	if dmg := sourceDamage(encErr); dmg.Found() {
-		if dmg.FileLevel || dmg.Pictures > maxDamagedPictures {
-			// The check step records the refusal (its Result is the kept reason), then the lines the UI shows.
-			const reason = "the original file has errors, so it was not converted (converting would keep the damage)"
-			errorsLine := "Errors: the file as a whole is damaged; that is never tolerated"
-			if !dmg.FileLevel {
-				errorsLine = fmt.Sprintf("Errors: %d damaged %s; up to %d are tolerated", dmg.Pictures, plural(dmg.Pictures, "picture", "pictures"), maxDamagedPictures)
-			}
-			w.Queue.RecordRunStep(job.ID, jobs.RunStep{Index: 1, Name: "check", StartedAt: w.now().UTC().Format(time.RFC3339),
-				Outcome: "failed", Result: reason})
-			w.Queue.AppendLogLine(job.ID, 1, "check", "Check: damage in the original, read while converting")
-			w.Queue.AppendLogLine(job.ID, 1, "check", errorsLine)
-			for _, l := range dmg.Lines {
-				w.Queue.AppendLogLine(job.ID, 1, "check", l)
-			}
-			log.Printf("worker %s: %s: the original has errors: %s", w.ID, job.Path, strings.Join(dmg.Lines, " | "))
-			return "", kept(reason)
-		}
-		w.Queue.AppendLogLine(job.ID, 0, "app", fmt.Sprintf("The original has a little damage (%d damaged %s, up to %d are tolerated); converted anyway.",
-			dmg.Pictures, plural(dmg.Pictures, "picture", "pictures"), maxDamagedPictures))
-	}
-
-	// If the source changed while we encoded, the new file is stale: say so first (otherwise the
-	// checks would report a confusing mismatch), and check again right before replacing.
-	if err := sourceUnchanged(srcPath, before, beforeState); err != nil {
-		return "", err
-	}
-	if err := stage.intact(); err != nil {
-		return "", err
-	}
-	w.check = nil
-	w.verified = media.Info{} // the new file's probe is only what this check read (a failed probe leaves it empty)
-	checkStart := w.now()
-	verr := w.verify(ctx, src, exp, srcPath, tmp, before.Size())
-	w.recordCheck(job.ID, checkStart, verr)
-	if err := verr; err != nil {
-		var k *KeptError
-		if errors.As(err, &k) && plan.Video.PeakLimitKbps > 0 && strings.HasPrefix(k.Reason, pictureTooDifferent) {
-			// design (SCREENS V3 step 3): VBR's own words; the measured similarity goes to the run log
-			w.jobf(job.ID, ": %s", k.Reason)
-			k.Reason = "Kept the original: under a " + rules.Mbps(plan.Video.PeakLimitKbps) + " Mbps max bitrate the picture would suffer."
-		}
-		if errors.As(err, &k) {
-			w.recordCheckFailure(job.ID, checkStart, k, args, src)
-		}
-		return "", err
-	}
-	for k := range plan.SubtitleFiles() { // each subtitle that was to be saved as a file was saved
-		if st, err := os.Lstat(rules.StagedSrt(tmp, k)); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
-			return "", kept("a subtitle could not be saved as a separate file")
-		}
-	}
-	// The original's permissions, only now that the file has been checked.
-	if err := stage.intact(); err != nil {
-		return "", err
-	}
-	if err := os.Chmod(tmp, before.Mode().Perm()); err != nil {
-		return "", fmt.Errorf("temp file permissions: %w", err)
-	}
-	// Its modification time and owner too (slice 23), where the system allows: media servers and
-	// backups key on the time, and the file stays the user's. Set before the swap, so the identity the
-	// swap records is the one the file keeps.
-	if err := os.Chtimes(tmp, time.Now(), before.ModTime()); err != nil {
-		w.jobf(job.ID, ": could not keep the modification time: %v", err)
-	}
-	if err := keepOwner(tmp, before); err != nil {
-		w.jobf(job.ID, ": could not keep the owner: %v", err)
-	}
-	final = newName
-	// Rename is atomic on one filesystem: the original is only replaced by a complete file. Right
-	// before each try, the original must still be the file we read and the temp file still the one
-	// we created and checked. A plain rename cannot make that last check and the move one step, so a
-	// change in the instant between them is not caught (see docs/STATUS.md).
-	// From here the swap runs to its end even if the job is stopped meanwhile (it takes milliseconds,
-	// or a few seconds of retries on Windows): a stop never leaves half a swap, and the job is done.
-	// The last moment a stop can still prevent the swap: one that cancelled the job, or one recorded on
-	// the job (it may have reached no worker).
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	if req, err := w.Queue.StopRequested(job.ID); err != nil {
-		return "", retryable(fmt.Errorf("checking for a stop: %w", err), retryGeneral) // nothing replaced yet
-	} else if req {
-		return "", errStopRequested
-	}
-	ctx = context.WithoutCancel(ctx)
-	if err := hook("before swap"); err != nil {
-		return "", err
-	}
-	stillOK := func() error {
-		if err := sourceUnchanged(srcPath, before, beforeState); err != nil {
-			return err
-		}
-		if err := w.stillHolds(job.ID); err != nil { // V7a: a worker that lost its lease never puts a file in place
-			return err
-		}
-		return stage.intact()
-	}
-	placeStarted := w.now()
-	placed, err := w.installSubtitles(plan, job.ID, tmp, final)
-	if err != nil {
-		return "", w.placeError(job.ID, placeStarted, final, err)
-	}
-	if len(placed) > 0 {
-		if err := hook("subtitles placed"); err != nil {
-			return "", err // a crash here: RecoverSidecars removes them at the next start
-		}
-	}
-	removePlaced := func() { // the swap did not happen: the .srt files we put beside it go again
-		w.removeSidecars(job.ID, placed)
-	}
-	swapped := func() { // the swap is done: the .srt files stay; their record goes
-		if w.Sidecars != nil && len(placed) > 0 {
-			w.Sidecars.DropSidecars(job.ID)
-		}
-	}
-	days := 0
-	if w.KeepDays != nil {
-		days = w.KeepDays()
-	}
-	if again != nil { // Convert again: our earlier file goes, the original stays kept (its days start again)
-		if err := w.replaceOwnOutput(ctx, *again, stage, final, days, stillOK); err != nil {
-			removePlaced()
-			return "", w.placeError(job.ID, placeStarted, final, err)
-		}
-		swapped()
-		w.replaceStep(job.ID, placeStarted, false, "")
-		return final, nil
-	}
-	renaming := !keepsOriginal(plan) && final != job.Path
-	if renaming && w.Journal == nil {
-		return "", failed("This setting changes the file type, which needs the record of kept originals, and it is not available here. Your original was not touched.", errors.New("no journal"))
-	}
-	if (final == job.Path && days > 0 || renaming) && w.Journal != nil {
-		// The original is kept: moved into .syp-trash, journaled (keep.go). A change of name always is
-		// (also with 0 days: then it is deleted right after), so no step of it is ever unrecorded.
-		if err := w.keepAndReplace(ctx, job, stage, before, final, days, stillOK); err != nil {
-			removePlaced()
-			return "", w.placeError(job.ID, placeStarted, final, err)
-		}
-		swapped()
-		w.replaceStep(job.ID, placeStarted, false, "")
-		return final, nil
-	}
-	move := moveIntoPlace
-	switch {
-	case OutputMode(plan.Output) == Folder:
-		move = w.moveIntoFolder // never over a file we didn't make
-	case keepsOriginal(plan):
-		move = w.moveBeside // never over another file, but our own earlier one (Convert again)
-	}
-	if err := move(ctx, tmp, final, stillOK); err != nil {
-		removePlaced()
-		var f *FailedError
-		if errors.As(err, &f) {
-			return "", w.placeError(job.ID, placeStarted, final, err)
-		}
-		var k *KeptError
-		if errors.As(err, &k) {
-			return "", err
-		}
-		return "", w.placeError(job.ID, placeStarted, final, retryable(failed("The new file could not be put in place, so your original was kept as it was. Press Retry.", fmt.Errorf("move result into place: %w", err)), retryGeneral)) // busy or locked
-	}
-	swapped()
-	w.replaceStep(job.ID, placeStarted, false, "")
-	return final, nil
-}
-
-// SidecarJournal records subtitles saved as .srt files before they are put beside a new file
-// (jobs.Store), so a crash in between leaves nothing of ours behind (RecoverSidecars).
-type SidecarJournal interface {
-	AddSidecars([]jobs.Sidecar) error
-	DropSidecars(jobID int64) error
-	DropSidecar(jobID int64, path string) error
-	Sidecars() ([]jobs.Sidecar, error)
-}
-
-// placeSidecar is renameNoReplace; tests make it fail after placing the file.
-var placeSidecar = renameNoReplace
-
-// installSubtitles puts the Plan's extracted subtitles (written next to tmp) beside final, never over
-// another file (renameNoReplace). Each is recorded first, with what it is and what the new video is, so
-// only our own file is ever removed again (here if a name is taken or the swap fails, or at the next
-// start after a crash). It returns the records of those placed.
-func (w *Worker) installSubtitles(plan rules.Plan, jobID int64, tmp, final string) ([]jobs.Sidecar, error) {
-	files := plan.SubtitleFiles()
-	if len(files) == 0 {
-		return nil, nil
-	}
-	vst, err := os.Stat(tmp)
-	if err != nil {
-		return nil, err
-	}
-	vhash, err := SampleHash(tmp)
-	if err != nil {
-		return nil, err
-	}
-	var recs []jobs.Sidecar
-	for k, o := range files {
-		staged := rules.StagedSrt(tmp, k)
-		st, err := os.Stat(staged)
-		if err != nil {
-			return nil, err
-		}
-		h, err := fullHash(staged) // .srt files are small: their whole content identifies them
-		if err != nil {
-			return nil, err
-		}
-		recs = append(recs, jobs.Sidecar{JobID: jobID, Path: rules.SrtName(final, o.Extract), Bytes: st.Size(),
-			MTime: st.ModTime().UnixNano(), Hash: h, VideoPath: final, VideoBytes: vst.Size(), VideoHash: vhash})
-	}
-	if w.Sidecars != nil {
-		if err := w.Sidecars.AddSidecars(recs); err != nil {
-			return nil, fmt.Errorf("record the subtitle files: %w", err)
-		}
-	}
-	var placed []jobs.Sidecar
-	for k, c := range recs {
-		err := placeSidecar(rules.StagedSrt(tmp, k), c.Path)
-		if errors.Is(err, errPlacedSourceLeft) {
-			// linked into place, the staged name not removed (the link fallback): the file is ours and
-			// placed; the staging folder's cleanup removes the leftover name (review 25b-939e790)
-			w.jobf(jobID, ": %s placed; %v", c.Path, err)
-			err = nil
-		}
-		if err != nil {
-			if w.Sidecars != nil { // this one and the rest were never put there: their names are not ours
-				for _, u := range recs[k:] {
-					w.Sidecars.DropSidecar(jobID, u.Path)
-				}
-			}
-			w.removeSidecars(jobID, placed)
-			if errors.Is(err, fs.ErrExist) {
-				return nil, failed(srtTaken(c.Path), err)
-			}
-			return nil, retryable(failed("A subtitle file could not be put next to the new file, so nothing was changed. Press Retry.", err), retryGeneral)
-		}
-		placed = append(placed, c)
-	}
-	return placed, nil
-}
-
-// removeSidecars removes the .srt files we placed, each only if it is still exactly the one we wrote
-// (size, time and full SHA-256): one replaced meanwhile is someone else's and stays. A record goes once
-// its file is gone or not ours; one that could not be removed keeps its record, so the next start
-// tries again and a Retry knows the file is ours (review 25b-1e31bdb).
-func (w *Worker) removeSidecars(jobID int64, list []jobs.Sidecar) {
-	for _, c := range list {
-		if _, err := removeIfOurs(c); err != nil {
-			w.jobf(jobID, ": could not remove %s (it is kept on record and tried again): %v", c.Path, err)
-			continue
-		}
-		if w.Sidecars != nil {
-			w.Sidecars.DropSidecar(jobID, c.Path)
-		}
-	}
-}
-
-// clearOwnSidecars removes the .srt files an earlier try of job left on record (RecoverSidecars' check,
-// for this job only): a record goes once its file is gone, not ours, or removed; an error if one of ours
-// is still there.
-func (w *Worker) clearOwnSidecars(jobID int64) error {
-	if w.Sidecars == nil {
-		return nil
-	}
-	list, err := w.Sidecars.Sidecars()
-	if err != nil {
-		return fmt.Errorf("subtitle files on record: %w", err)
-	}
-	for _, c := range list {
-		if c.JobID != jobID {
-			continue
-		}
-		if _, err := removeIfOurs(c); err != nil {
-			return fmt.Errorf("a subtitle file an earlier try left (%s) could not be removed: %w", c.Path, err)
-		}
-		w.Sidecars.DropSidecar(jobID, c.Path)
-	}
-	return nil
-}
-
-// removeIfOurs removes c's file if it is still exactly ours. removed says it was; nil error means the
-// record can go (the file is gone, someone else's, or removed). When we could not tell whether the file
-// is ours (Lstat or reading it failed), it is left alone and the error keeps the record, so a later
-// start checks again (review 25b-28abb71).
-func removeIfOurs(c jobs.Sidecar) (removed bool, err error) {
-	switch o, err := sidecarIsOurs(c); o {
-	case sidecarUnknown:
-		return false, fmt.Errorf("could not tell whether it is ours: %w", err)
-	case sidecarNotOurs:
-		return false, nil
-	}
-	if err := os.Remove(c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return false, err
-	}
-	return true, nil
-}
-
-// sidecarOwner is what sidecarIsOurs found out about a recorded .srt file.
-type sidecarOwner int
-
-const (
-	sidecarNotOurs sidecarOwner = iota // gone, or not exactly the file we wrote: its record can go
-	sidecarOurs                        // still exactly the file we wrote
-	sidecarUnknown                     // could not check (Lstat or reading failed): keep the record
-)
-
-// sidecarLstat and sidecarHash are os.Lstat and fullHash; tests make them fail.
-var (
-	sidecarLstat = os.Lstat
-	sidecarHash  = fullHash
-)
-
-// sidecarIsOurs compares c's file with what we wrote: regular file, size, time and full SHA-256.
-func sidecarIsOurs(c jobs.Sidecar) (sidecarOwner, error) {
-	st, err := sidecarLstat(c.Path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return sidecarNotOurs, nil
-	case err != nil:
-		return sidecarUnknown, err
-	case !st.Mode().IsRegular() || st.Size() != c.Bytes || st.ModTime().UnixNano() != c.MTime:
-		return sidecarNotOurs, nil
-	}
-	h, err := sidecarHash(c.Path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return sidecarNotOurs, nil
-	case err != nil:
-		return sidecarUnknown, err
-	case h != c.Hash:
-		return sidecarNotOurs, nil
-	}
-	return sidecarOurs, nil
-}
-
-// fullHash is the SHA-256 of the whole file.
-func fullHash(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// RecoverSidecars ends what a crash left between putting .srt files beside a new file and the swap (run
-// at start, after RecoverSwaps): where the new video is in place (its recorded size and sample hash at
-// VideoPath), the swap happened and the files stay; otherwise each file that is still exactly ours is
-// removed, so a Retry finds no name taken by our own file. A record stays only when its file could not
-// be checked or removed; the next start tries again.
-func RecoverSidecars(sj SidecarJournal) []string {
-	list, err := sj.Sidecars()
-	if err != nil {
-		return []string{fmt.Sprintf("subtitle files: %v", err)}
-	}
-	var said []string
-	for _, c := range list {
-		swapped := false
-		if st, err := os.Stat(c.VideoPath); err == nil && st.Size() == c.VideoBytes {
-			if h, err := SampleHash(c.VideoPath); err == nil && h == c.VideoHash {
-				swapped = true // the swap happened: the subtitles belong to the new file
-			}
-		}
-		if !swapped {
-			removed, err := removeIfOurs(c)
-			if err != nil {
-				said = append(said, fmt.Sprintf("job %d: could not remove %s, kept on record to try again: %v", c.JobID, c.Path, err))
-				continue // its record stays
-			}
-			if removed {
-				said = append(said, fmt.Sprintf("job %d: removed %s (put there before a swap that did not happen)", c.JobID, c.Path))
-			}
-		}
-		sj.DropSidecar(c.JobID, c.Path)
-	}
-	return said
-}
-
-// srtTaken is design's sentence for an .srt name already there.
-func srtTaken(name string) string {
-	return fmt.Sprintf("A subtitle file named %s is already there. Nothing was changed. Move or rename that file, then press Retry.", filepath.Base(name))
-}
-
-func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
-
-// statOpen is os.Stat through an open file, so the file's identity (device and inode, or the Windows
-// file ID) is read now. On Windows, os.Stat by path reads that ID only when os.SameFile first needs it,
-// from whatever the path names then: after the original was replaced, it would describe the new file
-// and the check below would wrongly find them the same.
-func statOpen(path string) (os.FileInfo, error) {
-	f, err := openNoFollow(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	return f.Stat()
-}
-
-// readSourceState is media.FileState; tests change what it reports.
-var readSourceState = media.FileState
-
-// sourceUnchanged refuses the new file if the original is no longer the file that was read: a
-// different file now (another device or inode, or Windows file ID), or the same file with another
-// size, modification time or (where the system records one) change time. The change time catches
-// an edit that keeps the size and puts the modification time back, as some tag editors do.
-func sourceUnchanged(path string, before os.FileInfo, beforeState media.State) error {
-	now, err := os.Stat(path)
-	if err != nil || !os.SameFile(now, before) || now.Size() != before.Size() || !now.ModTime().Equal(before.ModTime()) {
-		return retryable(kept("the original file changed while it was being converted, so the new file is out of date"), retryGeneral) // still being written
-	}
-	// media.FileState too: on Windows it carries the change time, which the Stat above does not (an edit
-	// that keeps the size and puts the modification time back); unreadable now counts as changed
-	if st, err := readSourceState(path, now); err != nil || !st.Same(beforeState) {
-		return retryable(kept("the original file changed while it was being converted, so the new file is out of date"), retryGeneral) // still being written
-	}
-	if b, ok := media.ChangeTime(before); ok {
-		if n, ok := media.ChangeTime(now); !ok || !n.Equal(b) {
-			return retryable(kept("the original file changed while it was being converted, so the new file is out of date"), retryGeneral) // still being written
-		}
-	}
-	if media.LinkCount(path, now) > 1 { // another name appeared while converting (Windows has no ctime to see it)
-		return kept("%s", rules.SkipWords[rules.SkipSharedFile])
-	}
-	return nil
-}
-
-// moveIntoFolder puts the new file in the folder for new files (it passed its checks): over our own
-// earlier output of the same file, which goes now, but never over a file we didn't make (design 01:04Z).
-func (w *Worker) moveIntoFolder(ctx context.Context, tmp, final string, stillOK func() error) error {
-	return w.moveOverOwn(ctx, tmp, final, stillOK, notOurs)
-}
-
-// moveBeside is moveIntoFolder for the new file next to the original (slice 18, Convert again).
-func (w *Worker) moveBeside(ctx context.Context, tmp, final string, stillOK func() error) error {
-	return w.moveOverOwn(ctx, tmp, final, stillOK, besideTaken)
-}
-
-// takenWords is the failure for a file we didn't make at the new file's name.
-func takenWords(plan rules.Plan) func(string) string {
-	if OutputMode(plan.Output) == Beside {
-		return besideTaken
-	}
-	return notOurs
-}
-
-// besideTaken is the failure for a file we didn't make at the name beside the original.
-func besideTaken(name string) string {
-	return fmt.Sprintf("There is already a file named %s next to the original, so the new file was not put there. Nothing was changed. Move or rename that file, then press Retry.", filepath.Base(name))
-}
-
-// moveOverOwn renames tmp to final over our own earlier output there (it goes now), never over a file
-// we didn't make (taken says so).
-func (w *Worker) moveOverOwn(ctx context.Context, tmp, final string, stillOK func() error, taken func(string) string) error {
-	return moveNoClobber(ctx, tmp, final, func() error {
-		if err := stillOK(); err != nil {
-			return err
-		}
-		if lst, err := os.Lstat(final); err == nil && w.ownOutput(final, lst) {
-			return os.Remove(final) // the older generation: the original is still in the library
-		}
-		return nil
-	}, taken)
-}
-
-// ownOutput reports whether the regular file at p (lst its Lstat) is one a done job of ours wrote.
-func (w *Worker) ownOutput(p string, lst fs.FileInfo) bool {
-	if !lst.Mode().IsRegular() {
-		return false
-	}
-	own, err := w.Queue.IsOwnOutput(p, lst.Size(), lst.ModTime().UnixNano())
-	return err == nil && own
-}
-
-// notOurs is the failure for a file we didn't make at a new file's name in the folder (design 01:04Z).
-func notOurs(p string) string {
-	return fmt.Sprintf("A file named %s is already in %s and wasn't made by Shrink Your Shit. Nothing was changed. Move or rename it, then press Retry.", filepath.Base(p), filepath.Dir(p))
-}
-
-// moveNoClobber renames tmp to final only if nothing is at final (renameNoReplace); a name taken fails
-// the job with taken(final).
-func moveNoClobber(ctx context.Context, tmp, final string, stillOK func() error, taken func(string) string) error {
-	tries := 1
-	if runtime.GOOS == "windows" {
-		tries = 10
-	}
-	return renameRetry(ctx, func(a, b string) error {
-		if err := stillOK(); err != nil {
-			return err
-		}
-		if err := renameNoReplace(a, b); errors.Is(err, fs.ErrExist) {
-			return failed(taken(b), err)
-		} else {
-			return err
-		}
-	}, tmp, final, tries, time.Second)
-}
-
-// moveIntoPlace renames tmp over final. On Windows the rename fails while
-// another program (a media player, a virus scanner) holds the target open, so
-// it is retried for a while there. Elsewhere one try is enough.
-func moveIntoPlace(ctx context.Context, tmp, final string, stillOK func() error) error {
-	tries := 1
-	if runtime.GOOS == "windows" {
-		tries = 10
-	}
-	return renameRetry(ctx, func(a, b string) error {
-		if err := stillOK(); err != nil {
-			return err
-		}
-		return os.Rename(a, b)
-	}, tmp, final, tries, time.Second)
-}
-
-func renameRetry(ctx context.Context, rename func(a, b string) error, a, b string, tries int, wait time.Duration) error {
-	var err error
-	for i := 0; i < tries; i++ {
-		if i > 0 {
-			select {
-			case <-ctx.Done():
-				return ctx.Err() // shutting down: stop waiting, the job goes back in the queue
-			case <-time.After(wait):
-			}
-		}
-		if err = rename(a, b); err == nil {
-			return nil
-		}
-		var k *KeptError
-		var f *FailedError
-		if errors.As(err, &k) || errors.As(err, &f) {
-			return err // a refusal (or the name is taken), not a locked file: trying again will not help
-		}
-	}
-	return err
-}
-
-// keepsOriginal is whether the plan leaves the original where it is (beside, or another folder, S6).
-func keepsOriginal(plan rules.Plan) bool {
-	return OutputMode(plan.Output) == Beside || OutputMode(plan.Output) == Folder
-}
-
-// FolderPath is where "Save to another folder" (S6) puts the new file of src (in library lib): the same
-// sub-folders under dir, the same name with ext.
-func FolderPath(dir, lib, src, ext string) string {
-	name := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src)) + ext
-	if rel, err := filepath.Rel(lib, filepath.Dir(src)); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return filepath.Join(dir, rel, name)
-	}
-	return filepath.Join(dir, name)
-}
-
-// applyFailure does what the path chose for when its step (f) doesn't work (V6b): try again later, leave
-// the file alone, or go to another path from the original. false: stop (the job fails or is kept as it
-// would have, but without a retry).
-func (w *Worker) applyFailure(job jobs.Job, err error, f *rules.Failure) (bool, error) {
-	plain := plainReason(err)
-	act := f.Action
-	if act == "retry" {
-		if job.Attempts+1 < f.Max {
-			wait := time.Duration(f.BackoffSeconds) * time.Second
-			w.jobf(job.ID, " (%s): %s didn't work, try %d of %d, again in %s: %v", job.Path, f.Name, job.Attempts+1, f.Max, wait, err)
-			return true, w.Queue.RetryLater(job.ID, w.now().Add(wait), reasonCode(err), plain)
-		}
-		act = f.Then // the last try
-	}
-	switch act {
-	case "skip":
-		w.Queue.AddFailureStep(job.ID, f.NodeID, f.Name+" didn't work: "+plain)
-		w.jobf(job.ID, " (%s): %s didn't work, the file is left as it is: %v", job.Path, f.Name, err)
-		return true, w.Queue.Skip(job.ID, f.SkipWords, rules.SkipLeftByWorkflow)
-	case "fallback":
-		if f.Fallback == nil {
-			return false, nil
-		}
-		if f.Fallback.Then == nil { // the other path is "Leave the file alone"
-			w.Queue.AddFailureStep(job.ID, f.NodeID, f.Name+" didn't work: "+plain)
-			return true, w.Queue.Skip(job.ID, f.Fallback.End, rules.SkipLeftByWorkflow)
-		}
-		b, _ := json.Marshal(f.Fallback)
-		w.jobf(job.ID, " (%s): %s didn't work, trying the other path from the original: %v", job.Path, f.Name, err)
-		return true, w.Queue.FallBack(job.ID, string(b), f.Fallback.Path, f.NodeID, f.Name+" didn't work: "+plain+" Trying the other path.")
-	}
-	return false, nil // stop
-}
-
-// LeaseRenewEvery is how often a worker renews its running job's lease (well inside jobs.LeaseFor).
-var LeaseRenewEvery = 10 * time.Second
-
-// renewLease renews job id's lease until done is closed (V7a).
-func (w *Worker) renewLease(id int64, lease string, done <-chan struct{}) {
-	if lease == "" {
-		return
-	}
-	t := time.NewTicker(LeaseRenewEvery)
-	defer t.Stop()
-	for {
-		select {
 		case <-done:
-			return
-		case <-t.C:
-			if held, err := w.Queue.RenewLease(id, lease); err == nil && !held {
-				w.jobf(id, ": this worker no longer holds the job (it was given back to the queue)")
-				return
+		}
+	}()
+
+	res, p := w.safeRun(runCtx, work.In)
+	if p != nil {
+		w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "internal_error",
+			fmt.Sprintf("panic in run: %v\n%s", p.value, p.stack))
+		w.finish(wctx, j, jobs.Result{
+			Verdict: jobs.VerdictFail, Reason: "internal_error", Code: "internal_error",
+			FailedStep: "worker", NextAction: flow.NextBug,
+		})
+		return
+	}
+
+	stopping := ctx.Err() != nil
+	pausedStop := w.takePauseStop(j.ID)
+	r, end := Settle(res, stopping)
+	if pausedStop && end == EndCancel {
+		// A Stop now was not the person's cancel: the job goes back to waiting, and the attempt is not a try.
+		end = EndRequeue
+		res.Reason = StopReason
+	}
+	switch end {
+	case EndFinish:
+		w.finish(wctx, j, r)
+	case EndRequeue:
+		why := res.Reason
+		if stopping {
+			why = "shutdown"
+		} else if why == flow.ReasonShareDropped && w.cfg.SharePause != nil {
+			// The library's share is the reason the job waits: say so on the library (its status
+			// and the log), then put the job back to waiting. Not a try, and no original touched.
+			if _, err := w.cfg.SharePause.MarkShareDown(wctx, j.LibraryID); err != nil {
+				w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "share.mark_failed", err.Error())
 			}
+		}
+		if why == "" {
+			why = "requeued"
+		}
+		if err := w.cfg.Source.Requeue(wctx, j.ID, why); err != nil {
+			w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "requeue.failed", err.Error())
+		}
+	case EndCancel:
+		err := w.cfg.Source.Cancel(wctx, j.ID)
+		var changed *jobs.ErrChangedSince
+		if err != nil && !errors.As(err, &changed) {
+			w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "cancel.failed", err.Error())
 		}
 	}
 }
 
-// errLeaseLost: the job was taken back from this worker; nothing is put in place.
-var errLeaseLost = errors.New("the job's lease was lost")
-
-// stillHolds fails when this worker no longer holds job id's lease: it was put back in the queue (the
-// worker had stopped answering), so the worker must not put anything in place.
-func (w *Worker) stillHolds(id int64) error {
-	w.mu.Lock()
-	lease := w.lease
-	w.mu.Unlock()
-	if lease == "" {
-		return nil
+func (w *Worker) finish(ctx context.Context, j jobs.Job, r jobs.Result) {
+	if err := w.cfg.Source.Finish(ctx, j.ID, j.Attempt, r); err != nil {
+		// The job stays running; startup recovery puts it back. Say so in the log rather than hide it.
+		w.record(events.KindError, events.LevelError, j.ID, j.Attempt, "finish.failed", err.Error())
 	}
-	held, err := w.Queue.HoldsLease(id, lease)
+}
+
+type panicked struct {
+	value any
+	stack []byte
+}
+
+// safeRun calls the run function and turns a panic into a value, so one bad job cannot stop the slot.
+func (w *Worker) safeRun(ctx context.Context, in flow.RunInput) (res flow.Result, p *panicked) {
+	env, closeLog := w.attemptEnv(in)
+	defer closeLog()
+	defer func() {
+		if r := recover(); r != nil {
+			p = &panicked{value: r, stack: debug.Stack()}
+		}
+	}()
+	return w.cfg.Run(ctx, in, env), nil
+}
+
+// attemptEnv gives this attempt its own raw log. A log that cannot be opened is recorded and the run goes ahead
+// without one: the log is evidence, not a reason to skip the file.
+func (w *Worker) attemptEnv(in flow.RunInput) (flow.Env, func()) {
+	env := w.cfg.Env
+	env.Raw = io.Discard
+	if w.cfg.DataDir == "" {
+		return env, func() {}
+	}
+	dir := filepath.Join(w.cfg.DataDir, "jobs", strconv.FormatInt(in.JobID, 10))
+	path := filepath.Join(dir, strconv.Itoa(in.Attempt)+".log")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		w.record(events.KindWarning, events.LevelWarn, in.JobID, in.Attempt, "log.unavailable", err.Error())
+		return env, func() {}
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return err
+		w.record(events.KindWarning, events.LevelWarn, in.JobID, in.Attempt, "log.unavailable", err.Error())
+		return env, func() {}
 	}
-	if !held {
-		return failed("This file was given back to the queue while this worker was busy, so nothing was put in place. The original was not touched.", errLeaseLost)
-	}
-	return nil
+	env.Raw = f
+	return env, func() { f.Close() }
 }
 
-// ffmpegExit tells, from the error of a failed encode, whether ffmpeg ran and what it exited with: a run that ended
-// with an exit status ran. On POSIX a signal ends a run with no status (-1, so no code); Windows has no signals and
-// reports the process's exit code. A program that could not be started did not run.
-func ffmpegExit(err error) (ran bool, exit int) {
-	var ee *exec.ExitError
-	if errors.As(err, &ee) {
-		return true, ee.ExitCode()
-	}
-	return false, -1
-}
-
-// CheckScore is the picture check's score for a job and the least it needed (the job's check step).
-type CheckScore struct {
-	Score, Min float64
-	Passed     bool
-}
-
-// recordCheck keeps the job's check step: the picture score, when the check ran (w.check, set by the picture comparison).
-func (w *Worker) recordCheck(id int64, started time.Time, verr error) {
-	if w.Queue == nil || w.check == nil {
+// record writes one event, if there is a bus. A failed emit is dropped: the job's outcome never depends on a log line.
+func (w *Worker) record(kind events.Kind, level events.Level, jobID int64, attempt int, code, msg string) {
+	if w.cfg.Bus == nil {
 		return
 	}
-	c := w.check
-	outcome := "ok"
-	if verr != nil {
-		outcome = "failed"
-	}
-	passed := c.Passed
-	w.Queue.RecordRunStep(id, jobs.RunStep{Index: 1, Name: "check", StartedAt: started.UTC().Format(time.RFC3339),
-		TookMs: w.now().Sub(started).Milliseconds(), Outcome: outcome, CheckScore: &c.Score, CheckMin: &c.Min, CheckPassed: &passed})
-}
-
-// recordCheckFailure keeps the check step of a refused conversion: the plain reason and the job log's detail (what
-// was checked, how far playback got, the errors, and the encode and both files). It sets no failure summary: a
-// kept job is not a failed one, and the drawer would call a summary "Why it failed".
-func (w *Worker) recordCheckFailure(id int64, started time.Time, ke *KeptError, args []string, src media.Info) {
-	if w.Queue == nil {
-		return
-	}
-	newFile := "not read"
-	if w.verified.DurationSec > 0 {
-		newFile = fileSummary(w.verified)
-	}
-	detail := append(append([]string(nil), ke.Detail...), encoderDetail(args), "Original: "+fileSummary(src), "New file: "+newFile)
-	if w.check == nil { // the picture check did not run: this is the job's check step
-		w.Queue.RecordRunStep(id, jobs.RunStep{Index: 1, Name: "check", StartedAt: started.UTC().Format(time.RFC3339),
-			TookMs: w.now().Sub(started).Milliseconds(), Outcome: "failed", Result: ke.Reason})
-	}
-	for _, l := range detail {
-		w.Queue.AppendLogLine(id, 1, "check", l)
-	}
-}
-
-// encoderDetail is the job log's encoder line: the video encoder, its quality setting and the hardware used.
-func encoderDetail(args []string) string {
-	argOf := func(flag string) string {
-		for i := 0; i+1 < len(args); i++ {
-			if args[i] == flag || strings.HasPrefix(args[i], flag+":") { // -c:v also matches -c:v:0
-				return args[i+1]
-			}
-		}
-		return ""
-	}
-	quality := "none"
-	for _, f := range []string{"-global_quality", "-crf", "-cq", "-qp", "-b:v"} {
-		if v := argOf(f); v != "" {
-			quality = f + " " + v
-			break
-		}
-	}
-	hw := argOf("-init_hw_device")
-	if hw == "" {
-		hw = argOf("-hwaccel")
-	}
-	if hw == "" {
-		hw = "none"
-	}
-	return fmt.Sprintf("Encoder: %s, %s, hardware: %s", argOf("-c:v"), quality, hw)
-}
-
-// fileSummary is a file in a few plain words for the job log: "hevc 1920x1080 23.976 fps 10-bit, 1 audio, 2 subtitles, 0:44:12".
-func fileSummary(info media.Info) string {
-	var parts []string
-	if v := info.Video(); v != nil {
-		s := fmt.Sprintf("%s %dx%d", v.Codec, v.Width, v.Height)
-		if v.FrameRate > 0 {
-			s += fmt.Sprintf(" %.3f fps", v.FrameRate)
-		}
-		if v.BitDepth > 0 {
-			s += fmt.Sprintf(" %d-bit", v.BitDepth)
-		}
-		parts = append(parts, s)
-	}
-	parts = append(parts, fmt.Sprintf("%d audio", len(info.Audio())), fmt.Sprintf("%d subtitles", len(info.Subtitles())), rules.Clock(info.DurationSec))
-	return strings.Join(parts, ", ")
-}
-
-// gpuFailed says whether a graphics encode that ended with err should convert again on the processor:
-// an ffmpeg error, not a stop (cancel, shutdown, the stall stop) or a lost lease.
-func (w *Worker) gpuFailed(ctx context.Context, err error) bool {
-	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, errLeaseLost) {
-		return false
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.stopped != stopStall
-}
-
-// encodeLocal runs ffmpeg for the local worker's job: its progress, stall watch and live figures.
-func (w *Worker) encodeLocal(ctx context.Context, job jobs.Job, args []string) (string, error) {
-	var encErr string
-	var terr error
-	stopWatch := w.watchStall(job.ID)
-	var tenths progressLines
-	at := -1.0 // the furthest position ffmpeg has reached
-	encErr, terr = media.Transcode(ctx, w.Exec, w.FFmpeg, args, job.DurationSec, func(p media.Progress) {
-		// only a position further on is progress: a stuck ffmpeg can keep reporting the same one (a
-		// damaged file, 21 min on a test run, never stopped), which mustn't hold off the stall stop
-		if p.OutTimeUS > at {
-			at = p.OutTimeUS
-			w.progressAt.Store(time.Now().UnixNano())
-		}
-		if job.DurationSec <= 0 {
-			return // no length: no percent to show
-		}
-		w.Queue.Progress(job.ID, p.Percent)
-		updateLive(job.ID, p)
-		if line := tenths.next(p); line != "" {
-			w.jobf(job.ID, ": %s", line)
-		}
+	_ = w.cfg.Bus.Emit(events.Event{
+		JobID: jobID, Attempt: attempt, Kind: kind, Level: level, Code: code, Message: msg,
+		WorkerID: w.cfg.WorkerID, Source: "worker",
 	})
-	stopWatch()
-	return encErr, terr
 }

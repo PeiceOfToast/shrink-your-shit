@@ -1,0 +1,138 @@
+{
+  "body": {
+    "attempt": 1,
+    "failure": null,
+    "finishedAt": "2026-11-27T04:00:00.000Z",
+    "history": [
+      {
+        "level": "info",
+        "text": "queued",
+        "time": "2026-11-27T04:00:00.000Z"
+      },
+      {
+        "level": "info",
+        "text": "picked",
+        "time": "2026-11-27T04:00:00.000Z"
+      },
+      {
+        "level": "info",
+        "text": "60% smaller · original left in place",
+        "time": "2026-11-27T04:00:00.000Z"
+      }
+    ],
+    "job": {
+      "encoder": null,
+      "file": "three.mkv",
+      "finishedAt": "2026-11-27T04:00:00.000Z",
+      "id": "3",
+      "library": "Clips",
+      "progress": null,
+      "putBack": null,
+      "queuedAt": "2026-11-27T04:00:00.000Z",
+      "result": {
+        "failedStep": null,
+        "originalLeftInPlace": true,
+        "outcome": "smaller",
+        "reason": null,
+        "sizeAfter": 400,
+        "sizeBefore": 1000,
+        "warnings": 0
+      },
+      "startedAt": "2026-11-27T04:00:00.000Z",
+      "state": "done",
+      "step": null,
+      "tookMs": 0,
+      "worker": "This computer",
+      "workflow": "Shrink"
+    },
+    "logs": [],
+    "media": [
+      {
+        "after": 7092000,
+        "before": 7092000,
+        "changed": false,
+        "field": "Duration",
+        "group": "General",
+        "kind": "duration"
+      },
+      {
+        "after": 400,
+        "before": 1000,
+        "changed": true,
+        "field": "Size",
+        "group": "General",
+        "kind": "bytes"
+      },
+      {
+        "after": "950 kb/s",
+        "before": "8.2 Mb/s",
+        "changed": true,
+        "field": "Bitrate",
+        "group": "General"
+      },
+      {
+        "after": "HEVC",
+        "before": "H.264",
+        "changed": true,
+        "field": "Codec",
+        "group": "Video"
+      },
+      {
+        "after": "1920×1080",
+        "before": "1920×1080",
+        "changed": false,
+        "field": "Resolution",
+        "group": "Video"
+      },
+      {
+        "after": "AC-3 5.1",
+        "before": "AC-3 5.1",
+        "changed": false,
+        "field": "Track 1 · English · AC-3 5.1",
+        "group": "Audio"
+      },
+      {
+        "after": "removed",
+        "before": "AC-3 2.0",
+        "changed": true,
+        "field": "Track 2 · German · AC-3 2.0",
+        "group": "Audio"
+      },
+      {
+        "after": "new",
+        "before": "—",
+        "changed": true,
+        "field": "Stereo · AAC 2.0",
+        "group": "Audio"
+      },
+      {
+        "after": "SRT",
+        "before": "SRT",
+        "changed": false,
+        "field": "Track 1 · English · SRT",
+        "group": "Subtitles"
+      }
+    ],
+    "original": {
+      "action": "not_touched",
+      "until": null
+    },
+    "outputPath": "/videos/three-shrunk.mkv",
+    "path": "/videos/three.mkv",
+    "putBack": null,
+    "sizeAfterBytes": 400,
+    "sizeBeforeBytes": 1000,
+    "skipReason": null,
+    "startedAt": "2026-11-27T04:00:00.000Z",
+    "steps": [],
+    "timeLeftMs": null,
+    "tookMs": 0,
+    "worker": "This computer",
+    "workflow": "Shrink",
+    "writtenAt": "2026-11-27T04:00:00.000Z"
+  },
+  "method": "GET",
+  "path": "/api/v2/jobs/3",
+  "status": 200,
+  "type": "JobDetail"
+}

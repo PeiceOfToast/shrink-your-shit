@@ -1,0 +1,19 @@
+{
+  "body": {
+    "enabled": true,
+    "events": [
+      "job.failed",
+      "health.failed"
+    ],
+    "failingSince": null,
+    "id": "target-1",
+    "kind": "discord",
+    "lastResult": null,
+    "name": "Discord",
+    "urlShown": "https://discord.com/…"
+  },
+  "method": "POST",
+  "path": "/api/v2/notifications/targets",
+  "status": 201,
+  "type": "NotifyTarget"
+}
