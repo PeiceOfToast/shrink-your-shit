@@ -44,7 +44,7 @@ if you want to run it again.
 | **File** | The file name, with its library, workflow and worker under it. Always shown. |
 | **Step** | The step the job is on and its number, or "Waiting for a worker". |
 | **Progress** | The percent done while the job runs, otherwise a dash. |
-| **When** | "queued 14:02" while waiting; "from 14:05" and the expected finish while running; "took 12 min" when finished. |
+| **When** | "queued 14:02" while waiting; "from 14:05" and the expected finish while running; "took 2:31" (minutes and seconds) when finished. |
 | **Result** | What the job did, or the reason it failed or was skipped. A count of warnings is added when there are any. See [The Result line](#the-result-line). |
 
 #### The Result line
@@ -93,7 +93,7 @@ Buttons along the top:
 | **Run again** | Done or skipped jobs | Asks "Run this file through ... again? The current file is treated as the original." |
 | **Move to top** | Waiting jobs | Moves the job to the top of the queue. |
 | **Cancel** | Waiting or running jobs | Asks "Stop converting? The original stays as it is." Press **Stop** to confirm. The job becomes **Stopped**. |
-| **Download log ▾** | Always | **.txt** downloads the log as a text file. |
+| **Download log ▾** | Always | **.txt** downloads the log as a text file. **.zip** is listed too but not built yet; it downloads nothing. |
 | **Copy all** | Always | Copies the whole log. |
 | **Open in workflow** | Always | Opens the Workflows list. |
 
