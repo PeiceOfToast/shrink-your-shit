@@ -73,8 +73,8 @@ When Quick Sync fails but VA-API works on the same chip, the worker's page names
 
 ## Check that a card is seen
 
-**On the page.** Open **Workers**. The **Encoders** column lists the families that work on each machine, such as
-"NVENC 1 · CPU 1". Click a worker (the server's own is **This computer**) to see each family with:
+**On the page.** Open **Workers**. The **Encoders** column lists, for each machine, the families that passed their test and
+how many files each takes at once, such as "NVENC 1 · CPU 1". It says **Off** when no family takes files. Click a worker (the server's own is **This computer**) to see each family with:
 
 - **Works**, **Failing** or **Not tested**;
 - the device it uses, such as `/dev/nvidia0`;
