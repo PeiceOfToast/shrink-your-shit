@@ -182,8 +182,8 @@ When you pick a bitrate, more settings appear:
   source has.
 - **Average Mb/s** (with **Variable bitrate**) or **Bitrate Mb/s** (with **Constant bitrate**), from 0.1 to 1000.
   Typing a number here switches the level to **Custom**. **Custom** with no number is a problem.
-- **At most Mb/s** (only with **Variable bitrate**), from 0.1 to 1000. It is filled in for you at 1.5 times the
-  average.
+- **At most Mb/s** (only with **Variable bitrate**), from 0.1 to 1000. It is filled in from the level (1.5 times the
+  level's average). It does not follow an average you type, so change it yourself when you do.
 - **Two passes** (only with **Variable bitrate**), off by default. The hint says: "Slower, but the size stays closer
   to the average. An Intel or AMD card makes one pass."
 
@@ -233,7 +233,9 @@ The Audio step chooses which audio tracks are kept and how they are converted. I
 
 **Format**
 
-**AAC**, **Opus** or **Same as the source** (default). **Same as the source** copies each track as it is.
+**AAC**, **Opus** or **Same as the source** (default). **Same as the source** copies each track as it is. A copied
+track can't be changed, so with **Same as the source** the channel, bitrate, sample rate, loudness and stereo
+settings must stay at their defaults, unless **Codec** in Advanced picks a format.
 
 **Channels**
 
@@ -254,14 +256,14 @@ out as 5.1.
 | Setting | Choices or range | Notes |
 |---|---|---|
 | **Codec** | **As picked above** (default), **AAC**, **Opus**, **AC-3**, **E-AC-3**, **FLAC**, **Copy the original** | Replaces **Format** when it is set. |
-| **Bitrate (kb/s)** | 8 to 1536 | Empty uses the codec's default. |
+| **Bitrate (kb/s)** | 8 to 1536 | Empty uses the codec's default. Needs a format: with **Same as the source**, any number is a problem. |
 | **Bitrate is for** | **Each channel** (default), **The whole track** | Shown once a bitrate is typed. |
 | **Sample rate** | 8000 to 192000 Hz | Left empty, each file keeps its own sample rate. |
 | **Making stereo from surround** | **Clear speech**, **Plain mix** (default), **Dolby Pro Logic II** | Used when surround is made into stereo. |
 | **Loudness** | **Even out loudness** box, off by default | |
 | **Commentary tracks** | **Keep** (default), **Drop** | |
 | **Default track** | **As in the file** (default), **Original language**, **Unknown**, or a language | The track players pick first. |
-| **Original track** | **Keep the original track as well** box, off by default | Keeps the unconverted track next to the converted one. |
+| **Original track** | **Keep the original track as well** box, off by default | Not built yet: ticking it is a problem that blocks publishing. |
 
 ### Subtitles
 
@@ -335,6 +337,12 @@ These are the problems you can meet:
 | "Keep originals for at least 7 days in Settings before replacing them." | Raise **Keep originals (days)** in **Settings › Processing**. |
 | "Saving to a different folder comes in a later update; for now the new file is saved next to it." | Pick **Next to the original** or **Replace the original**. |
 | "The suffix has no characters a file name can keep, so the new file would take the original's name." | Use letters or numbers in **Add to the file name**. |
+| "Copying the sound keeps each track's bitrate. Pick a format above to set one." | With audio **Format** **Same as the source**, clear **Bitrate (kb/s)**, or pick **AAC** or **Opus**. |
+| "Copying the sound keeps each track's channels. Pick a format above to change them." | With **Same as the source**, set **Channels** to **Same as the source**, or pick a format. |
+| "Copying the sound keeps each track's sample rate. Pick a format above to change it." | Clear **Sample rate**, or pick a format. |
+| "Evening out loudness needs a format. Pick one above." | Untick **Even out loudness**, or pick a format. |
+| "Making stereo from surround needs a format. Pick one above." | Set **Making stereo from surround** back to **Plain mix**, or pick a format. |
+| "Keeping the original track as well is not built yet." | Untick **Keep the original track as well**. |
 | A number outside its range | Use a number inside the range shown in this guide. |
 
 Some choices are greyed rather than refused. Hover over a greyed choice, or read the line under the field, to see
