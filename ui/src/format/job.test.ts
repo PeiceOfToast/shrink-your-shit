@@ -58,6 +58,13 @@ test("a 20 MB clip freeing 15 MB reads '15.0 MB freed'", () => {
   assert.equal(jobResultText(clip), "75% smaller · 15.0 MB freed");
 });
 
+test("a smaller job saved next to its original says the original is left in place, not freed", () => {
+  const beside = job({ result: result({ sizeAfter: 5.9 * GB, outcome: "smaller", originalLeftInPlace: true, warnings: 1 }) });
+  assert.equal(jobResultText(beside), "41% smaller · original left in place · 1 warning");
+  const replaced = job({ result: result({ sizeAfter: 5.9 * GB, outcome: "smaller", originalLeftInPlace: false }) });
+  assert.equal(jobResultText(replaced), "41% smaller · 4.1 GB freed");
+});
+
 test("jobStepText: the step, or the waiting and empty cases", () => {
   assert.equal(jobStepText(job({ state: "running", step: converting })), "Converting video · step 3 of 5");
   assert.equal(jobStepText(job({ state: "waiting" })), "Waiting for a worker");
