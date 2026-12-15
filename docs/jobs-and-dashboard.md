@@ -93,7 +93,7 @@ A failed or running job opens on the **Log** tab. Other jobs open on **Summary**
 - **Run**: **State**, **Took**, **Worker**, **Started**, **Finished** and **Attempt**.
 - **Result**: **Written to** (the new file), **Written at**, and **Original**. **Original** says one of "Not touched
   yet", "Left where it was", "In the trash until" a date, "Deleted", or that it was put back.
-- **On disk now**: open it to check what is at the job's path right now: "The converted file", "The original (put
+- **On disk now** (only on jobs that replaced the original): open it to check what is at the job's path right now: "The converted file", "The original (put
   back)", "A different file than either" or "No file at this path". **Check again** looks again.
 - A table of the steps, each with its outcome (**Done**, **Nothing to do**, **Failed**, **Running**, **Skipped**,
   **Waiting**) and its time.
@@ -105,7 +105,7 @@ The log of the latest attempt.
 - **All**, **Info**, **Warnings**, **Errors** and **Details** filter the lines by level, with a count on each.
 - **By step** groups the lines under each step, with the step's decision, the values it used and the ffmpeg command
   (with **Copy command**). **As one log** shows every line in order.
-- **Search the log** finds text. **Collapse all** and **Expand all** fold the steps.
+- **Search the log** finds text. One button, **Collapse all** or **Expand all**, folds or unfolds every step.
 - A list of the steps on the side jumps to each one.
 - While the job runs, new lines appear as they come.
 
@@ -143,7 +143,7 @@ example "Pass 1 of 2 · 4 min left (done about 14:24)".
 ![A running job showing Pass 1 of 2](images/job-two-passes.png)
 
 The percent covers both passes, so it never goes back: pass 2 starts at 50%. The time left counts both passes too.
-The log lines of a two-pass encode start with "Pass 1 of 2:" or "Pass 2 of 2:".
+In the log, the progress lines of a two-pass encode start with "Pass 1 of 2:" or "Pass 2 of 2:"; other lines don't.
 
 Only the processor's H.264 and HEVC encoders make two separate passes. An NVIDIA card does its passes in one run, and
 an Intel card or a card through VA-API makes one pass, so those jobs show no pass count. See
@@ -160,8 +160,8 @@ an Intel card or a card through VA-API makes one pass, so those jobs show no pas
 
 ![The dashboard](images/dashboard.png)
 
-**Dashboard** is the first page. **Scan all** scans every library now. Before you have a library, the dashboard shows
-only **Add your first library**.
+**Dashboard** is the first page. **Scan all** scans every library now. Before you have a library, the five numbers still
+show, and the cards below them are replaced by **Add your first library**.
 
 ### The numbers at the top
 
@@ -175,14 +175,14 @@ only **Add your first library**.
 
 ### Needs attention
 
-Things you should look at, newest first, for example an encoder that keeps failing. Some rows have a button that
+Things you should look at, errors first and then the newest, for example an encoder that keeps failing. Some rows have a button that
 fixes or re-tests the problem. **failed jobs →** opens the failed jobs.
 
 ### Space saved
 
 A bar chart of the last 30 days. Each day shows **Freed** and **In the trash**. Space held by originals in the trash
 is not freed until they leave the trash; the card says how much more is freed on which day. The trash total links to
-**Settings**. Hover over a bar to see that day's numbers. **Done jobs** opens the done jobs.
+**Settings › Processing**. Hover over a bar to see that day's numbers. **Done jobs** opens the done jobs.
 
 ### Files converted
 

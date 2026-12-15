@@ -63,8 +63,8 @@ At the top of the editor:
 **Flow settings** holds the workflow's **Name** and **Description**.
 
 Below are the three steps. Click a step to open it. A closed step shows a one-line summary, for example
-"HEVC · quality 3 · graphics card automatic". Each step has **Back** and **Next** buttons, and the last one has
-**Done**.
+"HEVC · quality 3 · graphics card automatic". Inside a step, **Next: Audio** and **Next: Save the result** move on,
+**Back** (from the second step on) goes back, and the last step has **Done**.
 
 ### Draft and publish
 
@@ -124,8 +124,8 @@ A slider from 1 to 5. The default is 3.
 
 The label shows the position and its name, for example **Quality · 3 · Balanced**. The line under the slider shows
 the number the encoder gets for that position. For the encoder, a lower number means a better picture and a bigger
-file. The number moves one step at 2160p and at 720p and below. When a worker has a graphics card, the line also
-shows the card's own number.
+file. The number moves one step at 2160p and at 720p and below. For HEVC and AV1, when a worker has a graphics card,
+the line also shows the card's own number.
 
 When **Bitrate** in Advanced is set to a bitrate, the slider is greyed and says "Not used: Advanced sets a bitrate
 instead."
@@ -219,8 +219,8 @@ devices, so it isn't offered. Pick HEVC or AV1 for 10-bit."
 | **Convert to SDR** | HDR files are tone-mapped to SDR. |
 | **Leave HDR files alone** | HDR files are not converted at all, whatever their format. |
 
-Dolby Vision profiles 7 and 8 are converted as their HDR10 base. Dolby Vision profile 5 has no HDR10 base and is
-skipped.
+Dolby Vision profiles 7 and 8 are converted as their HDR10 base. Dolby Vision files of any other profile have no
+HDR10 base and are skipped.
 
 **Dolby Vision**
 
@@ -247,7 +247,7 @@ out as 5.1.
 
 - Other tracks are removed. If no track matches, the main track stays.
 - **Original language** keeps the film's own language, whatever it is.
-- With none picked, your own languages are kept. You set those in **Settings › General**.
+- With none picked, your own languages are kept. You set those in **My languages** in **Settings › General**.
 
 ### Audio: Advanced
 
