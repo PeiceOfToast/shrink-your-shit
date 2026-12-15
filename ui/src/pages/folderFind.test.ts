@@ -6,10 +6,10 @@ import { ApiError } from "../api/errors.ts";
 import type { FolderListing } from "../api/types.ts";
 import { missingNote, nearestFolder, suggestFolder, type ListFolders } from "./folderFind.ts";
 
-// A small server tree: /mnt has SSD; /mnt/Videos has shrink-test; /mnt/Videos/shrink-test has Chernobyl and Other.
+// A small server tree: /mnt has Videos; /mnt/Videos has shrink-test; /mnt/Videos/shrink-test has Chernobyl and Other.
 const dirs: Record<string, string[]> = {
   "/": ["mnt"],
-  "/mnt": ["SSD"],
+  "/mnt": ["Videos"],
   "/mnt/Videos": ["shrink-test"],
   "/mnt/Videos/shrink-test": ["Chernobyl", "Other"],
   "/mnt/Videos/shrink-test/Chernobyl": [],
@@ -39,8 +39,8 @@ test("an existing folder gets no suggestion", async () => {
 
 test("a segment that matches two folders ignoring case gets no suggestion", async () => {
   const twins: ListFolders = async (p) =>
-    p === "/mnt" ? { path: "/mnt", parent: "/", folders: [{ name: "ssd", path: "/mnt/videos" }, { name: "SSD", path: "/mnt/Videos" }] } : listing(p);
-  assert.equal(await suggestFolder("/mnt/Ssd/x", twins), null);
+    p === "/mnt" ? { path: "/mnt", parent: "/", folders: [{ name: "videos", path: "/mnt/videos" }, { name: "Videos", path: "/mnt/Videos" }] } : listing(p);
+  assert.equal(await suggestFolder("/mnt/VIdeos/x", twins), null);
 });
 
 test("the nearest existing ancestor is the folder that lists", async () => {

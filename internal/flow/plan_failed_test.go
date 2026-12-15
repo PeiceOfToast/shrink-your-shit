@@ -12,7 +12,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/media"
 )
 
-// clipAt is a 12 s 640x360 H.264 clip with AAC audio at the given path, the kind two a test CT files were.
+// clipAt is a 12 s 640x360 H.264 clip with AAC audio at the given path, the kind two test-machine files were.
 func clipAt(path string) media.Info {
 	return media.Info{
 		Path:   path,

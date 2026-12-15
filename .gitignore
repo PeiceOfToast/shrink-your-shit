@@ -8,3 +8,6 @@
 # page is internal/ui/notbuilt/index.html, outside the build's folder.
 /internal/ui/dist/*
 !/internal/ui/dist/.gitkeep
+
+# The test lab's own names and addresses (see deploy/test/lab.env.example).
+/deploy/test/lab.env

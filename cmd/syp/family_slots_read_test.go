@@ -14,7 +14,7 @@ import (
 )
 
 // A card family the built-in worker cannot count must not get "no limit": with no limit, two jobs picked onto the one
-// Quick Sync place both run hevc_qsv at once (field-test check b). The worker's own family setting is the limit; when it
+// Quick Sync place both run hevc_qsv at once (field test check b). The worker's own family setting is the limit; when it
 // cannot be read, the family gets one place.
 
 // The setting cannot be read (the database is closed): the family still gets one place, not no limit.
