@@ -1,5 +1,5 @@
 import { useDialogFocus } from "../ui/useDialogFocus.ts";
-import { jobActionText, jobResultText, jobResultTone, originalText, pctShown, progressPill, putBackSizesText, sizeBar, sizeText } from "../format/job.ts";
+import { jobActionText, jobResultText, jobResultTone, originalText, passText, pctShown, progressPill, putBackSizesText, sizeBar, sizeText } from "../format/job.ts";
 import { clock, clockPrecise, dayClock, duration, timeLeft } from "../format/time.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatPct } from "../api/format.ts";
@@ -192,7 +192,7 @@ export function JobDetail({ id, initialTab }: { id: string; initialTab: "summary
               <span className={`sm ${jobResultTone(job)}`}>{jobResultText(job)}</span>
               {job.state === "running" && d && (
                 <span className="muted sm tnum">
-                  {shownPct > 0 ? `${formatPct(shownPct)} · ${timeLeft(d.timeLeftMs) ?? "—"}` : progressPill(job)}
+                  {shownPct > 0 ? [formatPct(shownPct), passText(job.progress), timeLeft(d.timeLeftMs) ?? "—"].filter(Boolean).join(" · ") : progressPill(job)}
                 </span>
               )}
             </span>

@@ -10,5 +10,6 @@ test("the running line prints a whole percent with formatPct, or the progressPil
   const src = page();
   assert.doesNotMatch(src, /job\.progress\?\.pct \?\? 0\}%/, "the raw float percent is gone");
   assert.match(src, /const shownPct = job\?\.progress \? pctShown\(job\.progress\.pct\) : 0;/);
-  assert.match(src, /\{shownPct > 0 \? `\$\{formatPct\(shownPct\)\} · \$\{timeLeft\(d\.timeLeftMs\) \?\? "—"\}` : progressPill\(job\)\}/);
+  // The percent, the pass of a two-pass encode (left out for one pass), then the time left.
+  assert.match(src, /\{shownPct > 0 \? \[formatPct\(shownPct\), passText\(job\.progress\), timeLeft\(d\.timeLeftMs\) \?\? "—"\]\.filter\(Boolean\)\.join\(" · "\) : progressPill\(job\)\}/);
 });
