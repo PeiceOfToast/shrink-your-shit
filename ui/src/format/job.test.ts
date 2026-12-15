@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { jobActionText, jobHint, jobResultText, jobResultTone, jobStepText, originalText, pctShown, progressCell, progressLine, progressPill, sizeText } from "./job.ts";
+import { jobActionText, jobHint, jobResultText, jobResultTone, jobStepText, originalText, pctShown, progressCell, progressLine, progressPill, sizeBar, sizeText } from "./job.ts";
 import { dayOf } from "./time.ts";
 import type { Job, JobResult } from "../api/types.ts";
 
@@ -63,6 +63,20 @@ test("a smaller job saved next to its original says the original is left in plac
   assert.equal(jobResultText(beside), "41% smaller · original left in place · 1 warning");
   const replaced = job({ result: result({ sizeAfter: 5.9 * GB, outcome: "smaller", originalLeftInPlace: false }) });
   assert.equal(jobResultText(replaced), "41% smaller · 4.1 GB freed");
+});
+
+test("a replace-anyway result whose run replaced nothing says the original is left in place, as the server does", () => {
+  const left = job({ result: result({ sizeAfter: 12 * GB, outcome: "bigger_replaced", originalLeftInPlace: true }) });
+  assert.equal(jobResultText(left), "20% bigger · original left in place");
+  const noSize = job({ result: result({ sizeAfter: null, outcome: "bigger_replaced", originalLeftInPlace: true, warnings: 2 }) });
+  assert.equal(jobResultText(noSize), "Bigger · original left in place · 2 warnings");
+  const replaced = job({ result: result({ sizeAfter: 12 * GB, outcome: "bigger_replaced" }) });
+  assert.match(jobResultText(replaced), /^Replaced; the new file is 2\.0 GB bigger/);
+  // Rounds as the server does, multiplying before dividing: 4 GB to 6.3 GB is 58% (dividing first would give 57%).
+  const rounding = job({ result: result({ sizeBefore: 4 * GB, sizeAfter: 6.3 * GB, outcome: "bigger_replaced", originalLeftInPlace: true }) });
+  assert.equal(jobResultText(rounding), "58% bigger · original left in place");
+  assert.equal(sizeBar(10 * GB, 12 * GB, false, true, true).label, "Original left in place: the new file is 2.0 GB bigger");
+  assert.equal(sizeBar(10 * GB, 12 * GB, false, true).label, "Replaced: the new file is 2.0 GB bigger");
 });
 
 test("jobStepText: the step, or the waiting and empty cases", () => {
