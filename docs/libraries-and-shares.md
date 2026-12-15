@@ -39,7 +39,9 @@ If a folder you typed differs from a real one only in capital letters, for examp
 
 Click a library on the **Libraries** page to open its panel:
 
-- the number of **videos**, how many are **waiting**, and how much space was **saved**;
+- the number of **videos**, how many are **waiting**, and how much space was **saved**. Like the **Saved** column
+  on the **Libraries** page, it counts only jobs that replaced their original, not files saved next to
+  it;
 - **Scan now**, which looks for new and changed files at once;
 - **Workflow**, with **Edit this workflow** and **New workflow** links;
 - **Folder**, with **Change** to pick another folder;

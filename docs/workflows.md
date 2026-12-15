@@ -137,8 +137,12 @@ instead."
 | **Automatic** (default) | The video is made on a graphics card when the worker has one. |
 | **Off** | The video is always made on the processor. |
 
-When no worker has a graphics card, **Automatic** is greyed and the hint says "No worker has a graphics card." With
-**Automatic** and no card, the file is converted on the processor and the job's log says why.
+The hint under it says "Made on the graphics card when a worker has one."
+
+When no worker has a graphics card, **Automatic** can still be picked: it uses a card as soon as a worker has one. The
+hint then says "No worker has a graphics card.", and the choice says what happens today: **Automatic (the processor
+for now)**, or **Automatic (files stop until a worker has a card)** when **If the graphics card can't do it** is
+**Stop and tell me**. With the processor, the job's log says why the card wasn't used.
 
 See [Graphics cards](hardware.md) for the cards that work and how to set them up, and [Workers](workers.md) for
 adding machines.
@@ -292,12 +296,12 @@ rename that file, then press **Retry**.
 
 A file type that can't hold the video or audio you picked is greyed, and the hint says what to change.
 
-**Where the result goes**
+**Where it goes**
 
 | Choice | What it means |
 |---|---|
-| **Next to the original** (default) | The new file is saved in the same folder. The original is not touched. |
-| **Replace the original** | The new file takes the original's place, and the original goes to the trash. |
+| **Next to the original** (default) | The new file is saved in the same folder. The original is not touched, so no space is freed: the job says, for example, "41% smaller · original left in place". |
+| **Replace the original** | The new file takes the original's place, and the original goes to the trash. Only this choice frees space, and only these jobs count in **Freed**. |
 | **A different folder** | Not available yet. Saving to a different folder comes in a later update. |
 
 **Add to the file name**

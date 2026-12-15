@@ -45,7 +45,18 @@ if you want to run it again.
 | **Step** | The step the job is on and its number, or "Waiting for a worker". |
 | **Progress** | The percent done while the job runs, otherwise a dash. |
 | **When** | "queued 14:02" while waiting; "from 14:05" and the expected finish while running; "took 12 min" when finished. |
-| **Result** | For example "41% smaller · 5.9 GB freed", "8% bigger · original kept", or the reason a job failed or was skipped. A count of warnings is added when there are any. |
+| **Result** | What the job did, or the reason it failed or was skipped. A count of warnings is added when there are any. See [The Result line](#the-result-line). |
+
+#### The Result line
+
+| Example | When |
+|---|---|
+| "41% smaller · 5.9 GB freed" | The new file replaced the original. Only these jobs free space. |
+| "41% smaller · original left in place" | The new file was saved next to the original (see [Where it goes](workflows.md#step-3-save-the-result)). The original is still on disk, so nothing was freed. |
+| "8% bigger · original kept" | The new file was not smaller, so the original was kept. "Same size · original kept" and "Less than 1% bigger · original kept" are the same case. |
+| "Replaced; the new file is 1.2 GB bigger (you chose to replace anyway)" | **When the new file is bigger** is set to **Replace anyway**, and the bigger file replaced the original. |
+| "8% bigger · original left in place" | **Replace anyway** was set, but this run saved the new file next to the original, so the original is still on disk. |
+| "Original kept · " and a reason | A check kept the original. |
 
 Press **Columns** to hide or show any column except **File**. Your choice is kept in this browser.
 
@@ -169,15 +180,18 @@ an Intel card or a card through VA-API makes one pass, so those jobs show no pas
 **Dashboard** is the first page. **Scan all** scans every library now. Before you have a library, the five numbers still
 show, and the cards below them are replaced by **Add your first library**.
 
+The **Workers on** switch in the top bar (on a phone, **On**) pauses every worker: no new job starts, and the files
+running finish. Press it again to start them. See [Workers](workers.md#pause-every-worker).
+
 ### The numbers at the top
 
 | Number | What it shows |
 |---|---|
-| **Freed** | Space freed in total, and how much today. |
+| **Freed** | Space freed in total, and how much today. Only jobs that replaced their original count; a file saved next to the original frees nothing. |
 | **Converted** | Files converted in total, and how many per day lately. |
 | **Waiting** | Files waiting, and when the next scan is. |
 | **Failed 24 h** | Jobs that failed in the last 24 hours, and their share. |
-| **Avg shrink** | How much smaller new files are on average, and how long a GB takes to convert. "No conversions this week" when there were none. |
+| **Avg shrink** | How much smaller new files came out on average over the last 7 days, and how long a GB takes to convert. It counts every conversion, including files saved next to the original. "No conversions this week" when there were none. |
 
 ### Needs attention
 
@@ -186,7 +200,8 @@ fixes or re-tests the problem. **failed jobs →** opens the failed jobs.
 
 ### Space saved
 
-A bar chart of the last 30 days. Each day shows **Freed** and **In the trash**. **In the trash** is space that will be
+The big number is the same freed total as **Freed** at the top. A bar chart of the last 30 days. Each day shows
+**Freed** and **In the trash**. Both count only jobs that replaced their original. **In the trash** is space that will be
 freed when the originals leave the trash: each original's size minus its new file's. It is not the size of the trash
 itself. The card says how much more is freed on which day. The trash total links to
 **Settings › Processing**. Hover over a bar to see that day's numbers. **Done jobs** opens the done jobs.
@@ -203,7 +218,8 @@ encoder. Click one to open its log.
 
 ### Libraries
 
-Each library with its workflow, its number of files, how many are waiting, how much it saved, and its status.
+Each library with its workflow, its number of files, how many are waiting, how much it saved (**Saved**: only jobs
+that replaced their original), and its status.
 **libraries →** opens the Libraries page.
 
 On a phone the dashboard, the Jobs list and the job page fit a narrow screen.

@@ -69,6 +69,12 @@ Do this as soon as the install finishes. Until a password is set, anyone who can
 There is one account and one password. To change it later, go to **Settings**, **Access**, **New password**. Changing
 it signs out every other device.
 
+**Settings**, in the menu, holds everything else: **General**, **Appearance**, **Processing**, **Trash**,
+**Connections**, **Network shares**, **Notifications**, **Backup**, **Health check** and **Access**, with a link to the
+**System log**.
+
+![The Settings page](images/settings.png)
+
 Next: [add a library](libraries-and-shares.md) and [give it a workflow](workflows.md).
 
 ## Update
