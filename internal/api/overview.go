@@ -75,6 +75,9 @@ type finishedRow struct {
 	hasSizes   bool
 	// putBack is a job whose swap was put back: its original is in place again, so it saved nothing now.
 	putBack bool
+	// replaced is a job that replaced its original (safety.ReplacedSQL). Only it freed space: a next-to or folder save
+	// left the original on disk, so its saving counts in no freed figure.
+	replaced bool
 }
 
 // savedOf is what a finished job freed: the source minus its output. A job whose output came out bigger frees nothing,
@@ -145,7 +148,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 			out.Converted.Total++
 			dayDone[day]++
 		}
-		if row.state == "done" && savesBytes(row.outcome) && !row.putBack {
+		if row.state == "done" && savesBytes(row.outcome) && row.replaced {
 			saved := savedOf(row)
 			out.Freed.TotalBytes += saved
 			if day == todayStr {
@@ -157,7 +160,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 			switch row.state {
 			case "done":
 				c.done++
-				if savesBytes(row.outcome) && !row.putBack {
+				if savesBytes(row.outcome) && row.replaced {
 					c.freed += savedOf(row)
 				}
 			case "skipped":
@@ -168,7 +171,10 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 		}
 		if row.state == "done" && row.finishedMS >= weekStart && !row.putBack {
 			weekBefore += row.before
-			weekSaved += savedOf(row)
+			// A job that left its original in place freed nothing, so it shrinks the week's average like a kept one.
+			if row.replaced {
+				weekSaved += savedOf(row)
+			}
 			weekMS += row.finishedMS - row.startedMS
 		}
 	}
@@ -319,7 +325,8 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 // finishedRows reads every finished job the overview counts: done, skipped and failed.
 func finishedRows(ctx context.Context, db *store.DB) ([]finishedRow, error) {
 	rs, err := db.Read().QueryContext(ctx, `SELECT file_id, state, COALESCE(outcome, ''), COALESCE(started_at, finished_at),
-		finished_at, size_before, size_after, `+safety.PutBackSQL("jobs.id")+` FROM jobs
+		finished_at, size_before, size_after, `+safety.PutBackSQL("jobs.id")+`,
+		`+safety.ReplacedSQL("jobs.id")+` FROM jobs
 		WHERE finished_at IS NOT NULL AND state IN ('done', 'skipped', 'failed')`)
 	if err != nil {
 		return nil, err
@@ -329,11 +336,12 @@ func finishedRows(ctx context.Context, db *store.DB) ([]finishedRow, error) {
 	for rs.Next() {
 		var r finishedRow
 		var before, after sql.NullInt64
-		var putBack int
-		if err := rs.Scan(&r.fileID, &r.state, &r.outcome, &r.startedMS, &r.finishedMS, &before, &after, &putBack); err != nil {
+		var putBack, replaced int
+		if err := rs.Scan(&r.fileID, &r.state, &r.outcome, &r.startedMS, &r.finishedMS, &before, &after, &putBack, &replaced); err != nil {
 			return nil, err
 		}
 		r.putBack = putBack == 1
+		r.replaced = replaced == 1
 		r.before, r.after = before.Int64, after.Int64
 		r.hasSizes = before.Valid && after.Valid
 		out = append(out, r)

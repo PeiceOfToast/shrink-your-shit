@@ -21,6 +21,15 @@ func PutBackSQL(jobRef string) string {
 		AND r.id = (SELECT MAX(id) FROM replace_journal WHERE job_id = %s))`, jobRef, jobRef)
 }
 
+// ReplacedSQL is a SQL condition that is true for a job that replaced its original: its latest replace-journal row is
+// done (the original is in the trash) or purged (the sweep removed it). Only such a job freed space. A next-to or
+// folder save writes no journal row, so its original is still on disk; a swap still moving, needing attention or put
+// back is not counted either (an under-count at worst). jobRef is the jobs.id column of the query it is in.
+func ReplacedSQL(jobRef string) string {
+	return fmt.Sprintf(`EXISTS (SELECT 1 FROM replace_journal r WHERE r.job_id = %s AND r.state IN ('done', 'purged')
+		AND r.id = (SELECT MAX(id) FROM replace_journal WHERE job_id = %s))`, jobRef, jobRef)
+}
+
 // ForJob is the latest replace-journal row of job id, with the time the row was last updated (the journal keeps seconds). ok is false for a job
 // with no swap (a copy-style save, or a job not yet run).
 func ForJob(ctx context.Context, db *store.DB, jobID int64) (row Row, updated time.Time, ok bool, err error) {
