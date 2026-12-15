@@ -325,7 +325,7 @@ func (s *Server) getOverview(w http.ResponseWriter, r *http.Request) {
 func finishedRows(ctx context.Context, db *store.DB) ([]finishedRow, error) {
 	rs, err := db.Read().QueryContext(ctx, `SELECT file_id, state, COALESCE(outcome, ''), COALESCE(started_at, finished_at),
 		finished_at, size_before, size_after, `+safety.PutBackSQL("jobs.id")+`,
-		`+safety.ReplacedSQL("jobs.id")+` FROM jobs
+		`+safety.ReplacedSQL("jobs")+` FROM jobs
 		WHERE finished_at IS NOT NULL AND state IN ('done', 'skipped', 'failed')`)
 	if err != nil {
 		return nil, err

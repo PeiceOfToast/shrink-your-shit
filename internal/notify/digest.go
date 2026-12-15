@@ -220,7 +220,7 @@ func (d *Digest) finishedCount(ctx context.Context, since time.Time) (converted,
 func (d *Digest) batchOf(ctx context.Context, since time.Time) (digestCounts, error) {
 	var c digestCounts
 	rows, err := d.DB.Read().QueryContext(ctx,
-		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after, `+safety.ReplacedSQL("jobs.id")+` FROM jobs
+		`SELECT id, state, COALESCE(outcome, ''), size_before, size_after, `+safety.ReplacedSQL("jobs")+` FROM jobs
 			WHERE finished_at > ? AND state IN (?, ?)`,
 		since.UnixMilli(), string(jobs.Done), string(jobs.Failed))
 	if err != nil {
