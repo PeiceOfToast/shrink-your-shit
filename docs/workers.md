@@ -14,7 +14,7 @@ server. Every other worker joins over the network, as described below.
   anything else.
 - Root, or `sudo`.
 - To reach the server over your own network. The server takes workers over plain HTTP only from a private address
-  (such as 192.168.x.x or 10.x.x.x) or the same machine. A worker anywhere else must use an HTTPS address; see
+  (such as 192.168.x.x or 10.x.x.x) or the same machine. A worker outside your network is not supported; see
   [Not supported yet](#not-supported-yet).
 - A machine that is not already a syp server. The installer stops, and changes nothing, on a machine that is one.
 
@@ -36,7 +36,9 @@ Not root? Put `sudo` before `sh -c` near the end, as the card says.
 
 The line downloads the installer first, and runs nothing if the download fails. The installer then:
 
-- installs the `syp` program and a pinned build of ffmpeg 8, each checked against its published checksum;
+- installs the `syp` program, checked against the release's published `checksums.txt`;
+- installs a pinned build of ffmpeg 8 and the libva it needs, each checked against a hash written into the installer
+  itself;
 - installs the graphics helper packages for the cards it finds (see [hardware.md](hardware.md));
 - sets up the `syp-worker` service, which starts on boot and asks the server to join.
 
@@ -181,8 +183,8 @@ put beside it. So a server installed with the line can update workers of both ty
 A worker built for an older version of the worker protocol is refused by the server. Its running job is stopped and
 goes back to the queue, and the worker then updates.
 
-Over plain HTTP, the checksum shows the build was not damaged on the way. It does not show who sent it. Use HTTPS if
-that matters on your network.
+Over plain HTTP, the checksum shows the build was not damaged on the way. It does not show who sent it. syp has no HTTPS
+of its own yet, so only join workers on a network you trust.
 
 ## Remove a worker
 
@@ -246,8 +248,9 @@ More fixes are in [troubleshooting.md](troubleshooting.md).
 - **Linux with systemd only.** The installer and `syp worker install` need systemd, and only Linux builds are
   published. A worker on any other system is not supported. If you build and run one yourself, it does not update
   itself; update it by hand.
-- **Workers outside your network over plain HTTP.** The server takes plain-HTTP workers only from private addresses,
-  and never through a proxy. The install line only takes a plain `host:port`, so a worker that must reach the server
-  over HTTPS has to be set up by hand with `sudo syp worker install --join https://<address>`.
+- **Workers outside your network.** The server takes workers only over plain HTTP from a private address or the
+  same machine. It serves no HTTPS of its own, and it refuses worker calls that come through a proxy (any that adds
+  `X-Forwarded-For`, `Forwarded`, `X-Real-IP` or `X-Forwarded-Proto`). The install line also takes only a plain
+  `host:port`. Today a worker joins only from the same local network as the server.
 - **More than one file at a time on a network worker.** Only **This computer** can run several.
 - **A machine that is both a server and a worker.**
