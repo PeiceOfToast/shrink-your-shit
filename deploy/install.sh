@@ -169,6 +169,11 @@ if [ "$UPDATE" = no ] && [ "$WORKER_MODE" = no ] && [ -r /proc/self/mounts ] &&
   awk -v d="$DATA_DIR/" 'index($2, d) == 1 { found = 1 } END { exit !found }' /proc/self/mounts; then
   die "something is mounted inside $DATA_DIR (see: grep ' $DATA_DIR/' /proc/self/mounts). Unmount it first: the install would take that folder over. Nothing was changed."
 fi
+# A first server install needs the port free; something else on it (v0.1 under Docker, say) would leave syp failing.
+if [ "$UPDATE" = no ] && [ "$WORKER_MODE" = no ] && command -v ss >/dev/null 2>&1 &&
+  [ -n "$(ss -Hltn "sport = :$PORT" 2>/dev/null)" ]; then
+  die "port $PORT is already in use here (see: ss -ltnp 'sport = :$PORT'). Stop what uses it first; if that is Shrink Your Shit v0.1 in Docker, see https://github.com/PeiceOfToast/shrink-your-shit/blob/main/docs/install.md#coming-from-v01. Nothing was changed."
+fi
 
 say "shrink-your-shit installer: $PRETTY_NAME, $ARCH"
 if [ "$WORKER_MODE" = yes ]; then
@@ -451,8 +456,9 @@ if [ "$WORKER_MODE" = no ]; then
   fi
 
   install -d -m 0750 -o syp -g syp "$DATA_DIR"
-  # -xdev: the owner change stays on the data folder's own file system and never reaches into a mount inside it.
-  find "$DATA_DIR" -xdev -exec chown syp:syp {} +
+  # The owner change stays on the data folder's own file system: -xdev keeps out of anything mounted inside it, a mount
+  # point itself is skipped (a share's root may refuse a chown), and -h changes a link, never what it points to.
+  find "$DATA_DIR" -xdev \( ! -path "$DATA_DIR" -type d -exec mountpoint -q {} \; -prune \) -o -exec chown -h syp:syp {} +
   # The mount helper's folders. The shares' points are root's to write and the syp user's to read: kept
   # outside $DATA_DIR, whose owner can swap anything inside it, so the helper can trust the folder.
   install -d -m 0750 -o root -g syp "$SHARES_DIR"
