@@ -23,7 +23,8 @@ server. Every other worker joins over the network, as described below.
 1. On the server's page, open **Workers** and press **Add worker**.
 2. The **Add worker** card shows one line, with a **Copy command** button. It says: "Run this on the new machine as
    root. It installs syp and asks to join this server."
-3. Run the line on the other machine. It looks like this, with your server's address at the end:
+3. Run the line on the other machine. It looks like this, with your server's address at the end. The card's line names
+   the server's own version (`releases/download/v0.2.0/...`), so the worker installs the same version as the server:
 
 ```sh
 if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 192.168.1.10:8484
