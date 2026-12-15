@@ -2,7 +2,7 @@ name: rebuild publish
 
 # Publishes the rolling pre-release tagged "rebuild" on every push to the rebuild branch: install.sh, the two
 # binaries and checksums.txt. It creates that release once, never marks anything Latest, never moves a tag, never
-# touches main, and never creates any other tag or release. The tag is deleted at the first real release (the user's call).
+# touches main, and never creates any other tag or release. It stays as the test channel; real releases come from vX.Y.Z tags (release.yml).
 
 on:
   push:

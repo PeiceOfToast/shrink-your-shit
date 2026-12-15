@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. The guide is [docs/reporting-bugs.md](https://github.com/PeiceOfToast/shrink-your-shit/blob/rebuild/docs/reporting-bugs.md).
+        Thanks for reporting. The guide is [docs/reporting-bugs.md](https://github.com/PeiceOfToast/shrink-your-shit/blob/main/docs/reporting-bugs.md).
 
         **Security problems never go here.** [Report them privately](https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new) instead.
   - type: checkboxes
@@ -20,7 +20,7 @@ body:
     attributes:
       label: Version
       description: "In the page: Settings, General, the Version line. Or run `syp version` on the machine."
-      placeholder: syp rebuild-1a2b3c4
+      placeholder: syp v0.2.0
     validations:
       required: true
   - type: dropdown
