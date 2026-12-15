@@ -8,5 +8,5 @@ test("a joined worker shows its hostname beside its address, under its Worker-NN
 
 test("this computer, and a worker with no hostname (paired before #1073)", () => {
   assert.equal(workerWhere({ local: true, hostname: "", address: "" }), "this computer");
-  assert.equal(workerWhere({ local: false, hostname: "", address: "192.168.1.30" }), "192.168.1.30");
+  assert.equal(workerWhere({ local: false, hostname: "", address: "192.168.1.21" }), "192.168.1.21");
 });
