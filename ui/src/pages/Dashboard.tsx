@@ -2,7 +2,7 @@ import { paceWords } from "../format/pace.ts";
 import { jobHint, progressLine, progressPill, sizeText } from "../format/job.ts";
 import { clock, dayClock, dayName, dayOf } from "../format/time.ts";
 import { Fragment, useState, type MouseEvent } from "react";
-import { ApiError, api, formatBytes, formatCount, formatPct, formatSignedGB, type Attention, type Job, type Library } from "../api/index.ts";
+import { ApiError, api, formatCount, formatPct, formatSignedGB, type Attention, type Job, type Library } from "../api/index.ts";
 import type { DaySeries, Series } from "../api/types.ts";
 import { useApi } from "../api/useApi.ts";
 import { savedTip, filesTip } from "../format/dayTip.ts";
@@ -300,7 +300,7 @@ export function Dashboard() {
                   {o.freed.nextReleaseBytes != null && o.freed.nextReleaseAt && (
                     <>{sizeText(o.freed.nextReleaseBytes)} more on {dayOf(o.freed.nextReleaseAt)}, when originals leave the trash · </>
                   )}
-                  <Link to="/settings/processing"><span className="trash-t">{formatBytes(o.freed.inTrashBytes)} in the trash</span></Link>
+                  <Link to="/settings/processing"><span className="trash-t">{sizeText(o.freed.inTrashBytes)} in the trash</span></Link>
                 </span>
                 <span>
                   New files are <b>{formatPct(o.avgShrink.pct)}{o.avgShrink.pct < 0 ? "" : " smaller"}</b> on average
