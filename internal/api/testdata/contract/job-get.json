@@ -16,7 +16,7 @@
       },
       {
         "level": "info",
-        "text": "60% smaller · 600 B freed",
+        "text": "60% smaller · original left in place",
         "time": "2026-11-27T04:00:00.000Z"
       }
     ],
@@ -31,6 +31,7 @@
       "queuedAt": "2026-11-27T04:00:00.000Z",
       "result": {
         "failedStep": null,
+        "originalLeftInPlace": true,
         "outcome": "smaller",
         "reason": null,
         "sizeAfter": 400,

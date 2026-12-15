@@ -65,6 +65,13 @@ const GPU_CHOICES: Choice[] = [
   { value: "true", label: "Automatic" },
   { value: "false", label: "Off" },
 ];
+// With no card anywhere, Automatic still stays a real choice (it uses a card once a worker has one), so it isn't greyed:
+// its label says what it does today, and the hint gives the server's reason. What it does today hangs on "If the
+// graphics card can't do it": the processor converts, or with "Stop and tell me" every file stops (flow/gpu.go).
+const gpuChoicesNoCard = (ifGpuFails: unknown): Choice[] => [
+  { value: "true", label: ifGpuFails === "stop" ? "Automatic (files stop until a worker has a card)" : "Automatic (the processor for now)" },
+  { value: "false", label: "Off" },
+];
 
 export function FlowEditor({ id }: { id: string }) {
   const starter = useLocation().query.get("starter");
@@ -272,8 +279,7 @@ function Editor({ id, initial }: { id: string; initial: Loaded }) {
           widget="select"
           label="Graphics card"
           hint={gpuWhy ?? "Made on the graphics card when a worker has one."}
-          off={gpuWhy ? { true: gpuWhy } : undefined}
-          choices={GPU_CHOICES}
+          choices={gpuWhy ? gpuChoicesNoCard(valueOf(V, video, "ifGpuFails")) : GPU_CHOICES}
           value={String(video.useGpu !== false)}
           onChange={(v) => set("video", { useGpu: v === "true" })}
         />

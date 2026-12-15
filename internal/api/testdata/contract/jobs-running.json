@@ -25,6 +25,7 @@
         "queuedAt": "2026-11-27T04:00:00.000Z",
         "result": {
           "failedStep": null,
+          "originalLeftInPlace": false,
           "outcome": null,
           "reason": null,
           "sizeAfter": null,
