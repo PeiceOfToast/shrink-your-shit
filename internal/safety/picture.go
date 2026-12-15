@@ -18,7 +18,7 @@ import (
 // when any single paired frame is below Frame.
 type Floor struct{ Mean, Frame float64 }
 
-// The picture floors, one per encoder (K4). Every family is 0.93 for now: the real-clip measurement on CT 221
+// The picture floors, one per encoder (K4). Every family is 0.93 for now: the real-clip measurement on the test machine
 // (RESEARCH/k4-ssim/K4-REAL.md) put a good grainy Smallest-file encode at 0.923, and the manager set every family to
 // 0.93 (row d09fb821). The table stays one per encoder so each value can be tuned on its own later.
 var (

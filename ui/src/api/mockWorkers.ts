@@ -21,7 +21,7 @@ const JOINER: WorkerDetail = {
   id: "den-pc",
   // The server names a joined worker Worker-NNN; its hostname is what the join request showed (#1073).
   name: "Worker-001",
-  address: "10.10.2.52",
+  address: "192.168.1.20",
   hostname: "den-pc",
   local: false,
   state: "idle",
@@ -258,7 +258,7 @@ export function resumeWorker(id: string): Promise<Worker> {
 // admin allows or denies it. The same line as the server's contract golden (worker-join-command.json).
 export function getJoinCommand(): Promise<JoinCommand> {
   return respond(() => ({
-    command: "if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- \"$1\"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL \"$1\"; }; else echo \"install: needs wget or curl; install one with: apt install wget\" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n \"$s\" ] || { echo \"install: the download was empty; try again\" >&2; false; }; } && sh -c \"$s\" sh --worker 10.10.2.201:8484",
+    command: "if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- \"$1\"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL \"$1\"; }; else echo \"install: needs wget or curl; install one with: apt install wget\" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n \"$s\" ] || { echo \"install: the download was empty; try again\" >&2; false; }; } && sh -c \"$s\" sh --worker 192.168.1.10:8484",
     plainHTTP: true,
   }));
 }
@@ -267,8 +267,8 @@ export function getJoinCommand(): Promise<JoinCommand> {
 const ago = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
 const ASKS: { request: JoinRequest; worker: WorkerDetail }[] = [
   {
-    request: { id: "join-2", name: "Shed NAS", address: "10.10.2.60", hostname: "shed-nas", os: "linux", arch: "arm64", version: "rebuild-851cc623", encoders: ["cpu"], requestedAt: ago(3) },
-    worker: { ...JOINER, id: "shed-nas", name: "Worker-002", address: "10.10.2.60", hostname: "shed-nas", encoders: [] },
+    request: { id: "join-2", name: "Shed NAS", address: "192.168.1.24", hostname: "shed-nas", os: "linux", arch: "arm64", version: "rebuild-851cc623", encoders: ["cpu"], requestedAt: ago(3) },
+    worker: { ...JOINER, id: "shed-nas", name: "Worker-002", address: "192.168.1.24", hostname: "shed-nas", encoders: [] },
   },
   {
     request: { id: "join-1", name: "Den PC", address: JOINER.address, hostname: "den-pc", os: "linux", arch: "amd64", version: "rebuild-851cc623", encoders: ["qsv", "cpu"], requestedAt: ago(9) },

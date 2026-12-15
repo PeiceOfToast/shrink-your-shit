@@ -150,7 +150,7 @@ func TestPairingEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &jc); err != nil {
 		t.Fatal(err)
 	}
-	if jc.Command != remote.JoinCommand("10.10.2.201:8484") {
+	if jc.Command != remote.JoinCommand("192.168.1.10:8484") {
 		t.Fatalf("command = %q", jc.Command)
 	}
 	if !jc.PlainHTTP {
@@ -558,8 +558,8 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 	defer ts.Close()
 
 	// The page's command names the address; the client joins the server under test, on loopback, with the same words.
-	command := remote.JoinCommand("10.10.2.201:8484")
-	if command != `if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 10.10.2.201:8484` {
+	command := remote.JoinCommand("192.168.1.10:8484")
+	if command != `if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 192.168.1.10:8484` {
 		t.Fatalf("the page's command = %q", command)
 	}
 	out := &syncBuffer{}
@@ -793,7 +793,7 @@ func TestPairingRoutesAreGone(t *testing.T) {
 }
 
 // Two machines waiting: allowing one leaves the other listed on the page, and allowing that one works. The request
-// does not depend on a code or pairing row (the CT117 bug: a waiting request that was invisible).
+// does not depend on a code or pairing row (a field-test bug: a waiting request that was invisible).
 func TestAnAllowedRequestLeavesTheOtherListed(t *testing.T) {
 	e := newEnv(t, true)
 	cookie := e.setup()

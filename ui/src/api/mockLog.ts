@@ -40,8 +40,8 @@ const DRAFTS: Draft[] = [
   d(300, "info", "note", "Updates", "Shrink Your Shit started. Version 1.4.0."),
   d(298, "info", "note", "Scanner", "Scan started: Movies.", { libraryId: "movies" }),
   d(296, "info", "note", "Scanner", "Scan finished: Movies. 3 new files.", { libraryId: "movies" }),
-  d(285, "info", "note", "Web", "Signed in from 10.10.2.52."),
-  d(270, "warn", "note", "Web", "Sign-in failed from 10.10.2.99. The password didn't match."),
+  d(285, "info", "note", "Web", "Signed in from 192.168.1.20."),
+  d(270, "warn", "note", "Web", "Sign-in failed from 192.168.1.25. The password didn't match."),
   d(250, "info", "note", "Scanner", "Scan started: TV Shows.", { libraryId: "tv" }),
   d(240, "warn", "warning", "Scanner", "Can't read /media/tv/Archive: permission denied.", {
     libraryId: "tv",
@@ -76,7 +76,7 @@ const DRAFTS: Draft[] = [
     jobId: "j11",
   }),
   d(10, "error", "error", "Health check", "Health check failed: NAS box shares. The NAS box has been unreachable since 22:10."),
-  d(5, "info", "note", "Web", "Signed in from 10.10.2.52."),
+  d(5, "info", "note", "Web", "Signed in from 192.168.1.20."),
   d(2, "info", "queued", "Scanner", "Queued 3 files from Movies.", { libraryId: "movies" }),
 ];
 
