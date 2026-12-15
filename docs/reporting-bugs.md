@@ -1,9 +1,11 @@
 # Reporting bugs
 
 Bugs go to GitHub Issues: [open a new issue](https://github.com/PeiceOfToast/shrink-your-shit/issues/new/choose) and
-pick **Bug report**. The form asks for everything below.
+pick **Bug report**. The form asks for everything below. (The forms are served from the repository's default
+branch; if you don't see them, open a plain issue with the same details.)
 
-**Security problems never go in a public issue.** Follow [SECURITY.md](../SECURITY.md) instead.
+**Security problems never go in a public issue.** Report them privately on the **Security** tab, with
+**Report a vulnerability** ([direct link](https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new)). See [SECURITY.md](../SECURITY.md).
 
 ## 1. Search first
 

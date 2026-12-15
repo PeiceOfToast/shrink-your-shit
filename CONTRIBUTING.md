@@ -101,8 +101,8 @@ Each push to `rebuild` also runs `.github/workflows/rebuild-publish.yml`, which 
 - Add or change tests with the behaviour they cover. Don't weaken a test to make it pass; say why it disagrees.
 - If you change `deploy/install.sh`, test it on a fresh Debian or Ubuntu machine, not only with shellcheck.
 - Keep tokens, passwords, real addresses and personal paths out of code, tests, logs and screenshots.
-- New source files carry the license line the others have:
+- Start new Go files with the license line that most of them have:
   `// Copyright (C) shrink-your-shit contributors. Licensed under AGPL-3.0-or-later.`
 
 To report a bug, see [Reporting bugs](docs/reporting-bugs.md). Security problems go through
-[SECURITY.md](SECURITY.md), never a public issue.
+[private vulnerability reporting](https://github.com/PeiceOfToast/shrink-your-shit/security/advisories/new) (see [SECURITY.md](SECURITY.md)), never a public issue.
