@@ -14,10 +14,11 @@ See [Workflows](workflows.md) for that part.
 2. Under **Where the videos are**, pick **On this server** or **Network share**.
 3. Say where the folder is:
    - **On this server**: type the path in **Folder**, for example `/srv/media/movies`. Or press **Browse**, open
-     folders in the tree (it starts at `/media`), and press **Use this folder**.
+     folders in the tree (it opens at the folder you typed, or at `/media` when **Folder** is empty), and press **Use this folder**.
    - **Network share**: type the share's address, fill in the sign-in, and press **Test connection**. See
      [Network shares](#network-shares) below.
-4. **Name** is filled in from the folder's name. Type another one if you like.
+4. Type a **Name**. For a folder on this server it is filled in from the folder's name, and you can change
+   it. For a network share it stays empty, so type one.
 5. Optional, for a folder on this server: under **Check this folder**, press **Check**. syp counts the
    videos and their size, and lists anything that would stop the library from working. See
    [The folder check](#the-folder-check).
@@ -93,8 +94,8 @@ sudo apt install nfs-common    # for NFS shares
 ### Add a library on a share
 
 1. In **Add library**, pick **Network share**.
-2. Type the share's address. Below the field, syp says how it reads the address, for example
-   "Read as an NFS share." Press **How to write the address** for the forms and where to find the path on a NAS.
+2. Type the share's address. Below the field, syp says how it reads the address, for example a
+   line that starts with "Read as an NFS share." Press **How to write the address** for the forms and where to find the path on a NAS.
 3. Fill in the sign-in:
    - SMB with an account: type **User name** and **Password**. For a Windows domain account, type the user
      name as `DOMAIN\user`.
@@ -103,7 +104,7 @@ sudo apt install nfs-common    # for NFS shares
 4. Press **Test connection**. syp mounts the share for a moment, checks that its folder answers, and unmounts
    it again. When it works, **Connected** shows beside the button. If it fails, the reason shows at the top of
    the panel. See [Mount errors](#mount-errors).
-5. Check the **Name**, then press **Add library**.
+5. Type a **Name**; it is not filled in for a share. Then press **Add library**.
 
 ![The Add library panel with an NFS share address](images/library-share.png)
 
@@ -134,7 +135,7 @@ syp reads the address and decides the type from it. These are all the forms it a
 - Folder names can't be `.` or `..`, can't start or end with a space, and can't hold `:` or `\`.
 
 The address alone decides the type. An address with `//`, `\\` or `smb://` is always SMB, so an NFS export
-typed as `//192.168.1.50/mnt/tank/media` is tried as an SMB share and fails. Watch the "Read as" line under the
+typed as `//192.168.1.50/mnt/tank/media` is tried as an SMB share and fails. Watch the line under the
 field.
 
 ### Example: an NFS share on TrueNAS
@@ -148,8 +149,9 @@ Say a TrueNAS box at `192.168.1.50` has a dataset `tank/media` and syp runs at `
    or, in the NFS share's options on TrueNAS, map all users to an account that may write the dataset.
 3. On the syp server, install the NFS tools: `sudo apt install nfs-common`.
 4. In syp, open **Add library**, pick **Network share**, and type `192.168.1.50:/mnt/tank/media`. The line under
-   the field reads "Read as an NFS share."
-5. Leave **User name** and **Password** empty. Press **Test connection**, then **Add library**.
+   the field starts with "Read as an NFS share."
+5. Leave **User name** and **Password** empty. Press **Test connection**.
+6. Type a **Name**, for example `Media`, then press **Add library**.
 
 To watch only one folder in the dataset, type it at the end: `192.168.1.50:/mnt/tank/media/movies`.
 
@@ -191,10 +193,11 @@ Mount the share yourself (for example in `/etc/fstab`) and add its folder with *
 - Backups of the database keep the share's password encrypted. The key is not in the backup.
 
 To change a saved share's password, there is no edit field yet. Open **Add library**, type the same address
-and **User name** with the new password, and press **Test connection** and **Add library**. syp updates the
+and **User name** with the new password, press **Test connection**, type any **Name**, and press **Add library**. syp updates the
 saved share instead of adding a second one. If a library already uses it, the add itself is then refused with
-"Another library already watches this folder. Choose a different folder.", but the new password is kept. Then
-press **Try again** in **Settings**, **Network shares**.
+"Another library already watches this folder. Choose a different folder.", but the new password is kept. If the share
+shows **Not connected** in **Settings**, **Network shares**, press **Try again** there; the button shows only
+on a share that is not connected.
 
 ## Permissions
 
@@ -275,6 +278,9 @@ them, *address* is the address as syp read it, and *type* is "an SMB share" or "
 | "The share mounted, but its folder did not answer." | The mount worked, but the folder could not be read. |
 | "The share worked, but it could not be unmounted. Try again." | The test mount stayed busy. Try again. |
 | "The share has no folder named *folder*." | The folder you added after the share's name isn't on the share. |
+| "The share did not mount." | The mount command finished, but the share did not show up where syp mounted it. Try again. |
+| "The share did not answer in time." | The share took too long to answer. Check the server and the network. |
+| "The share could not be mounted: ..." | Another error; the rest of the message gives the detail. |
 | "Something this app did not mount is at the share's point, so it was left alone." | Something else is mounted where syp wants to mount the share. syp won't touch it. |
 | "This computer has no share helper, so syp can't mount shares here. ..." | See [Without the mount helper](#without-the-mount-helper). |
 
