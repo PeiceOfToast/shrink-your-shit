@@ -52,14 +52,14 @@ test("the start's lookup opens the tree when the person has not acted", () => {
 
 test("a late start lookup does not move a folder the person selected (12-03 class)", () => {
   // The start folder loads after the person clicked /mnt/other: Use this folder must still pick /mnt/other.
-  const r = startPick({ selected: "/mnt/other", acted: true }, "/mnt/SSD/slow", ["/", "/mnt", "/mnt/SSD", "/mnt/SSD/slow"]);
+  const r = startPick({ selected: "/mnt/other", acted: true }, "/mnt/Videos/slow", ["/", "/mnt", "/mnt/Videos", "/mnt/Videos/slow"]);
   assert.equal(r.selected, "/mnt/other");
   assert.equal(r.opened, null, "the tree the person opened is left alone");
 });
 
 test("a person who only opened folders keeps their tree, and the start still sets the selection", () => {
-  const r = startPick({ selected: null, acted: true }, "/mnt/SSD", ["/", "/mnt", "/mnt/SSD"]);
-  assert.equal(r.selected, "/mnt/SSD");
+  const r = startPick({ selected: null, acted: true }, "/mnt/Videos", ["/", "/mnt", "/mnt/Videos"]);
+  assert.equal(r.selected, "/mnt/Videos");
   assert.equal(r.opened, null);
 });
 

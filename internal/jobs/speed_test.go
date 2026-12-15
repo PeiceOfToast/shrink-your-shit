@@ -12,7 +12,7 @@ import (
 
 const minute = 60_000 // ms
 
-// The CT117 case (finding 1): a slow CPU remote (0.3x) and a fast local QSV worker (6x).
+// The field-test case (finding 1): a slow CPU remote (0.3x) and a fast local QSV worker (6x).
 
 func TestSlowWorkerLeavesTheBigFileForAFastPeer(t *testing.T) {
 	big := Candidate{ID: 1, LengthMS: 231 * minute} // 3h51m
