@@ -167,7 +167,7 @@ The installer always sets port 8484. It has no option to change it.
 | `/var/lib/syp-helper` | The mount helper's own records (root only) |
 | `/etc/systemd/system/syp.service` | The server's unit |
 | `/etc/systemd/system/syp-mount.socket`, `syp-mount.service` | The mount helper's units |
-| `.syp-trash` in each library | Originals that a replace moved aside, kept for the days set in **Settings**, **Trash** |
+| `.syp-trash` in each library | Originals that a replace moved aside, kept for the days set in **Settings › Processing** (**Keep originals (days)**) |
 
 Inside `/var/lib/syp`:
 

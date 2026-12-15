@@ -52,7 +52,7 @@ if you want to run it again.
 | Example | When |
 |---|---|
 | "41% smaller · 5.9 GB freed" | The new file replaced the original. Only these jobs free space. |
-| "41% smaller · original left in place" | The new file was saved next to the original (see [Where it goes](workflows.md#step-3-save-the-result)). The original is still on disk, so nothing was freed. |
+| "41% smaller · original left in place" | The new file was saved next to the original (see [Where the result goes](workflows.md#step-3-save-the-result)). The original is still on disk, so nothing was freed. |
 | "8% bigger · original kept" | The new file was not smaller, so the original was kept. "Same size · original kept" and "Less than 1% bigger · original kept" are the same case. |
 | "Replaced; the new file is 1.2 GB bigger (you chose to replace anyway)" | **When the new file is bigger** is set to **Replace anyway**, and the bigger file replaced the original. |
 | "8% bigger · original left in place" | **Replace anyway** was set, but this run saved the new file next to the original, so the original is still on disk. |

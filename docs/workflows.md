@@ -296,7 +296,7 @@ rename that file, then press **Retry**.
 
 A file type that can't hold the video or audio you picked is greyed, and the hint says what to change.
 
-**Where it goes**
+**Where the result goes**
 
 | Choice | What it means |
 |---|---|

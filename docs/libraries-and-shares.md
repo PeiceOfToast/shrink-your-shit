@@ -109,7 +109,7 @@ sudo apt install nfs-common    # for NFS shares
    the panel. See [Mount errors](#mount-errors).
 5. Type a **Name**; it is not filled in for a share. Then press **Add library**.
 
-![The Add library panel with an NFS share address](images/library-share.png)
+![The Add library panel with an SMB share address (//192.168.1.50/media)](images/library-share.png)
 
 **Add library** saves the share, mounts it, and adds the library on its folder. If you change the address or
 the sign-in after the test, test again. syp refuses with "Test the connection first."
