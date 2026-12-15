@@ -186,8 +186,9 @@ fixes or re-tests the problem. **failed jobs →** opens the failed jobs.
 
 ### Space saved
 
-A bar chart of the last 30 days. Each day shows **Freed** and **In the trash**. Space held by originals in the trash
-is not freed until they leave the trash; the card says how much more is freed on which day. The trash total links to
+A bar chart of the last 30 days. Each day shows **Freed** and **In the trash**. **In the trash** is space that will be
+freed when the originals leave the trash: each original's size minus its new file's. It is not the size of the trash
+itself. The card says how much more is freed on which day. The trash total links to
 **Settings › Processing**. Hover over a bar to see that day's numbers. **Done jobs** opens the done jobs.
 
 ### Files converted
