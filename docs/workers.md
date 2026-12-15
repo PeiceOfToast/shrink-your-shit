@@ -196,24 +196,39 @@ it join again, run `sudo systemctl start syp-worker` on it (or run the line agai
 
 ## Uninstall a worker
 
-On the worker machine:
+Choose one of the two commands below and run it on the worker machine. Run only one: `--purge` works only while the
+service is still installed.
 
-```sh
-sudo syp worker uninstall
-```
-
-This stops and removes the `syp-worker` service. The work folder stays, because it holds the worker's credential.
+To remove the worker and everything it made:
 
 ```sh
 sudo syp worker uninstall --purge
 ```
 
-This also deletes what the worker made in its work folder: its credential (`worker.json`), its `encoders` folder and
-its job folders. The folder itself goes only if nothing else is in it; anything else is kept and named in the report.
-`--purge` refuses a folder that is not the worker's own (one with no `worker.json`), a link, `/`, and relative
-paths. When it refuses, nothing is removed and the worker keeps running.
+This stops and removes the `syp-worker` service, then deletes what the worker made in its work folder: its
+credential (`worker.json`), its `encoders` folder and its job folders. The folder itself goes only if nothing else is
+in it; anything else is kept and named in the report. `--purge` refuses a folder that is not the worker's own (one
+with no `worker.json`), a link, `/`, and relative paths. When it refuses, nothing is removed and the worker keeps
+running.
 
-Uninstall does not remove the `syp` program or ffmpeg. Remove the worker on the server's **Workers** page too.
+To remove the service but keep the work folder (it holds the worker's credential):
+
+```sh
+sudo syp worker uninstall
+```
+
+It prints "Kept the work folder /var/lib/syp-worker (it holds the worker's credential). Delete it with --purge, or by
+hand." Don't follow the `--purge` part of that hint: the service is gone now, so `sudo syp worker uninstall --purge`
+only prints "No syp-worker service is installed." and deletes nothing. Delete the folder by hand instead:
+
+```sh
+sudo rm -r /var/lib/syp-worker
+```
+
+`/var/lib/syp-worker` is the default. If the worker was installed with `--work <folder>`, delete that folder; the
+"Kept the work folder" line names it.
+
+Neither command removes the `syp` program or ffmpeg. Remove the worker on the server's **Workers** page too.
 
 ## Logs and exit codes
 
