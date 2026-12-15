@@ -122,7 +122,9 @@ both use port 8484 and v0.1 mounts network shares inside `/var/lib/syp`. Remove 
 With Docker, stop v0.1 with `docker compose -f /opt/shrink-your-shit/docker-compose.yml down` (add `-v` to delete
 its database too), then install.
 
-The installer also refuses while anything is mounted inside `/var/lib/syp`, for the same reason.
+A first install also refuses while anything is mounted inside `/var/lib/syp`, for the same reason. An update of
+this version never does: it mounts its shares in `/var/lib/syp-shares`, and its backup and owner change stay out of
+anything mounted elsewhere.
 
 ## Uninstall
 
