@@ -235,7 +235,8 @@ The Audio step chooses which audio tracks are kept and how they are converted. I
 
 **AAC**, **Opus** or **Same as the source** (default). **Same as the source** copies each track as it is. A copied
 track can't be changed, so with **Same as the source** the channel, bitrate, sample rate, loudness and stereo
-settings must stay at their defaults, unless **Codec** in Advanced picks a format.
+settings must stay at their defaults, unless **Codec** in Advanced picks a format. **Codec** set to **Copy the original**
+copies too, so the same rule applies.
 
 **Channels**
 
@@ -337,7 +338,7 @@ These are the problems you can meet:
 | "Keep originals for at least 7 days in Settings before replacing them." | Raise **Keep originals (days)** in **Settings › Processing**. |
 | "Saving to a different folder comes in a later update; for now the new file is saved next to it." | Pick **Next to the original** or **Replace the original**. |
 | "The suffix has no characters a file name can keep, so the new file would take the original's name." | Use letters or numbers in **Add to the file name**. |
-| "Copying the sound keeps each track's bitrate. Pick a format above to set one." | With audio **Format** **Same as the source**, clear **Bitrate (kb/s)**, or pick **AAC** or **Opus**. |
+| "Copying the sound keeps each track's bitrate. Pick a format above to set one." | With audio **Format** **Same as the source** (or Advanced **Codec** **Copy the original**), clear **Bitrate (kb/s)**, or pick a format other than copying. |
 | "Copying the sound keeps each track's channels. Pick a format above to change them." | With **Same as the source**, set **Channels** to **Same as the source**, or pick a format. |
 | "Copying the sound keeps each track's sample rate. Pick a format above to change it." | Clear **Sample rate**, or pick a format. |
 | "Evening out loudness needs a format. Pick one above." | Untick **Even out loudness**, or pick a format. |
