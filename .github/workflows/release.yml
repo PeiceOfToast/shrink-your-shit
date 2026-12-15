@@ -7,6 +7,13 @@ name: release
 # Add worker line. The notes come from .github/release-notes/<tag>.md, which must exist. The rolling rebuild
 # pre-release (rebuild-publish.yml) is not touched.
 
+# If a run fails:
+# - before publishing (a missing notes file, a tag not on main, a build error): fix it on main, then delete the
+#   tag (git push origin :refs/tags/vX.Y.Z) and push it again on the fixed commit. Re-run reads the tagged commit,
+#   so it can't pick up a fix.
+# - in publishing: gh release create makes a draft, uploads, then publishes. If it stopped part-way, delete the
+#   draft or release (gh release delete vX.Y.Z, keeping the tag) and re-run the failed job.
+
 on:
   push:
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
@@ -64,8 +71,11 @@ jobs:
               -o "syp-linux-$arch" ./cmd/syp
           done
           # install.sh's default download folder is the rolling pre-release; a release's installer uses its own.
-          sed "s#releases/download/rebuild}#releases/download/$tag}#" deploy/install.sh > install.sh
+          # The download folder becomes this release's; the header's one-liner becomes the stable latest/download one.
+          sed -e "s#releases/download/rebuild}#releases/download/$tag}#" \
+              -e "s#releases/download/rebuild/install.sh#releases/latest/download/install.sh#" deploy/install.sh > install.sh
           test "$(grep -c "releases/download/$tag}" install.sh)" = 1 || { echo "release: install.sh's download folder was not rewritten exactly once" >&2; exit 1; }
+          if grep -n "releases/download/rebuild" install.sh; then echo "release: install.sh still names the rebuild pre-release" >&2; exit 1; fi
           sh -n install.sh
           sha256sum syp-linux-amd64 syp-linux-arm64 install.sh > checksums.txt
           cat checksums.txt
