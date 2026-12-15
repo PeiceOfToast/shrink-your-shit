@@ -241,7 +241,9 @@ export function tookText(ms: number | null): string {
 function resultText(job: Job): string {
   if (job.putBack) return PUT_BACK_TEXT;
   const code = job.result.outcome;
-  const word = (code != null && Object.prototype.hasOwnProperty.call(RESULT_WORD, code) ? RESULT_WORD[code] : undefined) ?? STATE_WORD[job.state];
+  // A run that replaced nothing (saved beside the original, or a re-run): the header says so, as the job line does.
+  const left = job.result.originalLeftInPlace && (code === "smaller" || code === "bigger_replaced") ? `${code === "smaller" ? "Smaller" : "Bigger"}, original left in place` : undefined;
+  const word = left ?? (code != null && Object.prototype.hasOwnProperty.call(RESULT_WORD, code) ? RESULT_WORD[code] : undefined) ?? STATE_WORD[job.state];
   const n = job.result.warnings;
   return n > 0 ? `${word} (${n} warning${n === 1 ? "" : "s"})` : word;
 }

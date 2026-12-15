@@ -77,13 +77,15 @@ export function putBackSizesText(before: number, after: number | null): string {
 
 // The job page's size bar: the share of the original that the new file takes. A put-back job has no saving, so its bar
 // is full and neutral and its label says the sizes are undone (never a green "smaller" bar).
-export function sizeBar(before: number, after: number | null, putBack: boolean, replacedBigger = false): { ratio: number; label: string; undone: boolean } {
+export function sizeBar(before: number, after: number | null, putBack: boolean, replacedBigger = false, leftInPlace = false): { ratio: number; label: string; undone: boolean } {
   if (putBack) {
     return { ratio: 1, undone: true, label: `Put back: was ${sizeText(before)}, ${after != null ? sizeText(after) : "—"} undone` };
   }
   if (replacedBigger) {
-    // A replace-anyway job kept a bigger file: no saving, so the same full neutral bar, labelled with the growth.
-    return { ratio: 1, undone: true, label: after != null ? `Replaced: the new file is ${sizeText(after - before)} bigger` : "Replaced: the new file is bigger" };
+    // A replace-anyway job kept a bigger file: no saving, so the same full neutral bar, labelled with the growth. When this
+    // run replaced nothing (the original is still on disk), the label says so rather than "Replaced".
+    const lead = leftInPlace ? "Original left in place" : "Replaced";
+    return { ratio: 1, undone: true, label: after != null ? `${lead}: the new file is ${sizeText(after - before)} bigger` : `${lead}: the new file is bigger` };
   }
   const ratio = after != null && before > 0 ? Math.max(0, Math.min(1, after / before)) : 0;
   return { ratio, undone: false, label: `Size ${sizeText(before)} before, ${after != null ? sizeText(after) : "not yet"} after` };
@@ -104,7 +106,10 @@ export function jobResultText(job: Job): string {
   switch (r.outcome) {
     case "smaller": {
       const freed = r.sizeBefore - (r.sizeAfter ?? r.sizeBefore);
-      return `${Math.round((freed / r.sizeBefore) * 100)}% smaller · ${sizeText(freed)} freed${warn}`;
+      const pct = Math.round((freed / r.sizeBefore) * 100);
+      // Saved next to the original or in another folder: the original is still there, so nothing was freed.
+      if (r.originalLeftInPlace) return `${pct}% smaller · original left in place${warn}`;
+      return `${pct}% smaller · ${sizeText(freed)} freed${warn}`;
     }
     case "bigger_kept": {
       // The size is compared only when the new file is bigger (the size rule kept it). A check that kept the original
@@ -120,6 +125,13 @@ export function jobResultText(job: Job): string {
       return r.reason ? `Original kept · ${r.reason}${warn}` : `Original kept${warn}`;
     }
     case "bigger_replaced":
+      // As the server's done line: a run that replaced nothing says the original is left in place, not "Replaced".
+      if (r.originalLeftInPlace) {
+        if (r.sizeAfter != null && r.sizeBefore > 0 && r.sizeAfter > r.sizeBefore) {
+          return `${Math.round(((r.sizeAfter - r.sizeBefore) * 100) / r.sizeBefore)}% bigger · original left in place${warn}`;
+        }
+        return `Bigger · original left in place${warn}`;
+      }
       return replacedBiggerText(r.sizeBefore, r.sizeAfter);
     case "skipped":
       return `${r.reason ?? "Skipped"}${warn}`;

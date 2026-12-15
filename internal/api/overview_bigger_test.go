@@ -19,6 +19,9 @@ func TestOverviewNetsASmallerAndAReplacedBiggerJob(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("make the bigger job: %v", err)
 	}
+	// Both swaps replaced their originals; a save next to the original frees nothing (TestFreedBytesLeavesOutBesideResults).
+	markReplaced(t, f.e, f.done)
+	markReplaced(t, f.e, f.waiting)
 	rec := f.get("/api/v2/overview")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("overview status %d, body %s", rec.Code, rec.Body)
@@ -46,6 +49,9 @@ func TestBiggerReplacedNetsEveryFreedFigure(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("make the bigger job: %v", err)
 	}
+	// Both swaps replaced their originals; a save next to the original frees nothing (TestFreedBytesLeavesOutBesideResults).
+	markReplaced(t, f.e, f.done)
+	markReplaced(t, f.e, f.waiting)
 	rec := f.get("/api/v2/overview")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("overview status %d, body %s", rec.Code, rec.Body)
