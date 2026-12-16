@@ -106,6 +106,9 @@ func srtRun(t *testing.T) (root, src string, info media.Info, rev flow.Flow) {
 // before it is placed, and the finished job keeps its names.
 func TestRunSRTWritesNamedSidecarsBesideTheNewFile(t *testing.T) {
 	root, src, info, rev := srtRun(t)
+	if err := os.Chmod(src, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	out := filepath.Join(root, "clip-shrunk.mkv")
 	m := &srtWriting{Media: &fake.Media{Probes: map[string]media.Info{src: info}}}
 	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
@@ -121,6 +124,10 @@ func TestRunSRTWritesNamedSidecarsBesideTheNewFile(t *testing.T) {
 		b, err := os.ReadFile(filepath.Join(root, name))
 		if err != nil || len(b) == 0 {
 			t.Errorf("%s: %v (%q), want a subtitle file beside the new file", name, err, b)
+		}
+		// The staged .srt is written private (0600 here, as an upload would be); in place it is as readable as the original.
+		if fi, err := os.Stat(filepath.Join(root, name)); err == nil && fi.Mode().Perm() != 0o644 {
+			t.Errorf("%s mode = %o, want the original's 644", name, fi.Mode().Perm())
 		}
 	}
 	if len(journal.added) != 2 {

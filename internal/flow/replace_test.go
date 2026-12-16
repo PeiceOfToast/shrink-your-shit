@@ -22,15 +22,20 @@ import (
 // fakeReplacer records the swap a run asks for and answers with a set error. during, when set, runs inside the swap
 // (a file that takes a name meanwhile).
 type fakeReplacer struct {
-	got    safety.SwapPlan
-	called bool
-	err    error
-	during func()
+	// stagedMode is the staged file's permission bits when Swap was asked.
+	stagedMode os.FileMode
+	got        safety.SwapPlan
+	called     bool
+	err        error
+	during     func()
 }
 
 func (f *fakeReplacer) Swap(ctx context.Context, p safety.SwapPlan) (safety.SwapResult, error) {
 	f.called = true
 	f.got = p
+	if fi, err := os.Stat(p.Staged); err == nil {
+		f.stagedMode = fi.Mode().Perm()
+	}
 	if f.during != nil {
 		f.during()
 	}
@@ -68,6 +73,9 @@ func setReplace(t *testing.T, f flow.Flow) flow.Flow {
 // the place step is not used.
 func TestRunReplaceSwapsTheOriginal(t *testing.T) {
 	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	if err := os.Chmod(src, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	m := &fake.Media{Probes: map[string]media.Info{src: info}}
 	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
 	rp := &fakeReplacer{}
@@ -88,6 +96,9 @@ func TestRunReplaceSwapsTheOriginal(t *testing.T) {
 	}
 	if sf.placedTo != "" {
 		t.Errorf("the place step ran (%q); a replace must not place", sf.placedTo)
+	}
+	if rp.stagedMode != 0o644 {
+		t.Errorf("the replacing file's mode = %o, want the original's 644", rp.stagedMode)
 	}
 }
 

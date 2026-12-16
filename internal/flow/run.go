@@ -490,12 +490,8 @@ func (e *engine) putInPlace(ctx context.Context, plan encode.Plan, extracts []en
 			return cancelled()
 		}
 	}
-	// The new file is made private (0600) while it is staged; in place it gets the original's permission bits, so a
-	// media server that could read the original can read the new file too. A share that refuses the change keeps the
-	// file as it is: that is no reason to fail a good result.
-	if st, err := os.Stat(e.in.Source); err == nil {
-		_ = os.Chmod(staged.Path, st.Mode().Perm())
-	}
+	// A media server that could read the original must be able to read the new file too.
+	e.likeTheOriginal(staged.Path)
 	sidecars, res := e.placeSidecars(plan, extracts, staged)
 	if res.Outcome != "" {
 		if !e.restoreTrashed() && res.Reason == "save.srt_exists" {
@@ -1206,6 +1202,7 @@ func (e *engine) placeSidecars(plan encode.Plan, extracts []encode.StreamPlan, s
 	recs := make([]safety.Sidecar, 0, len(extracts))
 	for k, x := range extracts {
 		stagedSrt := encode.StagedSidecar(plan.SidecarDir, k)
+		e.likeTheOriginal(stagedSrt)
 		st, err := os.Stat(stagedSrt)
 		if err != nil {
 			return nil, fatal("subtitle.not_saved", err.Error(), "save", NextRetry)
@@ -1253,6 +1250,15 @@ func (e *engine) placeSidecars(plan encode.Plan, extracts []encode.StreamPlan, s
 		placed = append(placed, c)
 	}
 	return placed, Result{}
+}
+
+// likeTheOriginal gives a staged file the original's permission bits (not its owner): a staged file is private, and in
+// place it must be as readable as the original was. A share that refuses the change keeps the file as it is; that is
+// no reason to fail a good result. A chmod changes neither the bytes nor the modification time that is recorded.
+func (e *engine) likeTheOriginal(path string) {
+	if st, err := os.Stat(e.in.Source); err == nil {
+		_ = os.Chmod(path, st.Mode().Perm())
+	}
 }
 
 // dropSidecars forgets the records of files that were never placed.
