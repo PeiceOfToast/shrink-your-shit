@@ -10,7 +10,9 @@
 #
 # By default it runs the EXACT published one-liner, with no SYP_BASE_URL:
 #
-#   wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
+#   curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
+#
+# (as root in the container, so without sudo)
 #
 # on a fresh unprivileged container on the lab node tagged syp-test, then checks the whole stop-1 path. With
 # SYP_ARTIFACTS holding syp-linux-amd64, install.sh and checksums.txt, the same one-liner shape runs
@@ -29,9 +31,8 @@ TEMPLATE="${2:-}"
 PASSWORD="${SYP_TEST_PASSWORD:-install-test-password-1}"
 LIBRARY=/srv/syp-clips
 KEEP="${KEEP:-0}"
-# The installer's own documented command, word for word. Its get_syp and $s are the remote shell's, not this script's.
-# shellcheck disable=SC2016
-ONE_LINER='if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"'
+# The installer's own documented command, word for word, as root (a fresh container has no sudo).
+ONE_LINER='curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh'
 RELEASE_BASE=https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild
 
 if [ -z "$VMID" ] || [ -z "$TEMPLATE" ]; then
@@ -216,10 +217,10 @@ else
   fail "container did not answer ssh at $IP within 2 minutes"
   exit 1
 fi
-if ct 'command -v wget >/dev/null'; then
-  pass "wget is on the fresh template (the one-liner's tool)"
+if ct 'command -v curl >/dev/null'; then
+  pass "curl is on the fresh template (the one-liner's tool)"
 else
-  fail "wget is not on the fresh template; the documented one-liner cannot run"
+  fail "curl is not on the fresh template; the documented one-liner cannot run"
 fi
 # The expansion happens in the container, not here.
 # shellcheck disable=SC2016
@@ -240,8 +241,8 @@ if [ -n "$ART" ]; then
 fi
 
 if [ -n "$ART" ]; then
-  # wget does not read file://, so the folder goes over HTTP on the container's own loopback: the one-liner is
-  # then the documented `wget -qO- <url> | sh` shape.
+  # The folder goes over HTTP on the container's own loopback, so the one-liner keeps the documented
+  # `curl -fsSL <url> | sh` shape.
   step "Serving the artifacts inside the container"
   ctf 'cd /srv/syp-test && exec python3 -m http.server 18080 --bind 127.0.0.1 >/dev/null 2>&1' >/dev/null 2>&1 || true
   i=0

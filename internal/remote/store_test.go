@@ -466,9 +466,13 @@ func TestInLAN(t *testing.T) {
 // TestJoinCommandIsTheWorkerInstaller: the page shows the one line that installs this build as a worker and joins the
 // address, the same published installer the server one-liner uses. `syp worker` still takes --join itself.
 func TestJoinCommandIsTheWorkerInstaller(t *testing.T) {
-	want := `if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 192.168.1.10:8484`
+	want := `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh -s -- --join 192.168.1.10:8484`
 	if command := JoinCommand("192.168.1.10:8484"); command != want {
 		t.Fatalf("command = %q, want %q", command, want)
+	}
+	wantWget := `wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh -s -- --join 192.168.1.10:8484`
+	if command := JoinWgetCommand("192.168.1.10:8484"); command != wantWget {
+		t.Fatalf("wget command = %q, want %q", command, wantWget)
 	}
 	if address, work, err := ParseJoinArgs([]string{"--join", "192.168.1.10:8484"}); err != nil || address != "192.168.1.10:8484" || work != "" {
 		t.Fatalf("parsed %q, %q, %v", address, work, err)
@@ -503,7 +507,7 @@ func TestJoinAddressUsesThePortItListensOn(t *testing.T) {
 // plain host:port gets no line at all, rather than text the person would copy.
 func TestJoinCommandRefusesAnythingButHostPort(t *testing.T) {
 	for _, bad := range []string{"", ":8484", "10.0.0.1", "10.0.0.1:", "1:2:3", "10.0.0.1:8484;id", "$(id):8484", "a b:8484", "10.0.0.1:8484\nrm -rf /", "[::1]:8484", "-x:1", "10.0.0.1:80a", "10.0.0.1:8484:1"} {
-		if command := JoinCommand(bad); command != "" {
+		if command := JoinCommand(bad) + JoinWgetCommand(bad); command != "" {
 			t.Fatalf("JoinCommand(%q) = %q, want no line", bad, command)
 		}
 	}
@@ -521,7 +525,7 @@ func TestJoinCommandFollowsTheReleaseInstaller(t *testing.T) {
 	t.Cleanup(func() { InstallerURL = saved })
 	InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/v0.2.0/install.sh"
 	command := JoinCommand("192.168.1.10:8484")
-	if !strings.Contains(command, "s=$(get_syp "+InstallerURL+")") || strings.Contains(command, "/download/rebuild/") {
+	if !strings.Contains(command, "curl -fsSL "+InstallerURL+" |") || strings.Contains(command, "/download/rebuild/") {
 		t.Fatalf("command = %q, want it to fetch %s", command, InstallerURL)
 	}
 }

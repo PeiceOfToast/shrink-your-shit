@@ -6,6 +6,9 @@
 
 - arm64 builds are dropped: Shrink Your Shit runs on 64-bit x86 (amd64) only. The installer refuses any other
   processor before it changes anything. The v0.2.0 arm64 build stays available on the v0.2.0 release.
+- One-line install: `curl -fsSL <URL> | sudo sh`, or `wget -qO- <URL> | sudo sh`. The installer runs only once it
+  has downloaded completely. A worker joins with `| sudo sh -s -- --join <server>`; `--worker` is the same option,
+  and the Workers page shows the new line.
 
 ### Fixed
 

@@ -5,6 +5,7 @@
 package installtest
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -20,9 +21,26 @@ const archMessage = "Shrink Your Shit needs a 64-bit x86 (amd64) system"
 var changers = []string{"mkdir", "mktemp", "install", "cp", "mv", "rm", "chown", "chmod", "ln", "useradd", "groupadd",
 	"systemctl", "apt-get", "curl", "wget", "tar", "id"}
 
-// runInstall runs install.sh with args, on a PATH that holds only a fake uname printing machine and the logging stubs.
-// It returns the exit code, the output and what the stubs logged.
-func runInstall(t *testing.T, machine string, args ...string) (int, string, string) {
+// result is one run of the installer: its exit code, its output and what the stubs logged.
+type result struct {
+	code   int
+	out    string
+	logged string
+}
+
+// script is deploy/install.sh's bytes.
+func script(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// run runs sh with args, and stdin as its input when it is not nil, on a PATH that holds only a fake uname printing
+// machine and the logging stubs. id is not root (1000), so a run that gets past the processor stops at the root check.
+func run(t *testing.T, machine string, stdin []byte, args ...string) result {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("install.sh is a Linux shell script")
@@ -30,10 +48,6 @@ func runInstall(t *testing.T, machine string, args ...string) (int, string, stri
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		t.Skip("no sh here")
-	}
-	script, err := filepath.Abs(filepath.Join("..", "install.sh"))
-	if err != nil {
-		t.Fatal(err)
 	}
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "bin")
@@ -53,41 +67,54 @@ func runInstall(t *testing.T, machine string, args ...string) (int, string, stri
 	for _, name := range changers {
 		body := "printf '%s\\n' '" + name + "' >> '" + log + "'\n"
 		if name == "id" {
-			body += "printf '1000\\n'\n" // not root, so a run that gets past the processor stops at the root check
+			body += "printf '1000\\n'\n"
 		}
 		write(name, body)
 	}
-	cmd := exec.Command(sh, append([]string{script}, args...)...)
+	cmd := exec.Command(sh, args...)
 	cmd.Env = []string{"PATH=" + bin, "HOME=" + dir, "LC_ALL=C"}
 	cmd.Dir = dir
+	if stdin != nil {
+		cmd.Stdin = bytes.NewReader(stdin)
+	}
 	out, err := cmd.CombinedOutput()
 	code := 0
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		code = exit.ExitCode()
 	} else if err != nil {
-		t.Fatalf("run install.sh: %v", err)
+		t.Fatalf("run sh: %v", err)
 	}
 	logged, err := os.ReadFile(log)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return code, string(out), string(logged)
+	return result{code, string(out), string(logged)}
+}
+
+// runFile runs install.sh as a file with args.
+func runFile(t *testing.T, machine string, args ...string) result {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join("..", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run(t, machine, nil, append([]string{path}, args...)...)
 }
 
 // On an arm64 machine the installer stops with the amd64 message before it runs anything that could change the
 // machine, for a server and for a worker alike.
 func TestInstallRefusesAnArm64MachineBeforeChangingAnything(t *testing.T) {
-	for _, args := range [][]string{nil, {"--worker", "192.168.1.10:8484"}} {
-		code, out, logged := runInstall(t, "aarch64", args...)
-		if code != 1 {
-			t.Errorf("args %q: exit %d; want 1 (output %q)", args, code, out)
+	for _, args := range [][]string{nil, {"--worker", "192.168.1.10:8484"}, {"--join", "192.168.1.10:8484"}} {
+		r := runFile(t, "aarch64", args...)
+		if r.code != 1 {
+			t.Errorf("args %q: exit %d; want 1 (output %q)", args, r.code, r.out)
 		}
-		if !strings.Contains(out, archMessage) {
-			t.Errorf("args %q: output %q; want %q", args, out, archMessage)
+		if !strings.Contains(r.out, archMessage) {
+			t.Errorf("args %q: output %q; want %q", args, r.out, archMessage)
 		}
-		if logged != "" {
-			t.Errorf("args %q: these ran before the refusal: %q; want none", args, logged)
+		if r.logged != "" {
+			t.Errorf("args %q: these ran before the refusal: %q; want none", args, r.logged)
 		}
 	}
 }
@@ -95,11 +122,62 @@ func TestInstallRefusesAnArm64MachineBeforeChangingAnything(t *testing.T) {
 // The positive control: on x86_64 the processor check passes, so the arch message is absent and the script goes on
 // to the root check (the id stub ran).
 func TestInstallAcceptsAnX8664Machine(t *testing.T) {
-	code, out, logged := runInstall(t, "x86_64")
-	if strings.Contains(out, archMessage) {
-		t.Fatalf("x86_64 got the processor refusal: exit %d, %q", code, out)
+	r := runFile(t, "x86_64")
+	if strings.Contains(r.out, archMessage) {
+		t.Fatalf("x86_64 got the processor refusal: exit %d, %q", r.code, r.out)
 	}
-	if !strings.Contains(logged, "id\n") {
-		t.Errorf("the stub log is %q; want id, from the root check after the processor check (output %q)", logged, out)
+	if r.logged != "id\n" {
+		t.Errorf("the stub log is %q; want only id, from the root check after the processor check (output %q)", r.logged, r.out)
+	}
+}
+
+// A download cut off anywhere runs nothing: the script is one function, called on its last line. Each cut is piped to
+// sh, as `curl ... | sh` would, on an x86_64 machine, so a cut that ran main would reach the id stub.
+func TestATruncatedInstallerRunsNothing(t *testing.T) {
+	full := script(t)
+	last := bytes.LastIndex(full, []byte("\nmain \"$@\"\n"))
+	if last < 0 || !bytes.HasSuffix(full, []byte("\nmain \"$@\"\n")) {
+		t.Fatal(`install.sh does not end with the line main "$@"`)
+	}
+	cuts := map[string]int{
+		"right before the last line": last + 1,
+		"inside the last line":       last + 1 + len(`main "$`),
+		"inside the processor check": bytes.Index(full, []byte("x86_64|amd64)")) + 3,
+		"inside the root check":      bytes.Index(full, []byte(`if [ "$(id -u)" -ne 0 ]`)) + 10,
+	}
+	for i := 1; i <= 8; i++ {
+		cuts["at "+string(rune('0'+i))+"/9 of the file"] = len(full) * i / 9
+	}
+	for name, at := range cuts {
+		r := run(t, "x86_64", full[:at])
+		if r.logged != "" || strings.Contains(r.out, "install:") {
+			t.Errorf("cut %s (byte %d of %d): exit %d, stubs ran %q, output %q; want nothing run", name, at, len(full), r.code, r.logged, r.out)
+		}
+	}
+	// The control: the whole script, piped the same way, does run (it stops at the root check).
+	if r := run(t, "x86_64", full); r.logged != "id\n" {
+		t.Errorf("the whole script piped to sh: stubs ran %q, output %q; want id from the root check", r.logged, r.out)
+	}
+}
+
+// `sh -s -- --join host:port` reaches main's arguments, and the processor check still comes first.
+func TestJoinThroughStdinRefusesArm64First(t *testing.T) {
+	r := run(t, "aarch64", script(t), "-s", "--", "--join", "host:1234")
+	if r.code != 1 || !strings.Contains(r.out, archMessage) || r.logged != "" {
+		t.Fatalf("exit %d, output %q, stubs ran %q; want exit 1 with %q and nothing run", r.code, r.out, r.logged, archMessage)
+	}
+}
+
+// --worker is --join: through stdin, both stop at the root check with the same --join hint, and only id ran.
+func TestWorkerIsTheSameOptionAsJoin(t *testing.T) {
+	join := run(t, "x86_64", script(t), "-s", "--", "--join", "host:1234")
+	worker := run(t, "x86_64", script(t), "-s", "--", "--worker", "host:1234")
+	for name, r := range map[string]result{"--join": join, "--worker": worker} {
+		if r.code != 1 || r.logged != "id\n" || !strings.Contains(r.out, "| sudo sh -s -- --join host:1234") {
+			t.Errorf("%s: exit %d, stubs ran %q, output %q; want exit 1 at the root check with the --join hint", name, r.code, r.logged, r.out)
+		}
+	}
+	if join.out != worker.out {
+		t.Errorf("--join says %q but --worker says %q; want the same", join.out, worker.out)
 	}
 }

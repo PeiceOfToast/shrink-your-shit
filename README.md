@@ -24,11 +24,14 @@ There is a dark theme too: [dashboard-dark.png](docs/images/dashboard-dark.png).
 
 ## Quick start
 
-On a Debian 12, Debian 13 or Ubuntu 24.04 machine, run this as root (or put `sudo` before the last `sh`):
+On a Debian 12, Debian 13 or Ubuntu 24.04 machine, run:
 
 ```sh
-if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"
+curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
 ```
+
+No curl? Use `wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh`. Already root (for example a fresh Debian container)? Drop sudo: `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh`.
+To update, run the same line again; it keeps a backup of the data folder first.
 
 Then:
 

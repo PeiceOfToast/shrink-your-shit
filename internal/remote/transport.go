@@ -32,20 +32,25 @@ func InLAN(host string) bool {
 // installer of the version it runs.
 var InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh"
 
-// JoinCommand is the line the Workers page shows for the other machine: the published installer, run as a worker that
-// asks to join address. It is empty when address is not a plain host:port. It runs as root, as the server one-liner does (README); a user who is not root adds sudo.
+// JoinCommand is the line the Workers page shows for the other machine: the published installer, fetched with curl and
+// run with sudo as a worker that asks to join address. It is empty when address is not a plain host:port. install.sh
+// is one function called on its last line, so a download cut off part way runs nothing. Keep it in step with
+// deploy/install.sh's header and README.md.
 func JoinCommand(address string) string {
+	return joinLine("curl -fsSL", address)
+}
+
+// JoinWgetCommand is JoinCommand for a machine without curl: the same line, fetched with wget.
+func JoinWgetCommand(address string) string {
+	return joinLine("wget -qO-", address)
+}
+
+// joinLine is the worker one-liner with fetch as the download command, or empty when address is not a plain host:port.
+func joinLine(fetch, address string) string {
 	if !plainJoinAddress(address) {
 		return ""
 	}
-	return installCommand() + " sh --worker " + address
-}
-
-// installCommand is the one-liner that runs the installer with wget or curl, whichever the machine has. It keeps the
-// script in a variable first, so a failed download stops the line before sh runs. The server one-liner in README.md
-// is this text alone; the worker one-liner adds --worker. Keep them in step with deploy/install.sh's header.
-func installCommand() string {
-	return `if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp ` + InstallerURL + `) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"`
+	return fetch + " " + InstallerURL + " | sudo sh -s -- --join " + address
 }
 
 // plainJoinAddress is the one rule for an address in that line: a host that starts with a letter or digit, then letters,

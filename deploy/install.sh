@@ -1,18 +1,22 @@
 #!/bin/sh
 # shrink-your-shit installer for Debian 12, Debian 13 and Ubuntu 24.04 on 64-bit x86 (amd64) only, with systemd.
 #
-#   if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"
-#   (as a user without root, put sudo before the last sh; the line the Workers page shows is the same, see README.md)
+#   curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh
+#   wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh
+#   (already root, for example in a fresh Debian container with no sudo: drop sudo)
 #
-# A worker, not a server: add --worker <host:port> (and optionally --work <folder>). The machine gets the program and
-# ffmpeg, then joins that server as a worker; no server is set up here. The line is the same, with
-#   sh -c "$s" sh --worker 192.168.1.10:8484   at the end.
-# The one-liner downloads this script into a variable first: a failed download stops the line before sh runs.
+# A worker, not a server: add --join <host:port> (and optionally --work <folder>); --worker is the same option. The
+# machine gets the program and ffmpeg, then asks that server to join as a worker; no server is set up here:
+#   curl -fsSL <the same URL> | sudo sh -s -- --join 192.168.1.10:8484
+# The whole script is the function main, called on its last line: a download cut off anywhere defines at most part of
+# main and runs nothing.
 #
 # SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt and syp-linux-amd64 (amd64 only). Each download is checked against
 # checksums.txt before it is put in place. ffmpeg 8 is the pinned BtbN static build below; the distro ffmpeg is
 # never installed. This script never edits apt sources and never installs an NVIDIA driver. A re-run updates
 # the program and keeps /var/lib/syp, after a backup copy.
+main() {
+# main's body is not indented, so the unit files' here-documents below keep their bytes.
 set -eu
 
 # ffmpeg 8: BtbN's static build n8.0.1 (the same build as the CI pin in .github/workflows/ci.yml); the hash is the CI
@@ -50,14 +54,14 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
 # The processor comes first, before the options, the root check or anything that writes: Shrink Your Shit runs on
-# 64-bit x86 (amd64) only, and any other machine is refused with nothing changed. --worker goes through here too.
+# 64-bit x86 (amd64) only, and any other machine is refused with nothing changed. --join goes through here too.
 case "$(uname -m)" in
   x86_64|amd64) ARCH=amd64 ;;
   *) die "Shrink Your Shit needs a 64-bit x86 (amd64) system" ;;
 esac
 
-# Options. --worker <host:port> makes this machine a worker of that server; --work <folder> is where the worker keeps
-# its files. Each may be given once. An empty or malformed value is refused here, before anything else runs, so a
+# Options. --join <host:port> (or --worker, the same option) makes this machine a worker of that server; --work
+# <folder> is where the worker keeps its files. Each may be given once. An empty or malformed value is refused here, before anything else runs, so a
 # script that passes an unset variable can never fall through to the server install.
 WORKER_MODE=no
 WORKER_JOIN=""
@@ -65,9 +69,9 @@ WORK_MODE=no
 WORKER_FOLDER=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --worker)
-      [ "$#" -ge 2 ] || die "--worker needs the server's address, for example --worker 192.168.1.10:8484"
-      [ "$WORKER_MODE" = no ] || die "--worker was given twice; give the server's address once"
+    --join|--worker)
+      [ "$#" -ge 2 ] || die "--join needs the server's address, for example --join 192.168.1.10:8484"
+      [ "$WORKER_MODE" = no ] || die "--join was given twice; give the server's address once"
       WORKER_MODE=yes; WORKER_JOIN="$2"; shift 2 ;;
     --work)
       [ "$#" -ge 2 ] || die "--work needs a folder"
@@ -82,10 +86,10 @@ if [ "$WORKER_MODE" = yes ]; then
   join_host="${WORKER_JOIN%%:*}"; join_port="${WORKER_JOIN#*:}"
   case "$WORKER_JOIN" in *:*) ;; *) join_port="" ;; esac
   case "$join_host" in ""|[!A-Za-z0-9]*|*[!A-Za-z0-9._-]*) join_port="" ;; esac
-  case "$join_port" in ""|*[!0-9]*) die "--worker wants host:port, for example 192.168.1.10:8484; got '$WORKER_JOIN'" ;; esac
+  case "$join_port" in ""|*[!0-9]*) die "--join wants host:port, for example 192.168.1.10:8484; got '$WORKER_JOIN'" ;; esac
 fi
 if [ "$WORK_MODE" = yes ]; then
-  [ "$WORKER_MODE" = yes ] || die "--work goes with --worker"
+  [ "$WORKER_MODE" = yes ] || die "--work goes with --join"
   case "$WORKER_FOLDER" in
     /*) ;;
     *) die "--work needs an absolute folder, such as /var/lib/syp-worker" ;;
@@ -106,21 +110,21 @@ shell_word() {
 }
 
 # need_root: the installer writes to system folders. The hint repeats the line the person ran, in the same form as the
-# header: the same URL, the same arguments, and SYP_BASE_URL only when it was set. A hint without --worker would
-# install a server here.
+# header, with sudo: the same URL, the same arguments, and SYP_BASE_URL only when it was set. A hint without --join
+# would install a server here.
 if [ "$(id -u)" -ne 0 ]; then
-  hint="if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- \"\$1\"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL \"\$1\"; }; else echo \"install: needs wget or curl; install one with: apt install wget\" >&2; false; fi && s=\$(get_syp $(shell_word "$BASE/install.sh")) && { [ -n \"\$s\" ] || { echo \"install: the download was empty; try again\" >&2; false; }; } && sudo"
+  hint="curl -fsSL $(shell_word "$BASE/install.sh") | sudo"
   if [ -n "${SYP_BASE_URL:-}" ]; then
     hint="$hint SYP_BASE_URL=$(shell_word "$SYP_BASE_URL")"
   fi
-  hint="$hint sh -c \"\$s\" sh"
+  hint="$hint sh"
   if [ "$WORKER_MODE" = yes ]; then
-    hint="$hint --worker $(shell_word "$WORKER_JOIN")"
+    hint="$hint -s -- --join $(shell_word "$WORKER_JOIN")"
     if [ "$WORK_MODE" = yes ]; then
       hint="$hint --work $(shell_word "$WORKER_FOLDER")"
     fi
   fi
-  die "run this as root, for example: $hint"
+  die "run this with sudo, for example: $hint"
 fi
 
 # Which system is this?
@@ -140,7 +144,7 @@ esac
 if [ -f /etc/systemd/system/shrink-your-shit.service ] || [ -e /usr/local/bin/shrink-your-shit ]; then
   die "this machine has Shrink Your Shit v0.1 (shrink-your-shit.service). This is a new program that does not upgrade it, and both use port 8484. Remove v0.1 first: https://github.com/PeiceOfToast/shrink-your-shit/blob/main/docs/install.md#coming-from-v01. Nothing was changed."
 fi
-# A machine that is a server stays one: --worker must not turn it into a worker. Checked before anything changes.
+# A machine that is a server stays one: --join must not turn it into a worker. Checked before anything changes.
 if [ "$WORKER_MODE" = yes ] && [ -f "$UNIT" ]; then
   die "this machine is already a syp server, so it cannot also be a worker; nothing was changed."
 fi
@@ -575,3 +579,6 @@ ip="$(hostname -I 2>/dev/null | awk '{ print $1 }')"
 [ -n "$ip" ] || ip="<this machine's address>"
 say "syp is running. Open http://$ip:$PORT to finish setting up."
 say "syp runs as user syp: give it access to your video folders (e.g. add syp to your group, or use a folder outside your home)"
+}
+
+main "$@"

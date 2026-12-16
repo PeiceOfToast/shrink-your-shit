@@ -9,23 +9,28 @@ convert for it, see [Workers](workers.md). For graphics cards, see [Graphics car
 - A 64-bit x86 (amd64) processor. Shrink Your Shit runs on 64-bit x86 (amd64) only.
 - systemd running. A container works if it runs systemd.
 - Root, or a user with `sudo`.
-- `wget` or `curl`. A fresh Debian container may have neither: run `apt install wget` first.
+- `curl` or `wget`. A fresh Debian container may have neither: run `apt install curl` first.
 
 The installer stops with a message, and changes nothing, on any other system.
 
 ## Install the server
 
-Run this line as root:
+Run this line:
 
 ```sh
-if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"
+curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
 ```
 
-From a user with `sudo`, put `sudo` before the last `sh`, so the line ends in `&& sudo sh -c "$s"`. If you run it
-without root, the installer prints the exact line to use instead.
+Without curl, use wget:
 
-The line downloads the installer into a variable first. If the download fails or is empty, nothing runs and the line
-exits with an error.
+```sh
+wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
+```
+
+Already root (for example a fresh Debian container, which has no sudo)? Drop sudo: `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh`. If
+you run it without root, the installer prints the line to use with sudo.
+
+The installer is one function that runs only from its last line, so a download that is cut off part way runs nothing.
 
 The installer:
 
@@ -77,7 +82,7 @@ Next: [add a library](libraries-and-shares.md) and [give it a workflow](workflow
 
 ## Update
 
-Run the same install line again. The installer sees syp is already there and:
+Run the same install line again. The installer sees syp is already there, keeps a backup, and:
 
 1. stops `syp` (and the mount helper, if it is running);
 2. copies the whole data folder, `/var/lib/syp`, to `/var/lib/syp.bak-<time>`, where `<time>` is the UTC time, for
@@ -237,4 +242,4 @@ its page; see [Jobs and the Dashboard](jobs-and-dashboard.md).
 - More than one account.
 - Picking a version to install. The line installs the newest build.
 - A different port from the installer.
-- Installing a server and a worker on the same machine. The installer refuses `--worker` on a server.
+- Installing a server and a worker on the same machine. The installer refuses `--join` on a server.

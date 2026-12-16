@@ -27,14 +27,21 @@ server. Every other worker joins over the network, as described below.
    the server's own version (`releases/download/v0.2.0/...`), so the worker installs the same version as the server:
 
 ```sh
-if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 192.168.1.10:8484
+curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh -s -- --join 192.168.1.10:8484
 ```
 
-Not root? Put `sudo` before `sh -c` near the end, as the card says.
+Without curl, the same line with wget:
+
+```sh
+wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh -s -- --join 192.168.1.10:8484
+```
+
+Already root (for example a fresh Debian container, which has no sudo)? Drop sudo: `... | sh -s -- --join 192.168.1.10:8484`.
+`--worker` is the same option as `--join`.
 
 ![The Add worker card with its command and Copy command button](images/worker-add.png)
 
-The line downloads the installer first, and runs nothing if the download fails. The installer then:
+The installer runs only once it has downloaded completely, so a failed download runs nothing. It then:
 
 - installs the `syp` program, checked against the release's published `checksums.txt`;
 - installs a pinned build of ffmpeg 8 and the libva it needs, each checked against a hash written into the installer
