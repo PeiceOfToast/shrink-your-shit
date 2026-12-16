@@ -1,7 +1,8 @@
 # arm64 smoke test of a PUBLISHED release, on GitHub's arm64 runner: the README's install line (with sudo), the
 # version, the page, and one real conversion through the API. It tests what a stranger downloads, not this checkout.
-# Run it by hand after each release (Actions > arm64 smoke test > Run workflow, version "latest" or a tag such as
-# v0.2.1). It has no release trigger: release.yml publishes with github.token, whose events start no other workflow.
+# It runs after each successful release run (release.yml, on its tag), and by hand (Actions > arm64 smoke test > Run
+# workflow, version "latest" or a tag such as v0.2.1). A release published with github.token starts no other workflow,
+# so it follows the release workflow's run instead of the release event.
 name: arm64 smoke test
 
 on:
@@ -11,12 +12,16 @@ on:
         description: Release to test ("latest" or a tag such as v0.2.1)
         required: true
         default: latest
+  workflow_run:
+    workflows: [release]
+    types: [completed]
 
 permissions:
   contents: read
 
 jobs:
   smoke:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
@@ -27,10 +32,13 @@ jobs:
       - name: Pick the release
         env:
           GH_TOKEN: ${{ github.token }}
-          WANT: ${{ github.event.inputs.version }}
+          WANT: ${{ github.event.inputs.version || github.event.workflow_run.head_branch }}
         run: |
           set -eu
           v="${WANT:-latest}"
+          if [ "$v" != latest ] && ! [[ "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::version '$v' is not latest or vX.Y.Z"; exit 1
+          fi
           if [ "$v" = latest ]; then
             tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" -q .tag_name)
             url="https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh"
@@ -89,16 +97,20 @@ jobs:
           [ -n "$libid" ] || { echo "::error::the library is not in GET /libraries"; exit 1; }
           job=""
           for i in $(seq 1 60); do
-            job=$(curl -sS -b "$JAR" -c "$JAR" "$BASE/api/v2/jobs?state=done&limit=20" | python3 -c '
-          import json, sys
-          d = json.load(sys.stdin)
-          print(next((j["id"] for j in d.get("items") or [] if j.get("file") == "sample.mp4"), ""))')
-            [ -n "$job" ] && break
+            curl -sS -b "$JAR" -c "$JAR" "$BASE/api/v2/jobs?limit=20" > /tmp/jobs.json
+            state=$(python3 -c '
+          import json
+          d = json.load(open("/tmp/jobs.json"))
+          j = next((j for j in d.get("items") or [] if j.get("file") == "sample.mp4"), {})
+          print(j.get("state", ""), j.get("id", ""))')
+            case "$state" in
+              "done "*) job=${state#done }; break ;;
+              failed*|skipped*|cancelled*) echo "::error::the sample's job ended $state: $(head -c 600 /tmp/jobs.json)"; exit 1 ;;
+            esac
             # A first scan can pass over a file that was still settling; ask again.
             curl -sS -b "$JAR" -c "$JAR" -H 'X-SYP: 1' -H 'Content-Type: application/json' -d '{}' "$BASE/api/v2/libraries/$libid/scan" >/dev/null || true
             sleep 10
           done
-          curl -sS -b "$JAR" -c "$JAR" "$BASE/api/v2/jobs?limit=20" > /tmp/jobs.json
           [ -n "$job" ] || { echo "::error::no job reached done in 10 minutes: $(head -c 600 /tmp/jobs.json)"; exit 1; }
           echo "JOB=$job" >> "$GITHUB_ENV"
           echo "job $job is done"
@@ -109,17 +121,18 @@ jobs:
           curl -sS -b "$JAR" -c "$JAR" "$BASE/api/v2/jobs/$JOB" > /tmp/job.json
           out=$(python3 -c 'import json; d = json.load(open("/tmp/job.json")); print(d.get("outputPath") or "")')
           [ -n "$out" ] && [ -f "$out" ] || { echo "::error::the job's output '$out' is not there"; exit 1; }
-          probe() { /opt/syp/ffmpeg/ffprobe -v error "$@"; }
+          # The mode first: a private (600) output is the bug this checks for, and the runner's user can't read it.
+          mode_in=$(stat -c %a "$CLIPS/sample.mp4"); mode_out=$(sudo stat -c %a "$out")
+          sudo stat -c '%a %U:%G %s %n' "$CLIPS/sample.mp4" "$out"
+          [ "$mode_out" = "$mode_in" ] || { echo "::error::the output's mode is $mode_out, the source's $mode_in"; exit 1; }
+          probe() { sudo /opt/syp/ffmpeg/ffprobe -v error "$@"; }
           codec=$(probe -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$out")
           d_in=$(probe -show_entries format=duration -of csv=p=0 "$CLIPS/sample.mp4")
           d_out=$(probe -show_entries format=duration -of csv=p=0 "$out")
-          mode_in=$(stat -c %a "$CLIPS/sample.mp4"); mode_out=$(stat -c %a "$out")
-          stat -c '%a %U:%G %s %n' "$CLIPS/sample.mp4" "$out"
           echo "codec=$codec duration in=$d_in out=$d_out mode in=$mode_in out=$mode_out"
           [ "$codec" = hevc ] || { echo "::error::the output is $codec, not hevc"; exit 1; }
           python3 -c "import sys; sys.exit(0 if abs(float('$d_in') - float('$d_out')) < 0.1 else 1)" ||
             { echo "::error::the output lasts $d_out s, the source $d_in s"; exit 1; }
-          [ "$mode_out" = "$mode_in" ] || { echo "::error::the output's mode is $mode_out, the source's $mode_in"; exit 1; }
 
       - name: Collect the job log
         if: always()
