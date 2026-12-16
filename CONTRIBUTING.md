@@ -90,7 +90,7 @@ Every pull request to `rebuild` runs `.github/workflows/ci.yml`:
 - **shellcheck**: `deploy/*.sh` and `deploy/test/*.sh`.
 
 Each push to `rebuild` also runs `.github/workflows/rebuild-publish.yml`, which replaces the `rebuild` pre-release:
-`install.sh`, the amd64 and arm64 builds and `checksums.txt`.
+`install.sh`, the amd64 build and `checksums.txt`.
 
 ## Pull requests
 

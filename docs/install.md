@@ -6,7 +6,7 @@ convert for it, see [Workers](workers.md). For graphics cards, see [Graphics car
 ## What you need
 
 - Debian 12, Debian 13 or Ubuntu 24.04.
-- An x86_64 (amd64) or ARM (arm64) processor.
+- A 64-bit x86 (amd64) processor. Shrink Your Shit runs on 64-bit x86 (amd64) only.
 - systemd running. A container works if it runs systemd.
 - Root, or a user with `sudo`.
 - `wget` or `curl`. A fresh Debian container may have neither: run `apt install wget` first.
@@ -29,8 +29,7 @@ exits with an error.
 
 The installer:
 
-- downloads syp for your processor, and the build for the other processor type (so workers of that type can update
-  from this server). Each file is checked against the release's `checksums.txt` before it is used;
+- downloads syp, checked against the release's `checksums.txt` before it is used;
 - installs ffmpeg 8 (a pinned static build, checked by its sha256) in `/opt/syp/ffmpeg`. It never installs your
   distribution's ffmpeg;
 - installs `curl` or `xz-utils` with apt only if the machine lacks them;
@@ -160,8 +159,10 @@ There is no uninstall command for the server yet. To remove it by hand, as root:
    rm /etc/systemd/system/syp.service /etc/systemd/system/syp-mount.service /etc/systemd/system/syp-mount.socket
    systemctl daemon-reload
    rm /usr/local/bin/syp
-   rm -r /usr/local/lib/syp /opt/syp
+   rm -r /opt/syp
    ```
+
+   A server first installed with v0.2.0 also has `/usr/local/lib/syp`; remove it with `rm -r /usr/local/lib/syp`.
 
 4. If you want your data gone too (settings, job history, backups, the key):
 
@@ -194,7 +195,6 @@ The installer always sets port 8484. It has no option to change it.
 | Path | What |
 |---|---|
 | `/usr/local/bin/syp` | The program |
-| `/usr/local/lib/syp` | The other processor type's build, for workers to update from |
 | `/opt/syp/ffmpeg` | ffmpeg 8, ffprobe and the libva libraries they use |
 | `/var/lib/syp` | The data folder, owned by `syp` (see below) |
 | `/var/lib/syp.bak-<time>` | A copy of the data folder made by each update |

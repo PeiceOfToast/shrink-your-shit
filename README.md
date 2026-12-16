@@ -64,7 +64,7 @@ Security problems never go in a public issue: [report them privately](https://gi
 
 ## Requirements
 
-- Debian 12, Debian 13 or Ubuntu 24.04, on x86_64 (amd64) or ARM (arm64), with systemd.
+- Debian 12, Debian 13 or Ubuntu 24.04, on 64-bit x86 (amd64) only, with systemd.
 - Root, or a user with `sudo`, and `wget` or `curl`.
 - A web browser on the same network. syp serves plain HTTP on port 8484 and has no HTTPS of its own, so keep it off
   the open internet.

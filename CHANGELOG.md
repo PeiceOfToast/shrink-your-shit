@@ -2,6 +2,11 @@
 
 ## v0.2.1 (2026-12-16)
 
+### Changed
+
+- arm64 builds are dropped: Shrink Your Shit runs on 64-bit x86 (amd64) only. The installer refuses any other
+  processor before it changes anything. The v0.2.0 arm64 build stays available on the v0.2.0 release.
+
 ### Fixed
 
 - Converted files get their original's permissions and group (and owner, when syp runs as root). v0.2.0 saved every

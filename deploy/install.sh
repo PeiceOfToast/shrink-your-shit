@@ -1,5 +1,5 @@
 #!/bin/sh
-# shrink-your-shit installer for Debian 12, Debian 13 and Ubuntu 24.04 (amd64 and arm64), with systemd.
+# shrink-your-shit installer for Debian 12, Debian 13 and Ubuntu 24.04 on 64-bit x86 (amd64) only, with systemd.
 #
 #   if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"
 #   (as a user without root, put sudo before the last sh; the line the Workers page shows is the same, see README.md)
@@ -9,20 +9,17 @@
 #   sh -c "$s" sh --worker 192.168.1.10:8484   at the end.
 # The one-liner downloads this script into a variable first: a failed download stops the line before sh runs.
 #
-# SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt, syp-linux-amd64 and syp-linux-arm64. Each download is checked against
+# SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt and syp-linux-amd64 (amd64 only). Each download is checked against
 # checksums.txt before it is put in place. ffmpeg 8 is the pinned BtbN static build below; the distro ffmpeg is
 # never installed. This script never edits apt sources and never installs an NVIDIA driver. A re-run updates
 # the program and keeps /var/lib/syp, after a backup copy.
 set -eu
 
-# ffmpeg 8: BtbN's static build n8.0.1 (the same build as the CI pin in .github/workflows/ci.yml). The amd64 hash
-# is the CI pin. The arm64 hash was taken from the first download of this asset on 2026-11-27; the release does
-# not publish a second source for it. BtbN prunes old autobuild releases, so these URLs may go away around
-# 2027-11-30; if one does, pin a newer build here and in CI together.
+# ffmpeg 8: BtbN's static build n8.0.1 (the same build as the CI pin in .github/workflows/ci.yml); the hash is the CI
+# pin. BtbN prunes old autobuild releases, so this URL may go away around 2027-11-30; if it does, pin a newer build
+# here and in CI together.
 FFMPEG_AMD64_URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2025-11-30-12-53/ffmpeg-n8.0.1-17-g27a297f186-linux64-gpl-8.0.tar.xz"
 FFMPEG_AMD64_SHA256="cab6b5dd9cede8a8db8891e28f2fec2ddfd6401785328d139cbcfd23af9f691e"
-FFMPEG_ARM64_URL="https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2025-11-30-12-53/ffmpeg-n8.0.1-17-g27a297f186-linuxarm64-gpl-8.0.tar.xz"
-FFMPEG_ARM64_SHA256="1ccfba1f73a498694f32fa834c21bd74ba29cdb108265b886c6513020745e2e6"
 
 # libva 2.22, shipped beside ffmpeg (S3-1c). The pinned static ffmpeg 8 needs libva 2.22 at run time; Ubuntu 24.04
 # ships 2.20, which aborts every VAAPI and QSV encoder. These are Debian trixie's libva2 and libva-drm2 2.22.0-3
@@ -32,17 +29,11 @@ LIBVA2_AMD64_URL="https://snapshot.debian.org/file/c5b976a61cf1857d1fde4c8efbf67
 LIBVA2_AMD64_SHA256="b76bdd330de47a826698aaed10f53435b703e9a7d4415dd68269c97709f46a9b"
 LIBVADRM_AMD64_URL="https://snapshot.debian.org/file/2a6e89bd7812649824f83a53385a3dbeb0ff54f1"
 LIBVADRM_AMD64_SHA256="5dce5007ddc0ce87a61db4d71476ce1a5a135737b5185ce2e8b7067342fcafc6"
-LIBVA2_ARM64_URL="https://snapshot.debian.org/file/8632b4e2968a41f0891e9b8f4e45917f19c9aff1"
-LIBVA2_ARM64_SHA256="7a5e7cbaaddf1f39973c10f9daae6769b704e0d6d72fe752d64003929272cbcf"
-LIBVADRM_ARM64_URL="https://snapshot.debian.org/file/232c0c99171658ed064bb3fa8704ff5b1a4c7f18"
-LIBVADRM_ARM64_SHA256="18e556968a0f4bffd321d67b01fa5e445177c0849bef96a741aa7ed3a11dcc8b"
 
 MAX_BYTES=536870912 # 512 MiB: no download may be larger
 FFMPEG_DIR=/opt/syp/ffmpeg
 DATA_DIR=/var/lib/syp
 BIN=/usr/local/bin/syp
-# The other Linux processor type's build, for workers of that type to update to (siblingBuild in internal/api).
-SIBLING_DIR=/usr/local/lib/syp
 UNIT=/etc/systemd/system/syp.service
 # The worker unit `syp worker install` writes (cmd/syp/worker_service.go).
 WORKER_UNIT=/etc/systemd/system/syp-worker.service
@@ -57,6 +48,13 @@ PORT=8484
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+
+# The processor comes first, before the options, the root check or anything that writes: Shrink Your Shit runs on
+# 64-bit x86 (amd64) only, and any other machine is refused with nothing changed. --worker goes through here too.
+case "$(uname -m)" in
+  x86_64|amd64) ARCH=amd64 ;;
+  *) die "Shrink Your Shit needs a 64-bit x86 (amd64) system" ;;
+esac
 
 # Options. --worker <host:port> makes this machine a worker of that server; --work <folder> is where the worker keeps
 # its files. Each may be given once. An empty or malformed value is refused here, before anything else runs, so a
@@ -134,12 +132,6 @@ case "${ID:-}:${VERSION_ID:-}" in
   *) die "unsupported system: ${PRETTY_NAME:-${ID:-unknown} ${VERSION_ID:-}}. Supported: Debian 12, Debian 13, Ubuntu 24.04." ;;
 esac
 
-case "$(uname -m)" in
-  x86_64) ARCH=amd64 ;;
-  aarch64) ARCH=arm64 ;;
-  *) die "unsupported processor: $(uname -m). Supported: x86_64 and aarch64." ;;
-esac
-
 [ -d /run/systemd/system ] || die "systemd is not running here. This installer needs systemd."
 
 # Shrink Your Shit v0.1 (November 2026) was a different program. It also uses port 8484 and mounts network shares
@@ -153,11 +145,7 @@ if [ "$WORKER_MODE" = yes ] && [ -f "$UNIT" ]; then
   die "this machine is already a syp server, so it cannot also be a worker; nothing was changed."
 fi
 
-if [ "$ARCH" = amd64 ]; then
-  FF_URL="$FFMPEG_AMD64_URL"; FF_SHA="$FFMPEG_AMD64_SHA256"
-else
-  FF_URL="$FFMPEG_ARM64_URL"; FF_SHA="$FFMPEG_ARM64_SHA256"
-fi
+FF_URL="$FFMPEG_AMD64_URL"; FF_SHA="$FFMPEG_AMD64_SHA256"
 
 UPDATE=no
 if [ -x "$BIN" ] || [ -f "$UNIT" ]; then
@@ -229,14 +217,6 @@ say "Fetching syp-linux-$ARCH"
 fetch "$BASE/syp-linux-$ARCH" "$WORK/syp"
 verify "$WORK/syp" "$expect" "syp-linux-$ARCH"
 
-# The other processor type's build comes from the same release, so workers of that type can update from this server.
-if [ "$ARCH" = amd64 ]; then OTHER=arm64; else OTHER=amd64; fi
-other_expect="$(awk -v n="syp-linux-$OTHER" '$2 == n { print $1 }' "$WORK/checksums.txt")"
-[ -n "$other_expect" ] || die "checksums.txt has no entry for syp-linux-$OTHER"
-say "Fetching syp-linux-$OTHER for workers of that processor type"
-fetch "$BASE/syp-linux-$OTHER" "$WORK/syp-$OTHER"
-verify "$WORK/syp-$OTHER" "$other_expect" "syp-linux-$OTHER"
-
 # ffmpeg: left alone when the installed copy was made from the pinned archive.
 MARK="$FFMPEG_DIR/.archive-sha256"
 if [ -x "$FFMPEG_DIR/ffmpeg" ] && [ -x "$FFMPEG_DIR/ffprobe" ] && [ -f "$MARK" ] && [ "$(cat "$MARK")" = "$FF_SHA" ]; then
@@ -261,13 +241,8 @@ fi
 
 # libva 2.22 beside ffmpeg. Media starts ffmpeg and ffprobe with this folder on LD_LIBRARY_PATH, never the service.
 # The copies keep their symlinks, and the copyright notice goes with them. A re-run leaves them alone when the pins match.
-if [ "$ARCH" = amd64 ]; then
-  L2_URL="$LIBVA2_AMD64_URL"; L2_SHA="$LIBVA2_AMD64_SHA256"
-  LD_URL="$LIBVADRM_AMD64_URL"; LD_SHA="$LIBVADRM_AMD64_SHA256"
-else
-  L2_URL="$LIBVA2_ARM64_URL"; L2_SHA="$LIBVA2_ARM64_SHA256"
-  LD_URL="$LIBVADRM_ARM64_URL"; LD_SHA="$LIBVADRM_ARM64_SHA256"
-fi
+L2_URL="$LIBVA2_AMD64_URL"; L2_SHA="$LIBVA2_AMD64_SHA256"
+LD_URL="$LIBVADRM_AMD64_URL"; LD_SHA="$LIBVADRM_AMD64_SHA256"
 LIBDIR="$FFMPEG_DIR/lib"
 LIBMARK="$LIBDIR/.libva-sha256"
 LIBSET="$L2_SHA $LD_SHA"
@@ -467,20 +442,7 @@ if [ "$WORKER_MODE" = no ]; then
   install -d -m 0700 -o root -g root "$HELPER_DIR"
 fi
 
-# The sibling goes in before the main binary, with the release version it belongs to: the server serves it only when that
-# version is its own (#1105 r2). A failure between the two installs then leaves the old server with its old sibling.
-install -d -m 0755 -o root -g root "$SIBLING_DIR"
-# The old version goes first: if the install stops after the new sibling is in place, no version vouches for it (#1105 r3).
-rm -f "$SIBLING_DIR/syp-linux-$OTHER.version"
-install -m 0755 -o root -g root "$WORK/syp-$OTHER" "$SIBLING_DIR/syp-linux-$OTHER.new"
-mv -f "$SIBLING_DIR/syp-linux-$OTHER.new" "$SIBLING_DIR/syp-linux-$OTHER"
-# The version is read from the copy in $BIN.new, not from $WORK: the work folder may not allow programs to run (#1105 r4).
 install -m 0755 -o root -g root "$WORK/syp" "$BIN.new"
-SYP_VERSION="$("$BIN.new" version | awk '{ print $2 }')"
-[ -n "$SYP_VERSION" ] || die "the new syp did not print its version"
-printf '%s\n' "$SYP_VERSION" > "$SIBLING_DIR/syp-linux-$OTHER.version.new"
-chmod 0644 "$SIBLING_DIR/syp-linux-$OTHER.version.new"
-mv -f "$SIBLING_DIR/syp-linux-$OTHER.version.new" "$SIBLING_DIR/syp-linux-$OTHER.version"
 mv -f "$BIN.new" "$BIN"
 
 if [ "$WORKER_MODE" = yes ]; then

@@ -38,18 +38,16 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: Build syp for amd64 and arm64
+      - name: Build syp for amd64
         env:
           CGO_ENABLED: "0"
         run: |
           set -eu
           ver="rebuild-${GITHUB_SHA::7}"
-          for arch in amd64 arm64; do
-            GOOS=linux GOARCH="$arch" go build -trimpath \
-              -ldflags "-X main.version=$ver" -o "syp-linux-$arch" ./cmd/syp
-          done
+          GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags "-X main.version=$ver" -o syp-linux-amd64 ./cmd/syp
           cp deploy/install.sh install.sh
-          sha256sum syp-linux-amd64 syp-linux-arm64 install.sh > checksums.txt
+          sha256sum syp-linux-amd64 install.sh > checksums.txt
           cat checksums.txt
 
       - uses: actions/upload-artifact@v4
@@ -58,7 +56,6 @@ jobs:
           path: |
             install.sh
             syp-linux-amd64
-            syp-linux-arm64
             checksums.txt
           if-no-files-found: error
 
@@ -89,4 +86,4 @@ jobs:
             gh release edit rebuild --repo "$repo" --prerelease --latest=false \
               --notes "Rolling pre-release from the rebuild branch. Replaced on every push to rebuild. Not a release. Install as root (a fresh Debian container has no sudo), or put sudo before the last sh. The one-liner is in the README Install section; it uses wget or curl."
           fi
-          gh release upload rebuild --repo "$repo" --clobber install.sh syp-linux-amd64 syp-linux-arm64 checksums.txt
+          gh release upload rebuild --repo "$repo" --clobber install.sh syp-linux-amd64 checksums.txt

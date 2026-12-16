@@ -58,18 +58,16 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: Build syp for amd64 and arm64, and point install.sh at this release
+      - name: Build syp for amd64, and point install.sh at this release
         env:
           CGO_ENABLED: "0"
         run: |
           set -eu
           tag="$GITHUB_REF_NAME"
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag"
-          for arch in amd64 arm64; do
-            GOOS=linux GOARCH="$arch" go build -trimpath \
-              -ldflags "-X main.version=$tag -X github.com/PeiceOfToast/shrink-your-shit/internal/remote.InstallerURL=$base/install.sh" \
-              -o "syp-linux-$arch" ./cmd/syp
-          done
+          GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags "-X main.version=$tag -X github.com/PeiceOfToast/shrink-your-shit/internal/remote.InstallerURL=$base/install.sh" \
+            -o syp-linux-amd64 ./cmd/syp
           # install.sh's default download folder is the rolling pre-release; a release's installer uses its own.
           # The download folder becomes this release's; the header's one-liner becomes the stable latest/download one.
           sed -e "s#releases/download/rebuild}#releases/download/$tag}#" \
@@ -77,7 +75,7 @@ jobs:
           test "$(grep -c "releases/download/$tag}" install.sh)" = 1 || { echo "release: install.sh's download folder was not rewritten exactly once" >&2; exit 1; }
           if grep -n "releases/download/rebuild" install.sh; then echo "release: install.sh still names the rebuild pre-release" >&2; exit 1; fi
           sh -n install.sh
-          sha256sum syp-linux-amd64 syp-linux-arm64 install.sh > checksums.txt
+          sha256sum syp-linux-amd64 install.sh > checksums.txt
           cat checksums.txt
           cp ".github/release-notes/$tag.md" notes.md
 
@@ -87,7 +85,6 @@ jobs:
           path: |
             install.sh
             syp-linux-amd64
-            syp-linux-arm64
             checksums.txt
             notes.md
           if-no-files-found: error
@@ -111,4 +108,4 @@ jobs:
           tag="$GITHUB_REF_NAME"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --latest \
             --title "$tag" --notes-file notes.md \
-            install.sh syp-linux-amd64 syp-linux-arm64 checksums.txt
+            install.sh syp-linux-amd64 checksums.txt

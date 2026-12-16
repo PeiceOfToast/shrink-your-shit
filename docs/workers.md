@@ -10,8 +10,8 @@ server. Every other worker joins over the network, as described below.
 
 ## What a worker needs
 
-- Linux with systemd: Debian 12, Debian 13 or Ubuntu 24.04, on an x86_64 or arm64 processor. The installer refuses
-  anything else.
+- Linux with systemd: Debian 12, Debian 13 or Ubuntu 24.04, on 64-bit x86 (amd64) only. The installer refuses
+  anything else, before it changes anything.
 - Root, or `sudo`.
 - To reach the server over your own network. The server takes workers over plain HTTP only from a private address
   (such as 192.168.x.x or 10.x.x.x) or the same machine. A worker outside your network is not supported; see
@@ -188,8 +188,8 @@ the update fails, the row says "Update failed:" and why, for example when the se
 system. The worker keeps its current build and tries the same version again after an hour, or as soon as the
 server's version changes. When it can't update itself, update it by hand: run the line again.
 
-A server serves its own build, plus the build for the other Linux processor type (amd64 or arm64) that its installer
-put beside it. So a server installed with the line can update workers of both types.
+A server serves its own build: 64-bit x86 (amd64) Linux, the only system Shrink Your Shit runs on. A worker on
+anything else gets "Shrink Your Shit runs on 64-bit x86 (amd64) only; this worker is <system>."
 
 A worker built for an older version of the worker protocol is refused by the server. Its running job is stopped and
 goes back to the queue, and the worker then updates.
