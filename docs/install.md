@@ -9,7 +9,7 @@ convert for it, see [Workers](workers.md). For graphics cards, see [Graphics car
 - A 64-bit x86 (amd64) processor. Shrink Your Shit runs on 64-bit x86 (amd64) only.
 - systemd running. A container works if it runs systemd.
 - Root, or a user with `sudo`.
-- `wget` (preinstalled on Debian and Ubuntu, containers included) or `curl`.
+- `wget` (preinstalled on Debian and Ubuntu, including the stock Proxmox container templates) or `curl`.
 
 The installer stops with a message, and changes nothing, on any other system.
 

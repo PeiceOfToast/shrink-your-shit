@@ -1,7 +1,7 @@
 name: release
 
 # Publishes a release when a vX.Y.Z tag is pushed: the same files as the rolling rebuild pre-release (install.sh, the
-# two binaries, checksums.txt), built from the tagged commit. The release is marked Latest, so
+# amd64 binary, checksums.txt), built from the tagged commit. The release is marked Latest, so
 # https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh is the stable install line.
 # Its install.sh fetches the binaries from this same release, and its server hands out this release's installer in the
 # Add worker line. The notes come from .github/release-notes/<tag>.md, which must exist. The rolling rebuild
