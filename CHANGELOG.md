@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.2.1 (2026-12-16)
+
+### Fixed
+
+- Converted files get their original's permissions. v0.2.0 saved every new file with mode `600`, so a media server
+  running as another user could not read it. Files converted by v0.2.0 keep that mode until you change them; the
+  release notes show a `find … -exec chmod 644` line for one library.
+
 ## v0.2.0 (2026-12-15)
 
 A rebuild: a new program and a new web page, written from scratch. It replaces v0.1.0 and v0.1.1 and doesn't upgrade
