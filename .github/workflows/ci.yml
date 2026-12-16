@@ -1,10 +1,11 @@
 name: CI
 
+# dev is where pull requests go; main takes only releases (user rule 2026-12-16), so CI runs on both.
 on:
   pull_request:
-    branches: [rebuild]
+    branches: [dev, main]
   push:
-    branches: [rebuild]
+    branches: [dev, main]
 
 permissions:
   contents: read
