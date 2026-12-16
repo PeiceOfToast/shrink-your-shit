@@ -27,16 +27,11 @@ server. Every other worker joins over the network, as described below.
    the server's own version (`releases/download/v0.2.0/...`), so the worker installs the same version as the server:
 
 ```sh
-curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh -s -- --join 192.168.1.10:8484
+wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh -s -- --join 192.168.1.10:8484
 ```
 
-Without curl, the same line with wget:
-
-```sh
-wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh -s -- --join 192.168.1.10:8484
-```
-
-Already root (for example a fresh Debian container, which has no sudo)? Drop sudo: `... | sh -s -- --join 192.168.1.10:8484`.
+Already root (a fresh Debian container has no sudo)? Drop sudo: `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh -s -- --join 192.168.1.10:8484`.
+Prefer curl? `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh -s -- --join 192.168.1.10:8484`.
 `--worker` is the same option as `--join`.
 
 ![The Add worker card with its command and Copy command button](images/worker-add.png)

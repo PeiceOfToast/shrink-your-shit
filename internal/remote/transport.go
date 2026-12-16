@@ -32,17 +32,17 @@ func InLAN(host string) bool {
 // installer of the version it runs.
 var InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh"
 
-// JoinCommand is the line the Workers page shows for the other machine: the published installer, fetched with curl and
-// run with sudo as a worker that asks to join address. It is empty when address is not a plain host:port. install.sh
+// JoinCommand is the line the Workers page shows for the other machine: the published installer, fetched with wget
+// (preinstalled on every supported system, where curl often is not) and run with sudo as a worker that asks to join address. It is empty when address is not a plain host:port. install.sh
 // is one function called on its last line, so a download cut off part way runs nothing. Keep it in step with
 // deploy/install.sh's header and README.md.
 func JoinCommand(address string) string {
-	return joinLine("curl -fsSL", address)
+	return joinLine("wget -nv -O-", address)
 }
 
-// JoinWgetCommand is JoinCommand for a machine without curl: the same line, fetched with wget.
-func JoinWgetCommand(address string) string {
-	return joinLine("wget -qO-", address)
+// JoinCurlCommand is JoinCommand fetched with curl instead, for those who prefer it.
+func JoinCurlCommand(address string) string {
+	return joinLine("curl -fsSL", address)
 }
 
 // joinLine is the worker one-liner with fetch as the download command, or empty when address is not a plain host:port.

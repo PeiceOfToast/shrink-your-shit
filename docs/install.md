@@ -9,7 +9,7 @@ convert for it, see [Workers](workers.md). For graphics cards, see [Graphics car
 - A 64-bit x86 (amd64) processor. Shrink Your Shit runs on 64-bit x86 (amd64) only.
 - systemd running. A container works if it runs systemd.
 - Root, or a user with `sudo`.
-- `curl` or `wget`. A fresh Debian container may have neither: run `apt install curl` first.
+- `wget` (preinstalled on Debian and Ubuntu, containers included) or `curl`.
 
 The installer stops with a message, and changes nothing, on any other system.
 
@@ -18,17 +18,11 @@ The installer stops with a message, and changes nothing, on any other system.
 Run this line:
 
 ```sh
-curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
+wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
 ```
 
-Without curl, use wget:
-
-```sh
-wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
-```
-
-Already root (for example a fresh Debian container, which has no sudo)? Drop sudo: `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh`. If
-you run it without root, the installer prints the line to use with sudo.
+Already root (a fresh Debian container has no sudo)? Drop sudo: `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh`.
+Prefer curl? `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh`. If you run it without root, the installer prints the line to use with sudo.
 
 The installer is one function that runs only from its last line, so a download that is cut off part way runs nothing.
 

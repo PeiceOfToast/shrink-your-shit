@@ -21,8 +21,8 @@ import (
 // joinCommandJSON is GET /workers/join-command, as types.ts shapes JoinCommand: the line the person runs on the other
 // machine, and whether the server is reached without TLS.
 type joinCommandJSON struct {
-	Command     string `json:"command"`     // the curl form
-	WgetCommand string `json:"wgetCommand"` // the same line for a machine without curl
+	Command     string `json:"command"`     // the wget form, which works out of the box everywhere
+	CurlCommand string `json:"curlCommand"` // the same line with curl
 	PlainHTTP   bool   `json:"plainHTTP"`
 }
 
@@ -57,7 +57,7 @@ func (s *Server) joinCommand(w http.ResponseWriter, r *http.Request) {
 		base = r.Host
 	}
 	writeJSON(w, http.StatusOK, joinCommandJSON{
-		Command: remote.JoinCommand(base), WgetCommand: remote.JoinWgetCommand(base), PlainHTTP: r.TLS == nil,
+		Command: remote.JoinCommand(base), CurlCommand: remote.JoinCurlCommand(base), PlainHTTP: r.TLS == nil,
 	})
 }
 

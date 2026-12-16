@@ -10,7 +10,7 @@
 #
 # By default it runs the EXACT published one-liner, with no SYP_BASE_URL:
 #
-#   curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
+#   wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
 #
 # (as root in the container, so without sudo)
 #
@@ -32,7 +32,7 @@ PASSWORD="${SYP_TEST_PASSWORD:-install-test-password-1}"
 LIBRARY=/srv/syp-clips
 KEEP="${KEEP:-0}"
 # The installer's own documented command, word for word, as root (a fresh container has no sudo).
-ONE_LINER='curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh'
+ONE_LINER='wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh'
 RELEASE_BASE=https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild
 
 if [ -z "$VMID" ] || [ -z "$TEMPLATE" ]; then
@@ -217,10 +217,10 @@ else
   fail "container did not answer ssh at $IP within 2 minutes"
   exit 1
 fi
-if ct 'command -v curl >/dev/null'; then
-  pass "curl is on the fresh template (the one-liner's tool)"
+if ct 'command -v wget >/dev/null'; then
+  pass "wget is on the fresh template (the one-liner's tool)"
 else
-  fail "curl is not on the fresh template; the documented one-liner cannot run"
+  fail "wget is not on the fresh template; the documented one-liner cannot run"
 fi
 # The expansion happens in the container, not here.
 # shellcheck disable=SC2016
@@ -242,7 +242,7 @@ fi
 
 if [ -n "$ART" ]; then
   # The folder goes over HTTP on the container's own loopback, so the one-liner keeps the documented
-  # `curl -fsSL <url> | sh` shape.
+  # `wget -nv -O- <url> | sh` shape.
   step "Serving the artifacts inside the container"
   ctf 'cd /srv/syp-test && exec python3 -m http.server 18080 --bind 127.0.0.1 >/dev/null 2>&1' >/dev/null 2>&1 || true
   i=0

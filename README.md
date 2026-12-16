@@ -27,10 +27,11 @@ There is a dark theme too: [dashboard-dark.png](docs/images/dashboard-dark.png).
 On a Debian 12, Debian 13 or Ubuntu 24.04 machine, run:
 
 ```sh
-curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
+wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
 ```
 
-No curl? Use `wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh`. Already root (for example a fresh Debian container)? Drop sudo: `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh`.
+Already root (a fresh Debian container has no sudo)? Drop sudo: `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh`.
+Prefer curl? `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh`.
 To update, run the same line again; it keeps a backup of the data folder first.
 
 Then:

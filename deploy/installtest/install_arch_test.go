@@ -131,19 +131,23 @@ func TestInstallAcceptsAnX8664Machine(t *testing.T) {
 	}
 }
 
-// A download cut off anywhere runs nothing: the script is one function, called on its last line. Each cut is piped to
-// sh, as `curl ... | sh` would, on an x86_64 machine, so a cut that ran main would reach the id stub.
+const cutOff = "the installer download was cut off; nothing was changed. Run the line again."
+
+// A download cut off anywhere runs nothing: the script is one function, called on its last line with a marker after
+// the arguments. Each cut is piped to sh, as `wget ... | sh` would, on an x86_64 machine, so a cut that got past the
+// marker would reach the id stub.
 func TestATruncatedInstallerRunsNothing(t *testing.T) {
 	full := script(t)
-	last := bytes.LastIndex(full, []byte("\nmain \"$@\"\n"))
-	if last < 0 || !bytes.HasSuffix(full, []byte("\nmain \"$@\"\n")) {
-		t.Fatal(`install.sh does not end with the line main "$@"`)
+	const lastLine = "\nmain \"$@\" --end-of-installer\n"
+	if !bytes.HasSuffix(full, []byte(lastLine)) {
+		t.Fatalf("install.sh does not end with the line %q", lastLine[1:])
 	}
+	last := len(full) - len(lastLine) + 1 // where the last line starts
 	cuts := map[string]int{
-		"right before the last line": last + 1,
-		"inside the last line":       last + 1 + len(`main "$`),
-		"inside the processor check": bytes.Index(full, []byte("x86_64|amd64)")) + 3,
-		"inside the root check":      bytes.Index(full, []byte(`if [ "$(id -u)" -ne 0 ]`)) + 10,
+		"right before the last line":   last,
+		"inside the last line's quote": last + len(`main "$`),
+		"inside the processor check":   bytes.Index(full, []byte("x86_64|amd64)")) + 3,
+		"inside the root check":        bytes.Index(full, []byte(`if [ "$(id -u)" -ne 0 ]`)) + 10,
 	}
 	for i := 1; i <= 8; i++ {
 		cuts["at "+string(rune('0'+i))+"/9 of the file"] = len(full) * i / 9
@@ -154,9 +158,23 @@ func TestATruncatedInstallerRunsNothing(t *testing.T) {
 			t.Errorf("cut %s (byte %d of %d): exit %d, stubs ran %q, output %q; want nothing run", name, at, len(full), r.code, r.logged, r.out)
 		}
 	}
-	// The control: the whole script, piped the same way, does run (it stops at the root check).
+	// Cuts that leave a whole call of main, without the whole marker: main runs, and refuses before anything else, for
+	// a server line and for a --join line alike.
+	for _, cut := range []string{`main`, `main "$@"`, `main "$@" --end-of-inst`} {
+		for _, args := range [][]string{nil, {"-s", "--", "--join", "h:1"}} {
+			r := run(t, "x86_64", full[:last+len(cut)], args...)
+			if r.code != 1 || r.logged != "" || !strings.Contains(r.out, cutOff) {
+				t.Errorf("cut after %q, args %q: exit %d, stubs ran %q, output %q; want exit 1 with %q and nothing run", cut, args, r.code, r.logged, r.out, cutOff)
+			}
+		}
+	}
+	// The control: the whole script, piped the same way, does run (it stops at the root check), and --join arrives
+	// intact through sh -s.
 	if r := run(t, "x86_64", full); r.logged != "id\n" {
 		t.Errorf("the whole script piped to sh: stubs ran %q, output %q; want id from the root check", r.logged, r.out)
+	}
+	if r := run(t, "x86_64", full, "-s", "--", "--join", "h:1"); r.logged != "id\n" || !strings.Contains(r.out, "| sudo sh -s -- --join h:1\n") {
+		t.Errorf("the whole script with --join h:1: stubs ran %q, output %q; want the root check's --join h:1 hint", r.logged, r.out)
 	}
 }
 
@@ -173,11 +191,22 @@ func TestWorkerIsTheSameOptionAsJoin(t *testing.T) {
 	join := run(t, "x86_64", script(t), "-s", "--", "--join", "host:1234")
 	worker := run(t, "x86_64", script(t), "-s", "--", "--worker", "host:1234")
 	for name, r := range map[string]result{"--join": join, "--worker": worker} {
-		if r.code != 1 || r.logged != "id\n" || !strings.Contains(r.out, "| sudo sh -s -- --join host:1234") {
+		if r.code != 1 || r.logged != "id\n" || !strings.Contains(r.out, "wget -nv -O- ") || !strings.Contains(r.out, "| sudo sh -s -- --join host:1234") {
 			t.Errorf("%s: exit %d, stubs ran %q, output %q; want exit 1 at the root check with the --join hint", name, r.code, r.logged, r.out)
 		}
 	}
 	if join.out != worker.out {
 		t.Errorf("--join says %q but --worker says %q; want the same", join.out, worker.out)
+	}
+}
+
+// An empty download piped to sh runs nothing. sh exits 0 on empty input, so the visible error for a failed download is
+// wget's or curl's own (wget -nv and curl -fsS print it), not the installer's.
+func TestAnEmptyScriptRunsNothing(t *testing.T) {
+	for _, args := range [][]string{nil, {"-s", "--", "--join", "h:1"}} {
+		r := run(t, "x86_64", []byte{}, args...)
+		if r.logged != "" || r.out != "" {
+			t.Errorf("args %q: an empty script ran %q and printed %q (exit %d); want nothing", args, r.logged, r.out, r.code)
+		}
 	}
 }

@@ -1,15 +1,15 @@
 #!/bin/sh
 # shrink-your-shit installer for Debian 12, Debian 13 and Ubuntu 24.04 on 64-bit x86 (amd64) only, with systemd.
 #
-#   curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh
-#   wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh
-#   (already root, for example in a fresh Debian container with no sudo: drop sudo)
+#   wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh
+#   (already root, for example in a fresh Debian container with no sudo: drop sudo; or use curl -fsSL in place of wget -nv -O-)
 #
 # A worker, not a server: add --join <host:port> (and optionally --work <folder>); --worker is the same option. The
 # machine gets the program and ffmpeg, then asks that server to join as a worker; no server is set up here:
-#   curl -fsSL <the same URL> | sudo sh -s -- --join 192.168.1.10:8484
-# The whole script is the function main, called on its last line: a download cut off anywhere defines at most part of
-# main and runs nothing.
+#   wget -nv -O- <the same URL> | sudo sh -s -- --join 192.168.1.10:8484
+# The whole script is the function main, called on its last line with the marker --end-of-installer after the person's
+# arguments: a download cut off anywhere defines at most part of main and runs nothing, and a cut inside the last line
+# reaches main without the marker, which refuses.
 #
 # SYP_BASE_URL (optional) overrides the default address; it must hold checksums.txt and syp-linux-amd64 (amd64 only). Each download is checked against
 # checksums.txt before it is put in place. ffmpeg 8 is the pinned BtbN static build below; the distro ffmpeg is
@@ -53,7 +53,19 @@ PORT=8484
 say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
-# The processor comes first, before the options, the root check or anything that writes: Shrink Your Shit runs on
+# The marker comes first: main runs only when the last line arrived whole. It is then taken off the arguments.
+end_marker=""
+for end_marker do :; done
+[ "$end_marker" = --end-of-installer ] || die "the installer download was cut off; nothing was changed. Run the line again."
+end_i=0
+end_n=$#
+for end_arg do
+  end_i=$((end_i + 1))
+  if [ "$end_i" -eq 1 ]; then set --; fi
+  if [ "$end_i" -lt "$end_n" ]; then set -- "$@" "$end_arg"; fi
+done
+
+# The processor comes next, before the options, the root check or anything that writes: Shrink Your Shit runs on
 # 64-bit x86 (amd64) only, and any other machine is refused with nothing changed. --join goes through here too.
 case "$(uname -m)" in
   x86_64|amd64) ARCH=amd64 ;;
@@ -113,7 +125,7 @@ shell_word() {
 # header, with sudo: the same URL, the same arguments, and SYP_BASE_URL only when it was set. A hint without --join
 # would install a server here.
 if [ "$(id -u)" -ne 0 ]; then
-  hint="curl -fsSL $(shell_word "$BASE/install.sh") | sudo"
+  hint="wget -nv -O- $(shell_word "$BASE/install.sh") | sudo"
   if [ -n "${SYP_BASE_URL:-}" ]; then
     hint="$hint SYP_BASE_URL=$(shell_word "$SYP_BASE_URL")"
   fi
@@ -581,4 +593,4 @@ say "syp is running. Open http://$ip:$PORT to finish setting up."
 say "syp runs as user syp: give it access to your video folders (e.g. add syp to your group, or use a folder outside your home)"
 }
 
-main "$@"
+main "$@" --end-of-installer
