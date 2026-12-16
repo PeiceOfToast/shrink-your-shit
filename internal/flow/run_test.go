@@ -47,8 +47,10 @@ func (r *recorder) all() []events.Event {
 // fakeSafety is the file boundary without a file system surprise: it stages a folder with a small
 // output, answers Verify from the test, and places by moving the staged file.
 type fakeSafety struct {
-	verify  safety.Verdict
-	verifyE error
+	// placedMode is the staged file's permission bits when Place took it.
+	placedMode os.FileMode
+	verify     safety.Verdict
+	verifyE    error
 	// source answers CheckSource. Its zero value passes: a fake that says nothing about the
 	// original does not refuse it.
 	source  safety.Verdict
@@ -143,6 +145,9 @@ func (f *fakeSafety) Place(ctx context.Context, st safety.Staged, final string) 
 		return "", f.placeE
 	}
 	f.placedTo = final
+	if fi, err := os.Stat(st.Path); err == nil {
+		f.placedMode = fi.Mode().Perm()
+	}
 	return final, os.RemoveAll(st.Folder)
 }
 
@@ -1086,5 +1091,24 @@ func TestRunCancelDuringEncodeEndsNoStepDone(t *testing.T) {
 		if ev.Kind == events.KindStepEnd && (ev.StepID == "video" || ev.StepID == "audio" || ev.StepID == "save") {
 			t.Errorf("step %s ended (level %s) on a cancel during the encode; none may end done", ev.StepID, ev.Level)
 		}
+	}
+}
+
+// The new file is private while it is staged, but in place it must be as readable as the original was, or a media
+// server running as another user loses a file it could read (fresh-CT check 12-16: outputs were 0600).
+func TestRunGivesTheNewFileTheOriginalsPermissions(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	if err := os.Chmod(src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, &recorder{}, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("outcome = %q (%s: %s), want smaller", res.Outcome, res.Reason, res.Message)
+	}
+	if sf.placedMode != 0o644 {
+		t.Errorf("placed file mode = %o, want the original's 644", sf.placedMode)
 	}
 }
