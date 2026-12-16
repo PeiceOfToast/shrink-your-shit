@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
@@ -151,7 +152,7 @@ func TestCommitReplaceAnywayReplacesABiggerStagedFile(t *testing.T) {
 	if !rp.called {
 		t.Errorf("the swap was not asked for; replace anyway must swap the staged file in")
 	}
-	if rp.stagedMode != 0o644 {
+	if runtime.GOOS != "windows" && rp.stagedMode != 0o644 { // Windows has a read-only flag, not modes
 		t.Errorf("the committed file's mode = %o, want the original's 644", rp.stagedMode)
 	}
 }

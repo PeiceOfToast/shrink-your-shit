@@ -1104,6 +1104,9 @@ func TestRunCancelDuringEncodeEndsNoStepDone(t *testing.T) {
 // The new file is private while it is staged, but in place it must be as readable as the original was, or a media
 // server running as another user loses a file it could read (fresh-CT check 12-16: outputs were 0600).
 func TestRunGivesTheNewFileTheOriginalsPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has a read-only flag, not permission bits")
+	}
 	root, src, info := libraryFile(t, "clip.mkv", "h264")
 	if err := os.Chmod(src, 0o644); err != nil {
 		t.Fatal(err)

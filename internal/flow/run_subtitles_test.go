@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -126,7 +127,7 @@ func TestRunSRTWritesNamedSidecarsBesideTheNewFile(t *testing.T) {
 			t.Errorf("%s: %v (%q), want a subtitle file beside the new file", name, err, b)
 		}
 		// The staged .srt is written private (0600 here, as an upload would be); in place it is as readable as the original.
-		if fi, err := os.Stat(filepath.Join(root, name)); err == nil && fi.Mode().Perm() != 0o644 {
+		if fi, err := os.Stat(filepath.Join(root, name)); err == nil && runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644 {
 			t.Errorf("%s mode = %o, want the original's 644", name, fi.Mode().Perm())
 		}
 	}

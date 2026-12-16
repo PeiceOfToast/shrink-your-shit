@@ -10,6 +10,7 @@ import (
 	"github.com/PeiceOfToast/shrink-your-shit/internal/events"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -97,7 +98,7 @@ func TestRunReplaceSwapsTheOriginal(t *testing.T) {
 	if sf.placedTo != "" {
 		t.Errorf("the place step ran (%q); a replace must not place", sf.placedTo)
 	}
-	if rp.stagedMode != 0o644 {
+	if runtime.GOOS != "windows" && rp.stagedMode != 0o644 { // Windows has a read-only flag, not modes
 		t.Errorf("the replacing file's mode = %o, want the original's 644", rp.stagedMode)
 	}
 }
