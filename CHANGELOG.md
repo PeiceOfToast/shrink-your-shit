@@ -5,7 +5,7 @@
 ### Fixed
 
 - Converted files get their original's permissions and group (and owner, when syp runs as root). v0.2.0 saved every
-  new file as `600` owned by `syp`, so a media server running as another user could not read it. Where the group
+  converted video as `600` owned by `syp`, so a media server running as another user could not read it. Where the group
   can't be given, the job log names the group to add the `syp` user to. Files converted by v0.2.0 keep their mode
   until you change them; the release notes show `find` lines for one library.
 
