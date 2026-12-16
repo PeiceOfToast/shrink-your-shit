@@ -1,7 +1,7 @@
 #!/bin/sh
 # shrink-your-shit installer for Debian 12, Debian 13 and Ubuntu 24.04 on 64-bit x86 (amd64) only, with systemd.
 #
-#   wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh
+#   wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build/install.sh | sudo sh
 #   (already root, for example in a fresh Debian container with no sudo: drop sudo; or use curl -fsSL in place of wget -nv -O-)
 #
 # A worker, not a server: add --join <host:port> (and optionally --work <folder>); --worker is the same option. The
@@ -108,9 +108,9 @@ if [ "$WORK_MODE" = yes ]; then
   esac
 fi
 
-# Where the binaries come from: the rolling rebuild pre-release, or in a release's own install.sh that release
-# (release.yml rewrites the line below). SYP_BASE_URL overrides it (a test folder, a mirror).
-BASE="${SYP_BASE_URL:-https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild}"
+# Where the binaries come from: the rolling dev-build pre-release (built from the dev branch), or in a release's own
+# install.sh that release (release.yml rewrites the line below). SYP_BASE_URL overrides it (a test folder, a mirror).
+BASE="${SYP_BASE_URL:-https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build}"
 BASE="${BASE%/}"
 
 # shell_word: a value as a person can paste it into a shell: left bare when it is plain, quoted otherwise.

@@ -466,11 +466,11 @@ func TestInLAN(t *testing.T) {
 // TestJoinCommandIsTheWorkerInstaller: the page shows the one line that installs this build as a worker and joins the
 // address, the same published installer the server one-liner uses. `syp worker` still takes --join itself.
 func TestJoinCommandIsTheWorkerInstaller(t *testing.T) {
-	want := `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh -s -- --join 192.168.1.10:8484`
+	want := `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build/install.sh | sudo sh -s -- --join 192.168.1.10:8484`
 	if command := JoinCommand("192.168.1.10:8484"); command != want {
 		t.Fatalf("command = %q, want %q", command, want)
 	}
-	wantCurl := `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh -s -- --join 192.168.1.10:8484`
+	wantCurl := `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build/install.sh | sudo sh -s -- --join 192.168.1.10:8484`
 	if command := JoinCurlCommand("192.168.1.10:8484"); command != wantCurl {
 		t.Fatalf("curl command = %q, want %q", command, wantCurl)
 	}
@@ -525,7 +525,7 @@ func TestJoinCommandFollowsTheReleaseInstaller(t *testing.T) {
 	t.Cleanup(func() { InstallerURL = saved })
 	InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/v0.2.0/install.sh"
 	command := JoinCommand("192.168.1.10:8484")
-	if !strings.Contains(command, "wget -nv -O- "+InstallerURL+" |") || strings.Contains(command, "/download/rebuild/") {
+	if !strings.Contains(command, "wget -nv -O- "+InstallerURL+" |") || strings.Contains(command, "/download/dev-build/") {
 		t.Fatalf("command = %q, want it to fetch %s", command, InstallerURL)
 	}
 }

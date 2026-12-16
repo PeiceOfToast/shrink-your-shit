@@ -27,10 +27,10 @@ func InLAN(host string) bool {
 }
 
 // InstallerURL is the published installer. The server one-liner and the worker one-liner both run it. A build from
-// the rebuild branch points at the rolling rebuild pre-release; a release build (the release workflow, on a vX.Y.Z
+// the dev branch points at the rolling dev-build pre-release; a release build (the release workflow, on a vX.Y.Z
 // tag) sets it with -ldflags "-X .../internal/remote.InstallerURL=..." to its own release, so a server hands out the
 // installer of the version it runs.
-var InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh"
+var InstallerURL = "https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build/install.sh"
 
 // JoinCommand is the line the Workers page shows for the other machine: the published installer, fetched with wget
 // (preinstalled on every supported system, where curl often is not) and run with sudo as a worker that asks to join address. It is empty when address is not a plain host:port. install.sh

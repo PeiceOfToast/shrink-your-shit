@@ -10,7 +10,7 @@
 #
 # By default it runs the EXACT published one-liner, with no SYP_BASE_URL:
 #
-#   wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
+#   wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build/install.sh | sh
 #
 # (as root in the container, so without sudo)
 #
@@ -32,8 +32,8 @@ PASSWORD="${SYP_TEST_PASSWORD:-install-test-password-1}"
 LIBRARY=/srv/syp-clips
 KEEP="${KEEP:-0}"
 # The installer's own documented command, word for word, as root (a fresh container has no sudo).
-ONE_LINER='wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh'
-RELEASE_BASE=https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild
+ONE_LINER='wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build/install.sh | sh'
+RELEASE_BASE=https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build
 
 if [ -z "$VMID" ] || [ -z "$TEMPLATE" ]; then
   echo "usage: $0 <vmid> <debian12|debian13|ubuntu24|local:vztmpl/...>" >&2

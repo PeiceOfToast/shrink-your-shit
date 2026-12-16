@@ -1,18 +1,20 @@
-name: rebuild publish
+name: dev publish
 
-# Publishes the rolling pre-release tagged "rebuild" on every push to the rebuild branch: install.sh, the two
-# binaries and checksums.txt. It creates that release once, never marks anything Latest, never moves a tag, never
-# touches main, and never creates any other tag or release. It stays as the test channel; real releases come from vX.Y.Z tags (release.yml).
+# Publishes the rolling pre-release tagged "dev-build" on every push to the dev branch: install.sh, the amd64
+# binary and checksums.txt. The tag is not named "dev": a tag with the branch's name makes `git fetch origin dev`
+# and other short refs fetch the tag, not the branch (that is what happened with the old rebuild branch and tag).
+# It creates that release once, never marks anything Latest, never moves a tag, never touches main, and never creates
+# any other tag or release. It is the test channel; real releases come from vX.Y.Z tags on main (release.yml).
 
 on:
   push:
-    branches: [rebuild]
+    branches: [dev]
 
 permissions:
   contents: read
 
 concurrency:
-  group: rebuild-publish
+  group: dev-publish
   cancel-in-progress: false
 
 jobs:
@@ -43,7 +45,7 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           set -eu
-          ver="rebuild-${GITHUB_SHA::7}"
+          ver="dev-${GITHUB_SHA::7}"
           GOOS=linux GOARCH=amd64 go build -trimpath \
             -ldflags "-X main.version=$ver" -o syp-linux-amd64 ./cmd/syp
           cp deploy/install.sh install.sh
@@ -52,7 +54,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: syp-rebuild
+          name: syp-dev
           path: |
             install.sh
             syp-linux-amd64
@@ -68,9 +70,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: syp-rebuild
+          name: syp-dev
 
-      - name: Update the rebuild pre-release
+      - name: Update the dev-build pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -78,12 +80,13 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           # The tag is created once, with the release, at the commit that first published it. It is never moved:
           # later runs only edit the release and replace its assets.
-          if ! gh release view rebuild --repo "$repo" >/dev/null 2>&1; then
-            gh release create rebuild --repo "$repo" --target "$GITHUB_SHA" --prerelease --latest=false \
-              --title "rebuild (rolling pre-release)" \
-              --notes "Rolling pre-release from the rebuild branch. Replaced on every push to rebuild. Not a release. Install with the line in the README (wget -nv -O- <URL> | sudo sh; drop sudo when already root)."
+          notes="Rolling pre-release from the dev branch. Replaced on every push to dev. Not a release. Built from dev-${GITHUB_SHA::7} ($GITHUB_SHA); the tag itself stays at its first commit. Install with the line in the README (wget -nv -O- <URL> | sudo sh; drop sudo when already root)."
+          if ! gh release view dev-build --repo "$repo" >/dev/null 2>&1; then
+            gh release create dev-build --repo "$repo" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "dev build (rolling pre-release)" \
+              --notes "$notes"
           else
-            gh release edit rebuild --repo "$repo" --prerelease --latest=false \
-              --notes "Rolling pre-release from the rebuild branch. Replaced on every push to rebuild. Not a release. Install with the line in the README (wget -nv -O- <URL> | sudo sh; drop sudo when already root)."
+            gh release edit dev-build --repo "$repo" --prerelease --latest=false \
+              --notes "$notes"
           fi
-          gh release upload rebuild --repo "$repo" --clobber install.sh syp-linux-amd64 checksums.txt
+          gh release upload dev-build --repo "$repo" --clobber install.sh syp-linux-amd64 checksums.txt

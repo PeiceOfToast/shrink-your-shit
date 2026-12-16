@@ -258,8 +258,8 @@ export function resumeWorker(id: string): Promise<Worker> {
 // admin allows or denies it. The same line as the server's contract golden (worker-join-command.json).
 export function getJoinCommand(): Promise<JoinCommand> {
   return respond(() => ({
-    command: "wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh -s -- --join 192.168.1.10:8484",
-    curlCommand: "curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh -s -- --join 192.168.1.10:8484",
+    command: "wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build/install.sh | sudo sh -s -- --join 192.168.1.10:8484",
+    curlCommand: "curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build/install.sh | sudo sh -s -- --join 192.168.1.10:8484",
     plainHTTP: true,
   }));
 }
