@@ -1,11 +1,11 @@
 name: release
 
-# Publishes a release when a vX.Y.Z tag is pushed: the same files as the rolling rebuild pre-release (install.sh, the
+# Publishes a release when a vX.Y.Z tag is pushed: the same files as the rolling dev-build pre-release (install.sh, the
 # amd64 binary, checksums.txt), built from the tagged commit. The release is marked Latest, so
 # https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh is the stable install line.
 # Its install.sh fetches the binaries from this same release, and its server hands out this release's installer in the
-# Add worker line. The notes come from .github/release-notes/<tag>.md, which must exist. The rolling rebuild
-# pre-release (rebuild-publish.yml) is not touched.
+# Add worker line. The notes come from .github/release-notes/<tag>.md, which must exist. The rolling dev-build
+# pre-release (dev-publish.yml) is not touched.
 
 # If a run fails:
 # - before publishing (a missing notes file, a tag not on main, a build error): fix it on main, then delete the
@@ -70,10 +70,10 @@ jobs:
             -o syp-linux-amd64 ./cmd/syp
           # install.sh's default download folder is the rolling pre-release; a release's installer uses its own.
           # The download folder becomes this release's; the header's one-liner becomes the stable latest/download one.
-          sed -e "s#releases/download/rebuild}#releases/download/$tag}#" \
-              -e "s#releases/download/rebuild/install.sh#releases/latest/download/install.sh#" deploy/install.sh > install.sh
+          sed -e "s#releases/download/dev-build}#releases/download/$tag}#" \
+              -e "s#releases/download/dev-build/install.sh#releases/latest/download/install.sh#" deploy/install.sh > install.sh
           test "$(grep -c "releases/download/$tag}" install.sh)" = 1 || { echo "release: install.sh's download folder was not rewritten exactly once" >&2; exit 1; }
-          if grep -n "releases/download/rebuild" install.sh; then echo "release: install.sh still names the rebuild pre-release" >&2; exit 1; fi
+          if grep -n "releases/download/dev-build" install.sh; then echo "release: install.sh still names the dev-build pre-release" >&2; exit 1; fi
           sh -n install.sh
           sha256sum syp-linux-amd64 install.sh > checksums.txt
           cat checksums.txt

@@ -559,7 +559,7 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 
 	// The page's command names the address; the client joins the server under test, on loopback, with the same words.
 	command := remote.JoinCommand("192.168.1.10:8484")
-	if command != `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh -s -- --join 192.168.1.10:8484` {
+	if command != `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/dev-build/install.sh | sudo sh -s -- --join 192.168.1.10:8484` {
 		t.Fatalf("the page's command = %q", command)
 	}
 	out := &syncBuffer{}
