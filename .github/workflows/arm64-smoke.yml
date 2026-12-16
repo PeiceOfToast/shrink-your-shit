@@ -1,7 +1,7 @@
 # arm64 smoke test of a PUBLISHED release, on GitHub's arm64 runner: the README's install line (with sudo), the
 # version, the page, and one real conversion through the API. It tests what a stranger downloads, not this checkout.
-# Run it by hand (Actions > arm64 smoke test > Run workflow, version "latest" or a tag such as v0.2.1); it also runs
-# when a release (not a pre-release) is published.
+# Run it by hand after each release (Actions > arm64 smoke test > Run workflow, version "latest" or a tag such as
+# v0.2.1). It has no release trigger: release.yml publishes with github.token, whose events start no other workflow.
 name: arm64 smoke test
 
 on:
@@ -11,15 +11,12 @@ on:
         description: Release to test ("latest" or a tag such as v0.2.1)
         required: true
         default: latest
-  release:
-    types: [published]
 
 permissions:
   contents: read
 
 jobs:
   smoke:
-    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     env:
@@ -30,7 +27,7 @@ jobs:
       - name: Pick the release
         env:
           GH_TOKEN: ${{ github.token }}
-          WANT: ${{ github.event.inputs.version || github.event.release.tag_name }}
+          WANT: ${{ github.event.inputs.version }}
         run: |
           set -eu
           v="${WANT:-latest}"
