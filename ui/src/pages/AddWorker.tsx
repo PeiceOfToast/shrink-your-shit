@@ -9,16 +9,20 @@ import { useKeys } from "../ui/useKeys.ts";
 export function AddWorker({ onClose }: { onClose: () => void }) {
   const dlg = useDialogFocus<HTMLElement>(true);
   const join = useApi(() => api.getJoinCommand(), [], []);
-  const [copied, setCopied] = useState(false);
+  // Which line was copied last, so only that line's button says "Copied".
+  const [copied, setCopied] = useState<"wget" | "curl" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const command = join.data?.command;
+  const curlCommand = join.data?.curlCommand;
 
-  const copy = () => {
-    if (!command) return;
-    const cantCopy = () => setErr("Can't copy here. Select the command and copy it.");
+  const copy = (which: "wget" | "curl", line: string | undefined) => {
+    if (!line) return;
+    setErr(null); // a new try clears an old error
+    // A failed copy clears "Copied" too, so the card never says both.
+    const cantCopy = () => { setCopied(null); setErr("Can't copy here. Select the command and copy it."); };
     // The clipboard API is missing on plain HTTP, so say so rather than fail silently.
     if (!navigator.clipboard) return cantCopy();
-    navigator.clipboard.writeText(command).then(() => setCopied(true), cantCopy);
+    navigator.clipboard.writeText(line).then(() => setCopied(which), cantCopy);
   };
 
   useKeys((e) => {
@@ -59,14 +63,23 @@ export function AddWorker({ onClose }: { onClose: () => void }) {
           )}
           {join.data?.command && (
             <>
-              <p>Run this on the new machine as root. It installs syp and asks to join this server.</p>
+              <p>Run this on the new machine. It installs syp and asks to join this server.</p>
               <pre className="cmd">{join.data.command}</pre>
               <div className="row">
-                <button type="button" className="btn sm" onClick={copy}>{copied ? "Copied" : "Copy command"}</button>
+                <button type="button" className="btn sm" onClick={() => copy("wget", command)}>{copied === "wget" ? "Copied" : "Copy command"}</button>
               </div>
-              {/* The installer stops unless it is root, and its own hint drops --worker (#1111), so say how up front.
-                  Only the installer needs root: sudo goes before the last sh -c, not before the download. */}
-              <p className="muted">Not root? Put <code>sudo</code> before <code>sh -c</code> near the end.</p>
+              {/* wget leads: stock Debian and Ubuntu containers have wget but no curl. */}
+              {curlCommand && (
+                <>
+                  <p className="muted">Prefer curl?</p>
+                  <pre className="cmd">{curlCommand}</pre>
+                  <div className="row">
+                    <button type="button" className="btn sm" onClick={() => copy("curl", curlCommand)}>{copied === "curl" ? "Copied" : "Copy curl command"}</button>
+                  </div>
+                </>
+              )}
+              {/* A fresh container often has no sudo and runs as root already, so the line works without it. */}
+              <p className="muted">Already root (a fresh Debian container has no sudo)? Drop <code>sudo</code> from the line.</p>
               <p className="muted">
                 Its request will show under <b>Waiting to join</b> on this page. Allow it there to add the worker.
               </p>

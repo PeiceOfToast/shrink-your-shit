@@ -550,10 +550,12 @@ export interface JoinRequest {
   requestedAt: string; // RFC 3339
 }
 
-// GET /workers/join-command: the one line to run on the new machine; it installs syp and asks to join
-// (downloads install.sh with wget or curl, then runs it: … && sh -c "$s" sh --worker <host:port>).
+// GET /workers/join-command: the one line to run on the new machine; it installs syp and asks to join.
+// command: wget -nv -O- <install.sh URL> | sudo sh -s -- --join <host:port> (stock containers have wget, not curl)
+// curlCommand: curl -fsSL <install.sh URL> | sudo sh -s -- --join <host:port>
 export interface JoinCommand {
-  command: string;
+  command: string; // wget form, shown first
+  curlCommand?: string; // curl form, for those who prefer it (missing from an older server)
   plainHTTP: boolean; // the server is reached without TLS
 }
 
