@@ -150,8 +150,8 @@ func TestPairingEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &jc); err != nil {
 		t.Fatal(err)
 	}
-	if jc.Command != remote.JoinCommand("192.168.1.10:8484") {
-		t.Fatalf("command = %q", jc.Command)
+	if jc.Command != remote.JoinCommand("192.168.1.10:8484") || jc.CurlCommand != remote.JoinCurlCommand("192.168.1.10:8484") {
+		t.Fatalf("command = %q, curlCommand = %q", jc.Command, jc.CurlCommand)
 	}
 	if !jc.PlainHTTP {
 		t.Fatal("a plain HTTP request must say the join travels unencrypted")
@@ -559,7 +559,7 @@ func TestClientJoinsWithThePageCommand(t *testing.T) {
 
 	// The page's command names the address; the client joins the server under test, on loopback, with the same words.
 	command := remote.JoinCommand("192.168.1.10:8484")
-	if command != `if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s" sh --worker 192.168.1.10:8484` {
+	if command != `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sudo sh -s -- --join 192.168.1.10:8484` {
 		t.Fatalf("the page's command = %q", command)
 	}
 	out := &syncBuffer{}
@@ -927,8 +927,8 @@ func TestJoinCommandNeverCarriesAHostileHost(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &jc); err != nil {
 		t.Fatal(err)
 	}
-	if jc.Command != "" {
-		t.Fatalf("a hostile Host got the line %q; want no line", jc.Command)
+	if jc.Command != "" || jc.CurlCommand != "" {
+		t.Fatalf("a hostile Host got the lines %q, %q; want no line", jc.Command, jc.CurlCommand)
 	}
 }
 

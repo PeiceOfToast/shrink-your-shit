@@ -6,31 +6,29 @@ convert for it, see [Workers](workers.md). For graphics cards, see [Graphics car
 ## What you need
 
 - Debian 12, Debian 13 or Ubuntu 24.04.
-- An x86_64 (amd64) or ARM (arm64) processor.
+- A 64-bit x86 (amd64) processor. Shrink Your Shit runs on 64-bit x86 (amd64) only.
 - systemd running. A container works if it runs systemd.
 - Root, or a user with `sudo`.
-- `wget` or `curl`. A fresh Debian container may have neither: run `apt install wget` first.
+- `wget` (preinstalled on Debian and Ubuntu, including the stock Proxmox container templates) or `curl`.
 
 The installer stops with a message, and changes nothing, on any other system.
 
 ## Install the server
 
-Run this line as root:
+Run this line:
 
 ```sh
-if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"
+wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
 ```
 
-From a user with `sudo`, put `sudo` before the last `sh`, so the line ends in `&& sudo sh -c "$s"`. If you run it
-without root, the installer prints the exact line to use instead.
+Already root (a fresh Debian container has no sudo)? Drop sudo: `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh`.
+Prefer curl? `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh`. If you run it without root, the installer prints the line to use with sudo.
 
-The line downloads the installer into a variable first. If the download fails or is empty, nothing runs and the line
-exits with an error.
+The installer is one function that runs only from its last line, so a download that is cut off part way runs nothing.
 
 The installer:
 
-- downloads syp for your processor, and the build for the other processor type (so workers of that type can update
-  from this server). Each file is checked against the release's `checksums.txt` before it is used;
+- downloads syp, checked against the release's `checksums.txt` before it is used;
 - installs ffmpeg 8 (a pinned static build, checked by its sha256) in `/opt/syp/ffmpeg`. It never installs your
   distribution's ffmpeg;
 - installs `curl` or `xz-utils` with apt only if the machine lacks them;
@@ -78,7 +76,7 @@ Next: [add a library](libraries-and-shares.md) and [give it a workflow](workflow
 
 ## Update
 
-Run the same install line again. The installer sees syp is already there and:
+Run the same install line again. The installer sees syp is already there, keeps a backup, and:
 
 1. stops `syp` (and the mount helper, if it is running);
 2. copies the whole data folder, `/var/lib/syp`, to `/var/lib/syp.bak-<time>`, where `<time>` is the UTC time, for
@@ -160,8 +158,10 @@ There is no uninstall command for the server yet. To remove it by hand, as root:
    rm /etc/systemd/system/syp.service /etc/systemd/system/syp-mount.service /etc/systemd/system/syp-mount.socket
    systemctl daemon-reload
    rm /usr/local/bin/syp
-   rm -r /usr/local/lib/syp /opt/syp
+   rm -r /opt/syp
    ```
+
+   A server first installed with v0.2.0 also has `/usr/local/lib/syp`; remove it with `rm -r /usr/local/lib/syp`.
 
 4. If you want your data gone too (settings, job history, backups, the key):
 
@@ -194,7 +194,6 @@ The installer always sets port 8484. It has no option to change it.
 | Path | What |
 |---|---|
 | `/usr/local/bin/syp` | The program |
-| `/usr/local/lib/syp` | The other processor type's build, for workers to update from |
 | `/opt/syp/ffmpeg` | ffmpeg 8, ffprobe and the libva libraries they use |
 | `/var/lib/syp` | The data folder, owned by `syp` (see below) |
 | `/var/lib/syp.bak-<time>` | A copy of the data folder made by each update |
@@ -237,4 +236,4 @@ its page; see [Jobs and the Dashboard](jobs-and-dashboard.md).
 - More than one account.
 - Picking a version to install. The line installs the newest build.
 - A different port from the installer.
-- Installing a server and a worker on the same machine. The installer refuses `--worker` on a server.
+- Installing a server and a worker on the same machine. The installer refuses `--join` on a server.

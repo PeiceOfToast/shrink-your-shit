@@ -154,7 +154,7 @@ func TestAGatedWorkerWithNoBuildForItsArchSaysWhy(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/worker/v2/binary" {
 			w.WriteHeader(http.StatusNotFound)
-			io.WriteString(w, `{"error":{"code":"no_build","message":"This server has no build for linux/arm64."}}`)
+			io.WriteString(w, `{"error":{"code":"no_build","message":"Shrink Your Shit runs on 64-bit x86 (amd64) only; this worker is linux/arm64."}}`)
 			return
 		}
 		w.WriteHeader(http.StatusUpgradeRequired)
@@ -169,7 +169,7 @@ func TestAGatedWorkerWithNoBuildForItsArchSaysWhy(t *testing.T) {
 	if !errors.As(err, &update) || !StopsForGood(err) {
 		t.Fatalf("heartbeat = %v; want the version refusal kept as the final stop", err)
 	}
-	if !strings.Contains(out.String(), "update: This server has no build for linux/arm64.\n") {
+	if !strings.Contains(out.String(), "update: Shrink Your Shit runs on 64-bit x86 (amd64) only; this worker is linux/arm64.\n") {
 		t.Errorf("output = %q; want the server's sentence about the missing build", out.String())
 	}
 	if got, _ := os.ReadFile(exe); string(got) != "OLD BUILD" || len(*restarts) != 0 {

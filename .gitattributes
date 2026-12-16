@@ -2,3 +2,5 @@
 *.tsv text eol=lf
 # The JSON goldens (form schemas, API contract bodies) are compared or rewritten the same way.
 *.json text eol=lf
+# Shell scripts run under sh and are cut-off checked byte for byte (deploy/installtest); CRLF would break both.
+*.sh text eol=lf

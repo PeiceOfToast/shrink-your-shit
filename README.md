@@ -24,11 +24,15 @@ There is a dark theme too: [dashboard-dark.png](docs/images/dashboard-dark.png).
 
 ## Quick start
 
-On a Debian 12, Debian 13 or Ubuntu 24.04 machine, run this as root (or put `sudo` before the last `sh`):
+On a Debian 12, Debian 13 or Ubuntu 24.04 machine, run:
 
 ```sh
-if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"
+wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh
 ```
+
+Already root (a fresh Debian container has no sudo)? Drop sudo: `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh`.
+Prefer curl? `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh`.
+To update, run the same line again; it keeps a backup of the data folder first.
 
 Then:
 
@@ -64,7 +68,7 @@ Security problems never go in a public issue: [report them privately](https://gi
 
 ## Requirements
 
-- Debian 12, Debian 13 or Ubuntu 24.04, on x86_64 (amd64) or ARM (arm64), with systemd.
+- Debian 12, Debian 13 or Ubuntu 24.04, on 64-bit x86 (amd64) only, with systemd.
 - Root, or a user with `sudo`, and `wget` or `curl`.
 - A web browser on the same network. syp serves plain HTTP on port 8484 and has no HTTPS of its own, so keep it off
   the open internet.

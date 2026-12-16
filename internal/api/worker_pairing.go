@@ -21,8 +21,9 @@ import (
 // joinCommandJSON is GET /workers/join-command, as types.ts shapes JoinCommand: the line the person runs on the other
 // machine, and whether the server is reached without TLS.
 type joinCommandJSON struct {
-	Command   string `json:"command"`
-	PlainHTTP bool   `json:"plainHTTP"`
+	Command     string `json:"command"`     // the wget form, which works out of the box everywhere
+	CurlCommand string `json:"curlCommand"` // the same line with curl
+	PlainHTTP   bool   `json:"plainHTTP"`
 }
 
 // joinRequestJSON is a request waiting for Allow or Deny, as types.ts shapes JoinRequest. name is what the machine
@@ -55,7 +56,9 @@ func (s *Server) joinCommand(w http.ResponseWriter, r *http.Request) {
 	if base == "" {
 		base = r.Host
 	}
-	writeJSON(w, http.StatusOK, joinCommandJSON{Command: remote.JoinCommand(base), PlainHTTP: r.TLS == nil})
+	writeJSON(w, http.StatusOK, joinCommandJSON{
+		Command: remote.JoinCommand(base), CurlCommand: remote.JoinCurlCommand(base), PlainHTTP: r.TLS == nil,
+	})
 }
 
 // listJoinRequests is the requests waiting for the person, newest first.
