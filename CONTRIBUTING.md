@@ -78,7 +78,7 @@ npm run contract     # the page's types against the API's pinned answers
 
 ### What CI runs
 
-Every pull request to `rebuild` runs `.github/workflows/ci.yml`:
+Every pull request to `dev` or `main` runs `.github/workflows/ci.yml`:
 
 - **ui**: install, type check, `npm test`, build, `npm run contract`.
 - **go**: builds the web page, then `go vet`, `go test -race ./...`, checks the contract answers are committed, runs
@@ -89,12 +89,13 @@ Every pull request to `rebuild` runs `.github/workflows/ci.yml`:
 - **go-build**: `go build ./...` and `go test ./...` on Windows and macOS.
 - **shellcheck**: `deploy/*.sh` and `deploy/test/*.sh`.
 
-Each push to `rebuild` also runs `.github/workflows/rebuild-publish.yml`, which replaces the `rebuild` pre-release:
-`install.sh`, the amd64 and arm64 builds and `checksums.txt`.
+`main` and `dev` are protected: every change lands through a pull request with all six checks green, on a branch
+that is up to date with its base.
 
 ## Pull requests
 
-- Target the `rebuild` branch, not `main`.
+- Target the `dev` branch. `main` holds published releases only: it takes a release pull request from `dev`
+  ("Release vX.Y.Z"), and the release is tagged on `main`.
 - One concern per pull request: one fix or one feature, small enough to review in one sitting. Something else you
   notice goes in its own issue or pull request.
 - CI must be green before a merge.

@@ -61,3 +61,12 @@ func LinkCount(path string) (int, error) {
 	}
 	return int(st.Nlink), nil
 }
+
+// Owner is the file's owner and group ids; ok is false where the system has none to give.
+func Owner(path string) (uid, gid int, ok bool) {
+	st, err := fileStat(path)
+	if err != nil {
+		return 0, 0, false
+	}
+	return int(st.Uid), int(st.Gid), true
+}

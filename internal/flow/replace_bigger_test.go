@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/PeiceOfToast/shrink-your-shit/internal/flow"
@@ -118,6 +119,9 @@ func TestRunReplaceAnywayReplacesABiggerResult(t *testing.T) {
 
 func TestCommitReplaceAnywayReplacesABiggerStagedFile(t *testing.T) {
 	root, src, _ := libraryFile(t, "clip.mkv", "h264")
+	if err := os.Chmod(src, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	stagedFolder, err := os.MkdirTemp(root, ".out.*.syp-tmp")
 	if err != nil {
 		t.Fatal(err)
@@ -147,6 +151,9 @@ func TestCommitReplaceAnywayReplacesABiggerStagedFile(t *testing.T) {
 	}
 	if !rp.called {
 		t.Errorf("the swap was not asked for; replace anyway must swap the staged file in")
+	}
+	if runtime.GOOS != "windows" && rp.stagedMode != 0o644 { // Windows has a read-only flag, not modes
+		t.Errorf("the committed file's mode = %o, want the original's 644", rp.stagedMode)
 	}
 }
 

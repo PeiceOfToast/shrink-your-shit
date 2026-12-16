@@ -10,12 +10,14 @@
 #
 # By default it runs the EXACT published one-liner, with no SYP_BASE_URL:
 #
-#   wget -qO- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
+#   wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh
+#
+# (as root in the container, so without sudo)
 #
 # on a fresh unprivileged container on the lab node tagged syp-test, then checks the whole stop-1 path. With
-# SYP_ARTIFACTS holding syp-linux-amd64, syp-linux-arm64, install.sh and checksums.txt, the same one-liner shape runs
+# SYP_ARTIFACTS holding syp-linux-amd64, install.sh and checksums.txt, the same one-liner shape runs
 # against that folder served over the container's loopback instead (for a build not published yet, and for the
-# wrong-checksum check). The installer needs both processor types' builds, so the folder must hold both.
+# wrong-checksum check).
 # Every check prints PASS or FAIL; the container is destroyed at the end unless KEEP=1. The run's log is written,
 # with tokens redacted, to slices/15-rebuild/install-test-<template>-<vmid>-<UTC stamp>.log (SYP_SLICES
 # overrides). The vmid keeps two runs started in the same second from writing over each other's log.
@@ -29,9 +31,8 @@ TEMPLATE="${2:-}"
 PASSWORD="${SYP_TEST_PASSWORD:-install-test-password-1}"
 LIBRARY=/srv/syp-clips
 KEEP="${KEEP:-0}"
-# The installer's own documented command, word for word. Its get_syp and $s are the remote shell's, not this script's.
-# shellcheck disable=SC2016
-ONE_LINER='if command -v wget >/dev/null 2>&1; then get_syp() { wget -nv -O- "$1"; }; elif command -v curl >/dev/null 2>&1; then get_syp() { curl -fsSL "$1"; }; else echo "install: needs wget or curl; install one with: apt install wget" >&2; false; fi && s=$(get_syp https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh) && { [ -n "$s" ] || { echo "install: the download was empty; try again" >&2; false; }; } && sh -c "$s"'
+# The installer's own documented command, word for word, as root (a fresh container has no sudo).
+ONE_LINER='wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild/install.sh | sh'
 RELEASE_BASE=https://github.com/PeiceOfToast/shrink-your-shit/releases/download/rebuild
 
 if [ -z "$VMID" ] || [ -z "$TEMPLATE" ]; then
@@ -153,14 +154,14 @@ ART="${SYP_ARTIFACTS:-}"
 if [ -n "$ART" ]; then
   say "using the prepared folder $ART"
   missing=""
-  for f in syp-linux-amd64 syp-linux-arm64 install.sh checksums.txt; do
+  for f in syp-linux-amd64 install.sh checksums.txt; do
     [ -f "$ART/$f" ] || missing="$missing $f"
   done
   if [ -n "$missing" ]; then
     fail "the artifacts folder is missing:$missing"
     exit 1
   fi
-  pass "artifacts have syp-linux-amd64, syp-linux-arm64, install.sh and checksums.txt"
+  pass "artifacts have syp-linux-amd64, install.sh and checksums.txt"
   say "syp-linux-amd64 sha256: $(sha256sum "$ART/syp-linux-amd64" | cut -d' ' -f1)"
   # The binary's own -X main.version, so the log names what the installer installed. A copy built for
   # another architecture (or not runnable here) still leaves the commit line above.
@@ -226,8 +227,8 @@ fi
 say "inside: $(ct '. /etc/os-release && echo "$PRETTY_NAME"')"
 
 if [ -n "$ART" ]; then
-  step "Copying install.sh, checksums.txt and both syp-linux builds in"
-  tar -C "$ART" -cf - install.sh checksums.txt syp-linux-amd64 syp-linux-arm64 \
+  step "Copying install.sh, checksums.txt and syp-linux-amd64 in"
+  tar -C "$ART" -cf - install.sh checksums.txt syp-linux-amd64 \
     | ct 'mkdir -p /srv/syp-test && tar -C /srv/syp-test -xf -' 2>>"$LOG_TMP" \
     || { fail "copying the artifacts in failed"; exit 1; }
   remote_sha=$(ct 'sha256sum /srv/syp-test/syp-linux-amd64' | cut -d' ' -f1)
@@ -237,18 +238,11 @@ if [ -n "$ART" ]; then
   else
     fail "the artifact did not arrive byte for byte ($local_sha vs $remote_sha)"
   fi
-  remote_arm=$(ct 'sha256sum /srv/syp-test/syp-linux-arm64' | cut -d' ' -f1)
-  local_arm=$(sha256sum "$ART/syp-linux-arm64" | cut -d' ' -f1)
-  if [ "$remote_arm" = "$local_arm" ]; then
-    pass "the arm64 artifact arrived byte for byte"
-  else
-    fail "the arm64 artifact did not arrive byte for byte ($local_arm vs $remote_arm)"
-  fi
 fi
 
 if [ -n "$ART" ]; then
-  # wget does not read file://, so the folder goes over HTTP on the container's own loopback: the one-liner is
-  # then the documented `wget -qO- <url> | sh` shape.
+  # The folder goes over HTTP on the container's own loopback, so the one-liner keeps the documented
+  # `wget -nv -O- <url> | sh` shape.
   step "Serving the artifacts inside the container"
   ctf 'cd /srv/syp-test && exec python3 -m http.server 18080 --bind 127.0.0.1 >/dev/null 2>&1' >/dev/null 2>&1 || true
   i=0
@@ -296,29 +290,6 @@ else
   exit 1
 fi
 
-# The other processor type's build, beside the server (#1105): root's, mode 0755, and the bytes the release lists for it.
-# shellcheck disable=SC2016
-OTHER=$(ct 'case "$(uname -m)" in x86_64) echo arm64 ;; *) echo amd64 ;; esac')
-OTHER_PATH="/usr/local/lib/syp/syp-linux-$OTHER"
-other_sha=$(ct "f=$OTHER_PATH; test -f \"\$f\" && [ \"\$(stat -c %U:%G:%a \"\$f\")\" = root:root:755 ] && sha256sum \"\$f\"" 2>/dev/null | cut -d' ' -f1)
-if [ -n "$ART" ]; then
-  want_sha=$(sha256sum "$ART/syp-linux-$OTHER" | cut -d' ' -f1)
-else
-  want_sha=$(ct "wget -qO- $RELEASE_BASE/checksums.txt | awk -v n=syp-linux-$OTHER '\$2 == n { print \$1 }'" 2>/dev/null)
-fi
-if [ -n "$other_sha" ] && [ "$other_sha" = "$want_sha" ]; then
-  pass "$OTHER_PATH is root 0755 and matches its checksum"
-else
-  fail "$OTHER_PATH is missing, not root 0755, or does not match its checksum (got '${other_sha:-nothing}', want '${want_sha:-unknown}')"
-fi
-# The server serves that build only while its version file equals the installed syp's version (#1105 r2).
-other_version=$(ct "cat $OTHER_PATH.version" 2>/dev/null)
-installed_version=$(ct '/usr/local/bin/syp version' 2>/dev/null | awk '{ print $2 }')
-if [ -n "$installed_version" ] && [ "$other_version" = "$installed_version" ]; then
-  pass "$OTHER_PATH.version is the installed syp's version ($installed_version)"
-else
-  fail "$OTHER_PATH.version is '${other_version:-nothing}' but the installed syp is '${installed_version:-nothing}'"
-fi
 if curl -fsS -o /dev/null "$BASE/api/v2/health"; then
   pass "health answers from outside the container"
 else

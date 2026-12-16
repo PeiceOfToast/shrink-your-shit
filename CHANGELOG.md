@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.2.1 (2026-12-16)
+
+### Changed
+
+- arm64 builds are dropped: Shrink Your Shit runs on 64-bit x86 (amd64) only. The installer refuses any other
+  processor before it changes anything. The v0.2.0 arm64 build stays available on the v0.2.0 release.
+- One-line install: `wget -nv -O- <URL> | sudo sh`, or `curl -fsSL <URL> | sudo sh`. The installer runs only once it
+  has downloaded completely. A worker joins with `| sudo sh -s -- --join <server>`; `--worker` is the same option,
+  and the Workers page shows the new line.
+
+### Fixed
+
+- Converted files get their original's permissions and group (and owner, when syp runs as root). v0.2.0 saved every
+  converted video as `600` owned by `syp`, so a media server running as another user could not read it. Where the group
+  can't be given, the job log names the group to add the `syp` user to. Files converted by v0.2.0 keep their mode
+  until you change them; the release notes show `find` lines for one library.
+
 ## v0.2.0 (2026-12-15)
 
 A rebuild: a new program and a new web page, written from scratch. It replaces v0.1.0 and v0.1.1 and doesn't upgrade
