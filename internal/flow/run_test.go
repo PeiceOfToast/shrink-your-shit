@@ -9,7 +9,10 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/user"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -47,8 +50,11 @@ func (r *recorder) all() []events.Event {
 // fakeSafety is the file boundary without a file system surprise: it stages a folder with a small
 // output, answers Verify from the test, and places by moving the staged file.
 type fakeSafety struct {
-	verify  safety.Verdict
-	verifyE error
+	// placedMode and placedGID are the staged file's permission bits and group when Place took it.
+	placedMode os.FileMode
+	placedGID  int
+	verify     safety.Verdict
+	verifyE    error
 	// source answers CheckSource. Its zero value passes: a fake that says nothing about the
 	// original does not refuse it.
 	source  safety.Verdict
@@ -143,6 +149,12 @@ func (f *fakeSafety) Place(ctx context.Context, st safety.Staged, final string) 
 		return "", f.placeE
 	}
 	f.placedTo = final
+	if fi, err := os.Stat(st.Path); err == nil {
+		f.placedMode = fi.Mode().Perm()
+	}
+	if _, gid, ok := fsx.Owner(st.Path); ok {
+		f.placedGID = gid
+	}
 	return final, os.RemoveAll(st.Folder)
 }
 
@@ -1086,5 +1098,103 @@ func TestRunCancelDuringEncodeEndsNoStepDone(t *testing.T) {
 		if ev.Kind == events.KindStepEnd && (ev.StepID == "video" || ev.StepID == "audio" || ev.StepID == "save") {
 			t.Errorf("step %s ended (level %s) on a cancel during the encode; none may end done", ev.StepID, ev.Level)
 		}
+	}
+}
+
+// The new file is private while it is staged, but in place it must be as readable as the original was, or a media
+// server running as another user loses a file it could read (fresh-CT check 12-16: outputs were 0600).
+func TestRunGivesTheNewFileTheOriginalsPermissions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has a read-only flag, not permission bits")
+	}
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	if err := os.Chmod(src, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, &recorder{}, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("outcome = %q (%s: %s), want smaller", res.Outcome, res.Reason, res.Message)
+	}
+	if sf.placedMode != 0o644 {
+		t.Errorf("placed file mode = %o, want the original's 644", sf.placedMode)
+	}
+}
+
+// otherGroup is one of the test user's groups that is not its own group, so a file can be given it; the test skips
+// where there is none.
+func otherGroup(t *testing.T) int {
+	t.Helper()
+	gs, err := os.Getgroups()
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("no Unix groups here")
+	}
+	for _, g := range gs {
+		if g != os.Getegid() {
+			return g
+		}
+	}
+	t.Skip("the test user is in no other group")
+	return 0
+}
+
+// A library a media server reads through its group (640 media:media) stays readable to it: the new file gets the
+// original's group as well as its permission bits (manager 12-16: in v0.2.1, the same bug as the mode).
+func TestRunGivesTheNewFileTheOriginalsGroup(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	group := otherGroup(t)
+	if err := os.Chown(src, -1, group); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(src, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("outcome = %q (%s: %s), want smaller", res.Outcome, res.Reason, res.Message)
+	}
+	if sf.placedMode != 0o640 || sf.placedGID != group {
+		t.Errorf("placed file = mode %o group %d, want the original's 640 and group %d", sf.placedMode, sf.placedGID, group)
+	}
+	if w := said(bus, events.KindWarning); len(w) != 0 {
+		t.Errorf("warnings = %q, want none", w)
+	}
+}
+
+// A group the system will not give keeps the good result, with one line that names the group and the fix.
+func TestRunKeepsTheFileAndSaysSoWhenTheGroupIsRefused(t *testing.T) {
+	root, src, info := libraryFile(t, "clip.mkv", "h264")
+	group := otherGroup(t)
+	if err := os.Chown(src, -1, group); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(src, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	defer flow.RefuseChownForTest()()
+	want := filepath.Join(root, "clip-shrunk.mkv")
+	m := &fake.Media{Probes: map[string]media.Info{src: info, want: info}}
+	sf := &fakeSafety{verify: safety.Verdict{OK: true}}
+	bus := &recorder{}
+	res := flow.Run(context.Background(), runInput(t, root, src), newEnv(m, sf, bus, starterFlow(t), nil))
+	if res.Outcome != flow.OutcomeSmaller {
+		t.Fatalf("outcome = %q (%s: %s), want smaller", res.Outcome, res.Reason, res.Message)
+	}
+	if sf.placedMode != 0o640 {
+		t.Errorf("placed file mode = %o, want the original's 640 even without the group", sf.placedMode)
+	}
+	name := strconv.Itoa(group)
+	if g, err := user.LookupGroupId(name); err == nil {
+		name = g.Name
+	}
+	w := said(bus, events.KindWarning)
+	if len(w) != 1 || !strings.Contains(w[0], "("+name+")") || !strings.Contains(w[0], "Add the syp user to the "+name+" group.") {
+		t.Errorf("warnings = %q, want one line naming group %s and the fix", w, name)
 	}
 }
