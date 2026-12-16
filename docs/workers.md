@@ -21,20 +21,20 @@ server. Every other worker joins over the network, as described below.
 ## Add a worker
 
 1. On the server's page, open **Workers** and press **Add worker**.
-2. The **Add worker** card shows one line, with a **Copy command** button. It says: "Run this on the new machine as
-   root. It installs syp and asks to join this server."
+2. The **Add worker** card says "Run this on the new machine. It installs syp and asks to join this server." Under
+   it are the line, with a **Copy command** button, and a curl version of it, with **Copy curl command**.
 3. Run the line on the other machine. It looks like this, with your server's address at the end. The card's line names
-   the server's own version (`releases/download/v0.2.0/...`), so the worker installs the same version as the server:
+   the server's own version (`releases/download/v0.2.1/...`), so the worker installs the same version as the server:
 
 ```sh
-wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh -s -- --join 192.168.1.10:8484
+wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/v0.2.1/install.sh | sudo sh -s -- --join 192.168.1.10:8484
 ```
 
-Already root (a fresh Debian container has no sudo)? Drop sudo: `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sh -s -- --join 192.168.1.10:8484`.
-Prefer curl? `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/latest/download/install.sh | sudo sh -s -- --join 192.168.1.10:8484`.
+Already root (a fresh Debian container has no sudo)? Drop sudo: `wget -nv -O- https://github.com/PeiceOfToast/shrink-your-shit/releases/download/v0.2.1/install.sh | sh -s -- --join 192.168.1.10:8484`.
+Prefer curl? `curl -fsSL https://github.com/PeiceOfToast/shrink-your-shit/releases/download/v0.2.1/install.sh | sudo sh -s -- --join 192.168.1.10:8484`.
 `--worker` is the same option as `--join`.
 
-![The Add worker card with its command and Copy command button](images/worker-add.png)
+![The Add worker card with its wget and curl lines and their Copy buttons](images/worker-add.png)
 
 The installer runs only once it has downloaded completely, so a failed download runs nothing. It then:
 
