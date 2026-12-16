@@ -80,12 +80,13 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           # The tag is created once, with the release, at the commit that first published it. It is never moved:
           # later runs only edit the release and replace its assets.
+          notes="Rolling pre-release from the dev branch. Replaced on every push to dev. Not a release. Built from dev-${GITHUB_SHA::7} ($GITHUB_SHA); the tag itself stays at its first commit. Install with the line in the README (wget -nv -O- <URL> | sudo sh; drop sudo when already root)."
           if ! gh release view dev-build --repo "$repo" >/dev/null 2>&1; then
             gh release create dev-build --repo "$repo" --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "dev build (rolling pre-release)" \
-              --notes "Rolling pre-release from the dev branch. Replaced on every push to dev. Not a release. Install with the line in the README (wget -nv -O- <URL> | sudo sh; drop sudo when already root)."
+              --notes "$notes"
           else
             gh release edit dev-build --repo "$repo" --prerelease --latest=false \
-              --notes "Rolling pre-release from the dev branch. Replaced on every push to dev. Not a release. Install with the line in the README (wget -nv -O- <URL> | sudo sh; drop sudo when already root)."
+              --notes "$notes"
           fi
           gh release upload dev-build --repo "$repo" --clobber install.sh syp-linux-amd64 checksums.txt
