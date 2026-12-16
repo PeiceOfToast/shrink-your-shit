@@ -74,3 +74,6 @@ func LinkCount(path string) (int, error) {
 	}
 	return int(info.NumberOfLinks), nil
 }
+
+// Owner has no Unix owner or group to give on Windows.
+func Owner(path string) (uid, gid int, ok bool) { return 0, 0, false }

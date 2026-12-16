@@ -4,9 +4,10 @@
 
 ### Fixed
 
-- Converted files get their original's permissions. v0.2.0 saved every new file with mode `600`, so a media server
-  running as another user could not read it. Files converted by v0.2.0 keep that mode until you change them; the
-  release notes show a `find … -exec chmod 644` line for one library.
+- Converted files get their original's permissions and group (and owner, when syp runs as root). v0.2.0 saved every
+  new file as `600` owned by `syp`, so a media server running as another user could not read it. Where the group
+  can't be given, the job log names the group to add the `syp` user to. Files converted by v0.2.0 keep their mode
+  until you change them; the release notes show `find` lines for one library.
 
 ## v0.2.0 (2026-12-15)
 

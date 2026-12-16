@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -114,6 +115,9 @@ const recheckLook = time.Second
 // portable fallback's one failure.
 var renameSidecar = fsx.RenameNoReplace
 
+// chown gives a new file the original's owner and group; a test stands in for a system that refuses.
+var chown = os.Lchown
+
 // shareDropped is the share predicate as a run uses it: a share library whose point is no longer a
 // live mount, or whose own folder is no longer a real folder inside that mount (the share's server
 // can swap the subfolder for a link after the library was added), answers OutcomeRequeue with
@@ -145,9 +149,11 @@ func Run(ctx context.Context, in RunInput, env Env) Result {
 }
 
 type engine struct {
-	in      RunInput
-	env     Env
-	started time.Time
+	// groupWarned is true once the job log said a new file could not be given the original's group.
+	groupWarned bool
+	in          RunInput
+	env         Env
+	started     time.Time
 	// planned are the steps the plan decided, in order, whose ends are written when the run's outcome is known (finishSteps).
 	planned []pendingStep
 	// encoded is true once the encode finished (the file was written), so the work before the save is done.
@@ -490,7 +496,7 @@ func (e *engine) putInPlace(ctx context.Context, plan encode.Plan, extracts []en
 			return cancelled()
 		}
 	}
-	// A media server that could read the original must be able to read the new file too.
+	// Whoever could read the original must be able to read the new file too.
 	e.likeTheOriginal(staged.Path)
 	sidecars, res := e.placeSidecars(plan, extracts, staged)
 	if res.Outcome != "" {
@@ -1252,13 +1258,41 @@ func (e *engine) placeSidecars(plan encode.Plan, extracts []encode.StreamPlan, s
 	return placed, Result{}
 }
 
-// likeTheOriginal gives a staged file the original's permission bits (not its owner): a staged file is private, and in
-// place it must be as readable as the original was. A share that refuses the change keeps the file as it is; that is
-// no reason to fail a good result. A chmod changes neither the bytes nor the modification time that is recorded.
+// likeTheOriginal gives a staged file the original's permission bits and group, and its owner when syp runs as root
+// (a staged file is private, syp's own): in place it must be readable by whoever could read the original, such as a
+// media server reading through the group. A change the system refuses keeps the file as it is, which is no reason to
+// fail a good result; a group that could not be given is said once in the job log, with the fix. A chmod or chown
+// changes neither the bytes nor the modification time that is recorded.
 func (e *engine) likeTheOriginal(path string) {
-	if st, err := os.Stat(e.in.Source); err == nil {
-		_ = os.Chmod(path, st.Mode().Perm())
+	st, err := os.Stat(e.in.Source)
+	if err != nil {
+		return
 	}
+	if uid, gid, ok := fsx.Owner(e.in.Source); ok {
+		if nowUID, nowGID, ok := fsx.Owner(path); ok {
+			owner := -1
+			if os.Geteuid() == 0 && nowUID != uid {
+				owner = uid
+			}
+			if owner != -1 || nowGID != gid {
+				if err := chown(path, owner, gid); err != nil && nowGID != gid && !e.groupWarned {
+					e.groupWarned = true
+					e.warn(groupNotGiven(gid))
+				}
+			}
+		}
+	}
+	_ = os.Chmod(path, st.Mode().Perm())
+}
+
+// groupNotGiven is the job log's line for a new file that kept syp's group: what it means and what to change.
+func groupNotGiven(gid int) string {
+	name := strconv.Itoa(gid)
+	if g, err := user.LookupGroupId(name); err == nil {
+		name = g.Name
+	}
+	return "The new file could not be given the original's group (" + name + "), so something that reads the " +
+		"original through that group may not read the new file. Add the syp user to the " + name + " group."
 }
 
 // dropSidecars forgets the records of files that were never placed.
